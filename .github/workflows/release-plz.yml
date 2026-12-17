@@ -46,19 +46,19 @@ jobs:
     if: ${{ github.repository_owner == 'joshka' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.0
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - name: Mint a crates.io token (Trusted Publishing)
-        uses: rust-lang/crates-io-auth-action@v1.0.5
+        uses: rust-lang/crates-io-auth-action@v1.0.6
         id: auth
       - name: Run release-plz (release)
-        uses: release-plz/action@v0.5.130
+        uses: release-plz/action@v0.5.149
         with:
           command: release
         env:
@@ -81,20 +81,20 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7.0.0
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@67ef31d5b988238dd797d409d6f9574278e20537 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
       - name: Install cargo-semver-checks
-        uses: taiki-e/install-action@v2.82.0
+        uses: taiki-e/install-action@v2.90.18
         with:
           tool: cargo-semver-checks
       - name: Run release-plz (release-pr)
-        uses: release-plz/action@v0.5.130
+        uses: release-plz/action@v0.5.149
         with:
           command: release-pr
         env:
