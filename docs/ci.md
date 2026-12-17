@@ -17,6 +17,10 @@ the core is healthy, **not** that the app is shippable.
 - **markdownlint** (`ubuntu-latest`): only the `.md` files changed by the push/PR (matches the
   local "touched files" gate).
 
+- **actions lockfile**: `.github/workflows/actions.lock` matches the workflows. See
+  [GitHub Actions maintenance](github-actions.md).
+- **required**: passes only when every other job does.
+
 ## What CI does NOT cover
 
 - **GPU/windowed smokes** — `--offscreen-smoke` and the other app smokes stay local-only.
