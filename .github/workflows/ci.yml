@@ -103,7 +103,7 @@ jobs:
   # device is available; the windowed/offscreen app smokes stay local-only.
   macos-build:
     name: macOS build + unit tests
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4.4.0
         with:
