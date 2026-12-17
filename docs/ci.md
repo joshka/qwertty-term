@@ -10,12 +10,16 @@ the core is healthy, **not** that the app is shippable.
   (the release lane includes the property/differential integration tests); `vt-diff`
   (non-reference), input, sprite, termio, ffi tests; `cargo fmt --check`; clippy `-D warnings`
   on the platform-independent crate allowlist (see [Linux clippy scope](#linux-clippy-scope)).
-- **macOS build + unit** (`macos-14`): clippy `-D warnings` on the full workspace (renderer,
+- **macOS build + unit** (`macos-15`): clippy `-D warnings` on the full workspace (renderer,
   font, app included); `cargo test --workspace` (debug), with one flaky timing test skipped
   (see [Known CI-only skips](#known-ci-only-skips)); plus the `qwertty-term-font` `freetype`
   feature clippy + tests (see [Optional-feature coverage](#optional-feature-coverage)).
 - **markdownlint** (`ubuntu-latest`): only the `.md` files changed by the push/PR (matches the
   local "touched files" gate).
+
+- **actions lockfile**: `.github/workflows/actions.lock` matches the workflows. See
+  [GitHub Actions maintenance](github-actions.md).
+- **required**: passes only when every other job does.
 
 ## What CI does NOT cover
 
