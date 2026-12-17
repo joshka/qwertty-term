@@ -104,7 +104,7 @@ qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font", features
 # are already in the workspace lock transitively (via eframe/winit), so these
 # add no new lock entries; the compile needs no libEGL (dlopen), only running an
 # actual GL render path does.
-glow = "0.17"
+glow = "0.18"
 khronos-egl = { version = "6", features = ["dynamic"] }
 
 [dev-dependencies]
@@ -112,4 +112,4 @@ khronos-egl = { version = "6", features = ["dynamic"] }
 # produce the snapshot the engine renders.
 qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
 # Base64-encodes kitty graphics APC payloads for the image-rendering test (R6).
-base64 = "0.22"
+base64 = "0.23"
