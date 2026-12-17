@@ -42,7 +42,7 @@ ttf-parser = "0.25"
 # ADR 003 P2). Optional + feature-gated (see `[features]`). `freetype-rs` wraps
 # the C FreeType library; we use its bundled build so no system FreeType is
 # required.
-freetype-rs = { version = "0.36", optional = true }
+freetype-rs = { version = "0.38", optional = true }
 # Fontconfig system-font discovery for the non-CoreText path (Linux; ADR 003
 # P2). Optional + feature-gated (see `[features]`). `dlopen` loads libfontconfig
 # at runtime, so no link-time dep / no pkg-config at build time.
