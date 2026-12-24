@@ -42,7 +42,6 @@ fi
 
 cargo fmt --all -- --check
 cargo check --workspace --all-targets
-python3 scripts/upstream_ledger.py check
 cargo test -p qwertty-term-vt --lib
 cargo test -p vt-diff
 

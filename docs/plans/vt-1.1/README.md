@@ -21,14 +21,42 @@ file's jj discipline and shared invariants still apply.
 The pin is frozen. Commits after `vt-1.1.0` change engine behavior, so porting them now would
 move the output away from 1.1.0. Treat all of these checkouts as read-only.
 
-## Port the end state, not the history
+## Approach: a catch-up, not a replay
 
-Read each file as it is at `vt-1.1.0` and port that. Use `git diff 77190bd02 vt-1.1.0 -- <file>`
-to find what changed and the ledger to check that nothing was missed. Do not replay commits in
-order: many were reverted or rewritten before the tag. Performance work is the exception, where
-the individual commits explain what each change is worth.
+The unit of work is a subsystem at `vt-1.1.0`. Read the Zig file as it is at the tag, write the Rust
+that should exist, port that file's tests, then compare with the reference. Commits are a source of
+reasons: when code looks odd, `git log -L` or `git blame` usually says why. Do not work through
+them in order or account for them one by one.
 
 Skip Zig-only work: 0.16 and 0.17 migration, `TinyIo`, WebAssembly, C struct layout and Windows.
+
+## What changed, and where it should end up
+
+| Area                                                    | At 1.1.0                                                                                | Betamax sees it                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------- |
+| Scrollback limits                                       | separate byte and line limits, changeable at run time; pruning keeps the page's memory  | how much history survives          |
+| Pages                                                   | hyperlink map sized on its own, 64 extra codepoints per cell, rows can be flagged blank | only through resize and speed      |
+| Resize and reflow                                       | a reflow clears the whole wrapped prompt line; resize takes options                     | yes                                |
+| Resets and clears                                       | `DECSTR` works; `ED 2` pushes a prompt into scrollback only when no command is running  | yes                                |
+| Stream                                                  | embedder callbacks, stopping at a sequence boundary, more queries and modes, Unicode 18 | yes: replies, widths, callbacks    |
+| Synchronized output                                     | a render hold callback marks the frame to keep while mode 2026 is set                   | yes: which frames get captured     |
+| Render state                                            | row identity, rows outside the viewport, one ordered list of image placements           | yes: this is what Betamax draws    |
+| Kitty graphics                                          | animation, relative placements, scrolling inside margins, storage generations           | yes                                |
+| Formatter                                               | blank styled cells become `ECH` and `CUF`; HTML links use an allowlist                  | only in the comparison and exports |
+| Key, mouse, paste                                       | encoder fixes                                                                           | yes                                |
+| Snapshot format                                         | new binary format for the whole terminal                                                | no, but it compares hidden state   |
+| Page compression, drag and drop, clipboard grants, tmux | new or extended                                                                         | no                                 |
+
+The dependencies run one way: pages, then screen and terminal, then stream, then render state and
+graphics, then `api`. Agree an interface once, land its smallest useful form early, and build on
+what has landed instead of on a promise.
+
+Order of work:
+
+1. Everything Betamax sees, until its output matches through `api`.
+2. The snapshot format, as far as `proof` needs it to compare hidden state.
+3. The rest. Do not start page compression, drag and drop, clipboard grants or new tmux work before
+   step 1 is finished; tell the coordinator when you get there. Finish or park what is half done.
 
 ## Lanes
 
@@ -57,40 +85,37 @@ then switch engines by renaming one dependency, with no source changes. Crate na
 "ghostty"; the library target inside it can be called `libghostty_vt` because that is the import
 path it stands in for.
 
-## Work
+## Upstream test list
 
-Every work item is a row in `ledger/<lane>.commits.tsv` or `ledger/<lane>.tests.tsv`, made by
-`scripts/upstream_ledger.py`. Set `status` and `evidence` in the same commit as the code:
-
-| Status  | Meaning                                | Evidence                                     |
-| ------- | -------------------------------------- | -------------------------------------------- |
-| `done`  | the behavior is in the Rust code       | the Rust test name, or the file for a commit |
-| `na`    | it cannot apply here                   | why, in a few words                          |
-| `later` | it applies but does not affect Betamax | why it can wait                              |
-
-`na` is not for work that is hard. A test that checks C ABI plumbing is `na`; the behavior behind
-it is not. Move a row to a different lane by cutting it from one file and pasting it in the other.
-`report` prints the counts and `check` finds bad rows.
-
-Do the work that Betamax can see first: printed text, styles, cursor, wrapping, resize, scrollback,
-render state, Kitty graphics, key and mouse encoding, and replies to queries.
+`ledger/` is a list to consult, not a form to fill in. `<lane>.tests.tsv` lists the upstream tests that
+are new or changed, so use it at the end of a subsystem to spot one you missed. Leave the commit
+files alone. Do not add rows, trackers or evidence, and do not message another lane about whose row
+something is.
 
 ## Proof
 
 A lane is finished when all of these hold:
 
-1. Every row is `done`, `na` or `later`, and the Rust tests named in it pass.
+1. The upstream tests for its subsystems are ported and pass, or `status/<lane>.md` lists by group the
+   ones that were left out and why.
 2. `cargo test -p vt-diff --features reference` shows no divergence that belongs to the lane.
 3. Anything the comparison cannot see yet has been given to `proof` as a new check.
 4. Parsing, resize and rendering are at least as fast as they were on `main`, with numbers.
 
 At the start of this work, the comparison with 1.1.0 had 54 of 181 curated cases, 5 of 94 fuzzer
-seeds and 14,390 generated cases that differed. Most of those come from the formatter now writing
-blank styled cells as `ECH` and `CUF`. These numbers only go down. Quote them when you land.
+seeds and 14,390 generated cases that differed. Most come from the formatter now writing blank
+styled cells as `ECH` and `CUF`. Quote the new numbers when you land.
 
-The reference is the authority. If it disagrees with a Rust test, the test is out of date. If the
-reference itself looks wrong, match it and write the finding down in `findings.md`; do not report
-it upstream.
+The reference is the authority. If it disagrees with a Rust test, the test is out of date. Never
+delete, weaken or ignore a test to get a pass without saying so in the status file. If the reference
+itself looks wrong, match it and write that in the status file; do not report it upstream.
+
+## Decisions
+
+Decide anything that can be undone later, and carry on. Write it under "Decisions to justify" in
+`status/<lane>.md` when a reader would ask why: a difference from upstream, a public API choice, a new
+dependency, `unsafe`, a removed test, a speed trade-off. One or two lines each: what, why, and how
+to undo it. Stop only for something that cannot be undone, such as publishing.
 
 ## Landing
 
@@ -105,17 +130,21 @@ scripts/land-vt-1.1.sh
 Before landing, run the full gate from `docs/threads/README.md`, with clippy on the toolchain CI pins
 (`cargo +1.97.0 clippy`), because newer ones report extra lints. The script rebases onto the
 latest `vt-1.1`, re-checks the result and pushes. Land small and often, at least after each
-subsystem, because the other lanes build on it. Do not push to `main`, merge a pull request or
-publish a crate.
+subsystem, because the other lanes build on it. The coordinator moves `vt-1.1` to `main`, after
+running the tests on this Mac. Lanes do not merge to `main`, and nobody publishes a crate.
 
 The machine is shared by every lane. Use `-p <crate>` while you iterate, run the workspace-wide
 gate only before landing, and do not run benchmarks while other lanes are building; ask `proof`.
 
-Have a different model review each large or risky change before it lands: Codex reviews Claude's
-work and Claude reviews Codex's. Give the reviewer the upstream file and the Rust diff.
+Work written by Codex needs one review by Claude Opus before each landing, against the Zig file and
+not only the diff. Ask for it with `delegate_task`. Claude's work needs a review only where it adds
+`unsafe` or changes page memory. One round of review; fix what it finds and land.
+
+Use at most one other agent that edits files, and never two in one workspace. Message another lane
+only to agree an interface or report a break. If the same failure survives three attempts, write down
+what you know in the status file and ask the owner or the coordinator.
 
 ## Status
 
 Keep `status/<lane>.md` short: what is finished, what is next, what is blocking, and any decision
-that needs the maintainer. A fresh session has to be able to continue from that file and the
-ledger alone.
+that needs the maintainer. A fresh session has to be able to continue from that file alone.
