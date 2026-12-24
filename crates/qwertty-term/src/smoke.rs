@@ -293,7 +293,49 @@ pub fn run() -> Result<bool, String> {
         );
     }
 
+    // --- Kitty image ----------------------------------------------------
+    //
+    // A red pixel scaled to 4x2 cells at row 1, column 2 has to fill exactly those cells.
+    {
+        let mut engine = Engine::new(cols, rows);
+        engine.set_cell_size(cw, ch);
+        engine.write(b"\x1b[?25l\x1b[2;3H\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2;/wAA\x1b\\");
+        let snapshot = FullSnapshot::from_window(engine.snapshot_window_tracking(0));
+        render.update_frame(&snapshot, &mut grid, FrameOptions::default());
+        render
+            .sync_atlas(&grid)
+            .map_err(|e| format!("sync atlas (image): {e}"))?;
+        let pixels = render
+            .draw_frame()
+            .map_err(|e| format!("draw frame (image): {e}"))?;
+        let found = color_bounds(&pixels, sw, |r, g, b| r > 200 && g < 90 && b < 90);
+        let (w, h) = (cw as usize, ch as usize);
+        let want = Some((2 * w, h, 6 * w, 3 * h));
+        if found != want {
+            return Err(format!("a Kitty image is at {found:?}, expected {want:?}"));
+        }
+        eprintln!("offscreen: a Kitty image fills its 4x2 cells");
+    }
+
     Ok(true)
+}
+
+/// The smallest rectangle, as (left, top, right, bottom), around the pixels whose red, green and
+/// blue match. `pixels` is BGRA, `width` pixels wide.
+pub fn color_bounds(
+    pixels: &[u8],
+    width: usize,
+    matches: impl Fn(u8, u8, u8) -> bool,
+) -> Option<(usize, usize, usize, usize)> {
+    let mut bounds: Option<(usize, usize, usize, usize)> = None;
+    for (i, px) in pixels.chunks_exact(4).enumerate() {
+        if matches(px[2], px[1], px[0]) {
+            let (x, y) = (i % width, i / width);
+            let (l, t, r, b) = bounds.unwrap_or((x, y, x + 1, y + 1));
+            bounds = Some((l.min(x), t.min(y), r.max(x + 1), b.max(y + 1)));
+        }
+    }
+    bounds
 }
 
 /// Average BGRA pixel over the cell at cell-coordinate `(cx, cy)` in a readback

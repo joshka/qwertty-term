@@ -83,7 +83,8 @@ impl SurfaceState {
         let backend = OpenGL::from_glow(gl);
         let renderer = Engine::with_backend_for_grid(backend, &grid).ok()?;
 
-        let engine = TermEngine::new(cols, rows);
+        let mut engine = TermEngine::new(cols, rows);
+        engine.set_cell_size(cell_w as u32, cell_h as u32);
 
         Some(Self {
             renderer,
