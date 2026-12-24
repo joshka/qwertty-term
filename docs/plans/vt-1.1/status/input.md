@@ -18,20 +18,20 @@ review against 1.1.0 found no other divergence after its three findings were fix
 
 ## Leftover work outside the lanes
 
-Nothing was abandoned or rewritten. Every other non-empty change was compared with `vt-1.1` by the
+Every other non-empty change was compared with `vt-1.1` by the
 added lines it still carries; those not listed are copies of work that already landed.
 
-| Change     | What it is                             | Why it was left                              |
-| ---------- | -------------------------------------- | -------------------------------------------- |
-| `ttorspzr` | `joshka/snapshot-resume-wip`           | input for the `snapshot` lane                |
-| `yospypoo` | PR #328, chunked image display         | the `graphics` lane has it                   |
-| `tqxuvqlp` | 107 extra sprite glyphs and generators | Ghostty does not draw them; pages landed     |
-| `ontsytyx` | cell compositing design note           | unrelated to 1.1; maintainer's call          |
-| `woqpxkps` | real-tmux test, conflicted             | `tests/tmux_real.rs` is already on the trunk |
-| `pmzoxtpx` | tmux app code, conflicted              | superseded by PR #292                        |
-| `ozkzwwpz` | deletes 869 files                      | looks like an accidental snapshot            |
+| Change     | What it is                             | Outcome                                          |
+| ---------- | -------------------------------------- | ------------------------------------------------ |
+| `ttorspzr` | `joshka/snapshot-resume-wip`           | kept, input for the `snapshot` lane              |
+| `yospypoo` | PR #328, chunked image display         | landed by the `graphics` lane as `a8596201`      |
+| `tqxuvqlp` | 107 extra sprite glyphs and generators | kept; Ghostty does not draw them, pages landed   |
+| `ontsytyx` | cell compositing design note           | kept, unrelated to 1.1                           |
+| `woqpxkps` | real-tmux test, conflicted             | kept until its second-window test lands (output) |
+| `pmzoxtpx` | tmux app code, conflicted              | removed, superseded by PR #292                   |
+| `ozkzwwpz` | deleted 869 files                      | removed, an accidental snapshot                  |
 
-Candidates for the maintainer to remove: the rows `woqpxkps`, `pmzoxtpx` and `ozkzwwpz`, the landed
-copies, and the old `work/` workspaces whose working change is empty.
+The landed copies and the old `work/` workspaces with an empty change are checked one by one and
+removed after the merge to `main`. No decision is waiting here.
 
 PR #333's Linux job passes as of this writing, so no fix is needed.
