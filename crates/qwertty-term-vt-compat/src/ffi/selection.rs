@@ -37,7 +37,7 @@ pub(super) unsafe fn selection_of(sel: *const Selection) -> Option<EngineSelecti
 /// # Safety
 ///
 /// `out` must be null or writable.
-unsafe fn found(out: *mut Selection, sel: Option<EngineSelection>) -> Result::Type {
+pub(super) unsafe fn found(out: *mut Selection, sel: Option<EngineSelection>) -> Result::Type {
     match sel {
         // SAFETY: Upheld by the caller.
         Some(sel) => unsafe { put(out.cast(), selection_c(&sel)) },

@@ -158,3 +158,51 @@ pub(super) unsafe fn setting<T: Copy>(value: *const c_void) -> Option<T> {
     // SAFETY: Upheld by the caller.
     unsafe { value.cast::<T>().as_ref().copied() }
 }
+
+/// Hand `data` to the caller in a buffer from their allocator. Empty data is a null buffer.
+///
+/// # Safety
+///
+/// `allocator` must be null or valid, and the out-pointers null or writable.
+pub(super) unsafe fn fill_alloc(
+    data: &[u8],
+    allocator: *const Allocator,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> Result::Type {
+    if out_ptr.is_null() || out_len.is_null() {
+        return Result::INVALID_VALUE;
+    }
+    // SAFETY: Checked for null above. The buffer is as long as `data`. The rest is upheld by the
+    // caller.
+    unsafe {
+        let buf = ghostty_alloc(allocator, data.len());
+        if buf.is_null() && !data.is_empty() {
+            return Result::OUT_OF_MEMORY;
+        }
+        if !buf.is_null() {
+            core::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+        }
+        out_ptr.write(buf);
+        out_len.write(data.len());
+    }
+    Result::SUCCESS
+}
+
+/// Pass `data` to the caller's writer in pieces of at most 4 KiB, as the C library does.
+///
+/// # Safety
+///
+/// `writer` must hold a valid callback, or none.
+pub(super) unsafe fn write_all(data: &[u8], writer: Writer) -> Result::Type {
+    let Some(write) = writer.write else {
+        return Result::INVALID_VALUE;
+    };
+    for chunk in data.chunks(4096) {
+        // SAFETY: Upheld by the caller.
+        if !unsafe { write(writer.userdata, chunk.as_ptr(), chunk.len()) } {
+            return Result::IO_ERROR;
+        }
+    }
+    Result::SUCCESS
+}

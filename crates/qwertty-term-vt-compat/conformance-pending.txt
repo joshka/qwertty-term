@@ -1,4 +1,3 @@
-alloc::tests::empty_output_is_an_empty_buffer
 effect::tests::clipboard_read_empty_reply_contents
 effect::tests::clipboard_read_primary_location
 effect::tests::clipboard_write_decodes_base64
@@ -10,17 +9,6 @@ effect::tests::osc5522_clipboard_read_remembers_password_grants
 effect::tests::osc5522_clipboard_read_targets_only
 effect::tests::program_status_clears_every_record_on_full_reset
 effect::tests::program_status_is_not_cleared_by_reset
-fmt::tests::current_selection_formats_only_selected_text_and_keeps_its_snapshot
-fmt::tests::empty_output_needs_no_buffer
-fmt::tests::format_buf_reports_the_required_size
-fmt::tests::large_output_streams_in_several_writes
-fmt::tests::only_untrimmed_vt_keeps_trailing_blank_rows
-fmt::tests::only_untrimmed_vt_keeps_trailing_blank_rows_in_selection
-fmt::tests::options_round_trip_and_invalid_extras_leave_state_unchanged
-fmt::tests::partial_writes_are_retried_until_complete
-fmt::tests::selection_is_copied_and_can_be_cleared
-fmt::tests::writer_failure_is_an_io_error
-fmt::tests::writer_output_matches_buffer_output_in_every_format
 match_storage_reuses_only_fresh_snapshots
 multiple_searches_share_identity_and_detach_on_terminal_drop
 paste::tests::kitty_paste_events_replace_user_pastes
@@ -53,12 +41,7 @@ snapshot::tests::next_restores_history
 snapshot::tests::ready_retains_continuation_before_history_is_restored
 snapshot::tests::truncated_snapshot_is_invalid_value
 snapshot::tests::zero_limit_leaves_tracking_disabled
-src/fmt.rs - fmt
-src/lib.rs - osc
-src/osc.rs - osc::CommandType
 src/osc.rs - osc::CommandType::ChangeWindowTitle
-src/osc.rs - osc::Parser<'alloc>::end
-src/osc.rs - osc::keys::super::Parser<'alloc>::set_unknown_max_bytes
 src/paste.rs - paste
 src/search.rs - search
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next

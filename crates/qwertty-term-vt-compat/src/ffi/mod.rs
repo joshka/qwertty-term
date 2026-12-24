@@ -20,11 +20,14 @@
 
 mod basic;
 mod effects;
+mod formatter;
+mod gesture;
 mod grid;
 mod input;
 mod kitty;
 mod layouts;
 mod missing;
+mod parsers;
 mod render;
 mod selection;
 mod signatures;
@@ -34,10 +37,13 @@ mod terminal;
 mod types;
 
 pub use basic::*;
+pub use formatter::*;
+pub use gesture::*;
 pub use grid::*;
 pub use input::*;
 pub use kitty::*;
 pub use missing::*;
+pub use parsers::*;
 pub use render::*;
 pub use selection::*;
 pub use sys::*;
