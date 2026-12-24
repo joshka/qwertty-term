@@ -275,6 +275,11 @@ impl WorkspaceHost {
             text.setString(&NSString::from_str(target));
         }
         alert.setAccessoryView(Some(&scroll));
+        // AppKit may start the focus on the second button, where the space bar would press it. Only a
+        // finished layout keeps this.
+        alert.layout();
+        let first = alert.buttons().objectAtIndex(0);
+        alert.window().setInitialFirstResponder(Some(&first));
         alert.runModal() == NSAlertSecondButtonReturn
     }
 }
