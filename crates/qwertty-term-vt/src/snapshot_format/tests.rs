@@ -217,3 +217,98 @@ fn resume_every_input_cut() {
         );
     }
 }
+
+#[test]
+fn incremental_live_transport() {
+    for bytes in [
+        complete(),
+        fixture(include_str!("testdata/kitty-animation-v1.hex")),
+        fixture(include_str!("testdata/kitty-history-v1.hex")),
+        fixture(include_str!("testdata/kitty-payload-in-history-v1.hex")),
+    ] {
+        let expected = State::decode(&bytes).unwrap();
+        let transport = [bytes, b"PTY".to_vec()].concat();
+        let mut input = &transport[..];
+        let (mut decoder, mut terminal, suffix) =
+            LiveDecoder::ready(&mut input, DecodeOptions::default()).unwrap();
+        assert!(suffix.is_empty());
+        assert_eq!(
+            decoder.history_rows[0],
+            Some(expected.screens[0].header.history_rows)
+        );
+        let mut pending = decoder.pending_bytes;
+        while let Some(event) = decoder.advance(&mut input, &mut terminal).unwrap() {
+            if let LiveProgress::Image { key, bytes, .. } = event {
+                pending[key as usize] -= bytes;
+            }
+        }
+        assert_eq!(pending, [0; 2]);
+        assert_eq!(input, b"PTY");
+        assert_eq!(State::capture(&terminal), expected);
+    }
+}
+
+#[test]
+fn incremental_resize_discards_pages_without_losing_alignment() {
+    let bytes = complete();
+    let mut input = &bytes[..];
+    let (mut decoder, mut t, _) = LiveDecoder::ready(&mut input, Default::default()).unwrap();
+    t.resize(12, 5);
+    t.print('X' as u32);
+    let before = State::capture(&t);
+    while let Some(evt) = decoder.advance(&mut input, &mut t).unwrap() {
+        assert!(matches!(evt, LiveProgress::Page { rows: 0, .. }));
+    }
+    assert_eq!(before, State::capture(&t));
+    assert!(input.is_empty());
+}
+
+#[test]
+fn single_row_margins_and_mixed_history() {
+    let mut state = State::decode(&complete()).unwrap();
+    state.header.active = 0;
+    let r = &mut state.header.scrolling_region;
+    r.top = 1;
+    r.bottom = 1;
+    state.screens[0].header.cursor_y = 1;
+    for row in &mut state.screens[0].rows[..2] {
+        row.cols = 20;
+        row.cells = vec![
+            Cell {
+                content: Content::Codepoint('x'),
+                ..Default::default()
+            };
+            19
+        ];
+    }
+    let mut t = State::decode(&state.encode().unwrap())
+        .unwrap()
+        .restore()
+        .unwrap();
+    assert_eq!(State::capture(&t).screens[0].rows[0].cells.len(), 19);
+    t.index();
+    t.print('y' as u32);
+}
+
+#[test]
+fn missing_pixels_remain_pending_after_finish() {
+    let bytes = fixture(include_str!("testdata/kitty-animation-v1.hex"));
+    let mut input = &bytes[10..];
+    let mut out = record::ENVELOPE.to_vec();
+    while !input.is_empty() {
+        let (tag, payload) = record::read(&mut input).unwrap();
+        if tag != 9 {
+            record::write(&mut out, tag, payload).unwrap();
+        }
+    }
+    let state = State::decode(&out).unwrap();
+    let t = state.restore().unwrap();
+    assert_eq!(State::capture(&t), state);
+    assert!(
+        t.screen()
+            .kitty_images
+            .images
+            .values()
+            .all(|i| i.pending_len.is_some())
+    );
+}

@@ -443,3 +443,20 @@ fn failed_link_releases_its_id_and_long_runs_use_the_last_word() {
     assert!(packing.reserve(32 * 132).is_some());
     assert!(packing.reserve(1).is_none());
 }
+
+#[test]
+#[cfg(not(feature = "slow_runtime_safety"))]
+fn restore_full_hyperlink_map() {
+    let link = Arc::new(LinkKey::Implicit(1, b"https://example.org".to_vec()));
+    let mut c = text('x');
+    c.link = Some(link);
+    let rows = vec![row(200, vec![c; 200]); 300];
+    let mut budget = 64 << 20;
+    let page = native(&rows, &mut budget).unwrap();
+    let (_, last) = page.get_row_and_cell(199, 299);
+    // SAFETY: last is the in-bounds bottom-right cell of this live page.
+    assert_eq!(
+        unsafe { page.hyperlink_key(last) },
+        rows[0].cells[0].link.as_deref().cloned()
+    );
+}
