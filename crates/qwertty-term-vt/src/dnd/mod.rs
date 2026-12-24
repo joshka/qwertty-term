@@ -304,3 +304,6 @@ impl State {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests;

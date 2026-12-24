@@ -116,8 +116,12 @@ impl StreamDecoder {
 
     /// Like [`finish`](Self::finish), but the payload may leave out its padding.
     /// Appends the last one or two bytes to `out`.
-    #[allow(dead_code, reason = "for the drag and drop protocol")]
     pub(crate) fn finish_unpadded(&mut self, out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
+        // Complete groups have already been decoded. Avoid allocating
+        // another buffer for each MIME type with no partial group.
+        if self.carry_len == 0 {
+            return self.finish();
+        }
         let Self { carry, carry_len } = std::mem::take(self);
         let tail = decode_optional(&carry[..carry_len]).ok_or(InvalidBase64)?;
         out.extend_from_slice(&tail);

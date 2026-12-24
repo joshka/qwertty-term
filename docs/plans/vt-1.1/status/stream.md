@@ -4,8 +4,26 @@ The first stack landed at 78b62f4dfa32. It covers synchronous effects, render ho
 boundaries, controls, cancellation, modes, colors and Unicode 18. The reply stack (bc8be1b4) adds DCS,
 checksums, device and size reports, terminal cursor and reset dispatch, unknown OSC/APC capture,
 program status and raw OSC 133 command bytes. The harness now routes resize events
-through `TerminalHandler::resize`. Clipboard grants, drag and drop and the glyph glossary
-remain parked pending Betamax parity. Snapshot owns continuation.
+through `TerminalHandler::resize`. Snapshot owns continuation.
+
+## Drag and drop
+
+Local changes `runposkx` and `lqxrsvnr` build on the shared streaming decoder `lurpvwuz`.
+Hold for the coordinator's cut of the current engine, then integrate after clipboard.
+Enable `EffectKind::Drop` and `EffectKind::Drag` independently, and `WritePty` for wire replies.
+Hosts receive `drop_event` and `drag_event`, and call `drop_input` and `drag_input` on the handler.
+The engine performs no file or network access. A confirmed drop only permits requests for indices
+in its offered MIME list. Remote file and directory requests fail.
+
+- The public types mirror `dnd.zig`. Events own their data to avoid aliasing when a callback
+  responds through its handler. Nested replies are delivered when the callback returns.
+- Grouped tests cover metadata, chunking, framing, both recorded Kitten conversations, data access,
+  the 128-request queue, 1 MiB MIME limits, pre-sent and buffered data limits, thumbnail validation,
+  registration across reset, stale replies and cancellation. They exercise the public stream path.
+  The 1.1 C API has no drag and drop interface. Direct tests use frozen Zig wire expectations.
+- The Rust adapter drains every decoded item immediately, as `dnd_embed.zig` does. The separate
+  Zig test accumulating unread bytes across several items targets the lower-level polling API.
+  Rust exposes callbacks only. The host owns bytes already delivered.
 
 ## Decisions to justify
 
@@ -28,9 +46,8 @@ remain parked pending Betamax parity. Snapshot owns continuation.
 
 ## Test scope
 
-- The snapshot wrapper covers continuation. The protocol parsers cover kitty color and clipboard
-  refusal. Clipboard transactions and grants, their streaming base64 tests, secure random overrides,
-  drag and drop and font glyphs await the corresponding host features after Betamax parity.
+- The snapshot wrapper covers continuation. Protocols owns clipboard transactions, streaming
+  base64 and secure random overrides. Graphics owns the glyph protocol.
 - The upstream StringMap URL search tests concern search and click handling. There is no StringMap
   in the Rust stream. GTK codepoint indexing and SIMD UTF-8 counting are outside this engine path.
   The VT decoder has scalar and bulk differential tests.
