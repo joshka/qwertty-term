@@ -29,7 +29,7 @@ fn main() {
     // Corpus inputs are one long write; split them so that they can be shrunk.
     for (_, case) in corpus()
         .into_iter()
-        .chain(fuzz_corpus(false).unwrap_or_default())
+        .chain(fuzz_corpus(true).unwrap_or_default())
     {
         cases.push(generate::split_sequences(&case));
     }

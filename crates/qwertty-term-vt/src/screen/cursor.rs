@@ -113,6 +113,7 @@ impl Cursor {
             cursor_style: self.cursor_style,
             semantic_content: self.semantic_content,
             semantic_content_clear_eol: self.semantic_content_clear_eol,
+            hyperlink_implicit_id: self.hyperlink_implicit_id,
         }
     }
 }
@@ -130,6 +131,9 @@ pub struct CursorCopy {
     pub cursor_style: CursorStyle,
     pub semantic_content: SemanticContent,
     pub semantic_content_clear_eol: bool,
+    /// The number for the next link without an ID, so that links on the two
+    /// screens stay distinct.
+    pub hyperlink_implicit_id: OffsetInt,
 }
 
 /// Saved cursor state (DECSC). Port of `Screen.SavedCursor`.

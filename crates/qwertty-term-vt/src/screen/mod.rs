@@ -123,8 +123,9 @@ pub struct Screen {
     pub charset: CharsetState,
 
     /// The most-recently-seen protected-mode kind. Port of
-    /// `Screen.protected_mode`. Never reset to `.off` once set, because
-    /// `eraseChars` and friends depend on knowing the most recent mode.
+    /// `Screen.protected_mode`. Turning protection off does
+    /// not clear it, because `eraseChars` and friends depend on knowing the
+    /// most recent mode. Only a reset does.
     pub protected_mode: ProtectedMode,
 
     /// The kitty keyboard settings.
@@ -230,6 +231,7 @@ impl Screen {
         self.saved_cursor = None;
         self.charset = CharsetState::default();
         self.kitty_keyboard = FlagStack::default();
+        self.protected_mode = ProtectedMode::Off;
         self.semantic_prompt = SemanticPrompt::default();
         // Tear down any kitty graphics state (untracking placement pins).
         // The settings belong to the embedder, and the dirty counter has to move
@@ -1433,6 +1435,7 @@ impl Screen {
             self.semantic_prompt.seen = true;
         }
         self.cursor.semantic_content_clear_eol = other.semantic_content_clear_eol;
+        self.cursor.hyperlink_implicit_id = other.hyperlink_implicit_id;
         self.cursor.style_id = old_style_id;
 
         // Clean up our old style and load the other cursor's style.
