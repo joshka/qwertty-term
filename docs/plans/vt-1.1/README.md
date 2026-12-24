@@ -55,8 +55,25 @@ Order of work:
 
 1. Everything Betamax sees, until its output matches through `api`.
 2. The snapshot format, as far as `proof` needs it to compare hidden state.
-3. The rest. Do not start page compression, drag and drop, clipboard grants or new tmux work before
-   step 1 is finished; tell the coordinator when you get there. Finish or park what is half done.
+3. The rest of libghostty 1.1.0, so that Betamax can use all of it. This is under way; see
+   "Remaining features".
+
+### Remaining features
+
+| Feature                                                                                        | Lane      |
+| ---------------------------------------------------------------------------------------------- | --------- |
+| Clipboard and paste (OSC 52 and 5522, grants, paste events), callbacks for OSC 99 and OSC 7501 | protocols |
+| Drag and drop (`dnd.zig`, `kitty/dnd*.zig`)                                                    | stream    |
+| Glyph protocol (`apc/glyph/`)                                                                  | graphics  |
+| Restoring a snapshot into a running terminal, and continuations                                | snapshot  |
+| Page compression (`compress/`) and returning unused memory to the system (`mem.zig`)           | memory    |
+| tmux control mode (`tmux/`)                                                                    | output    |
+| All of the above through the libghostty-rs API                                                 | api       |
+| All of the above in the comparison with 1.1.0                                                  | proof     |
+
+These lanes write new modules, so they own those files whatever the table below says. The engine as
+it matches Betamax today goes to `main` first. Build and test features in your own workspace, but do
+not land them until the coordinator says that version has been cut.
 
 ## Lanes
 
