@@ -1441,7 +1441,11 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
         // Enqueue this file's includes (relative to its own dir), removing the
         // directive so it never reaches `Config` deserialization.
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
-        for spec in take_includes(&mut table) {
+        let (includes, problems) = take_includes(&mut table);
+        for problem in problems {
+            eprintln!("{}: {problem}", path.display());
+        }
+        for spec in includes {
             let (rel, opt) = parse_include_spec(&spec);
             queue.push_back((resolve_include(dir, rel), opt));
         }
@@ -1545,16 +1549,24 @@ fn parse_toml_scalar(raw: &str) -> toml::Value {
 }
 
 /// Remove the `config-file` include directive from `table`, returning the listed
-/// paths (accepts a single string or an array of strings).
-fn take_includes(table: &mut toml::Table) -> Vec<String> {
-    match table.remove("config-file") {
-        Some(toml::Value::String(s)) => vec![s],
-        Some(toml::Value::Array(arr)) => arr
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
+/// paths (accepts a single string or an array of strings), and what is wrong with
+/// the values that are no paths.
+fn take_includes(table: &mut toml::Table) -> (Vec<String>, Vec<String>) {
+    let values = match table.remove("config-file") {
+        Some(toml::Value::Array(values)) => values,
+        value => Vec::from_iter(value),
+    };
+    let (mut paths, mut problems) = (Vec::new(), Vec::new());
+    for value in values {
+        match value {
+            toml::Value::String(path) => paths.push(path),
+            other => problems.push(format!(
+                "ignoring config-file = {other}: expected a path in quotes, not {}",
+                other.type_str()
+            )),
+        }
     }
+    (paths, problems)
 }
 
 /// A leading `?` marks an include optional (missing → silently skipped).
@@ -2330,6 +2342,31 @@ mod tests {
     fn parse_include_spec_handles_optional_prefix() {
         assert_eq!(parse_include_spec("foo.toml"), ("foo.toml", false));
         assert_eq!(parse_include_spec("?foo.toml"), ("foo.toml", true));
+    }
+
+    #[test]
+    fn take_includes_reports_values_that_are_no_paths() {
+        for (toml, paths, bad) in [
+            ("", &[][..], &[][..]),
+            ("config-file = \"a\"", &["a"], &[]),
+            ("config-file = [\"a\", \"?b\"]", &["a", "?b"], &[]),
+            ("config-file = true", &[], &["true"]),
+            (
+                "config-file = [\"a\", 1, [\"b\"], \"c\"]",
+                &["a", "c"],
+                &["1", "[\"b\"]"],
+            ),
+            ("config-file.path = \"a\"", &[], &["path"]),
+        ] {
+            let mut table: toml::Table = toml.parse().unwrap();
+            let (found, problems) = take_includes(&mut table);
+            assert_eq!(found, paths, "{toml}");
+            assert_eq!(problems.len(), bad.len(), "{toml}: {problems:?}");
+            for (problem, bad) in problems.iter().zip(bad) {
+                assert!(problem.contains(bad), "{toml}: {problem}");
+            }
+            assert!(table.is_empty());
+        }
     }
 
     /// Make a fresh temp dir for a filesystem test (no external `tempfile` dep).
