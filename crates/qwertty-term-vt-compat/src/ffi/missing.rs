@@ -97,7 +97,6 @@ missing! {
     ghostty_osc_end(parser: OscParser, terminator: u8) -> OscCommand;
     ghostty_osc_command_type(command: OscCommand) -> OscCommandType::Type;
     ghostty_osc_command_data(command: OscCommand, data: OscCommandData::Type, out: *mut ::core::ffi::c_void) -> Result::Type;
-    ghostty_terminal_vt_write_until(terminal: Terminal, data: *const u8, len: usize, boundaries: u32, out: *mut TerminalWriteStop) -> Result::Type;
     ghostty_terminal_continuation_write(terminal: Terminal, writer: Writer) -> Result::Type;
     ghostty_terminal_continuation_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
     ghostty_terminal_continuation_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;

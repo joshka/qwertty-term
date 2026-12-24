@@ -19,6 +19,7 @@
 )]
 
 mod basic;
+mod effects;
 mod grid;
 mod input;
 mod kitty;

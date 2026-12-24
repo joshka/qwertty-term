@@ -6,6 +6,7 @@
 //! may read the terminal through its handle. [`Wrapper::handler`] therefore uses the reference the
 //! engine lent to the callback instead of making a second one from the stream.
 
+use super::effects::{Bridge, Callbacks};
 use super::grid::Tracked;
 use super::selection::{selection_c, selection_of};
 use super::support::{get_multi, palette_c, put, setting};
@@ -16,11 +17,14 @@ use qwertty_term_vt::color as vt_color;
 use qwertty_term_vt::kitty::storage::ImageStorage;
 use qwertty_term_vt::modes::{self, Mode as EngineMode};
 use qwertty_term_vt::screen::Scroll;
+use qwertty_term_vt::screen::cursor::CursorStyle as EngineCursorStyle;
 use qwertty_term_vt::screen::semantic::Redraw;
-use qwertty_term_vt::stream::{Stream, TerminalHandler};
+use qwertty_term_vt::stream::{
+    Boundaries, Effects as _, EndReason, Introducer, Stream, StringKind, TerminalHandler,
+};
 use qwertty_term_vt::terminal::{
-    MouseShape as EngineMouseShape, MouseShiftCapture, Options, ScreenKey,
-    Terminal as EngineTerminal,
+    CellSize, MouseShape as EngineMouseShape, MouseShiftCapture, Options, ScreenKey,
+    Terminal as EngineTerminal, TerminalResize,
 };
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -31,6 +35,7 @@ pub(super) struct Wrapper {
     stream: UnsafeCell<Stream<TerminalHandler>>,
     /// The handler lent to the callback that is running, or null.
     active: Cell<*mut TerminalHandler>,
+    pub(super) callbacks: Callbacks,
     /// Tracked grid references that must be detached when the terminal is freed.
     pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
 }
@@ -49,8 +54,44 @@ impl Wrapper {
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
             active: Cell::new(core::ptr::null_mut()),
+            callbacks: Callbacks::default(),
             tracked: RefCell::default(),
         }
+    }
+
+    /// Pick up the image decoder that is installed now.
+    ///
+    /// A write needs exclusive access to the terminal, so no callback is running.
+    fn prepare_write(&self) {
+        // SAFETY: As above, no other reference is in use.
+        each_storage(unsafe { &mut self.handler().terminal }, |images| {
+            images.png_decoder = sys::png_decoder();
+        });
+    }
+
+    /// Drop what the engine queues for embedders that poll instead of using callbacks. Nothing
+    /// here reads those queues, so they would grow for as long as the terminal lives.
+    fn finish_write(&self) {
+        // SAFETY: The write has ended, so nothing else refers to the handler.
+        let handler = unsafe { self.handler() };
+        let replies = handler.take_output();
+        debug_assert!(replies.is_empty(), "replies go to the callback or nowhere");
+        handler.take_command_boundaries();
+        handler.take_tmux_notifications();
+    }
+
+    /// Whether the parser is between sequences. Never true inside a callback.
+    fn is_ground(&self) -> bool {
+        // SAFETY: Without a callback, nothing else refers to the stream.
+        self.active.get().is_null() && unsafe { (*self.stream.get()).is_ground() }
+    }
+
+    /// Make the handler that the engine lent to a callback reachable while `run` calls it.
+    pub(super) fn lend<R>(&self, handler: &mut TerminalHandler, run: impl FnOnce() -> R) -> R {
+        let before = self.active.replace(handler);
+        let result = run();
+        self.active.set(before);
+        result
     }
 
     /// The handler, whether or not a callback is running.
@@ -113,8 +154,13 @@ pub unsafe extern "C" fn ghostty_terminal_new(
     // Resizing clears a prompt only when the shell says that it redraws it.
     t.flags.shell_redraws_prompt = Redraw::False;
     t.set_kitty_graphics_size_limit(DEFAULT_IMAGE_LIMIT);
-    // SAFETY: Checked for null above; upheld by the caller.
-    unsafe { support::new_handle(terminal, Wrapper::new(t)) }
+    // SAFETY: Checked for null above; upheld by the caller. The handle was just made.
+    unsafe {
+        let result = support::new_handle(terminal, Wrapper::new(t));
+        let w = (*terminal).cast::<Wrapper>().cast_const();
+        (*w).handler().set_effects(Box::new(Bridge(w)));
+        result
+    }
 }
 
 pub unsafe extern "C" fn ghostty_terminal_free(terminal: Terminal) {
@@ -131,19 +177,25 @@ pub unsafe extern "C" fn ghostty_terminal_vt_write(
     let (Some(w), Some(bytes)) = (unsafe { (wrapper(terminal), support::slice(data, len)) }) else {
         return;
     };
-    // SAFETY: A write needs exclusive access to the terminal, so no other reference is in use.
-    each_storage(unsafe { &mut w.handler().terminal }, |images| {
-        images.png_decoder = sys::png_decoder();
-    });
+    w.prepare_write();
     // SAFETY: A write needs exclusive access to the terminal, so no callback is running. Callbacks
     // made by this write reach the handler through `active`.
     unsafe { (*w.stream.get()).feed(bytes) };
+    w.finish_write();
 }
 
 pub unsafe extern "C" fn ghostty_terminal_reset(terminal: Terminal) {
     // SAFETY: Upheld by the caller.
-    if let Some(t) = unsafe { terminal_ref(terminal) } {
-        t.full_reset();
+    unsafe {
+        let Some(w) = wrapper(terminal) else {
+            return;
+        };
+        let handler = w.handler();
+        let held = handler.terminal.modes.get(EngineMode::SynchronizedOutput);
+        handler.terminal.full_reset();
+        if held {
+            Bridge(w).render_hold(handler, false);
+        }
     }
 }
 
@@ -155,15 +207,94 @@ pub unsafe extern "C" fn ghostty_terminal_resize(
     cell_height_px: u32,
 ) -> Result::Type {
     // SAFETY: Upheld by the caller.
-    let Some(t) = (unsafe { terminal_ref(terminal) }) else {
+    let Some(w) = (unsafe { wrapper(terminal) }) else {
         return Result::INVALID_VALUE;
     };
-    if cols == 0 || rows == 0 {
+    // SAFETY: A resize needs exclusive access to the terminal.
+    let handler = unsafe { w.handler() };
+    let held = handler.terminal.modes.get(EngineMode::SynchronizedOutput);
+    let size = TerminalResize {
+        cols,
+        rows,
+        cell_size_px: Some(CellSize {
+            width: cell_width_px,
+            height: cell_height_px,
+        }),
+    };
+    if handler.terminal.resize_with(size).is_err() {
         return Result::INVALID_VALUE;
     }
-    t.resize(cols, rows);
-    t.width_px = u32::from(cols).saturating_mul(cell_width_px);
-    t.height_px = u32::from(rows).saturating_mul(cell_height_px);
+    if held {
+        Bridge(w).render_hold(handler, false);
+    }
+    Result::SUCCESS
+}
+
+pub unsafe extern "C" fn ghostty_terminal_vt_write_until(
+    terminal: Terminal,
+    data: *const u8,
+    len: usize,
+    boundaries: u32,
+    out: *mut TerminalWriteStop,
+) -> Result::Type {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        let Some(out) = out.as_mut() else {
+            return Result::INVALID_VALUE;
+        };
+        if !support::sized_ok::<TerminalWriteStop>(out.size) {
+            return Result::INVALID_VALUE;
+        }
+        *out = TerminalWriteStop {
+            size: out.size,
+            ..TerminalWriteStop::default()
+        };
+        let input = match support::slice(data, len) {
+            Some(input) => input,
+            None if len == 0 => &[],
+            None => return Result::INVALID_VALUE,
+        };
+        let (Some(w), Some(wanted)) = (
+            wrapper(terminal),
+            Boundaries::from_bits(boundaries).filter(|_| boundaries != 0),
+        ) else {
+            return Result::INVALID_VALUE;
+        };
+        w.prepare_write();
+        let stop = (*w.stream.get()).feed_until(input, wanted);
+        w.finish_write();
+        let Some(stop) = stop else {
+            out.consumed = len;
+            return Result::NO_VALUE;
+        };
+        out.consumed = stop.consumed;
+        out.reached = stop.reached.bits();
+        let kind = |kind| match kind {
+            StringKind::Apc => TerminalStringKind::APC,
+            StringKind::Dcs => TerminalStringKind::DCS,
+            StringKind::Osc => TerminalStringKind::OSC,
+        };
+        if let Some(start) = stop.start {
+            out.kind = kind(start.kind);
+            out.introducer = match start.introducer {
+                Introducer::Esc => TerminalStringIntroducer::ESC,
+                Introducer::C1 => TerminalStringIntroducer::C1,
+            };
+            out.byte = start.byte;
+        }
+        // A byte that ends one string and starts another reports the kind that ended.
+        if let Some(end) = stop.end {
+            out.kind = kind(end.kind);
+            out.end = match end.reason {
+                EndReason::StEsc => TerminalStringEnd::ST_ESC,
+                EndReason::StC1 => TerminalStringEnd::ST_C1,
+                EndReason::Cancelled => TerminalStringEnd::CANCELLED,
+                EndReason::Aborted => TerminalStringEnd::ABORTED,
+                EndReason::Bel => TerminalStringEnd::BEL,
+            };
+            out.byte = end.byte;
+        }
+    }
     Result::SUCCESS
 }
 
@@ -216,9 +347,22 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         return Result::INVALID_VALUE;
     }
     // SAFETY: Upheld by the caller.
-    let Some(t) = (unsafe { terminal_ref(terminal) }) else {
+    let Some(w) = (unsafe { wrapper(terminal) }) else {
         return Result::INVALID_VALUE;
     };
+    // SAFETY: Upheld by the caller.
+    if unsafe { w.callbacks.set(option, value) } {
+        return Result::SUCCESS;
+    }
+    // SAFETY: Upheld by the caller.
+    let handler = unsafe { w.handler() };
+    // SAFETY: Used only for options that point to a bool.
+    let flag = || unsafe { setting::<bool>(value) };
+    if option == O::TITLE_REPORT {
+        handler.set_title_reporting(flag().unwrap_or(false));
+        return Result::SUCCESS;
+    }
+    let t = &mut handler.terminal;
     // SAFETY: Each option documents the type its value points to. Strings are copied.
     let text = || unsafe { setting::<String>(value).map_or(&[][..], |s| s.to_bytes()) };
     // SAFETY: As above.
@@ -254,8 +398,7 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             t.set_kitty_graphics_size_limit(limit);
         }
         O::KITTY_IMAGE_MEDIUM_FILE | O::KITTY_IMAGE_MEDIUM_SHARED_MEM => {
-            // SAFETY: These options point to a bool.
-            let on = unsafe { setting::<bool>(value) }.unwrap_or(false);
+            let on = flag().unwrap_or(false);
             each_storage(t, |images| match option {
                 O::KITTY_IMAGE_MEDIUM_FILE => images.image_limits.file = on,
                 _ => images.image_limits.shared_memory = on,
@@ -277,7 +420,47 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             };
             t.screen_mut().select(Some(sel));
         }
-        O::MODE => {
+        O::DEFAULT_CURSOR_STYLE => {
+            // SAFETY: This option points to a cursor style.
+            let style = match unsafe { setting(value) }.unwrap_or(CursorStyle::BLOCK) {
+                CursorStyle::BAR => EngineCursorStyle::Bar,
+                CursorStyle::BLOCK => EngineCursorStyle::Block,
+                CursorStyle::UNDERLINE => EngineCursorStyle::Underline,
+                CursorStyle::BLOCK_HOLLOW => EngineCursorStyle::BlockHollow,
+                _ => return Result::INVALID_VALUE,
+            };
+            t.set_default_cursor_style(style);
+        }
+        O::DEFAULT_CURSOR_BLINK => t.set_default_cursor_blink(Some(flag().unwrap_or(false))),
+        O::SCROLLBACK_MAX_BYTES | O::SCROLLBACK_MAX_LINES => {
+            // SAFETY: These options point to a `usize`.
+            let max = unsafe { setting::<usize>(value) };
+            let Some(primary) = t.screens.get_mut(ScreenKey::Primary) else {
+                return Result::INVALID_VALUE;
+            };
+            if option == O::SCROLLBACK_MAX_LINES {
+                primary.pages.set_max_lines(max);
+            } else {
+                let max = max.unwrap_or(Options::default().max_scrollback);
+                primary.pages.set_max_bytes(Some(max));
+                primary.no_scrollback = max == 0;
+                if max == 0 {
+                    primary.erase_history(None);
+                }
+            }
+            // Dropping history can drop image placements with it.
+            primary.kitty_images.mark_dirty();
+        }
+        O::RESIZE_PULL_SCROLLBACK => t.flags.resize_pull_scrollback = flag().unwrap_or(true),
+        O::XT_CHECKSUM_EXTENSION => {
+            // SAFETY: This option points to a `u8`.
+            let bits = unsafe { setting::<u8>(value) }.unwrap_or(0);
+            if bits > 0b1_1111 {
+                return Result::INVALID_VALUE;
+            }
+            t.set_default_xt_checksum(bits);
+        }
+        O::MODE | O::MODE_DEFAULT => {
             // SAFETY: This option points to a mode config.
             let Some(config) = (unsafe { setting::<TerminalModeConfig>(value) }) else {
                 return Result::INVALID_VALUE;
@@ -285,7 +468,13 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             let Some(mode) = mode_of(config.mode) else {
                 return Result::INVALID_VALUE;
             };
-            t.modes.set(mode, config.value);
+            if option == O::MODE {
+                t.modes.set(mode, config.value);
+            } else if modes::default_configurable(mode) {
+                t.modes.set_default(mode, config.value);
+            } else {
+                return Result::INVALID_VALUE;
+            }
         }
         _ => return Result::UNSUPPORTED,
     }
@@ -305,9 +494,21 @@ pub unsafe extern "C" fn ghostty_terminal_get(
         return Result::INVALID_VALUE;
     }
     // SAFETY: Upheld by the caller.
-    let Some(t) = (unsafe { terminal_ref(terminal) }) else {
+    let Some(w) = (unsafe { wrapper(terminal) }) else {
         return Result::INVALID_VALUE;
     };
+    if data == D::VT_GROUND {
+        // SAFETY: This key's out-pointer is a bool.
+        return unsafe { put(out, w.is_ground()) };
+    }
+    // SAFETY: Upheld by the caller.
+    let handler = unsafe { w.handler() };
+    match data {
+        // SAFETY: This key's out-pointer is a bool.
+        D::VT_PROCESSING_ERROR => return unsafe { put(out, handler.semantic_failure) },
+        _ => {}
+    }
+    let t = &mut handler.terminal;
     /// Write an optional value, or report that there is none.
     unsafe fn maybe<T>(out: *mut c_void, value: Option<T>) -> Result::Type {
         match value {
@@ -394,6 +595,14 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                 put::<KittyGraphics>(out, images.cast())
             }
             D::SELECTION => maybe(out, t.screen().selection.as_ref().map(selection_c)),
+            D::SCROLLBACK_MAX_BYTES | D::SCROLLBACK_MAX_LINES => {
+                let primary = t.screens.get(ScreenKey::Primary);
+                let max = primary.map(|s| match data {
+                    D::SCROLLBACK_MAX_BYTES => s.pages.explicit_max_size(),
+                    _ => s.pages.explicit_max_lines(),
+                });
+                maybe(out, max.filter(|max| *max != usize::MAX))
+            }
             D::VIEWPORT_ACTIVE => put(out, t.screen().viewport_is_bottom()),
             D::MODE => {
                 let config = out.cast::<TerminalModeConfig>();

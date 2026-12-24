@@ -18,13 +18,7 @@ effect::tests::program_status_leaves_unsent_values_empty
 effect::tests::program_status_progress_and_kind_follow_state
 effect::tests::program_status_query_is_answered_only_with_a_callback
 effect::tests::pwd_changed_callback_returns_correct_pwd
-effect::tests::render_hold_reports_start_and_end_in_pairs
-effect::tests::reset_callback_fires_only_on_ris
-effect::tests::resize_window_delivers_rows_then_columns
-effect::tests::resize_window_reports_omitted_and_zero_params_as_none
 effect::tests::semantic_prompt_command_is_raw_bytes
-effect::tests::semantic_prompt_reports_each_command_step
-effect::tests::title_changed_callback_returns_correct_title
 effect::tests::unknown_sequences_are_reported
 fmt::tests::current_selection_formats_only_selected_text_and_keeps_its_snapshot
 fmt::tests::empty_output_needs_no_buffer
@@ -37,13 +31,8 @@ fmt::tests::partial_writes_are_retried_until_complete
 fmt::tests::selection_is_copied_and_can_be_cleared
 fmt::tests::writer_failure_is_an_io_error
 fmt::tests::writer_output_matches_buffer_output_in_every_format
-kitty::graphics::animation_tests::advances_one_frame_per_tick_and_reports_the_next_frame_time
-kitty::graphics::animation_tests::nothing_playing_returns_none
-kitty::graphics::placement_tests::layer_masks_combine_clear_and_reject_unknown_bits
-kitty::graphics::placement_tests::rect_is_none_for_virtual_placements
 match_storage_reuses_only_fresh_snapshots
 multiple_searches_share_identity_and_detach_on_terminal_drop
-panicking_decoder_rejects_the_image_instead_of_aborting
 paste::tests::kitty_paste_events_replace_user_pastes
 paste::tests::nothing_to_paste_and_failures_write_nothing
 paste::tests::refused_writes_fail_the_paste_even_if_ignored
@@ -51,7 +40,6 @@ paste::tests::text_paste_follows_bracketed_paste_mode
 registered_source_replaces_the_platform_default
 render::tests::bulk_cursor_matches_individual_getters
 render::tests::cell_get_multi_matches_scalar_getters
-render::tests::cell_get_multi_reads_background_colors
 render::tests::cells_raw_matches_cell_iteration_and_outlives_the_row
 render::tests::dirty_decodes_after_set_dirty_then_update
 render::tests::graphemes_buf_rejects_short_buffer
@@ -78,7 +66,6 @@ search::tests::selecting_scrolls_according_to_policy
 search::tests::selection_moves_newest_to_oldest_and_wraps
 search::tests::ticking_after_terminal_drop_is_rejected
 search_can_be_dropped_before_terminal
-selection::tests::set_selection_round_trips_and_does_not_corrupt_progress_callback
 snapshot::tests::corrupted_record_fails_to_decode
 snapshot::tests::decode_compresses_history_when_enabled
 snapshot::tests::decoded_continuation_can_be_exported_and_resumed
@@ -95,8 +82,6 @@ snapshot::tests::ready_retains_continuation_before_history_is_restored
 snapshot::tests::truncated_snapshot_is_invalid_value
 snapshot::tests::zero_limit_leaves_tracking_disabled
 src/fmt.rs - fmt
-src/lib.rs - effect
-src/lib.rs - effect::OnResizeWindow
 src/lib.rs - osc
 src/osc.rs - osc::CommandType
 src/osc.rs - osc::CommandType::ChangeWindowTitle
@@ -117,20 +102,9 @@ src/search.rs - search
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
 terminal::tests::default_cursor_reset_uses_configured_style_and_blink
 terminal::tests::glyph_protocol_enabled_setting_updates
-terminal::tests::grid_ref_converts_back_to_point
 terminal::tests::memory_usage_reports_each_screen
 terminal::tests::mouse_shape_follows_osc_22
-terminal::tests::multibyte_utf8_is_decoded
 terminal::tests::terminfo_name_answers_xtgettcap
-terminal::tests::tracked_grid_ref_follows_scroll
-terminal::tests::tracked_grid_ref_rejects_different_terminal
-terminal::tests::tracked_grid_ref_reports_loss_and_can_set_point
-terminal::tests::tracked_grid_ref_survives_terminal_drop
-terminal::tests::vt_write_until_c1_ends_apc_and_starts_osc
-terminal::tests::vt_write_until_finds_esc_apc
-terminal::tests::vt_write_until_finds_esc_dcs
-terminal::tests::vt_write_until_osc_bel_end_reaches_ground
-terminal::tests::vt_write_until_stops_at_ground
 terminal::tests::xt_checksum_extension_changes_calculation
 terminal::tests::xt_checksum_extension_unwritten_and_full_codepoints
 terminal::tests::xt_checksum_report_requires_opt_in
