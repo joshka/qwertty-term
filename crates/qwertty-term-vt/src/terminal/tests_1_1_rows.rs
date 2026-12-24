@@ -925,6 +925,29 @@ fn full_reset_keeps_the_mouse_shape() {
     assert_eq!(t.mouse_shape, MouseShape::Pointer);
 }
 
+// Not a Zig test: scrolling without scrollback reuses the discarded row, whose wrap state must not
+// survive (Screen.zig:1040, Screen.zig:1394-1411).
+#[test]
+fn scrolling_without_scrollback_drops_the_wrap_of_the_discarded_row() {
+    for (cols, rows, input) in [
+        (2, 2, "abcde"),
+        (1, 1, "ab"),
+        (1, 2, "abc"),
+        (2, 3, "abcdefgh"),
+    ] {
+        let mut t = Terminal::new(Options {
+            cols,
+            rows,
+            max_scrollback: 0,
+            ..Default::default()
+        });
+        vt_write(&mut t, input);
+        let last = at(&t, active(0, rows - 1)).row;
+        assert!(!last.wrap(), "{input:?} on {cols}x{rows}");
+        assert!(last.wrap_continuation(), "{input:?} on {cols}x{rows}");
+    }
+}
+
 fn clear_dirty(t: &mut Terminal) {
     t.screen_mut().pages.clear_dirty();
 }

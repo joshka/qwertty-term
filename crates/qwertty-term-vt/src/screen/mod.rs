@@ -1864,71 +1864,41 @@ impl Screen {
     /// Select the word under `pin`. A word is a consecutive run of cells that
     /// are exclusively whitespace/boundary or exclusively non-boundary. Spans
     /// soft-wraps. `None` if the cell is empty. Port of `selectWord`.
+    ///
+    /// The pin must point into this screen and be live, like every pin given to
+    /// a screen. Nothing checks that.
     pub fn select_word(&self, pin: Pin, boundary_codepoints: &[u32]) -> Option<Selection> {
-        // SAFETY: pin valid.
-        let start_cell = unsafe { *pin.row_and_cell().1 };
-        if !start_cell.has_text() {
-            return None;
-        }
+        // SAFETY: the caller gives a live pin, and the iterators only return live
+        // ones.
+        let (start, end) = unsafe {
+            let is_boundary = |cp: u32| boundary_codepoints.contains(&cp);
+            let expected = is_boundary(select_word_codepoint(pin)?);
+            let in_word =
+                |p| select_word_codepoint(p).is_some_and(|cp| is_boundary(cp) == expected);
+            // Only cross into the next row if this one wraps.
+            let ends_line =
+                |p: Pin| p.x == (*p.node).data.size.cols - 1 && !(*p.row_and_cell().0).wrap();
 
-        let expect_boundary = boundary_codepoints.contains(&start_cell.codepoint());
-
-        // Go forwards to find our end boundary.
-        let end = {
-            // SAFETY: pin valid; nodes live.
-            unsafe {
-                let mut it = pin.cell_iterator(Direction::RightDown, None);
-                let mut prev = it.next().unwrap(); // consume our start
-                loop {
-                    let Some(p) = it.next() else {
-                        break prev;
-                    };
-                    let (row, cell) = p.row_and_cell();
-                    let cell = *cell;
-
-                    if !cell.has_text() {
-                        break prev;
-                    }
-                    let this_boundary = boundary_codepoints.contains(&cell.codepoint());
-                    if this_boundary != expect_boundary {
-                        break prev;
-                    }
-                    // Next row and not wrapped -> return the previous.
-                    if p.x == (*p.node).data.size.cols - 1 && !(*row).wrap() {
-                        break p;
-                    }
-                    prev = p;
-                }
+            let mut end = pin;
+            let mut it = pin.cell_iterator(Direction::RightDown, None);
+            it.next(); // Skip the start.
+            while !ends_line(end)
+                && let Some(p) = it.next()
+                && in_word(p)
+            {
+                end = p;
             }
-        };
 
-        // Go backwards to find our start boundary.
-        let start = {
-            // SAFETY: pin valid; nodes live.
-            unsafe {
-                let mut it = pin.cell_iterator(Direction::LeftUp, None);
-                let mut prev = it.next().unwrap(); // consume our start
-                loop {
-                    let Some(p) = it.next() else {
-                        break prev;
-                    };
-                    let (row, cell) = p.row_and_cell();
-                    let cell = *cell;
-
-                    // Next row and not wrapped -> return the previous.
-                    if p.x == (*p.node).data.size.cols - 1 && !(*row).wrap() {
-                        break prev;
-                    }
-                    if !cell.has_text() {
-                        break prev;
-                    }
-                    let this_boundary = boundary_codepoints.contains(&cell.codepoint());
-                    if this_boundary != expect_boundary {
-                        break prev;
-                    }
-                    prev = p;
-                }
+            let mut start = pin;
+            let mut it = pin.cell_iterator(Direction::LeftUp, None);
+            it.next(); // Skip the start.
+            while let Some(p) = it.next()
+                && !ends_line(p)
+                && in_word(p)
+            {
+                start = p;
             }
+            (start, end)
         };
 
         Some(Selection::init(start, end, false))
@@ -2132,6 +2102,10 @@ impl Screen {
                 let mut it = start_pin.cell_iterator(Direction::RightDown, Some(end_pin));
                 let mut result: Option<Pin> = None;
                 while let Some(p) = it.next() {
+                    // The iterator only limits the row, so bound the column too.
+                    if end_pin.before(p) {
+                        return None;
+                    }
                     let cell = *p.row_and_cell().1;
                     if !cell.has_text() {
                         continue;
@@ -2979,6 +2953,33 @@ impl Drop for Screen {
         // hyperlink (if any) frees with the cursor. Nothing else to do — Box and
         // Vec drops handle the owned state.
     }
+}
+
+/// The codepoint at `pin` for finding a word. Either half of a wide character,
+/// and the spacer that ends a row when one wraps, stand for that character. Port
+/// of `selectWordCodepoint`.
+///
+/// # Safety
+/// `pin` must be live.
+unsafe fn select_word_codepoint(pin: Pin) -> Option<u32> {
+    use crate::page::Wide;
+    // SAFETY: the pin is live, and so are its neighbors.
+    let cell = unsafe {
+        let cell = *pin.row_and_cell().1;
+        match cell.wide() {
+            Wide::Narrow | Wide::Wide => cell,
+            Wide::SpacerTail => *pin.left(1).row_and_cell().1,
+            Wide::SpacerHead => {
+                let next = pin.down(1)?;
+                let owner = *next.left(next.x as usize).row_and_cell().1;
+                if owner.wide() != Wide::Wide {
+                    return None;
+                }
+                owner
+            }
+        }
+    };
+    cell.has_text().then(|| cell.codepoint())
 }
 
 #[cfg(test)]

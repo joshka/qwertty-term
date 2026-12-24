@@ -2130,79 +2130,36 @@ impl Terminal {
 
     /// Set a style attribute (SGR). Port of `setAttribute` (Terminal + Screen).
     pub fn set_attribute(&mut self, attr: crate::sgr::Attribute) {
-        use crate::page::style::{Color, Underline as StyleUnderline};
-        use crate::sgr::Attribute;
+        self.update_style(|style| style.with_attribute(attr));
+    }
 
-        let old_style = self.screen().cursor.style;
-
-        // Map the underline (sgr) enum to the (style) enum by discriminant.
-        let map_underline = |u: crate::sgr::Underline| -> StyleUnderline {
-            match u {
-                crate::sgr::Underline::None => StyleUnderline::None,
-                crate::sgr::Underline::Single => StyleUnderline::Single,
-                crate::sgr::Underline::Double => StyleUnderline::Double,
-                crate::sgr::Underline::Curly => StyleUnderline::Curly,
-                crate::sgr::Underline::Dotted => StyleUnderline::Dotted,
-                crate::sgr::Underline::Dashed => StyleUnderline::Dashed,
+    /// Set every attribute of one SGR sequence. The result is added to the page
+    /// once, rather than once for each attribute. Port of `setAttributes`.
+    pub fn set_attributes(&mut self, mut parser: crate::sgr::Parser<'_>) {
+        self.update_style(|mut style| {
+            while let Some(attr) = parser.next() {
+                style = style.with_attribute(attr);
             }
-        };
+            style
+        });
+    }
 
-        {
-            let style = &mut self.screen_mut().cursor.style;
-            match attr {
-                Attribute::Unset => *style = Style::default(),
-                Attribute::Bold => style.flags.bold = true,
-                Attribute::ResetBold => {
-                    // Bold and faint share the reset SGR code.
-                    style.flags.bold = false;
-                    style.flags.faint = false;
-                }
-                Attribute::Italic => style.flags.italic = true,
-                Attribute::ResetItalic => style.flags.italic = false,
-                Attribute::Faint => style.flags.faint = true,
-                Attribute::Underline(v) => style.flags.underline = map_underline(v),
-                Attribute::UnderlineColor(rgb) => {
-                    style.underline_color = Color::Rgb(rgb);
-                }
-                Attribute::UnderlineColor256(idx) => {
-                    style.underline_color = Color::Palette(idx);
-                }
-                Attribute::ResetUnderlineColor => style.underline_color = Color::None,
-                Attribute::Overline => style.flags.overline = true,
-                Attribute::ResetOverline => style.flags.overline = false,
-                Attribute::Blink => style.flags.blink = true,
-                Attribute::ResetBlink => style.flags.blink = false,
-                Attribute::Inverse => style.flags.inverse = true,
-                Attribute::ResetInverse => style.flags.inverse = false,
-                Attribute::Invisible => style.flags.invisible = true,
-                Attribute::ResetInvisible => style.flags.invisible = false,
-                Attribute::Strikethrough => style.flags.strikethrough = true,
-                Attribute::ResetStrikethrough => style.flags.strikethrough = false,
-                Attribute::DirectColorFg(rgb) => style.fg_color = Color::Rgb(rgb),
-                Attribute::DirectColorBg(rgb) => style.bg_color = Color::Rgb(rgb),
-                Attribute::Fg8(n) => style.fg_color = Color::Palette(n as u8),
-                Attribute::Bg8(n) => style.bg_color = Color::Palette(n as u8),
-                Attribute::ResetFg => style.fg_color = Color::None,
-                Attribute::ResetBg => style.bg_color = Color::None,
-                Attribute::Fg8Bright(n) => style.fg_color = Color::Palette(n as u8),
-                Attribute::Bg8Bright(n) => style.bg_color = Color::Palette(n as u8),
-                Attribute::Fg256(idx) => style.fg_color = Color::Palette(idx),
-                Attribute::Bg256(idx) => style.bg_color = Color::Palette(idx),
-                Attribute::Unknown(_) => return,
-            }
-        }
+    /// Change the cursor style, and go back to the old one if the page has no
+    /// room for the new one. Port of `commitStyle`.
+    fn update_style(&mut self, change: impl FnOnce(Style) -> Style) {
+        let screen = self.screen_mut();
+        let old_style = screen.cursor.style;
+        screen.cursor.style = change(old_style);
 
-        // If the style didn't change, our style id is already correct.
-        if self.screen().cursor.style == old_style {
+        // Programs often repeat the same style, which needs no work.
+        if screen.cursor.style == old_style {
             return;
         }
-
-        if self.screen_mut().manual_style_update().is_err() {
-            // Revert to the old style; if that fails, revert to default.
-            self.screen_mut().cursor.style = old_style;
-            if self.screen_mut().manual_style_update().is_err() {
-                self.screen_mut().cursor.style = Style::default();
-                let _ = self.screen_mut().manual_style_update();
+        if screen.manual_style_update().is_err() {
+            screen.cursor.style = old_style;
+            if screen.manual_style_update().is_err() {
+                screen.cursor.style = Style::default();
+                let _ = screen.manual_style_update();
             }
         }
     }
@@ -2488,9 +2445,13 @@ impl Terminal {
     /// of 1. Port of `printRepeat`.
     pub fn print_repeat(&mut self, count_req: usize) {
         if let Some(c) = self.previous_char {
-            let count = count_req.max(1);
-            for _ in 0..count {
-                self.print(c);
+            // Print in slices, so that a run can take the batched fast path.
+            let mut remaining = count_req.max(1);
+            let buf = [c; 256];
+            while remaining > 0 {
+                let n = remaining.min(buf.len());
+                self.print_slice(&buf[..n]);
+                remaining -= n;
             }
         }
     }

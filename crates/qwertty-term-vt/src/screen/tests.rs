@@ -2891,3 +2891,120 @@ fn cursor_copy_hyperlink_copy_disabled() {
     }
     assert_eq!(s2.cursor.hyperlink_id, 0);
 }
+
+// ---- added in libghostty-vt 1.1.0 ----
+
+/// Select the word at an active point, and return its ends and its text.
+fn word_at(
+    s: &Screen,
+    x: usize,
+    y: usize,
+    boundary: &[u32],
+) -> ((CellCountInt, u32), (CellCountInt, u32), String) {
+    let pin = sel_pin(s, Point::active(x as CellCountInt, y as u32));
+    let sel = s.select_word(pin, boundary).unwrap();
+    (
+        sel_screen_pt(s, sel.start()),
+        sel_screen_pt(s, sel.end()),
+        s.selection_string(&sel, true),
+    )
+}
+
+// Zig: "Screen: selectWord at hard line breaks".
+#[test]
+fn select_word_at_hard_line_breaks() {
+    for (cols, text) in [
+        (5, "abcde\nfghij"),
+        (5, "     \n     "),
+        (1, "a\nb"),
+        (1, " \n "),
+    ] {
+        let mut s = init(cols, 2, 0);
+        s.test_write_string(text);
+        for y in 0..2 {
+            for x in 0..cols {
+                let (start, end, _) = word_at(&s, x as usize, y, &[0, ' ' as u32]);
+                assert_eq!((start, end), ((0, y as u32), (cols - 1, y as u32)));
+            }
+        }
+    }
+}
+
+// Zig: "Screen: selectWord across soft-wrap at right edge".
+#[test]
+fn select_word_across_soft_wrap_at_right_edge() {
+    let mut s = init(5, 3, 0);
+    s.test_write_string("abcdefghij\nklmno");
+    for y in 0..2 {
+        for x in 0..5 {
+            let (start, end, _) = word_at(&s, x, y, &[0, ' ' as u32]);
+            assert_eq!((start, end), ((0, 0), (4, 1)));
+        }
+    }
+}
+
+// Zig: "Screen: selectWord wide characters".
+#[test]
+fn select_word_wide_characters() {
+    // Text, columns, extra boundary, first and last cell, and the word.
+    for (text, cols, boundary, start, end, expected) in [
+        ("日本語", 10, '\0', 0, 5, "日本語"),
+        ("a日b語c", 10, '\0', 0, 6, "a日b語c"),
+        (" 日本語 ", 10, '\0', 1, 6, "日本語"),
+        ("日本語", 4, '\0', 0, 5, "日本語"),
+        ("日本語", 5, '\0', 0, 6, "日本語"),
+        ("日本\n語文", 4, '\0', 0, 3, "日本"),
+        ("日本\n語文", 4, '\0', 4, 7, "語文"),
+        ("a語b", 10, '語', 0, 0, "a"),
+        ("a語b", 10, '語', 1, 2, "語"),
+        ("a語b", 10, '語', 3, 3, "b"),
+        ("abcd語ef", 5, '語', 0, 3, "abcd"),
+        ("abcd語ef", 5, '語', 4, 6, "語"),
+        ("abcd語ef", 5, '語', 7, 8, "ef"),
+    ] {
+        let mut s = init(cols, 4, 0);
+        s.test_write_string(text);
+        let cols = cols as usize;
+        let point = |offset: usize| ((offset % cols) as CellCountInt, (offset / cols) as u32);
+
+        // Any cell of the word selects all of it.
+        for offset in start..=end {
+            let found = word_at(
+                &s,
+                offset % cols,
+                offset / cols,
+                &[0, ' ' as u32, boundary as u32],
+            );
+            let want = (point(start), point(end), expected.to_string());
+            assert_eq!(found, want, "{text:?} at {offset}");
+        }
+    }
+}
+
+// Zig: "Screen: selectLine semantic boundary around unwritten cells".
+#[test]
+fn select_line_semantic_boundary_around_unwritten_cells() {
+    let mut s = init(5, 1, 0);
+    s.cursor_set_semantic_content(SemanticContentSet::Prompt(PromptKind::Initial));
+    s.test_write_string("x");
+    s.cursor_right(2);
+    s.test_write_string("m");
+    for x in 1..3 {
+        let pin = sel_pin(&s, Point::active(x, 0));
+        assert!(s.select_line(SelectLine::new(pin)).is_none());
+    }
+}
+
+// Zig: "Screen: implicit hyperlink ID wraps".
+#[test]
+fn implicit_hyperlink_id_wraps() {
+    let mut s = init(5, 5, 0);
+    s.cursor.hyperlink_implicit_id = crate::page::size::OffsetInt::MAX;
+    s.start_hyperlink(b"http://example.com", None).unwrap();
+    assert_eq!(s.cursor.hyperlink_implicit_id, 0);
+    let link = s.cursor.hyperlink.as_ref().unwrap();
+    assert!(matches!(
+        link.id,
+        HyperlinkId::Implicit(crate::page::size::OffsetInt::MAX)
+    ));
+}

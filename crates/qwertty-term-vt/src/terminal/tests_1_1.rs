@@ -913,3 +913,46 @@ fn osc133_p_at_x_0_keeps_a_wrapped_prompts_wrap() {
 
     assert_eq!(t.plain_string(), "0123456789abcdef");
 }
+
+/// How many styles the page under the cursor holds.
+fn style_count(t: &Terminal) -> usize {
+    // SAFETY: the cursor page is live.
+    unsafe { (*t.screen().cursor_page()).styles().count() }
+}
+
+fn set_attributes(t: &mut Terminal, params: &[u16]) {
+    t.set_attributes(crate::sgr::Parser {
+        params,
+        params_sep: Default::default(),
+        idx: 0,
+    });
+}
+
+// Zig: "Screen setAttributes applies several attributes with one style".
+#[test]
+fn set_attributes_applies_several_attributes_with_one_style() {
+    let mut t = term(80, 24);
+    set_attributes(&mut t, &[1, 3, 38, 5, 100]);
+    let id = t.screen().cursor.style_id;
+    let style = t.screen().cursor.style;
+    assert_ne!(id, style::DEFAULT_ID);
+    assert!(style.flags.bold && style.flags.italic);
+    assert_eq!(style.fg_color, style::Color::Palette(100));
+    assert_eq!(style_count(&t), 1);
+
+    // A sequence that ends at the same style keeps the ID.
+    set_attributes(&mut t, &[0, 1, 3, 38, 5, 100]);
+    assert_eq!(t.screen().cursor.style_id, id);
+    assert_eq!(style_count(&t), 1);
+
+    // One that ends at the default style releases it.
+    set_attributes(&mut t, &[1, 0]);
+    assert_eq!(t.screen().cursor.style_id, style::DEFAULT_ID);
+    assert_eq!(style_count(&t), 0);
+
+    // An empty sequence is a reset.
+    t.set_attribute(Attribute::Bold);
+    set_attributes(&mut t, &[]);
+    assert_eq!(t.screen().cursor.style_id, style::DEFAULT_ID);
+    assert_eq!(style_count(&t), 0);
+}
