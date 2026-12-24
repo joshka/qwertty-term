@@ -18,6 +18,7 @@ fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
         rows,
         max_scrollback: 0,
         colors: Colors::default(),
+        ..Options::default()
     })
 }
 
@@ -450,9 +451,8 @@ fn print_charset_outside_ascii() {
     t.configure_charset(Slots::G0, Charset::DecSpecial);
     t.print('`' as u32);
     t.print(0x1F600);
-    // The dec-special maps '`' to a diamond; the wide emoji falls outside the
-    // charset table so it maps to space + spacer tail.
-    assert_eq!(t.plain_string(), "\u{25C6} ");
+    // The emoji is outside the charset table, so it prints as it is.
+    assert_eq!(t.plain_string(), "\u{25C6}\u{1F600}");
 }
 
 // Zig: "Terminal: print invoke charset".
@@ -2035,6 +2035,7 @@ fn print_writes_to_bottom_if_scrolled() {
         rows: 2,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("hello");
     t.set_cursor_pos(1, 1);
@@ -3134,6 +3135,7 @@ fn insert_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         rows: 5,
         max_scrollback: 1024,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     let first_page_rows = unsafe {
@@ -3363,6 +3365,7 @@ fn scroll_up_simple_full() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("ABC");
     t.carriage_return();
@@ -3621,6 +3624,7 @@ fn scroll_up_creates_scrollback_in_primary_screen() {
         rows: 5,
         max_scrollback: 10,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     t.print_string("AAAAA");
@@ -3740,6 +3744,7 @@ fn scroll_up_with_max_scrollback_zero_and_left_right_margin() {
         rows: 5,
         max_scrollback: 0,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("AAAAABBBBB");
     t.carriage_return();
@@ -4389,6 +4394,7 @@ fn index_bottom_of_primary_screen_background_sgr() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_cursor_pos(5, 1);
     t.print('A' as u32);
@@ -4584,6 +4590,7 @@ fn index_bottom_of_scroll_region_creates_scrollback() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
@@ -4629,6 +4636,7 @@ fn index_bottom_of_scroll_region_blank_line_preserves_sgr() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
@@ -5031,6 +5039,7 @@ fn delete_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         rows: 5,
         max_scrollback: 1024,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     let first_page_rows = unsafe {
@@ -7265,6 +7274,7 @@ fn print_attributes() {
         t.set_attribute(Attribute::Inverse);
         t.set_attribute(Attribute::Invisible);
         t.set_attribute(Attribute::Strikethrough);
+        t.set_attribute(Attribute::Overline);
         t.set_attribute(Attribute::DirectColorFg(crate::color::Rgb::new(
             100, 200, 255,
         )));
@@ -7273,16 +7283,22 @@ fn print_attributes() {
         )));
         assert_eq!(
             t.print_attributes(),
-            "0;1;2;3;4;5;7;8;9;38:2::100:200:255;48:2::101:102:103"
+            "0;1;2;3;4;53;5;7;8;9;38:2::100:200:255;48:2::101:102:103"
         );
         t.set_attribute(Attribute::Unset);
     }
 
-    {
-        t.set_attribute(Attribute::Underline(crate::sgr::Underline::Single));
-        assert_eq!(t.print_attributes(), "0;4");
-        t.set_attribute(Attribute::Unset);
+    for (underline, expected) in [
+        (crate::sgr::Underline::Single, "0;4"),
+        (crate::sgr::Underline::Double, "0;4:2"),
+        (crate::sgr::Underline::Curly, "0;4:3"),
+        (crate::sgr::Underline::Dotted, "0;4:4"),
+        (crate::sgr::Underline::Dashed, "0;4:5"),
+    ] {
+        t.set_attribute(Attribute::Underline(underline));
+        assert_eq!(t.print_attributes(), expected);
     }
+    t.set_attribute(Attribute::Unset);
 
     {
         assert_eq!(t.print_attributes(), "0");

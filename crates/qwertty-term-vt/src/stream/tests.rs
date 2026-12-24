@@ -383,6 +383,7 @@ fn term(cols: u16, rows: u16) -> Stream<TerminalHandler> {
         rows,
         max_scrollback: 0,
         colors: Default::default(),
+        ..Options::default()
     });
     Stream::new(TerminalHandler::new(t))
 }

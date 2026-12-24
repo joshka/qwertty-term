@@ -25,8 +25,19 @@ impl Terminal {
             return;
         }
 
-        // Right margin depends on where the cursor is now.
-        let right_limit = if self.screen().cursor.x > self.scrolling_region.right {
+        // The charset this character is printed with. A single shift applies to
+        // exactly one character, so it is used up here whether the character
+        // takes a cell or attaches to the previous one, as in xterm.
+        let charset = {
+            let state = &mut self.screen_mut().charset;
+            let key = state.single_shift.take().unwrap_or(state.gl);
+            state.charsets.get(key)
+        };
+
+        // Right margin depends on where the cursor is now. A cursor right of
+        // the right margin prints up to the screen edge. Every `print_wrap`
+        // moves the cursor inside the margins, so each one resets this.
+        let mut right_limit = if self.screen().cursor.x > self.scrolling_region.right {
             self.cols
         } else {
             self.scrolling_region.right + 1
@@ -60,8 +71,14 @@ impl Terminal {
         self.previous_char = Some(c);
 
         // Soft-wrap first if pending.
-        if self.screen().cursor.pending_wrap && self.modes.get(Mode::Wraparound) {
-            self.print_wrap();
+        if self.screen().cursor.pending_wrap {
+            if self.modes.get(Mode::Wraparound) {
+                self.print_wrap();
+                right_limit = self.scrolling_region.right + 1;
+            } else {
+                // Match xterm's consumption of a pending wrap.
+                self.screen_mut().cursor.pending_wrap = false;
+            }
         }
 
         // Insert mode: shift cells right if not at EOL.
@@ -73,8 +90,8 @@ impl Terminal {
 
         match width {
             1 => {
-                self.screen_mut().cursor_mark_dirty();
-                self.print_cell(c, Wide::Narrow);
+                // write_cell marks the row dirty.
+                self.print_cell(c, Wide::Narrow, charset);
             }
             2 => {
                 if (right_limit - self.scrolling_region.left) > 1 {
@@ -88,20 +105,19 @@ impl Terminal {
                             unsafe {
                                 (*self.screen().cursor.page_row).set_wrap(true);
                             }
-                            self.print_cell(0, Wide::SpacerHead);
+                            self.write_cell(0, Wide::SpacerHead);
                         } else {
-                            self.print_cell(0, Wide::Narrow);
+                            self.write_cell(0, Wide::Narrow);
                         }
                         self.print_wrap();
+                        right_limit = self.scrolling_region.right + 1;
                     }
-                    self.screen_mut().cursor_mark_dirty();
-                    self.print_cell(c, Wide::Wide);
+                    self.print_cell(c, Wide::Wide, charset);
                     self.screen_mut().cursor_right(1);
-                    self.print_cell(0, Wide::SpacerTail);
+                    self.write_cell(0, Wide::SpacerTail);
                 } else {
                     // 1-wide terminal; degenerate.
-                    self.screen_mut().cursor_mark_dirty();
-                    self.print_cell(0, Wide::Narrow);
+                    self.write_cell(0, Wide::Narrow);
                 }
             }
             _ => unreachable!(),
@@ -142,6 +158,19 @@ impl Terminal {
             // Fast path can't handle cps[i]; print it the slow way, then retry.
             self.print(cps[i]);
             i += 1;
+        }
+    }
+
+    /// [`print_slice`](Self::print_slice) for text that is all printable ASCII
+    /// (0x20 to 0x7F), given as bytes. Port of `printSliceAscii`.
+    pub fn print_slice_ascii(&mut self, bytes: &[u8]) {
+        debug_assert!(bytes.iter().all(|b| (0x20..=0x7F).contains(b)));
+        let mut buf = [0u32; 256];
+        for chunk in bytes.chunks(buf.len()) {
+            for (dst, src) in buf.iter_mut().zip(chunk) {
+                *dst = u32::from(*src);
+            }
+            self.print_slice(&buf[..chunk.len()]);
         }
     }
 
@@ -594,7 +623,7 @@ impl Terminal {
     /// `c` was consumed (attached to the previous grapheme cluster), `false` if
     /// the caller should fall through to the normal width path. Port of
     /// `Terminal.zig:766-955`.
-    fn print_grapheme(&mut self, c: u32, right_limit: CellCountInt) -> bool {
+    fn print_grapheme(&mut self, c: u32, mut right_limit: CellCountInt) -> bool {
         use crate::unicode::{
             BreakState, GraphemeWidthEffect, grapheme_break, grapheme_width_effect,
         };
@@ -677,65 +706,36 @@ impl Terminal {
                             }
 
                             let prev_cp = (*prev_cell).codepoint();
-                            if (*prev_cell).has_grapheme() {
-                                // Like print_cell but keeps the grapheme data so
-                                // we can move it after wrapping.
-                                (*prev_cell).set_wide(if row_wrap {
+                            // Copy the grapheme codepoints, since overwriting
+                            // the cell frees them.
+                            let prev_grapheme: Vec<u32> = if (*prev_cell).has_grapheme() {
+                                let page = self.screen().cursor_page();
+                                (*page)
+                                    .lookup_grapheme(prev_cell)
+                                    .map(|cps| (*cps).to_vec())
+                                    .unwrap_or_default()
+                            } else {
+                                Vec::new()
+                            };
+
+                            self.write_cell(
+                                0,
+                                if row_wrap {
                                     Wide::SpacerHead
                                 } else {
                                     Wide::Narrow
-                                });
-                                (*prev_cell).set_codepoint(0);
-
-                                self.print_wrap();
-                                self.print_cell(prev_cp, Wide::Wide);
-
-                                let new_pin = *self.screen().cursor.page_pin;
-                                let (new_row, new_cell) = new_pin.row_and_cell();
-
-                                // Transfer graphemes from the old cell to the new.
-                                if let Some(mut old_pin) = new_pin.up(1) {
-                                    old_pin.x = right_limit - 1;
-                                    let (old_row, old_cell) = old_pin.row_and_cell();
-
-                                    if new_pin.node == old_pin.node {
-                                        let page = self.screen().cursor_page();
-                                        (*page).move_grapheme(prev_cell, new_cell);
-                                        (*prev_cell).set_content_tag(ContentTag::Codepoint);
-                                        (*new_cell).set_content_tag(ContentTag::CodepointGrapheme);
-                                        (*new_row).set_grapheme(true);
-                                    } else {
-                                        let old_page =
-                                            self.screen().pages.node_data_mut(old_pin.node);
-                                        if let Some(cps) = (*old_page).lookup_grapheme(old_cell) {
-                                            let cps: Vec<u32> = (*cps).to_vec();
-                                            for cp in cps {
-                                                let _ =
-                                                    self.screen_mut().append_grapheme(new_cell, cp);
-                                            }
-                                        }
-                                        let old_page =
-                                            self.screen().pages.node_data_mut(old_pin.node);
-                                        (*old_page).clear_grapheme(old_cell);
-                                    }
-
-                                    let old_page = self.screen().pages.node_data_mut(old_pin.node);
-                                    (*old_page).update_row_grapheme_flag(old_row);
+                                },
+                            );
+                            self.print_wrap();
+                            right_limit = self.scrolling_region.right + 1;
+                            self.write_cell(prev_cp, Wide::Wide);
+                            for cp in prev_grapheme {
+                                // Growing the page moves the cell, so read it
+                                // through the cursor every time.
+                                let cell = self.screen().cursor.page_cell;
+                                if self.screen_mut().append_grapheme(cell, cp).is_err() {
+                                    break;
                                 }
-
-                                prev_cell = new_cell;
-                            } else {
-                                self.print_cell(
-                                    0,
-                                    if row_wrap {
-                                        Wide::SpacerHead
-                                    } else {
-                                        Wide::Narrow
-                                    },
-                                );
-                                self.print_wrap();
-                                self.print_cell(prev_cp, Wide::Wide);
-                                prev_cell = self.screen().cursor.page_cell;
                             }
                         } else {
                             (*prev_cell).set_wide(Wide::Wide);
@@ -743,7 +743,13 @@ impl Terminal {
 
                         // Write the spacer tail after the (now wide) prev cell.
                         self.screen_mut().cursor_right(1);
-                        self.print_cell(0, Wide::SpacerTail);
+                        self.write_cell(0, Wide::SpacerTail);
+
+                        // Writing the spacer can grow the page to make room for
+                        // the cursor hyperlink, which moves every cell. The
+                        // cursor is on the spacer tail, so the wide cell is the
+                        // one to its left.
+                        prev_cell = self.screen().cursor_cell_left(1);
 
                         // Advance beyond the spacer.
                         if self.screen().cursor.x == right_limit - 1 {
@@ -757,15 +763,19 @@ impl Terminal {
                     if (*prev_cell).wide() == Wide::Wide {
                         (*prev_cell).set_wide(Wide::Narrow);
 
-                        // Remove the wide spacer tail.
-                        let tail = self.screen().cursor_cell_left(prev_left - 1);
-                        (*tail).set_wide(Wide::Narrow);
-
-                        if self.screen().cursor.x == right_limit - 1 {
-                            self.screen_mut().cursor.pending_wrap = false;
-                        } else {
-                            self.screen_mut().cursor_left(1);
+                        // Remove the wide spacer tail. The previous cell may be
+                        // under the cursor, so locate the tail from the wide
+                        // base rather than from the cursor distance.
+                        let prev_x = self.screen().cursor.x - prev_left;
+                        if prev_x < self.cols - 1 {
+                            (*prev_cell.add(1)).set_wide(Wide::Narrow);
                         }
+
+                        // Place the cursor one cell after the now-narrow base,
+                        // clamped to the right edge.
+                        self.screen_mut().cursor.pending_wrap = false;
+                        self.screen_mut()
+                            .cursor_horizontal_absolute((prev_x + 1).min(right_limit - 1));
                     }
                 }
             }
@@ -812,7 +822,9 @@ impl Terminal {
             // VS15/VS16 only attach to an emoji base.
             if c == 0xFE0F || c == 0xFE0E {
                 let base = (*prev).codepoint();
-                if !crate::unicode::properties(base).emoji_vs_base {
+                if crate::unicode::properties(base).grapheme_break
+                    != crate::unicode::GraphemeBreakClass::ExtendedPictographic
+                {
                     return;
                 }
             }
@@ -834,26 +846,28 @@ impl Terminal {
         }
     }
 
-    /// Write the cursor cell with `unmapped_c` mapped through the active
-    /// charset. Port of `printCell`.
-    fn print_cell(&mut self, unmapped_c: u32, wide: Wide) {
-        // Charset mapping (single-shift wins for one char).
-        let mapped: u32 = {
-            let key = if let Some(k) = self.screen().charset.single_shift {
-                self.screen_mut().charset.single_shift = None;
-                k
-            } else {
-                self.screen().charset.gl
-            };
-            let set = self.screen().charset.charsets.get(key);
-            if set == Charset::Utf8 || set == Charset::Ascii {
-                unmapped_c
-            } else if unmapped_c > u8::MAX as u32 {
-                ' ' as u32
-            } else {
-                charsets::table(set)[unmapped_c as usize] as u32
-            }
+    /// Print `unmapped_c` into the cursor cell, mapped through `set`, the
+    /// charset `print` chose for it. Spacers and already-mapped characters use
+    /// [`write_cell`](Self::write_cell) instead. Port of `printCell`.
+    #[inline(always)]
+    fn print_cell(&mut self, unmapped_c: u32, wide: Wide, set: Charset) {
+        // The tables only cover 0x00-0xFF. Like xterm, anything above prints
+        // as is, which also keeps it at the width it was measured with.
+        let c = if set == Charset::Utf8 || set == Charset::Ascii || unmapped_c > u8::MAX as u32 {
+            unmapped_c
+        } else {
+            charsets::table(set)[unmapped_c as usize] as u32
         };
+        self.write_cell(c, wide);
+    }
+
+    /// Write `c` into the cursor cell as it is, without a charset. Port of
+    /// `writeCell`.
+    #[inline(always)]
+    fn write_cell(&mut self, mapped: u32, wide: Wide) {
+        // Done here rather than in callers so that every write is covered,
+        // including the spacer head written before a wide char wraps.
+        self.screen_mut().cursor_mark_dirty();
 
         // SAFETY: cursor pointers live throughout.
         unsafe {

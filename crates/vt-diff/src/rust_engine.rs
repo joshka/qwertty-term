@@ -44,6 +44,7 @@ impl RustTerminal {
             rows,
             max_scrollback,
             colors: Default::default(),
+            ..Options::default()
         });
         Self {
             stream: Stream::new(TerminalHandler::new(terminal)),

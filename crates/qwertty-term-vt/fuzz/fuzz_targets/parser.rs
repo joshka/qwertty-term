@@ -24,6 +24,7 @@ fn stream() -> Stream<TerminalHandler> {
         rows: 12,
         max_scrollback: 0,
         colors: Default::default(),
+        ..Options::default()
     });
     Stream::new(TerminalHandler::new(terminal))
 }

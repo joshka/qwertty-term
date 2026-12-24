@@ -37,6 +37,7 @@ use crate::page::size::CellCountInt;
 use crate::page::style::{self, Style};
 use crate::page::{Cell, Page};
 use crate::pagelist::Pin;
+pub use crate::screen::cursor::CursorStyle;
 use crate::screen::semantic::Redraw;
 use crate::screen::{Resize, Screen};
 use crate::tabstops::Tabstops;
@@ -274,6 +275,16 @@ pub struct Flags {
     /// The active mouse-report format (DEC 1005/1006/1015/1016).
     pub mouse_format: MouseFormat,
     pub focused: bool,
+    /// The checksum variant DECRQCRA computes (XTCHECKSUM), as the packed bits
+    /// of `xt_checksum.Flags`: positive 1, no attributes 2, no trim 4,
+    /// undrawn 8, full 16.
+    pub xt_checksum: u8,
+    /// True if the terminal view may be visible. Unknown visibility is
+    /// represented as visible so callers behave conservatively.
+    pub visible: bool,
+    /// Whether a resize may pull rows out of scrollback back into the active
+    /// area. This is configuration based on the pty, so a reset keeps it.
+    pub resize_pull_scrollback: bool,
     pub password_input: bool,
     pub selection_scroll: bool,
     pub search_viewport_dirty: bool,
@@ -289,6 +300,9 @@ impl Default for Flags {
             mouse_event: MouseEvent::None,
             mouse_format: MouseFormat::X10,
             focused: true,
+            xt_checksum: 0,
+            visible: true,
+            resize_pull_scrollback: true,
             password_input: false,
             selection_scroll: false,
             search_viewport_dirty: false,
@@ -305,6 +319,13 @@ pub struct Options {
     pub rows: CellCountInt,
     pub max_scrollback: usize,
     pub colors: Colors,
+    /// The cursor shape restored by `CSI 0 SP q`, RIS and DECSTR.
+    pub default_cursor_style: CursorStyle,
+    /// The cursor blink behavior restored with the shape. `None` is the
+    /// emulator default, which blinks.
+    pub default_cursor_blink: Option<bool>,
+    /// The DECRQCRA checksum variant restored by RIS and DECSTR.
+    pub default_xt_checksum: u8,
 }
 
 impl Default for Options {
@@ -314,9 +335,59 @@ impl Default for Options {
             rows: 24,
             max_scrollback: 10_000,
             colors: Colors::default(),
+            default_cursor_style: CursorStyle::Block,
+            default_cursor_blink: Some(false),
+            default_xt_checksum: 0,
         }
     }
 }
+
+/// Terminal-level cursor state: the configured defaults, and whether the
+/// cursor currently follows them. Port of `Terminal.Cursor`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CursorDefaults {
+    /// True if the cursor follows the defaults below.
+    pub is_default: bool,
+    /// The shape selected by a reset or `CSI 0 SP q`.
+    pub default_style: CursorStyle,
+    /// The blink behavior selected by a reset or `CSI 0 SP q`. `None` is the
+    /// emulator default, which blinks.
+    pub default_blink: Option<bool>,
+}
+
+/// The size of one cell in pixels, scaled for the display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CellSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A terminal resize in cells, with optional pixel geometry. Port of
+/// `Terminal.Resize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalResize {
+    pub cols: CellCountInt,
+    pub rows: CellCountInt,
+    /// `None` leaves the pixel size as it was.
+    pub cell_size_px: Option<CellSize>,
+}
+
+/// Why [`Terminal::resize_with`] failed. Port of `Terminal.ResizeError`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeError {
+    /// A dimension was zero.
+    InvalidValue,
+}
+
+impl std::fmt::Display for ResizeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ResizeError::InvalidValue => f.write_str("terminal dimensions must not be zero"),
+        }
+    }
+}
+
+impl std::error::Error for ResizeError {}
 
 /// The terminal state machine. Port of `Terminal`.
 pub struct Terminal {
@@ -358,16 +429,40 @@ pub struct Terminal {
     /// Packed terminal flags.
     pub flags: Flags,
 
+    /// The configured cursor defaults.
+    pub cursor: CursorDefaults,
+
+    /// The checksum variant restored by RIS and DECSTR. The current variant is
+    /// `flags.xt_checksum`.
+    pub default_xt_checksum: u8,
+
     /// The mouse cursor shape requested via OSC 22. Default [`MouseShape::Text`];
     /// the apprt reads this and applies the native cursor.
     pub mouse_shape: MouseShape,
 }
 
 impl Terminal {
-    /// Initialize a new terminal. Port of `init`.
+    /// Initialize a new terminal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either dimension is zero. Use [`try_new`](Self::try_new) for a
+    /// size from an untrusted source.
     pub fn new(opts: Options) -> Terminal {
+        Self::try_new(opts).expect("terminal dimensions must not be zero")
+    }
+
+    /// Initialize a new terminal. Port of `init`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResizeError::InvalidValue`] if either dimension is zero.
+    pub fn try_new(opts: Options) -> Result<Terminal, ResizeError> {
         let cols = opts.cols;
         let rows = opts.rows;
+        if cols == 0 || rows == 0 {
+            return Err(ResizeError::InvalidValue);
+        }
 
         let screens = ScreenSet::new(crate::screen::Options {
             cols,
@@ -375,7 +470,7 @@ impl Terminal {
             max_scrollback: opts.max_scrollback,
         });
 
-        Terminal {
+        let mut terminal = Terminal {
             screens,
             status_display: StatusDisplay::Main,
             tabstops: Tabstops::new(cols as usize, TABSTOP_INTERVAL),
@@ -395,8 +490,17 @@ impl Terminal {
             previous_char: None,
             modes: ModeState::new(),
             flags: Flags::default(),
+            cursor: CursorDefaults {
+                is_default: true,
+                default_style: opts.default_cursor_style,
+                default_blink: opts.default_cursor_blink,
+            },
+            default_xt_checksum: 0,
             mouse_shape: MouseShape::Text,
-        }
+        };
+        terminal.set_default_xt_checksum(opts.default_xt_checksum);
+        terminal.set_cursor_style(crate::stream::CursorStyle::Default);
+        Ok(terminal)
     }
 
     /// The active screen. Port of `self.screens.active`.
@@ -409,6 +513,60 @@ impl Terminal {
     #[inline]
     pub fn screen_mut(&mut self) -> &mut Screen {
         self.screens.active_mut()
+    }
+
+    // ---- configured defaults --------------------------------------------
+
+    /// Set the checksum variant restored by RIS and DECSTR. This also changes
+    /// the current variant. Port of `setDefaultXtChecksum`.
+    pub fn set_default_xt_checksum(&mut self, flags: u8) {
+        self.default_xt_checksum = flags;
+        self.flags.xt_checksum = flags;
+    }
+
+    /// Change the cursor's current shape and blink behavior (DECSCUSR). Port of
+    /// `setCursorStyle`.
+    pub fn set_cursor_style(&mut self, value: crate::stream::CursorStyle) {
+        use crate::stream::CursorStyle as Request;
+
+        // An explicit appearance stays until the program selects the default
+        // again, even if the configured defaults change.
+        self.cursor.is_default = value == Request::Default;
+
+        let blink = match value {
+            Request::Default => self.cursor.default_blink.unwrap_or(true),
+            Request::SteadyBlock | Request::SteadyBar | Request::SteadyUnderline => false,
+            Request::BlinkingBlock | Request::BlinkingBar | Request::BlinkingUnderline => true,
+        };
+        let shape = match value {
+            Request::Default => self.cursor.default_style,
+            Request::BlinkingBlock | Request::SteadyBlock => CursorStyle::Block,
+            Request::BlinkingBar | Request::SteadyBar => CursorStyle::Bar,
+            Request::BlinkingUnderline | Request::SteadyUnderline => CursorStyle::Underline,
+        };
+        self.modes.set(Mode::CursorBlinking, blink);
+        self.screen_mut().cursor.cursor_style = shape;
+    }
+
+    /// Change the default cursor shape. It applies now if the cursor follows its
+    /// defaults, and otherwise at the next reset or `CSI 0 SP q`. Port of
+    /// `setDefaultCursorStyle`.
+    pub fn set_default_cursor_style(&mut self, style: CursorStyle) {
+        self.cursor.default_style = style;
+        if self.cursor.is_default {
+            self.set_cursor_style(crate::stream::CursorStyle::Default);
+        }
+    }
+
+    /// Change the default cursor blink behavior, where `None` is the emulator
+    /// default (blinking). It applies when the shape in
+    /// [`set_default_cursor_style`](Self::set_default_cursor_style) would. Port
+    /// of `setDefaultCursorBlink`.
+    pub fn set_default_cursor_blink(&mut self, blink: Option<bool>) {
+        self.cursor.default_blink = blink;
+        if self.cursor.is_default {
+            self.set_cursor_style(crate::stream::CursorStyle::Default);
+        }
     }
 
     // ---- charset -------------------------------------------------------
@@ -477,7 +635,7 @@ impl Terminal {
         let y = self.screen().cursor.y;
         let top = self.scrolling_region.top;
         let max = if y >= top { y - top } else { y };
-        let count = max.min(count_req.max(1) as CellCountInt);
+        let count = count_req.max(1).min(max as usize) as CellCountInt;
         self.screen_mut().cursor_up(count);
     }
 
@@ -492,7 +650,7 @@ impl Terminal {
         } else {
             self.rows - y - 1
         };
-        let count = max.min(count_req.max(1) as CellCountInt);
+        let count = count_req.max(1).min(max as usize) as CellCountInt;
         self.screen_mut().cursor_down(count);
     }
 
@@ -507,7 +665,7 @@ impl Terminal {
         } else {
             self.cols - x - 1
         };
-        let count = max.min(count_req.max(1) as CellCountInt);
+        let count = count_req.max(1).min(max as usize) as CellCountInt;
         self.screen_mut().cursor_right(count);
     }
 
@@ -531,12 +689,19 @@ impl Terminal {
             WrapMode::None
         };
 
-        let mut count = count_req.max(1) as CellCountInt;
+        let mut count = count_req.max(1);
 
-        // Fast/typical path: no wrap.
+        // Fast/typical path: no wrap. Like `cursor_right`, this stops at the left
+        // margin unless the cursor is already left of it.
         if wrap_mode == WrapMode::None {
             let x = self.screen().cursor.x;
-            self.screen_mut().cursor_left(count.min(x));
+            let left_margin = if x < self.scrolling_region.left {
+                0
+            } else {
+                self.scrolling_region.left
+            };
+            let amount = count.min((x - left_margin) as usize) as CellCountInt;
+            self.screen_mut().cursor_left(amount);
             self.screen_mut().cursor.pending_wrap = false;
             return;
         }
@@ -545,6 +710,9 @@ impl Terminal {
         if self.screen().cursor.pending_wrap {
             count -= 1;
             self.screen_mut().cursor.pending_wrap = false;
+            if count == 0 {
+                return;
+            }
         }
 
         let top = self.scrolling_region.top;
@@ -573,9 +741,9 @@ impl Terminal {
         loop {
             // We can move at most to the left margin.
             let max = self.screen().cursor.x - left_margin;
-            let amount = max.min(count);
+            let amount = count.min(max as usize);
             count -= amount;
-            self.screen_mut().cursor_left(amount);
+            self.screen_mut().cursor_left(amount as CellCountInt);
 
             if count == 0 {
                 break;
@@ -895,6 +1063,56 @@ impl Terminal {
             return;
         }
         self.screen_mut().cursor_absolute(x, y);
+    }
+
+    /// The cursor position in the coordinates [`set_cursor_pos`] takes:
+    /// 1-indexed, and relative to the scrolling region in origin mode. Port of
+    /// `cursorPosForSet`.
+    ///
+    /// [`set_cursor_pos`]: Self::set_cursor_pos
+    fn cursor_pos_for_set(&self) -> (usize, usize) {
+        let cursor = &self.screen().cursor;
+        let (top, left) = if self.modes.get(Mode::Origin) {
+            (self.scrolling_region.top, self.scrolling_region.left)
+        } else {
+            (0, 0)
+        };
+        (
+            cursor.y.saturating_sub(top) as usize + 1,
+            cursor.x.saturating_sub(left) as usize + 1,
+        )
+    }
+
+    /// VPA: move to a row (1-indexed), keeping the column. In origin mode the
+    /// row is relative to the top margin. Port of `setCursorRow`.
+    pub fn set_cursor_row(&mut self, row: usize) {
+        let (_, col) = self.cursor_pos_for_set();
+        self.set_cursor_pos(row, col);
+    }
+
+    /// CHA and HPA: move to a column (1-indexed), keeping the row. In origin
+    /// mode the column is relative to the left margin. Port of `setCursorCol`.
+    pub fn set_cursor_col(&mut self, col: usize) {
+        let (row, _) = self.cursor_pos_for_set();
+        self.set_cursor_pos(row, col);
+    }
+
+    /// VPR: move down by `count` rows, keeping the column. Unlike
+    /// [`cursor_down`](Self::cursor_down), this stops only at the bottom of the
+    /// screen, or of the scrolling region in origin mode. Port of
+    /// `cursorRowRelative`.
+    pub fn cursor_row_relative(&mut self, count: usize) {
+        let (row, col) = self.cursor_pos_for_set();
+        self.set_cursor_pos(row.saturating_add(count), col);
+    }
+
+    /// HPR: move right by `count` columns, keeping the row. Unlike
+    /// [`cursor_right`](Self::cursor_right), this stops only at the right edge
+    /// of the screen, or of the scrolling region in origin mode. Port of
+    /// `cursorColRelative`.
+    pub fn cursor_col_relative(&mut self, count: usize) {
+        let (row, col) = self.cursor_pos_for_set();
+        self.set_cursor_pos(row, col.saturating_add(count));
     }
 
     /// DECSTBM: set the top/bottom margins (1-indexed). Port of
@@ -1390,12 +1608,78 @@ impl Terminal {
         self.screen_mut().cursor_mark_dirty();
     }
 
+    /// DECIC: insert `count` blank columns at the cursor column in every row of
+    /// the scrolling region. The cursor does not move. Does nothing if the
+    /// cursor is outside the region. Port of `insertColumns`.
+    pub fn insert_columns(&mut self, count: usize) {
+        self.for_each_region_row(|t| t.insert_blanks(count));
+    }
+
+    /// DECDC: delete `count` columns at the cursor column in every row of the
+    /// scrolling region. The cursor does not move. Does nothing if the cursor is
+    /// outside the region. Port of `deleteColumns`.
+    pub fn delete_columns(&mut self, count: usize) {
+        self.for_each_region_row(|t| t.delete_chars(count));
+    }
+
+    /// Run `f` with the cursor on each row of the scrolling region, in the
+    /// cursor's column, if the cursor is inside the region.
+    fn for_each_region_row(&mut self, mut f: impl FnMut(&mut Self)) {
+        if !self.cursor_in_scrolling_region() {
+            return;
+        }
+        let (x, y) = (self.screen().cursor.x, self.screen().cursor.y);
+        for row in self.scrolling_region.top..=self.scrolling_region.bottom {
+            self.screen_mut().cursor_absolute(x, row);
+            f(self);
+        }
+        self.screen_mut().cursor_absolute(x, y);
+    }
+
+    /// DECBI: on the left margin, shift the scrolling region one column right.
+    /// Otherwise move the cursor one column left. Port of `backIndex`.
+    pub fn back_index(&mut self) {
+        self.screen_mut().cursor.pending_wrap = false;
+        let x = self.screen().cursor.x;
+        if x == self.scrolling_region.left {
+            self.insert_columns(1);
+        } else if x > 0 {
+            self.screen_mut().cursor_left(1);
+        }
+    }
+
+    /// DECFI: on the right margin, shift the scrolling region one column left.
+    /// Otherwise move the cursor one column right. Port of `forwardIndex`.
+    pub fn forward_index(&mut self) {
+        self.screen_mut().cursor.pending_wrap = false;
+        let (x, y) = (self.screen().cursor.x, self.screen().cursor.y);
+        if x == self.scrolling_region.right {
+            // Scrolling left deletes the region's left-most column, not the one
+            // under the cursor.
+            let left = self.scrolling_region.left;
+            self.screen_mut().cursor_absolute(left, y);
+            self.delete_columns(1);
+            self.screen_mut().cursor_absolute(x, y);
+        } else if x < self.cols - 1 {
+            self.screen_mut().cursor_right(1);
+        }
+    }
+
+    /// True if the cursor is inside the scrolling region, including the left and
+    /// right margins. Port of `cursorInScrollingRegion`.
+    fn cursor_in_scrolling_region(&self) -> bool {
+        let cursor = &self.screen().cursor;
+        let region = &self.scrolling_region;
+        (region.left..=region.right).contains(&cursor.x)
+            && (region.top..=region.bottom).contains(&cursor.y)
+    }
+
     /// ECH: erase `count` cells at the cursor. Port of `eraseChars`.
     pub fn erase_chars(&mut self, count_req: usize) {
         use crate::page::Wide;
         let cursor_x = self.screen().cursor.x;
         let remaining = self.cols - cursor_x;
-        let mut count = remaining.min((count_req.max(1)) as CellCountInt);
+        let mut count = count_req.max(1).min(remaining as usize) as CellCountInt;
 
         // If our last cell is wide we must also clear the cell beyond it.
         if count != remaining {
@@ -1827,7 +2111,14 @@ impl Terminal {
         self.screen_mut().reset();
 
         self.modes.reset();
-        self.flags = Flags::default();
+        self.flags = Flags {
+            // Visibility belongs to the view, and scrollback pulling to the pty
+            // configuration, so neither is terminal state.
+            visible: self.flags.visible,
+            resize_pull_scrollback: self.flags.resize_pull_scrollback,
+            xt_checksum: self.default_xt_checksum,
+            ..Flags::default()
+        };
         self.tabstops.reset(TABSTOP_INTERVAL);
         self.previous_char = None;
         self.pwd.clear();
@@ -1840,7 +2131,62 @@ impl Terminal {
             left: 0,
             right: self.cols - 1,
         };
+        self.set_cursor_style(crate::stream::CursorStyle::Default);
+        self.colors.palette.reset_all();
         self.flags.dirty.clear = true;
+    }
+
+    /// DECSTR: reset the modes and state a program may have left behind, without
+    /// clearing the screen or moving the cursor. Beyond the VT510 manual, this
+    /// also resets what xterm does: left and right margins, the cursor style,
+    /// the palette, modifyOtherKeys and the checksum variant. Port of
+    /// `softReset`.
+    pub fn soft_reset(&mut self) {
+        for mode in [
+            Mode::CursorVisible,
+            Mode::Insert,
+            Mode::Origin,
+            Mode::Wraparound,
+            Mode::ReverseWrap,
+            Mode::ReverseWrapExtended,
+            Mode::DisableKeyboard,
+            Mode::CursorKeys,
+            Mode::KeypadKeys,
+            Mode::EnableLeftAndRightMargin,
+        ] {
+            self.modes.set(mode, self.modes.default_value(mode));
+        }
+
+        self.scrolling_region = ScrollingRegion {
+            top: 0,
+            bottom: self.rows - 1,
+            left: 0,
+            right: self.cols - 1,
+        };
+
+        let screen = self.screen_mut();
+        screen.cursor.style = Style::default();
+        screen
+            .manual_style_update()
+            .expect("default-style update cannot fail");
+        screen.cursor.protected = false;
+        // xterm also forgets which protection mode was used last, so erasing
+        // after a soft reset no longer skips ISO (SPA) protected cells.
+        screen.protected_mode = ProtectedMode::Off;
+        screen.charset = charsets::CharsetState::default();
+        // A saved cursor now restores to the home position with the defaults.
+        screen.saved_cursor = None;
+
+        self.status_display = StatusDisplay::Main;
+        self.flags.modify_other_keys_2 = false;
+        self.flags.xt_checksum = self.default_xt_checksum;
+        self.set_cursor_style(crate::stream::CursorStyle::Default);
+
+        // As OSC 104 with no arguments would. Dynamic colors are kept.
+        if self.colors.palette.mask.count() > 0 {
+            self.colors.palette.reset_all();
+            self.flags.dirty.palette = true;
+        }
     }
 
     /// Set the reported pwd (OSC 7). Port of `setPwd`.
@@ -1916,11 +2262,40 @@ impl Terminal {
 
     // ---- resize / deccolm ---------------------------------------------------
 
-    /// Resize the underlying terminal. Port of `resize`.
+    /// Resize the grid and leave the pixel size as it was. A zero dimension is
+    /// ignored; use [`resize_with`](Self::resize_with) to detect that.
     pub fn resize(&mut self, cols: CellCountInt, rows: CellCountInt) {
+        let _ = self.resize_with(TerminalResize {
+            cols,
+            rows,
+            cell_size_px: None,
+        });
+    }
+
+    /// Resize the terminal. Port of `resize`.
+    ///
+    /// Every valid resize turns synchronized output off and applies the pixel
+    /// size, even if the grid size is unchanged. A changed grid also resets the
+    /// scrolling region, and the tab stops if the width changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ResizeError::InvalidValue`], and changes nothing, if either
+    /// dimension is zero.
+    pub fn resize_with(&mut self, opts: TerminalResize) -> Result<(), ResizeError> {
+        let TerminalResize { cols, rows, .. } = opts;
+        if cols == 0 || rows == 0 {
+            return Err(ResizeError::InvalidValue);
+        }
+        if let Some(cell) = opts.cell_size_px {
+            self.width_px = u32::from(cols).saturating_mul(cell.width);
+            self.height_px = u32::from(rows).saturating_mul(cell.height);
+        }
+        self.modes.set(Mode::SynchronizedOutput, false);
+
         // If our cols/rows didn't change then we're done.
         if self.cols == cols && self.rows == rows {
-            return;
+            return Ok(());
         }
 
         // Resize our tabstops.
@@ -1953,7 +2328,7 @@ impl Terminal {
                     cols,
                     rows,
                     reflow: false,
-                    prompt_redraw: redraw,
+                    prompt_redraw: Redraw::False,
                 });
         }
 
@@ -1971,6 +2346,7 @@ impl Terminal {
             left: 0,
             right: cols - 1,
         };
+        Ok(())
     }
 
     /// DECCOLM: switch between 80 and 132 columns. Port of `deccolm`.
@@ -2010,6 +2386,21 @@ impl Terminal {
             A::FreshLineNewPrompt => {
                 // "First do a fresh-line."
                 self.semantic_prompt_fresh_line();
+
+                // A new prompt starts its own line, so it ends any wrap onto
+                // this row. P doesn't: shells send it at column 0 to repaint a
+                // row of their own wrapped prompt.
+                // SAFETY: the cursor pin and row are live.
+                unsafe {
+                    let cursor = &self.screen().cursor;
+                    if cursor.x == 0 && (*cursor.page_row).wrap_continuation() {
+                        let pin = *cursor.page_pin;
+                        row_clear_wrap_continuation(pin);
+                        if let Some(up) = pin.up(1) {
+                            row_clear_wrap(up);
+                        }
+                    }
+                }
 
                 // "Subsequent text is a prompt string."
                 let kind = cmd.prompt_kind().unwrap_or(crate::osc::PromptKind::Initial);
@@ -2115,6 +2506,15 @@ impl Terminal {
         )
     }
 
+    /// The XTQMODKEYS report for modifyOtherKeys, formatted as an XTMODKEYS
+    /// control: `>4;Pv m`. The default encoder already emits the numeric form for
+    /// ambiguous keys (mode 1), so this never reports 0. Port of
+    /// `modifyOtherKeysReport`.
+    pub fn modify_other_keys_report(&self) -> String {
+        let pv = if self.flags.modify_other_keys_2 { 2 } else { 1 };
+        format!(">4;{pv}m")
+    }
+
     // ---- DECRQSS (printAttributes) ------------------------------------------
 
     /// DECRQSS SGR-request reply body. Port of `printAttributes`: returns the
@@ -2139,7 +2539,16 @@ impl Terminal {
             out.push_str(";3");
         }
         if pen.flags.underline != Underline::None {
-            out.push_str(";4");
+            // Underline styles other than single are kept.
+            match pen.flags.underline {
+                Underline::Single => out.push_str(";4"),
+                style => {
+                    let _ = write!(out, ";4:{}", style as u8);
+                }
+            }
+        }
+        if pen.flags.overline {
+            out.push_str(";53");
         }
         if pen.flags.blink {
             out.push_str(";5");
@@ -2189,5 +2598,50 @@ impl Terminal {
     }
 }
 
+/// The row at `pin` no longer soft-wraps onto the row below. This is
+/// `Screen::cursor_reset_wrap` for any row, without the next row's half: see
+/// [`row_clear_wrap_continuation`]. Port of `rowClearWrap`.
+///
+/// # Safety
+/// `pin` must be live.
+unsafe fn row_clear_wrap(pin: Pin) {
+    // SAFETY: the row, and its last cell, are live per the caller.
+    unsafe {
+        let (row, _) = pin.row_and_cell();
+        if !(*row).wrap() {
+            return;
+        }
+        (*row).set_wrap(false);
+        (*row).set_dirty(true);
+
+        // A spacer head only exists for a wide character that wrapped to the
+        // next row, which is no longer the case.
+        let page = pin.page();
+        let cells = (*page).get_cells(row) as *mut Cell;
+        let end = cells.add((*page).size.cols as usize - 1);
+        if (*end).wide() == crate::page::Wide::SpacerHead {
+            (*end).set_wide(crate::page::Wide::Narrow);
+        }
+    }
+}
+
+/// The row at `pin` no longer continues a soft wrap from the row above. Port of
+/// `rowClearWrapContinuation`.
+///
+/// # Safety
+/// `pin` must be live.
+unsafe fn row_clear_wrap_continuation(pin: Pin) {
+    // SAFETY: the row is live per the caller.
+    unsafe {
+        let (row, _) = pin.row_and_cell();
+        if (*row).wrap_continuation() {
+            (*row).set_wrap_continuation(false);
+            (*row).set_dirty(true);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_1_1;

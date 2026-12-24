@@ -671,6 +671,7 @@ mod tests {
             rows,
             max_scrollback: 0,
             colors: crate::terminal::Colors::default(),
+            ..Options::default()
         })
     }
 

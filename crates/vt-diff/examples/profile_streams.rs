@@ -204,6 +204,7 @@ fn feed(stream: &[u8], iters: usize) {
             rows,
             max_scrollback: 0,
             colors: Default::default(),
+            ..Options::default()
         });
         let mut s = Stream::new(TerminalHandler::new(terminal));
         for chunk in stream.chunks(64 * 1024) {

@@ -1457,6 +1457,12 @@ impl Screen {
     /// `Terminal.setKittyGraphicsSizeLimit` (`Terminal.zig:3253`).
     pub fn set_kitty_image_storage_limit(&mut self, limit: usize) {
         self.kitty_images.set_limit(&mut self.pages, limit);
+
+        // Zero disables the protocol. Upstream keeps the image being loaded in
+        // its storage, so it is dropped with the rest.
+        if limit == 0 {
+            self.kitty_loading = None;
+        }
     }
 
     /// Physically erase the active area from row `y`. Port of `eraseActive`.
@@ -2367,7 +2373,10 @@ impl Screen {
         Ok(())
     }
 
-    /// Set the current hyperlink on the current cell. Port of `cursorSetHyperlink`.
+    /// Set the current hyperlink on the current cell, growing the page if its
+    /// hyperlink map is full. Growing replaces the page, so any row or cell
+    /// pointer the caller holds may be stale afterwards. Port of
+    /// `cursorSetHyperlink`.
     pub(crate) fn cursor_set_hyperlink(&mut self) -> Result<(), ()> {
         debug_assert!(self.cursor.hyperlink_id != 0);
         loop {

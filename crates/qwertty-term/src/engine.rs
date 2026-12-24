@@ -110,6 +110,7 @@ impl Engine {
             rows: clamp_dim(rows),
             colors,
             max_scrollback,
+            ..Options::default()
         });
         Self {
             stream: Stream::new(TerminalHandler::new(terminal)),
@@ -1027,6 +1028,7 @@ mod tests {
             rows: 40,
             max_scrollback: 64 * 1024 * 1024,
             colors: Colors::default(),
+            ..Options::default()
         });
         let mut engine = Engine {
             stream: Stream::new(TerminalHandler::new(terminal)),
