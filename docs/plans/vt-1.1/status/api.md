@@ -11,18 +11,22 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
   render state. The only differences are options that are still missing and cells made of random bits.
-- 147 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
-  references, selections, key and mouse encoding, reports, styles, cells and `sys` hooks. The rest
-  return `Error::Unsupported`.
+- 192 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
+  references, selections and selection gestures, search, formatter, SGR, OSC and paste parsers, key
+  and mouse encoding, reports, styles, cells and `sys` hooks. The rest return `Error::Unsupported`.
+- The formatter, parsers, selection gestures and search give the same output as the real library on
+  random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions).
+  One difference is left: the standalone OSC parser rejects `OSC 66` with invalid UTF-8, which has no
+  effect on a terminal.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 122 pass. The others are in `conformance-pending.txt`, and that
+  real library passes all 188. Here 154 pass. The others are in `conformance-pending.txt`, and that
   list only shrinks.
 
 ## Next
 
-1. Formatter, paste, SGR and OSC parsers, continuation, snapshot, and selection gestures.
-2. Search, once `output` lands it.
-3. Clipboard, drag and compression come last, as the plan says.
+1. Memory usage, the glyph protocol switch, limits on APC payloads, and `ghostty_type_json`.
+2. Snapshots and continuations, once `snapshot` can restore into a running terminal.
+3. Clipboard, terminal paste, drag and compression come last, as the plan says.
 
 ## Changes Betamax needs
 
@@ -79,3 +83,8 @@ Nothing outside this effort.
 - **Overscan rows are current here and can be stale in 1.1.0.** After the overscan request changes,
   the C library can return rows from before the change. That is a bug, so ours differs on purpose.
   Betamax does not use overscan.
+- **Formatted output with the working directory has a NUL before the string terminator**, because
+  1.1.0 prints the terminator of its stored string. It looks like a bug there. We match it, and
+  parsers ignore the byte. `terminal_vt_pwd` now expects it.
+- **`invalid_utf8_title_is_ignored` moved from the OSC parser to the stream.** The parser reports such
+  a title, as in 1.1.0, and the stream ignores it.

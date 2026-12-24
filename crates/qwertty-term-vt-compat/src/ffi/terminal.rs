@@ -8,6 +8,7 @@
 
 use super::effects::{Bridge, Callbacks};
 use super::grid::Tracked;
+use super::search::State as SearchState;
 use super::selection::{selection_c, selection_of};
 use super::support::{get_multi, palette_c, put, setting};
 use super::*;
@@ -38,6 +39,8 @@ pub(super) struct Wrapper {
     pub(super) callbacks: Callbacks,
     /// Tracked grid references that must be detached when the terminal is freed.
     pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
+    /// Searches, likewise.
+    pub(super) searches: RefCell<HashSet<*mut SearchState>>,
 }
 
 impl Drop for Wrapper {
@@ -45,6 +48,10 @@ impl Drop for Wrapper {
         for tracked in self.tracked.get_mut().drain() {
             // SAFETY: A reference removes itself from the set before it is freed.
             unsafe { Tracked::detach(tracked) };
+        }
+        for search in self.searches.get_mut().drain() {
+            // SAFETY: A search removes itself from the set before it is freed.
+            unsafe { SearchState::detach(search) };
         }
     }
 }
@@ -56,6 +63,7 @@ impl Wrapper {
             active: Cell::new(core::ptr::null_mut()),
             callbacks: Callbacks::default(),
             tracked: RefCell::default(),
+            searches: RefCell::default(),
         }
     }
 

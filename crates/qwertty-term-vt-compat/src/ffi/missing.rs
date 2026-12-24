@@ -86,16 +86,6 @@ missing! {
     ghostty_terminal_compression_activity(terminal: Terminal, out_activity: *mut u64) -> Result::Type;
     ghostty_terminal_compress(terminal: Terminal, mode: TerminalCompressionMode::Type, out_result: *mut TerminalCompressionResult::Type) -> Result::Type;
     ghostty_terminal_paste(terminal: Terminal, paste: *const Paste, out_pasted: *mut bool) -> Result::Type;
-    ghostty_search_new(allocator: *const Allocator, out_search: *mut Search, terminal: Terminal) -> Result::Type;
-    ghostty_search_free(search: Search);
-    ghostty_search_tick(search: Search, out_status: *mut SearchStatus::Type) -> Result::Type;
-    ghostty_search_feed(search: Search) -> Result::Type;
-    ghostty_search_run(search: Search) -> Result::Type;
-    ghostty_search_select_next(search: Search) -> Result::Type;
-    ghostty_search_select_prev(search: Search) -> Result::Type;
-    ghostty_search_set(search: Search, option: SearchOption::Type, value: *const ::core::ffi::c_void) -> Result::Type;
-    ghostty_search_get(search: Search, data: SearchData::Type, value: *mut ::core::ffi::c_void) -> Result::Type;
-    ghostty_search_get_multi(search: Search, count: usize, keys: *const SearchData::Type, values: *mut *mut ::core::ffi::c_void, out_written: *mut usize) -> Result::Type;
     ghostty_snapshot_encode(terminal: Terminal, writer: Writer) -> Result::Type;
     ghostty_snapshot_encode_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
     ghostty_snapshot_encode_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;
