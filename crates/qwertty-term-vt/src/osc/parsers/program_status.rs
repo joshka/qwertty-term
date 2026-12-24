@@ -144,6 +144,14 @@ pub struct ProgramStatusReport {
 }
 
 impl ProgramStatusReport {
+    /// A report that removes every record, as a full reset does.
+    pub fn clear() -> Self {
+        Self {
+            state: ProgramState::Clear,
+            data: String::new(),
+        }
+    }
+
     fn last(&self, key: &'static str) -> Option<&str> {
         // Allowed value bytes are all ASCII.
         std::str::from_utf8(last_value(key, self.data.as_bytes())?).ok()

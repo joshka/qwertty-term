@@ -2900,6 +2900,9 @@ impl Handler for TerminalHandler {
             state: osc::ProgressState::Remove,
             progress: None,
         });
+        self.program_status(&osc::ProgramStatus::Report(
+            osc::ProgramStatusReport::clear(),
+        ));
         if self.supports(EffectKind::Reset) {
             self.with_effects(|fx, ctx| fx.reset(ctx));
         }

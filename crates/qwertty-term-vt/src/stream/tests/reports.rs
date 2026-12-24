@@ -221,8 +221,13 @@ impl Effects for ReportHost {
         }
     }
     fn program_status(&mut self, ctx: &mut TerminalHandler, report: &osc::ProgramStatusReport) {
-        assert_eq!(report.state, osc::ProgramState::Working);
-        ctx.output.push(report.progress().unwrap());
+        if report.state == osc::ProgramState::Clear {
+            assert_eq!(report.id(), None);
+            ctx.output.extend_from_slice(b"clear");
+        } else {
+            assert_eq!(report.state, osc::ProgramState::Working);
+            ctx.output.push(report.progress().unwrap());
+        }
     }
 }
 
@@ -264,6 +269,9 @@ fn program_status_requires_callback_and_preserves_query_terminator() {
             format!("\x1b]7501;{}{end}", osc::program_status::QUERY_REPLY).as_bytes()
         );
     }
+    // A full reset clears every record.
+    s.feed(b"\x1bc");
+    assert_eq!(s.handler.take_output(), b"clear");
 }
 
 #[test]
