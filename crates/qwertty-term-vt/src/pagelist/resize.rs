@@ -539,7 +539,6 @@ impl PageList {
 
     /// Erase a single page (front/back only). Port of `erasePage`.
     pub(crate) fn erase_page(&mut self, node: *mut Node) {
-        self.compression.mark();
         unsafe {
             debug_assert!(!(*node).next.is_null() || !(*node).prev.is_null());
             debug_assert!((*node).prev.is_null() || (*node).next.is_null());

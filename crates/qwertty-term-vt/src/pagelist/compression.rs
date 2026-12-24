@@ -333,6 +333,21 @@ mod tests {
     }
 
     #[test]
+    fn erase_and_prune_mark_activity_once_per_operation() {
+        let mut s = list(4);
+        s.erase_history(None);
+        assert_eq!(s.compression.activity, 1);
+        let mut s = PageList::init(80, 24, None);
+        while s.total_pages() < 4 {
+            s.grow();
+        }
+        let token = s.compression.activity;
+        s.set_max_lines(Some(0));
+        assert!(s.total_pages() <= 2);
+        assert_eq!(s.compression.activity, token + 1);
+    }
+
+    #[test]
     fn virtual_bytes_follow_builder_clone_and_reset() {
         if !can_reclaim() || cfg!(miri) {
             return;

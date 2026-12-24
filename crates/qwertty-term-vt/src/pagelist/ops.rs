@@ -174,6 +174,7 @@ impl PageList {
             removed += rows;
         }
         if removed > 0 {
+            self.compression.mark();
             self.fixup_viewport(removed);
         }
     }
