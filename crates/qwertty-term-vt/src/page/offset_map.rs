@@ -932,6 +932,35 @@ mod tests {
     }
 
     #[test]
+    fn removals_restore_unused_capacity_without_losing_neighbors() {
+        let tm = TestMap::<u32, u32>::new(64);
+        let mut map = tm.map();
+        // SAFETY: each insertion uses a vacant slot within the checked capacity.
+        unsafe {
+            for key in 0..64 {
+                map.put_assume_capacity_no_clobber(key, key);
+            }
+            for key in (0..64).step_by(2) {
+                assert_eq!(map.fetch_remove(&key), Some(key));
+                assert_eq!(map.fetch_remove(&key), None);
+            }
+            assert_eq!(map.ensure_unused_capacity(32), Ok(()));
+            assert_eq!(map.ensure_unused_capacity(33), Err(OutOfMemory));
+            for key in 0..64 {
+                let entry = map.get_or_put(key).unwrap();
+                assert_eq!(entry.found_existing, key % 2 == 1);
+                if entry.found_existing {
+                    assert_eq!(entry.value_ptr.read(), key);
+                } else {
+                    entry.value_ptr.write(key);
+                }
+            }
+            assert_eq!(map.count(), 64);
+            assert_eq!(map.ensure_unused_capacity(1), Err(OutOfMemory));
+        }
+    }
+
+    #[test]
     fn max_load_churn_leaves_probe_headroom() {
         type Off = OffsetHashMap<u32, u32, 80>;
         let layout = Off::layout_for_size(16);

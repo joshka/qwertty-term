@@ -265,6 +265,157 @@ mod tests {
     }
 
     #[test]
+    fn mostly_unused_styles_and_strings_shrink_to_headroom_on_growth() {
+        use crate::page::HyperlinkInsertId;
+        let mut s = PageList::init(80, 24, None);
+        let standard = initial_capacity(80);
+        for dim in [IncreaseCapacity::Styles, IncreaseCapacity::StringBytes] {
+            for _ in 0..4 {
+                unsafe { s.increase_capacity(s.last_node(), Some(dim)) }.unwrap();
+            }
+        }
+        let cap = unsafe { (*s.last_node()).data.usage() };
+        fill_styles(&mut s, cap.styles.capacity / 4);
+        let page = unsafe { &mut (*s.last_node()).data };
+        let uri = vec![b'x'; cap.string_bytes.capacity * 3 / 10];
+        let id = page
+            .insert_hyperlink(&uri, HyperlinkInsertId::Implicit(1))
+            .unwrap();
+        let (row, cell) = page.get_row_and_cell(0, 0);
+        unsafe { page.set_hyperlink(row, cell, id) }.unwrap();
+        let usage = page.usage();
+        let next = next_page(&mut s);
+        assert_eq!(
+            next.styles as usize,
+            StyleSet::capacity_for_count(headroom(usage.styles.used))
+        );
+        assert_eq!(
+            next.string_bytes as usize,
+            headroom(usage.string_bytes.used)
+        );
+        assert!(next.styles > standard.styles && next.styles < 16 * standard.styles);
+        assert!(
+            next.string_bytes > standard.string_bytes
+                && next.string_bytes < 16 * standard.string_bytes
+        );
+    }
+
+    #[test]
+    fn sparse_links_carry_a_minimum_set_without_growing_the_cell_map() {
+        use crate::page::{Cell, HyperlinkInsertId};
+        let standard = initial_capacity(80);
+        // Model a page whose link set grew earlier in the stream.
+        let mut page = Page::init(Capacity {
+            hyperlink_bytes: Page::hyperlink_bytes_for_count(64) as u16,
+            ..standard
+        });
+        assert_eq!(GrowHint::measure(&page, standard).need, standard);
+        for y in 0..5 {
+            let id = page
+                .insert_hyperlink(b"u", HyperlinkInsertId::Implicit(y))
+                .unwrap();
+            let (row, cell) = page.get_row_and_cell(0, y as usize);
+            // SAFETY: one new reference per cell, on distinct in-bounds rows.
+            unsafe {
+                (*row).mark_written();
+                *cell = Cell::init(65);
+                page.set_hyperlink(row, cell, id).unwrap();
+            }
+        }
+        let need = GrowHint::measure(&page, standard).need;
+        assert!(need.hyperlink_bytes as usize >= Page::hyperlink_bytes_for_count(32));
+        assert_eq!(need.hyperlink_cells, standard.hyperlink_cells);
+    }
+
+    #[test]
+    fn narrow_growth_fits_pool_and_only_replaces_the_requested_page() {
+        let mut s = PageList::init(20, 24, None);
+        let mut need = initial_capacity(20);
+        need.styles = 129;
+        s.grow_hints[0] = Some(GrowHint {
+            need,
+            used: Used {
+                styles: true,
+                ..Default::default()
+            },
+        });
+        let first = s.first_node();
+        let second_capacity = next_page(&mut s);
+        assert_eq!(second_capacity, need.fit_rows(std_size()).unwrap());
+        let second = s.last_node();
+        // SAFETY: both pages are live. Only the first is replaced.
+        unsafe {
+            let styles = (*first).data.capacity.styles;
+            let new = s
+                .increase_capacity(first, Some(IncreaseCapacity::Styles))
+                .unwrap();
+            assert_eq!((*new).data.capacity.styles, styles * 2);
+            assert_eq!(s.last_node(), second);
+            assert_eq!((*second).data.capacity, second_capacity);
+            assert_eq!((*second).prev, new);
+        }
+    }
+
+    #[test]
+    fn prune_rebuilds_a_larger_layout_in_the_same_buffer() {
+        let styles = 4 * Capacity::std().styles;
+        let Some(standard) = (256..u16::MAX).map(initial_capacity).find(|&cap| {
+            let larger = layout_total_size(Capacity { styles, ..cap });
+            cap.rows > 4 && layout_total_size(cap) < larger && larger <= std_size()
+        }) else {
+            // Some platform page sizes leave no room for a larger layout.
+            return;
+        };
+        let mut s = PageList::init(standard.cols, 4, Some(4 * std_size()));
+        s.grow_rows(4 * standard.rows as usize - 4);
+        let first = s.first_node();
+        // SAFETY: the first page stays live while the last is replaced.
+        let base = unsafe { (*first).data.memory() };
+        for _ in 0..2 {
+            unsafe { s.increase_capacity(s.last_node(), Some(IncreaseCapacity::Styles)) }.unwrap();
+        }
+        fill_styles(&mut s, styles as usize / 2);
+        let next = s.grow_node().unwrap();
+        assert_eq!(next, first);
+        s.grow_rows(standard.rows as usize - 1);
+        // SAFETY: next is now full and owns all rows of the new layout.
+        unsafe {
+            let page = &(*next).data;
+            assert_eq!(page.memory(), base);
+            assert_eq!(page.capacity.styles, styles);
+            for y in 0..page.size.rows {
+                let (row, cell) = page.get_row_and_cell(standard.cols as usize - 1, y as usize);
+                (*row).mark_written();
+                *cell = crate::page::Cell::init(65);
+            }
+        }
+        let capacity = unsafe { (*next).data.usage().styles.capacity };
+        fill_styles(&mut s, capacity - 1);
+        assert_eq!(unsafe { (*next).data.usage().styles.used }, capacity - 1);
+        s.assert_integrity();
+    }
+
+    #[test]
+    fn idle_buffer_is_untouched_until_reused_for_a_wider_page() {
+        let mut pool = super::super::MemoryPool::init(1);
+        let node = pool.allocate_node(initial_capacity(80), 1);
+        // SAFETY: the pool owns the detached node between destroy and allocate.
+        unsafe {
+            let base = (*node).data.memory();
+            *(*node).data.get_row_and_cell(0, 0).1 = crate::page::Cell::init(65);
+            pool.destroy_node(node);
+            let idle = &pool.free_nodes[0].data;
+            assert_eq!((*idle.get_row_and_cell(0, 0).1).codepoint(), 65);
+            let reused = pool.allocate_node(initial_capacity(120), 2);
+            assert_eq!(reused, node);
+            assert_eq!((*reused).data.memory(), base);
+            assert_eq!((*reused).data.size.cols, 120);
+            assert!((*(*reused).data.get_row_and_cell(0, 0).1).is_zero());
+            pool.destroy_node(reused);
+        }
+    }
+
+    #[test]
     fn pool_reuses_zeroed_backing_for_different_layouts() {
         let mut s = PageList::init(80, 24, None);
         let first = s.first_node();

@@ -1298,6 +1298,74 @@ mod tests {
     }
 
     #[test]
+    fn reflow_retries_linked_grapheme_after_moving_a_row_out_of_a_full_set() {
+        // Force the move branch, not just a successful capacity increase.
+        // ID zero is reserved. Give the first page exactly enough cells for
+        // the largest link set and put the linked grapheme on a separate page.
+        let probe = Page::init(Capacity {
+            hyperlink_bytes: u16::MAX,
+            ..Capacity::new(2, 1)
+        });
+        let count = probe.usage().hyperlink_set.capacity - 1;
+        let rows = u16::try_from(count.div_ceil(2)).unwrap();
+        let mut list = PageList::init(2, rows + 1, None);
+        let boundary = list.pin(Point::screen(0, rows.into())).unwrap();
+        list.split(boundary).unwrap();
+        let tracked = list.track_pin(list.pin(Point::screen(0, rows.into())).unwrap());
+        // SAFETY: capacity changes replace only the first node. Reacquire
+        // each page after growth and the tracked cell after reflow.
+        unsafe {
+            let mut first = list.first_node();
+            for dim in [
+                IncreaseCapacity::HyperlinkBytes,
+                IncreaseCapacity::HyperlinkCells,
+                IncreaseCapacity::StringBytes,
+            ] {
+                while match dim {
+                    IncreaseCapacity::HyperlinkBytes => {
+                        (*first).data.capacity.hyperlink_bytes < u16::MAX
+                    }
+                    IncreaseCapacity::HyperlinkCells => (*first).data.hyperlink_capacity() <= count,
+                    _ => (*first).data.usage().string_bytes.capacity <= count * 32,
+                } {
+                    first = list.increase_capacity(first, Some(dim)).unwrap();
+                }
+            }
+            let page = &mut (*first).data;
+            page.pause_integrity_checks(true);
+            for i in 0..count {
+                let id = page
+                    .insert_hyperlink(b"u", HyperlinkInsertId::Implicit(i as u32))
+                    .unwrap();
+                let (row, cell) = page.get_row_and_cell(i % 2, i / 2);
+                (*row).mark_written();
+                *cell = PageCell::init(65);
+                page.set_hyperlink(row, cell, id).unwrap();
+            }
+            page.pause_integrity_checks(false);
+            page.verify_integrity().unwrap();
+            let page = &mut (*list.last_node()).data;
+            let (row, cell) = page.get_row_and_cell(0, 0);
+            (*row).mark_written();
+            *cell = PageCell::init(97);
+            page.append_grapheme(row, cell, 0x301).unwrap();
+            let id = page
+                .insert_hyperlink(b"u", HyperlinkInsertId::Implicit(count as u32))
+                .unwrap();
+            page.set_hyperlink(row, cell, id).unwrap();
+            list.resize(width(1));
+            let (_, cell) = (*tracked).row_and_cell();
+            let page = &(*(*tracked).node).data;
+            assert_ne!((*tracked).node, list.first_node());
+            assert_eq!((*cell).codepoint(), 97);
+            assert_eq!(&*page.lookup_grapheme(cell).unwrap(), &[0x301]);
+            assert!(page.lookup_hyperlink(cell).is_some());
+            page.verify_integrity().unwrap();
+        }
+        list.untrack_pin(tracked);
+    }
+
+    #[test]
     fn resize_reflow_moves_a_row_that_packs_worse_on_its_own() {
         let mut list = PageList::init(24, 2, None);
         unsafe {
