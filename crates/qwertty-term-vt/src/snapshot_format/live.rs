@@ -72,15 +72,16 @@ fn length(h: &HeaderBytes) -> usize {
 fn append(input: &mut impl Read, h: HeaderBytes, buf: &mut Vec<u8>) -> Result<()> {
     let start = buf.len();
     let n = length(&h);
-    if n > MAX_RECORD_BYTES {
-        return Err(Error::LimitExceeded);
-    }
     buf.extend(h);
     // Never reserve an advertised multi-megabyte payload before reading it.
-    let mut take = input.take(n as u64);
+    let mut take = input.take(n.min(MAX_RECORD_BYTES) as u64);
     take.read_to_end(buf).map_err(|_| Error::Io)?;
     if take.limit() != 0 {
         return Err(Error::Truncated);
+    }
+    // Only a record that has this much data is too large. Otherwise its length is damaged.
+    if n > MAX_RECORD_BYTES {
+        return Err(Error::LimitExceeded);
     }
     record::read(&mut &buf[start..])?;
     Ok(())

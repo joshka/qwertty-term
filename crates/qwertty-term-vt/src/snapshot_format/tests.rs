@@ -332,8 +332,14 @@ fn live_reader_errors_are_distinct_and_sticky() {
     huge.extend(1u16.to_le_bytes());
     huge.extend(u32::MAX.to_le_bytes());
     huge.extend([0; 4]);
+    // Without the data, the length is damaged.
     assert!(matches!(
         LiveDecoder::ready(&mut &huge[..], Default::default()),
+        Err(Error::Truncated)
+    ));
+    let mut endless = std::io::Read::chain(&huge[..], std::io::repeat(0));
+    assert!(matches!(
+        LiveDecoder::ready(&mut endless, Default::default()),
         Err(Error::LimitExceeded)
     ));
     let bytes = complete();

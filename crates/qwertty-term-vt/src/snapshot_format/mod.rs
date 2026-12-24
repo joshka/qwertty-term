@@ -9,10 +9,11 @@ mod record;
 const MAX_PAGE_BYTES: usize = 256 * 1024 * 1024;
 
 // A record's bytes are only stored as they arrive, so this just stops an endless
-// one. It has to fit the pixels of the largest Kitty image, 400 MiB.
-const MAX_RECORD_BYTES: usize = 512 * 1024 * 1024;
+// one. It has to fit the pixels of the largest Kitty image, 400 MiB. Tests can't
+// send that much.
+const MAX_RECORD_BYTES: usize = if cfg!(test) { 8 << 20 } else { 512 << 20 };
 
-// `LiveDecoder` holds everything up to READY. Tests can't send that much.
+// `LiveDecoder` holds everything up to READY.
 const MAX_READY_BYTES: usize = if cfg!(test) {
     4 << 20
 } else {
