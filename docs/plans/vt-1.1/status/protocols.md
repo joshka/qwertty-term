@@ -54,7 +54,6 @@ Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
   embedder has to call `set_random_source`, or paste events fail.
 - Upstream tests about failed allocations, and about freeing a write on exit, are left out. Rust
   handles both.
-- OSC 66 text that is not UTF-8 is rejected by the standalone OSC parser. 1.1.0 accepts it.
 - The app still gets notifications as text (`take_notification`), with invalid UTF-8 replaced,
   because it only displays them. Callbacks get the raw bytes.
 - API breaks since `main` that need a release note: `osc::Command` now has bytes instead of text in
