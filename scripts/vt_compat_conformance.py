@@ -65,10 +65,13 @@ def main() -> int:
 
     failed = {name for name, status in results.items() if status == "FAILED"}
     print(f"{len(results) - len(failed)} passed, {len(failed)} failed")
+    lines = PENDING.read_text().splitlines()
+    pending = {line for line in lines if line and line[0] != "#"}
     if "--update" in sys.argv[1:]:
-        PENDING.write_text("".join(f"{name}\n" for name in sorted(failed)))
+        kept = [line for line in lines if not line or line[0] == "#" or line in failed]
+        new = [f"# No reason given yet: {name}\n{name}\n" for name in sorted(failed - pending)]
+        PENDING.write_text("\n".join(new + kept) + "\n")
         return 0
-    pending = set(PENDING.read_text().splitlines())
     for name in sorted(failed - pending):
         print(f"unexpected failure: {name}")
     for name in sorted(pending - failed):

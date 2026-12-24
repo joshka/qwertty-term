@@ -6,8 +6,8 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 
 ## Finished
 
-- Betamax draws frames with this crate, and its whole test suite passes. `proof` is comparing frames
-  on both engines.
+- Betamax draws frames with this crate, and its whole test suite passes at `7219015523f5`
+  (369 passed, 11 ignored by Betamax). `proof` is comparing frames on both engines.
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
   render state. The only differences are options that are still missing and cells made of random bits.
@@ -16,22 +16,22 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
   and mouse encoding, reports, styles, cells and `sys` hooks. The rest return `Error::Unsupported`.
 - The formatter, parsers, selection gestures and search give the same output as the real library on
   random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions).
-  One difference is left: the standalone OSC parser rejects `OSC 66` with invalid UTF-8, which has no
-  effect on a terminal.
 - 20 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same as
   with the real library. The compression, clipboard, paste and snapshot ones need the parts below.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 155 pass. The others are in `conformance-pending.txt`, and that
-  list only shrinks.
+  real library passes all 188. Here 155 pass. `conformance-pending.txt` gives the reason for each of
+  the other 33: 32 need the engine parts below, and one cannot pass by design.
 
 ## Next
 
-Every function that is left needs a part of the engine that is not ported yet:
+The functions that are left need parts of the engine that are not ported. The coordinator decided to
+port those after `main`, because Betamax uses none of them and new engine code would restart the
+review. In this order:
 
-- Snapshots and continuations (14 functions) need a restore into a running terminal.
-- `ghostty_terminal_compress` and `ghostty_terminal_compression_activity` need page compression.
-- `ghostty_terminal_paste` and the clipboard callbacks need the clipboard protocol.
-- Turning on the glyph protocol needs its parser and glossary. Turning it off works.
+1. Clipboard and paste: `ghostty_terminal_paste` and the clipboard callbacks.
+2. Restoring snapshots into a running terminal, with continuations (14 functions).
+3. Page compression: `ghostty_terminal_compress` and `ghostty_terminal_compression_activity`.
+4. The glyph protocol. Turning it off already works.
 
 ## Changes Betamax needs
 

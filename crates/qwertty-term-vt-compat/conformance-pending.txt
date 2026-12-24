@@ -1,3 +1,7 @@
+# Tests of libghostty-rs that fail here, each under the reason. `scripts/vt_compat_conformance.py`
+# checks this list. Its `--update` puts new failures at the top, without a reason.
+
+# The engine does not have the clipboard protocol, which paste also needs.
 effect::tests::clipboard_read_empty_reply_contents
 effect::tests::clipboard_read_primary_location
 effect::tests::clipboard_write_decodes_base64
@@ -12,9 +16,10 @@ paste::tests::nothing_to_paste_and_failures_write_nothing
 paste::tests::refused_writes_fail_the_paste_even_if_ignored
 paste::tests::text_paste_follows_bracketed_paste_mode
 registered_source_replaces_the_platform_default
-render::tests::image_iterator_allocation_failure_is_reported
+src/paste.rs - paste
+
+# The engine cannot restore a snapshot into a running terminal, or record a continuation.
 snapshot::tests::corrupted_record_fails_to_decode
-snapshot::tests::decode_compresses_history_when_enabled
 snapshot::tests::decoded_continuation_can_be_exported_and_resumed
 snapshot::tests::decoded_continuation_is_not_retained_by_default
 snapshot::tests::decoder_is_queryable_before_history_and_after_finish
@@ -28,6 +33,14 @@ snapshot::tests::next_restores_history
 snapshot::tests::ready_retains_continuation_before_history_is_restored
 snapshot::tests::truncated_snapshot_is_invalid_value
 snapshot::tests::zero_limit_leaves_tracking_disabled
-src/paste.rs - paste
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
+
+# Needs snapshots, as above, and page compression, which the engine does not have either.
+snapshot::tests::decode_compresses_history_when_enabled
+
+# The engine does not have the glyph protocol.
 terminal::tests::glyph_protocol_enabled_setting_updates
+
+# By design: objects do not come from the caller's allocator. See "Custom allocators" in
+# docs/plans/vt-1.1/status/api.md.
+render::tests::image_iterator_allocation_failure_is_reported
