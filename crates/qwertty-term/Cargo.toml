@@ -29,8 +29,8 @@ qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
 # a path dep without modifying the spike).
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.9"
-base64 = "0.22.1"
+toml = "1.1"
+base64 = "0.23"
 
 [dev-dependencies]
 # Read-back decoder for the frame-dump PNG unit test (verifies our tiny

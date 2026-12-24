@@ -400,7 +400,7 @@ mod tests {
         }
 
         fn decode_png(&self, data: &[u8]) -> Option<Result<DecodedPng, Error>> {
-            let mut decoder = png::Decoder::new(data);
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
             // Expand palette/low-bit-depth images and normalize to 8-bit so `to_rgba` sees a
             // simple RGB/RGBA/grayscale 8-bit buffer, matching upstream's decode output.
             decoder.set_transformations(
@@ -408,7 +408,7 @@ mod tests {
             );
             Some((|| {
                 let mut reader = decoder.read_info().map_err(|_| Error::InvalidData)?;
-                let mut buf = vec![0; reader.output_buffer_size()];
+                let mut buf = vec![0; reader.output_buffer_size().ok_or(Error::InvalidData)?];
                 let info = reader
                     .next_frame(&mut buf)
                     .map_err(|_| Error::InvalidData)?;
