@@ -3019,7 +3019,7 @@ impl Handler for TerminalHandler {
         if held {
             self.render_hold(false);
         }
-        self.clipboard.forget_grants();
+        self.clipboard.reset();
         self.progress_report(osc::ProgressReport {
             state: osc::ProgressState::Remove,
             progress: None,

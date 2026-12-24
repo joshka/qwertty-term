@@ -129,6 +129,16 @@ impl WriteState {
     /// a type with the same name, and is dropped if its target has no data.
     pub(crate) fn commit(&mut self) -> Result<Vec<Content<'_>>, WriteError> {
         self.finish_current()?;
+        Ok(self.contents())
+    }
+
+    /// The bytes of data held, however many types share them.
+    pub(crate) fn len(&self) -> usize {
+        self.spool.len()
+    }
+
+    /// What [`commit`](Self::commit) returned. Only valid after it.
+    pub(crate) fn contents(&self) -> Vec<Content<'_>> {
         let mut contents: Vec<_> = self
             .entries
             .iter()
@@ -147,7 +157,7 @@ impl WriteState {
                 None => contents.push(Content { mime: name, data }),
             }
         }
-        Ok(contents)
+        contents
     }
 }
 

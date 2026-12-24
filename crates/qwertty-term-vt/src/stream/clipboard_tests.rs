@@ -940,3 +940,362 @@ fn paste_event_depends_on_source_and_callback() {
     host.lock().supported = vec![WritePty];
     assert_eq!(paste(Clipboard(Location::Standard)).0, "hi");
 }
+
+/// Requests that wait for an answer. None of this is in upstream's library.
+mod queue {
+    use super::*;
+    use crate::paste::{PasteContents, PasteRequest, PasteSource};
+
+    const ALL: ClipboardAccess = ClipboardAccess {
+        read: true,
+        write: true,
+    };
+    const SECRET: &[Content<'static>] = &[content(TEXT, b"secret")];
+    // "secret" in base64.
+    const ENCODED: &str = "c2VjcmV0";
+    // The password "pw" of the program "app", asking for text/plain.
+    const READ: &str = "type=read:id=7:pw=cHc=:name=YXBw;dGV4dC9wbGFpbg==";
+
+    fn start(access: ClipboardAccess) -> Stream<TerminalHandler> {
+        let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+        handler.set_clipboard_queue(Some(access));
+        Stream::new(handler)
+    }
+
+    fn output(s: &mut Stream<TerminalHandler>) -> String {
+        String::from_utf8(s.handler.take_output()).unwrap()
+    }
+
+    fn take_read(s: &mut Stream<TerminalHandler>) -> ReadRequest {
+        match s.handler.take_clipboard_requests().pop() {
+            Some(ClipboardRequest::Read(read)) => read,
+            other => panic!("expected a read, got {other:?}"),
+        }
+    }
+
+    fn take_write(s: &mut Stream<TerminalHandler>) -> WriteRequest {
+        match s.handler.take_clipboard_requests().pop() {
+            Some(ClipboardRequest::Write(write)) => write,
+            other => panic!("expected a write, got {other:?}"),
+        }
+    }
+
+    fn success(remember: bool) -> ReadReply<'static> {
+        ReadReply::Success {
+            contents: SECRET,
+            available: &[b"text/plain"],
+            remember,
+        }
+    }
+
+    #[test]
+    fn reads_send_nothing_until_they_are_answered() {
+        let mut s = start(ALL);
+        s.feed(b"\x1b]52;p;?\x07");
+        send(&mut s, &[READ]);
+        s.feed(b"more output");
+        assert_eq!(output(&mut s), "");
+
+        let mut requests = s.handler.take_clipboard_requests();
+        assert_eq!(requests.len(), 2);
+        assert!(s.handler.take_clipboard_requests().is_empty());
+        let (Some(ClipboardRequest::Read(kitty)), Some(ClipboardRequest::Read(osc_52))) =
+            (requests.pop(), requests.pop())
+        else {
+            panic!()
+        };
+        assert_eq!(osc_52.location(), Location::Primary);
+        assert_eq!(
+            (osc_52.mimes(), osc_52.name()),
+            (&[TEXT.to_owned()][..], "")
+        );
+        assert!(osc_52.needs_permission() && !osc_52.can_remember());
+        assert_eq!((kitty.name(), kitty.list()), ("app", false));
+        assert!(kitty.needs_permission() && kitty.can_remember());
+
+        // In any order, with the terminator and id of each.
+        assert!(s.handler.answer_clipboard_read(kitty, success(false)));
+        assert_eq!(
+            output(&mut s),
+            joined(&[
+                "type=read:status=OK:id=7",
+                &format!("type=read:status=DATA:id=7:mime=dGV4dC9wbGFpbg==;{ENCODED}"),
+                "type=read:status=DONE:id=7",
+            ])
+        );
+        assert!(s.handler.answer_clipboard_read(osc_52, success(true)));
+        assert_eq!(output(&mut s), format!("\x1b]52;p;{ENCODED}\x07"));
+        // OSC 52 has no way to remember a program.
+        s.feed(b"\x1b]52;p;?\x07");
+        assert!(take_read(&mut s).needs_permission());
+    }
+
+    #[test]
+    fn refused_reads_hold_no_data() {
+        for (reply, status) in [
+            (ReadReply::Denied, "EPERM"),
+            (ReadReply::Unsupported, "ENOSYS"),
+            (ReadReply::Busy, "EBUSY"),
+            (ReadReply::IoError, "EIO"),
+        ] {
+            let mut s = start(ALL);
+            send(&mut s, &[READ]);
+            let read = take_read(&mut s);
+            assert!(s.handler.answer_clipboard_read(read, reply));
+            let expected = joined(&[&format!("type=read:status={status}:id=7")]);
+            assert_eq!(output(&mut s), expected);
+            s.feed(b"\x1b]52;c;?\x07");
+            let read = take_read(&mut s);
+            assert!(s.handler.answer_clipboard_read(read, reply));
+            assert_eq!(output(&mut s), "\x1b]52;c;\x07");
+            // Being refused is not remembered as permission.
+            send(&mut s, &[READ]);
+            assert!(take_read(&mut s).needs_permission());
+        }
+        // Without an answer there is no reply.
+        let mut s = start(ALL);
+        send(&mut s, &[READ]);
+        drop(take_read(&mut s));
+        assert_eq!(output(&mut s), "");
+    }
+
+    #[test]
+    fn permission_is_remembered_only_when_asked_and_until_a_reset() {
+        let mut s = start(ALL);
+        for remember in [false, true] {
+            send(&mut s, &[READ]);
+            let read = take_read(&mut s);
+            assert!(read.needs_permission());
+            s.handler.answer_clipboard_read(read, success(remember));
+        }
+        send(&mut s, &[READ]);
+        assert!(!take_read(&mut s).needs_permission());
+        // Another password, no name, or the other direction.
+        for other in [
+            "type=read:pw=b3RoZXI=:name=YXBw;dGV4dC9wbGFpbg==",
+            "type=read:pw=cHc=;dGV4dC9wbGFpbg==",
+        ] {
+            send(&mut s, &[other]);
+            assert!(take_read(&mut s).needs_permission(), "{other}");
+        }
+        send(&mut s, &["type=write:pw=cHc=:name=YXBw", COMMIT]);
+        assert!(take_write(&mut s).needs_permission());
+
+        s.feed(b"\x1bc");
+        send(&mut s, &[READ]);
+        assert!(take_read(&mut s).needs_permission());
+
+        // A list of types is free.
+        send(&mut s, &["type=read;Lg=="]);
+        let read = take_read(&mut s);
+        assert!(read.list() && !read.needs_permission());
+    }
+
+    #[test]
+    fn answers_reach_only_the_terminal_that_asked_and_not_after_a_reset() {
+        let (mut s, mut other) = (start(ALL), start(ALL));
+        send(&mut s, &[READ]);
+        let request = ClipboardRequest::Read(take_read(&mut s));
+        assert!(s.handler.is_clipboard_request_current(&request));
+        assert!(!other.handler.is_clipboard_request_current(&request));
+        let ClipboardRequest::Read(read) = request else {
+            panic!()
+        };
+        assert!(!other.handler.answer_clipboard_read(read, success(true)));
+        assert_eq!(output(&mut other), "");
+
+        send(
+            &mut s,
+            &[READ, "type=write:pw=cHc=:name=YXBw", COMMIT, READ],
+        );
+        let requests = s.handler.take_clipboard_requests();
+        send(&mut s, &[READ]);
+        s.feed(b"\x1bc");
+        assert!(s.handler.take_clipboard_requests().is_empty());
+        for request in requests {
+            assert!(!s.handler.is_clipboard_request_current(&request));
+            assert!(!match request {
+                ClipboardRequest::Read(read) =>
+                    s.handler.answer_clipboard_read(read, success(true)),
+                ClipboardRequest::Write(write) => s
+                    .handler
+                    .answer_clipboard_write(write, WriteReply::Success { remember: true }),
+            });
+        }
+        assert_eq!(output(&mut s), "");
+        // A late "remember" must not count either.
+        send(&mut s, &[READ]);
+        assert!(take_read(&mut s).needs_permission());
+    }
+
+    #[test]
+    fn writes_are_decoded_and_reported() {
+        let mut s = start(ALL);
+        send(
+            &mut s,
+            &[
+                "type=write:id=9:loc=primary",
+                GHOST,
+                "type=walias:mime=dGV4dC9wbGFpbg==;VEVYVA==",
+                COMMIT,
+            ],
+        );
+        assert_eq!(output(&mut s), "");
+        let write = take_write(&mut s);
+        assert_eq!(write.location(), Location::Primary);
+        assert_eq!(
+            write.contents(),
+            [content(TEXT, b"Ghost"), content("TEXT", b"Ghost")]
+        );
+        assert!(write.needs_permission() && !write.can_remember());
+        s.handler
+            .answer_clipboard_write(write, WriteReply::Success { remember: false });
+        assert_eq!(output(&mut s), joined(&["type=write:status=DONE:id=9"]));
+
+        // OSC 52 writes keep their order, and only the last of a run is left.
+        s.feed(b"\x1b]52;c;YQ==\x07\x1b]52;c;Yg==\x07\x1b]52;c;?\x07\x1b]52;c;\x07\x1b]52;c;!\x07");
+        assert_eq!(s.handler.take_clipboard(), None);
+        let requests = s.handler.take_clipboard_requests();
+        let [
+            ClipboardRequest::Write(b),
+            ClipboardRequest::Read(_),
+            ClipboardRequest::Write(clear),
+        ] = &requests[..]
+        else {
+            panic!("{requests:?}")
+        };
+        assert_eq!(b.contents(), [content(TEXT, b"b")]);
+        assert!(clear.contents().is_empty());
+    }
+
+    #[test]
+    fn denied_access_is_refused_without_a_request() {
+        let mut s = start(ClipboardAccess::default());
+        s.feed(b"\x1b]52;c;?\x07\x1b]52;c;YQ==\x07");
+        send(&mut s, &[READ, "type=write:id=9", GHOST, COMMIT]);
+        assert_eq!(
+            output(&mut s),
+            joined(&[
+                "type=read:status=EPERM:id=7",
+                "type=write:status=EPERM:id=9"
+            ])
+        );
+        assert!(s.handler.take_clipboard_requests().is_empty());
+        assert_eq!(s.handler.take_clipboard(), None);
+
+        // Access that ends during a write refuses it at its end.
+        s.handler.set_clipboard_queue(Some(ALL));
+        send(&mut s, &["type=write:id=9", GHOST]);
+        s.handler.set_clipboard_queue(Some(ClipboardAccess {
+            read: true,
+            write: false,
+        }));
+        send(&mut s, &[COMMIT]);
+        assert_eq!(output(&mut s), joined(&["type=write:status=EPERM:id=9"]));
+        // A change keeps the requests that wait, and turning it off ends them.
+        send(&mut s, &[READ]);
+        let request = ClipboardRequest::Read(take_read(&mut s));
+        s.handler.set_clipboard_queue(Some(ALL));
+        assert!(s.handler.is_clipboard_request_current(&request));
+        s.handler.set_clipboard_queue(None);
+        assert!(!s.handler.is_clipboard_request_current(&request));
+    }
+
+    #[test]
+    fn waiting_requests_are_bounded() {
+        let mut s = start(ALL);
+        for _ in 0..MAX_QUEUED + 2 {
+            send(&mut s, &[READ]);
+        }
+        send(&mut s, &["type=write:id=9", COMMIT]);
+        s.feed(b"\x1b]52;c;?\x07");
+        let denied = "type=read:status=EPERM:id=7";
+        assert_eq!(
+            output(&mut s),
+            joined(&[denied, denied, "type=write:status=EPERM:id=9"]) + "\x1b]52;c;\x07"
+        );
+        assert_eq!(s.handler.take_clipboard_requests().len(), MAX_QUEUED);
+
+        // The data that waits has the same limit as one write.
+        s.handler.set_clipboard_write_max_bytes(Some(8));
+        for _ in 0..2 {
+            send(&mut s, &["type=write:id=9", GHOST, COMMIT]);
+        }
+        assert_eq!(output(&mut s), joined(&["type=write:status=EPERM:id=9"]));
+        assert_eq!(s.handler.take_clipboard_requests().len(), 1);
+    }
+
+    #[test]
+    fn a_paste_event_allows_one_read_without_asking() {
+        let mut s = start(ALL);
+        let paste = |s: &mut Stream<TerminalHandler>| {
+            s.handler.paste(PasteRequest {
+                source: PasteSource::Clipboard(Location::Standard),
+                contents: PasteContents::Reader {
+                    mimes: &[b"text/plain"],
+                    read: &mut |_, _, buffer| {
+                        buffer.extend_from_slice(b"secret");
+                        Ok(())
+                    },
+                },
+                allow_unsafe: false,
+            })
+        };
+        s.feed(b"\x1b[?5522h");
+        assert_eq!(paste(&mut s), Ok(true));
+        let event = output(&mut s);
+        assert!(!event.contains(ENCODED) && !event.contains("secret"));
+        let (_, rest) = event.split_once(":pw=").unwrap();
+        let password = rest.split([':', ';', '\x1b']).next().unwrap();
+        let read = format!("type=read:pw={password}:name=YXBw;dGV4dC9wbGFpbg==");
+        send(&mut s, &[&read, &read]);
+        let granted: Vec<_> = s
+            .handler
+            .take_clipboard_requests()
+            .iter()
+            .map(|request| match request {
+                ClipboardRequest::Read(read) => !read.needs_permission(),
+                ClipboardRequest::Write(_) => panic!(),
+            })
+            .collect();
+        assert_eq!(granted, [true, false]);
+
+        // If reads are refused, the text is pasted instead.
+        s.handler
+            .set_clipboard_queue(Some(ClipboardAccess::default()));
+        assert_eq!(paste(&mut s), Ok(true));
+        assert_eq!(output(&mut s), "secret");
+    }
+
+    #[test]
+    fn debug_output_hides_contents_and_passwords() {
+        let mut s = start(ALL);
+        // The password is "hunter2".
+        send(
+            &mut s,
+            &[
+                "type=write:pw=aHVudGVyMg==:name=YXBw",
+                GHOST,
+                COMMIT,
+                "type=read:pw=aHVudGVyMg==:name=YXBw;dGV4dC9wbGFpbg==",
+            ],
+        );
+        s.feed(b"\x1b]52;c;R2hvc3Q=\x07");
+        let shown = format!("{:?}", s.handler.take_clipboard_requests());
+        assert!(shown.contains("5 bytes") && shown.contains("app"));
+        assert!(
+            !shown.contains("Ghost") && !shown.contains("hunter2"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn callbacks_take_precedence_over_the_queue() {
+        let (mut s, host) = super::start(&[WritePty, Reads]);
+        s.handler.set_clipboard_queue(Some(ALL));
+        host.answer(&[GHOSTTY]);
+        s.feed(b"\x1b]52;c;?\x07");
+        assert_eq!(host.pty(), "\x1b]52;c;R2hvc3R0eQ==\x07");
+        assert!(s.handler.take_clipboard_requests().is_empty());
+    }
+}

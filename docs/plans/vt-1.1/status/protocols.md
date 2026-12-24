@@ -25,8 +25,12 @@ Everything in this lane that can change Betamax's output or replies is done. The
 
 ## Next
 
-Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
-`output.md`.
+The macOS app gets OSC 5522, and asks before a program reads the clipboard. Josh asked for both. The
+engine side is the clipboard queue (`TerminalHandler::set_clipboard_queue`): requests that the app
+takes, holds while it asks, and answers. The app lane adds the prompt, the pasteboard and the
+settings. It is one stack for its own PR to `main`, not for `vt-1.1`.
+
+Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in `output.md`.
 
 ## Decisions to justify
 
@@ -34,8 +38,14 @@ Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` an
 - Three upstream tests are left out: "fixed tier does not allocate", "allocation failure falls back
   to fixed buffer" and "allocation failure while growing truncates". `Vec` does not report
   allocation failure, so there is nothing to test.
-- The app refuses OSC 5522, where it used to send no reply. It still takes OSC 52 writes from
-  `take_clipboard`. It gets the rest by registering the clipboard callbacks.
+- The clipboard queue is not in 1.1.0's library, whose callbacks have to answer at once. It is off by
+  default. Ghostty's app does the same outside the library, with these differences:
+  - A full reset ends the requests made before it, and an answer to one sends nothing. The program
+    may be gone, and its shell would read the reply as typed text.
+  - At most 16 requests wait to be taken, holding at most the size limit of one write. The rest are
+    denied. Of OSC 52 writes in a row to one clipboard, only the last is kept.
+  - With `clipboard-read = deny`, a paste in mode 5522 pastes text. Ghostty sends a paste event and
+    then refuses the read, so nothing is pasted.
 - A reply to a clipboard read is sent after the callback returns, not from inside the reply call as
   in 1.1.0. The bytes and their order are the same. It keeps `write_pty` from running while the
   embedder's callback is still borrowed.
