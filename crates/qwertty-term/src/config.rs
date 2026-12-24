@@ -1377,7 +1377,7 @@ fn default_config_paths() -> Vec<PathBuf> {
 /// order, then apply `overrides`, into one [`Config`].
 fn load_merged(overrides: &[String]) -> Config {
     let paths = default_config_paths();
-    let existing: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
+    let existing: Vec<PathBuf> = paths.iter().filter(|p| is_present(p)).cloned().collect();
 
     // First run: drop a commented template at the primary (XDG) location so the
     // user has something to edit. Only when *no* location has a file.
@@ -1397,6 +1397,14 @@ fn load_merged(overrides: &[String]) -> Config {
         eprintln!("failed to load merged config: {err}");
         Config::default()
     })
+}
+
+/// Whether the user has put something at `path`, even if it can't be read, such as
+/// a link to a file that is gone. Upstream takes a broken link for no file at all,
+/// and says nothing.
+fn is_present(path: &Path) -> bool {
+    let is_broken_link = |p: &Path| p.is_symlink() && !p.exists();
+    path.try_exists().unwrap_or(true) || path.ancestors().any(is_broken_link)
 }
 
 /// Load one config file plus its `config-file` includes, merging into `merged`.
@@ -1425,7 +1433,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
         let contents = match fs::read_to_string(&path) {
             Ok(contents) => contents,
             Err(err) => {
-                if !optional {
+                if !optional || is_present(&path) {
                     eprintln!("config-file: cannot read {}: {err}", path.display());
                 }
                 continue;
@@ -1441,7 +1449,11 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
         // Enqueue this file's includes (relative to its own dir), removing the
         // directive so it never reaches `Config` deserialization.
         let dir = path.parent().unwrap_or_else(|| Path::new("."));
-        for spec in take_includes(&mut table) {
+        let (includes, problems) = take_includes(&mut table);
+        for problem in problems {
+            eprintln!("{}: {problem}", path.display());
+        }
+        for spec in includes {
             let (rel, opt) = parse_include_spec(&spec);
             queue.push_back((resolve_include(dir, rel), opt));
         }
@@ -1465,43 +1477,70 @@ fn load_from(root: &Path) -> Config {
 /// [`merge_tables`]. Currently only `keybind` is repeatable.
 const CLI_ARRAY_KEYS: &[&str] = &["keybind"];
 
+/// The command-line args that are meant for the config: all but the ones that
+/// `main` handles and the ones that macOS adds. This keeps args that are no valid
+/// override, so that [`apply_cli_overrides`] can say so.
+pub fn cli_overrides(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut args = args.into_iter();
+    let mut overrides = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--window" => {}
+            // `--command <cmdline>`, and AppKit's `-NSSomeDefault <value>`.
+            "--command" => _ = args.next(),
+            a if a.starts_with("-NS") || a.starts_with("-Apple") => _ = args.next(),
+            a if a.starts_with("--command=") || a.starts_with("-psn_") => {}
+            _ => overrides.push(arg),
+        }
+    }
+    overrides
+}
+
+/// Split `--key=value`. As upstream, a value can't follow a space, and `--key`
+/// alone turns a boolean setting on.
+fn parse_cli_override(arg: &str) -> Result<(&str, toml::Value), String> {
+    let option = arg
+        .strip_prefix("--")
+        .filter(|option| !option.is_empty() && !option.starts_with('='))
+        .ok_or_else(|| format!("ignoring {arg:?}: settings are written as --key=value"))?;
+    let (key, raw) = match option.split_once('=') {
+        Some((key, raw)) => (key.trim(), Some(raw)),
+        None => (option.trim(), None),
+    };
+    let value = match raw {
+        Some(raw) if CLI_ARRAY_KEYS.contains(&key) => {
+            toml::Value::Array(vec![toml::Value::String(raw.to_string())])
+        }
+        Some(raw) => parse_toml_scalar(raw),
+        None => toml::Value::Boolean(true),
+    };
+    let mut one = toml::Table::new();
+    one.insert(key.to_string(), value.clone());
+    match toml::Value::Table(one).try_into::<Config>() {
+        Ok(_) => Ok((key, value)),
+        Err(_) if raw.is_none() => Err(format!(
+            "ignoring {arg}: it needs a value, written as {arg}=<value>"
+        )),
+        Err(_) => Err(format!("ignoring {arg}: the value isn't valid")),
+    }
+}
+
 /// Apply `--key=value` overrides on top of the file-merged `merged` table.
 ///
-/// Each override is applied **incrementally and validated**: an override that
-/// would make the config fail to deserialize is warned and dropped, so one bad
-/// flag can never discard the whole (already-valid) file config. Scalars last-win
+/// Each override is **validated** by itself: one that can't be deserialized is
+/// warned about and dropped, so one bad flag can never discard the whole file
+/// config, and a bad file doesn't discard good flags. Scalars last-win
 /// (CLI beats files); repeatable keys ([`CLI_ARRAY_KEYS`]) append. Values are
 /// coerced by trying the raw text as a TOML literal (numbers/bools/quoted
 /// strings) and falling back to a bare string, so `--font-size=16` becomes an
 /// integer while `--theme=Nord` becomes a string.
 fn apply_cli_overrides(merged: &mut toml::Table, args: &[String]) {
     for arg in args {
-        let Some((key, raw)) = arg.strip_prefix("--").and_then(|b| b.split_once('=')) else {
-            eprintln!("ignoring CLI arg (expected --key=value): {arg}");
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        let value = if CLI_ARRAY_KEYS.contains(&key) {
-            toml::Value::Array(vec![toml::Value::String(raw.to_string())])
-        } else {
-            parse_toml_scalar(raw)
-        };
-
-        let mut candidate = merged.clone();
-        let mut one = toml::Table::new();
-        one.insert(key.to_string(), value);
-        merge_tables(&mut candidate, one);
-
-        if toml::Value::Table(candidate.clone())
-            .try_into::<Config>()
-            .is_ok()
-        {
-            *merged = candidate;
-        } else {
-            eprintln!("ignoring invalid CLI override: {arg}");
+        match parse_cli_override(arg) {
+            Ok((key, value)) => {
+                merge_tables(merged, toml::Table::from_iter([(key.to_string(), value)]));
+            }
+            Err(problem) => eprintln!("{problem}"),
         }
     }
 }
@@ -1518,16 +1557,24 @@ fn parse_toml_scalar(raw: &str) -> toml::Value {
 }
 
 /// Remove the `config-file` include directive from `table`, returning the listed
-/// paths (accepts a single string or an array of strings).
-fn take_includes(table: &mut toml::Table) -> Vec<String> {
-    match table.remove("config-file") {
-        Some(toml::Value::String(s)) => vec![s],
-        Some(toml::Value::Array(arr)) => arr
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_owned))
-            .collect(),
-        _ => Vec::new(),
+/// paths (accepts a single string or an array of strings), and what is wrong with
+/// the values that are no paths.
+fn take_includes(table: &mut toml::Table) -> (Vec<String>, Vec<String>) {
+    let values = match table.remove("config-file") {
+        Some(toml::Value::Array(values)) => values,
+        value => Vec::from_iter(value),
+    };
+    let (mut paths, mut problems) = (Vec::new(), Vec::new());
+    for value in values {
+        match value {
+            toml::Value::String(path) => paths.push(path),
+            other => problems.push(format!(
+                "ignoring config-file = {other}: expected a path in quotes, not {}",
+                other.type_str()
+            )),
+        }
     }
+    (paths, problems)
 }
 
 /// A leading `?` marks an include optional (missing → silently skipped).
@@ -2305,6 +2352,31 @@ mod tests {
         assert_eq!(parse_include_spec("?foo.toml"), ("foo.toml", true));
     }
 
+    #[test]
+    fn take_includes_reports_values_that_are_no_paths() {
+        for (toml, paths, bad) in [
+            ("", &[][..], &[][..]),
+            ("config-file = \"a\"", &["a"], &[]),
+            ("config-file = [\"a\", \"?b\"]", &["a", "?b"], &[]),
+            ("config-file = true", &[], &["true"]),
+            (
+                "config-file = [\"a\", 1, [\"b\"], \"c\"]",
+                &["a", "c"],
+                &["1", "[\"b\"]"],
+            ),
+            ("config-file.path = \"a\"", &[], &["path"]),
+        ] {
+            let mut table: toml::Table = toml.parse().unwrap();
+            let (found, problems) = take_includes(&mut table);
+            assert_eq!(found, paths, "{toml}");
+            assert_eq!(problems.len(), bad.len(), "{toml}: {problems:?}");
+            for (problem, bad) in problems.iter().zip(bad) {
+                assert!(problem.contains(bad), "{toml}: {problem}");
+            }
+            assert!(table.is_empty());
+        }
+    }
+
     /// Make a fresh temp dir for a filesystem test (no external `tempfile` dep).
     fn scratch_dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("qwertty_cfg_test_{name}"));
@@ -2358,6 +2430,28 @@ mod tests {
         .unwrap();
         let config = load_from(&dir.join("config.toml"));
         assert_eq!(config.theme.as_deref(), Some("A"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_links_are_present() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch_dir(&format!("links_{}", std::process::id()));
+        fs::write(dir.join("real.toml"), "").unwrap();
+        symlink(dir.join("real.toml"), dir.join("good.toml")).unwrap();
+        symlink(dir.join("gone.toml"), dir.join("broken.toml")).unwrap();
+        symlink(dir.join("gone"), dir.join("folder")).unwrap();
+        for (name, expected) in [
+            ("real.toml", true),
+            ("good.toml", true),
+            ("broken.toml", true),
+            ("folder/config.toml", true),
+            ("missing.toml", false),
+            ("missing/config.toml", false),
+        ] {
+            assert_eq!(is_present(&dir.join(name)), expected, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     // ---- two-location merge ----
@@ -2438,6 +2532,60 @@ mod tests {
             merged_with_overrides("font-size = 14\n", &["--font-size=huge", "--theme=Kept"]);
         assert_eq!(config.font_size, Some(14.0)); // bad override ignored
         assert_eq!(config.theme.as_deref(), Some("Kept")); // good one applied
+    }
+
+    #[test]
+    fn cli_overrides_leaves_out_args_for_main_and_macos() {
+        let args = [
+            "--window",
+            "--command",
+            "tmux -CC",
+            "--command=top",
+            "-NSDocumentRevisionsDebugMode",
+            "YES",
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "-psn_0_1234",
+            "--theme=Nord",
+            "--clipboard-write",
+            "deny",
+            "-x",
+        ];
+        assert_eq!(
+            cli_overrides(args.map(String::from)),
+            ["--theme=Nord", "--clipboard-write", "deny", "-x"]
+        );
+    }
+
+    #[test]
+    fn cli_override_without_a_usable_value_is_reported() {
+        // `--clipboard-write deny` arrives as two args, and both are wrong.
+        for (arg, expected) in [
+            ("--clipboard-write", "--clipboard-write=<value>"),
+            ("--font-size", "--font-size=<value>"),
+            ("--keybind", "--keybind=<value>"),
+            ("deny", "\"deny\""),
+            ("-x", "\"-x\""),
+            ("--", "\"--\""),
+            ("--=deny", "\"--=deny\""),
+            ("--font-size=huge", "--font-size=huge"),
+        ] {
+            let problem = parse_cli_override(arg).unwrap_err();
+            assert!(problem.contains(expected), "{arg}: {problem}");
+        }
+        // The settings beside it still apply.
+        let config = merged_with_overrides(
+            "clipboard-write = \"ask\"",
+            &["--clipboard-write", "deny", "--theme=Kept"],
+        );
+        assert_eq!(config.clipboard_write.as_deref(), Some("ask"));
+        assert_eq!(config.theme.as_deref(), Some("Kept"));
+    }
+
+    #[test]
+    fn cli_flag_alone_turns_a_boolean_setting_on() {
+        let config = merged_with_overrides("", &["--copy-on-select"]);
+        assert!(config.copy_on_select);
     }
 
     #[test]
