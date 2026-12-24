@@ -106,12 +106,17 @@ impl Terminator {
         }
     }
 
+    /// The terminator as a string. Port of `osc.zig` `Terminator.string`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Terminator::St => "\x1b\\",
+            Terminator::Bel => "\x07",
+        }
+    }
+
     /// The terminator as a byte string.
     pub fn as_bytes(self) -> &'static [u8] {
-        match self {
-            Terminator::St => b"\x1b\\",
-            Terminator::Bel => b"\x07",
-        }
+        self.as_str().as_bytes()
     }
 }
 

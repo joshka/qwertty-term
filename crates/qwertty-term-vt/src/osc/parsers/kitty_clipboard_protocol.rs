@@ -27,7 +27,7 @@ pub enum ClipboardOperation {
 }
 
 impl ClipboardOperation {
-    fn init(s: &str) -> Option<ClipboardOperation> {
+    pub(crate) fn init(s: &str) -> Option<ClipboardOperation> {
         match s {
             "read" => Some(ClipboardOperation::Read),
             "walias" => Some(ClipboardOperation::Walias),

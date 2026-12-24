@@ -618,6 +618,8 @@ pub trait Handler {
     /// layer decode base64 / perform the actual clipboard I/O; this trait
     /// method is the same seam.
     fn clipboard(&mut self, kind: u8, data: &str) {}
+    /// OSC 5522, the kitty clipboard protocol.
+    fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {}
     /// OSC 9 / OSC 777 desktop notification (`ESC ] 9 ; body ST` iTerm2-style,
     /// or `ESC ] 777 ; notify ; title ; body ST` rxvt-style). Upstream hands
     /// the parsed `title`/`body` up to the apprt surface, which rate-limits and
@@ -1967,16 +1969,15 @@ impl<H: Handler> Stream<H> {
             } => self.handler.color_operation(&requests, terminator),
             C::KittyColorProtocol(k) => self.handler.kitty_color(&k),
             C::ClipboardContents { kind, data, .. } => self.handler.clipboard(kind, &data),
+            C::KittyClipboardProtocol(cmd) => self.handler.kitty_clipboard(&cmd),
             C::HyperlinkStart { id, uri } => self.handler.start_hyperlink(&uri, id.as_deref()),
             C::HyperlinkEnd => self.handler.end_hyperlink(),
             C::ShowDesktopNotification { title, body } => {
                 self.handler.show_desktop_notification(&title, &body);
             }
             C::ConemuProgressReport(report) => self.handler.progress_report(report),
-            // Everything else has no terminal-modifying effect (kitty
-            // clipboard protocol (5522, a NON-goal — parsed but not applied,
-            // see module docs), other conemu ops, kitty text/dnd, context
-            // signal).
+            // Everything else has no terminal-modifying effect (other conemu
+            // ops, kitty text/dnd, hierarchical context).
             _ => {}
         }
     }
@@ -2907,6 +2908,11 @@ impl Handler for TerminalHandler {
             return;
         }
         self.pending_clipboard = Some((kind, data.to_string()));
+    }
+    fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {
+        if let Some(reply) = kitty::clipboard::refuse(cmd) {
+            self.write_pty(reply.as_bytes());
+        }
     }
 
     // ---- reports: build the reply bytes and push onto `output` ----------

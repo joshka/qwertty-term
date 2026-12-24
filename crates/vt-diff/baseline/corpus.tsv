@@ -147,6 +147,11 @@ modes	stream	replies_1_1/decrqss_modify_other_keys
 modes	stream	replies_1_1/decrqss_other
 modes	stream	replies_1_1/decrqss_sgr_all
 modes	stream	replies_1_1/decxcpr
+modes	stream	replies_1_1/osc_cancelled
+modes	stream	replies_1_1/osc_digit_separators
+modes	stream	replies_1_1/osc_kitty_clipboard
+modes	stream	replies_1_1/osc_no_callback
+modes	stream	replies_1_1/osc_palette_reset
 modes	stream	replies_1_1/size_and_title
 modes	stream	replies_1_1/xtgettcap
 modes	stream	replies_1_1/xtqmodkeys

@@ -11,6 +11,7 @@
 //! into owned draw data while the screen's page list is available.
 
 pub mod animation;
+pub mod clipboard;
 pub mod command;
 pub mod exec;
 pub mod image;
