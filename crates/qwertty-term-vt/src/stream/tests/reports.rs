@@ -343,3 +343,31 @@ fn resize_geometry_does_not_install_size_callback() {
     s.handler.resize(value).unwrap();
     assert_eq!(s.handler.take_output(), b"\x1b[48;9;12;180;120t");
 }
+
+struct TmuxHost;
+impl Effects for TmuxHost {
+    fn supports(&self, kind: EffectKind) -> bool {
+        kind == EffectKind::Tmux
+    }
+    fn tmux(&mut self, ctx: &mut TerminalHandler, notification: &crate::tmux::Notification) {
+        ctx.output
+            .extend_from_slice(format!("{notification:?};").as_bytes());
+    }
+}
+
+#[test]
+fn tmux_notifications_reach_only_a_registered_callback() {
+    let input = b"\x1bP1000p%output %1 hi\n\x1b\\";
+    let mut s = term(10, 4);
+    s.handler.set_effects(Box::new(ReportHost));
+    s.feed(input);
+    assert!(s.handler.take_output().is_empty());
+    assert!(s.handler.take_tmux_notifications().is_empty());
+    s.handler.set_effects(Box::new(TmuxHost));
+    s.feed(input);
+    assert_eq!(
+        s.handler.take_output(),
+        b"Enter;Output { pane_id: 1, data: [104, 105] };Exit;"
+    );
+    assert!(s.handler.take_tmux_notifications().is_empty());
+}

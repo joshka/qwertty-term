@@ -3353,6 +3353,8 @@ impl Handler for TerminalHandler {
         // these straight into the `?*Viewer` (`stream_handler.zig:393`).
         if self.effects.is_none() {
             self.pending_tmux.push(notification);
+        } else if self.supports(EffectKind::Tmux) {
+            self.with_effects(|fx, ctx| fx.tmux(ctx, &notification));
         }
     }
     fn decrqss(&mut self, setting: dcs::Decrqss) {

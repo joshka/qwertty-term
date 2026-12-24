@@ -31,6 +31,7 @@ pub enum EffectKind {
     Xtversion,
     RenderHold,
     UnknownSequence,
+    Tmux,
 }
 
 /// Reply fields for primary, secondary and tertiary device attributes.
@@ -173,6 +174,9 @@ pub trait Effects {
     /// reset, a full reset, or resize. Repeated sets and resets are silent.
     fn render_hold(&mut self, ctx: &mut TerminalHandler, held: bool) {}
     fn unknown_sequence(&mut self, ctx: &mut TerminalHandler, sequence: &UnknownSequence<'_>) {}
+    /// What tmux said in control mode. libghostty has no such callback; its
+    /// tmux support is only used by the application.
+    fn tmux(&mut self, ctx: &mut TerminalHandler, notification: &crate::tmux::Notification) {}
 }
 
 impl TerminalHandler {
