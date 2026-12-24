@@ -176,6 +176,15 @@ fn real_tmux_panes_track_layout_across_split() {
     // Make sure we start clean and always tear the server down.
     cleanup(&sock);
 
+    let image = sock.with_extension("image");
+    std::fs::write(
+        &image,
+        "\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2,q=2;/wAA\x1b\\\
+         \x1b_Ga=f,i=1,f=24,s=1,v=1,z=300,q=2;AAD/\x1b\\\
+         \x1b_Ga=a,i=1,r=1,z=300,s=3,q=2\x1b\\",
+    )
+    .expect("write the image");
+
     // Spawn a real `tmux -CC` through the app's own pty spawn path.
     // SAFETY: this test binary is single-threaded at this point (one #[test] in
     // this file), so no other thread can be reading the environment concurrently.
@@ -266,9 +275,38 @@ fn real_tmux_panes_track_layout_across_split() {
         // `pump_until` fails if the session exits after all.
         pump_until(&engine, &io, &mut session, 1, |_| false);
         assert_eq!(pane_count(&session), 2, "the first window keeps its panes");
+
+        // 4. A program in a pane shows an animated Kitty image, 4x2 cells large.
+        let surface = session.surface_of(0).expect("a surface for pane 0");
+        let show = format!("cat '{}'; sleep 60", image.display());
+        assert!(
+            tmux(&sock, &["respawn-pane", "-k", "-t", "%0", &show]),
+            "respawn-pane failed"
+        );
+        let mut colors: Vec<Vec<u8>> = Vec::new();
+        pump_until(&engine, &io, &mut session, 15, |_| true);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while colors.len() < 3 && Instant::now() < deadline {
+            pump_until(&engine, &io, &mut session, 1, |_| true);
+            session.prepare_pane(surface, CELL_W, CELL_H);
+            let window = session.pane_terminal(surface).unwrap().snapshot_window(0);
+            if let ([place], [image]) = (&window.kitty_placements[..], &window.kitty_images[..]) {
+                assert_eq!(
+                    (place.dest_width, place.dest_height),
+                    (4 * CELL_W, 2 * CELL_H)
+                );
+                if colors.last().map(|c| &c[..]) != Some(&image.rgba[..]) {
+                    colors.push(image.rgba.to_vec());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (red, blue) = (vec![255, 0, 0, 255], vec![0, 0, 255, 255]);
+        assert_eq!(colors, [red.clone(), blue, red], "the animation's frames");
     }));
 
     cleanup(&sock);
+    let _ = std::fs::remove_file(&image);
     if let Err(e) = result {
         std::panic::resume_unwind(e);
     }

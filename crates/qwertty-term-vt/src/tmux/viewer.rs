@@ -26,11 +26,12 @@
 use std::collections::VecDeque;
 
 use crate::csi::EraseDisplay;
+use crate::kitty::image::decode_png;
 use crate::modes::Mode;
 use crate::page::size::CellCountInt;
 use crate::screen::cursor::CursorStyle;
 use crate::stream::{Stream, TerminalHandler};
-use crate::terminal::{Colors, Options, ScreenKey, Terminal};
+use crate::terminal::{CellSize, Colors, Options, ScreenKey, Terminal, TerminalResize};
 use crate::tmux::control::{Notification, unescape_output};
 use crate::tmux::layout::{Content, Layout};
 use crate::tmux::output::{self, Value, Variable};
@@ -345,6 +346,8 @@ pub struct Pane {
     state: Option<PaneState>,
     /// What was captured of a new pane, until its state arrives.
     capture: Option<Capture>,
+    /// A cell in pixels, if the host has set it. Images need it.
+    cell_size: Option<CellSize>,
 }
 
 /// The captured contents of a pane, kept until we know which screen they belong to.
@@ -361,13 +364,8 @@ struct Capture {
 
 impl Pane {
     fn new(id: usize, cols: CellCountInt, rows: CellCountInt, colors: &Colors) -> Pane {
-        let mut handler = TerminalHandler::new(Terminal::new(Options {
-            cols,
-            rows,
-            // The app's palette, so that tmux panes look like any other.
-            colors: colors.clone(),
-            ..Default::default()
-        }));
+        // The app's palette, so that tmux panes look like any other.
+        let mut handler = TerminalHandler::new(new_terminal(cols, rows, colors));
         // tmux answers the program's queries.
         handler.set_write_pty_enabled(false);
         Pane {
@@ -375,6 +373,19 @@ impl Pane {
             stream: Stream::new(handler),
             state: None,
             capture: Some(Capture::default()),
+            cell_size: None,
+        }
+    }
+
+    /// Set the size of a cell in pixels, for a pane that isn't drawn at the size given to
+    /// [`Viewer::set_cell_size`]. Upstream's viewer has no cell size, so it draws no images.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        let cell_size = Some(CellSize { width, height });
+        if self.cell_size != cell_size {
+            self.cell_size = cell_size;
+            let t = self.stream.terminal_mut();
+            t.width_px = u32::from(t.cols).saturating_mul(width);
+            t.height_px = u32::from(t.rows).saturating_mul(height);
         }
     }
 
@@ -514,7 +525,12 @@ impl Pane {
     fn resize(&mut self, cols: CellCountInt, rows: CellCountInt) {
         let t = self.stream.terminal_mut();
         if (t.cols, t.rows) != (cols, rows) {
-            t.resize(cols, rows);
+            // tmux never sends a zero dimension, the only error.
+            let _ = t.resize_with(TerminalResize {
+                cols,
+                rows,
+                cell_size_px: self.cell_size,
+            });
         }
     }
 
@@ -568,6 +584,8 @@ pub struct Viewer {
     /// (avoids redundant traffic and a resize<->%layout-change loop).
     client_size: Option<(usize, usize)>,
     last_refresh: Option<(usize, usize)>,
+    /// A cell in pixels, for new panes.
+    cell_size: Option<CellSize>,
 }
 
 impl Default for Viewer {
@@ -592,6 +610,7 @@ impl Viewer {
             active_pane: None,
             client_size: None,
             last_refresh: None,
+            cell_size: None,
         }
     }
 
@@ -632,6 +651,14 @@ impl Viewer {
     /// to push a change.
     pub fn set_client_size(&mut self, width: usize, height: usize) {
         self.client_size = Some((width, height));
+    }
+
+    /// Set the size of a cell in pixels, for every pane and for those still to come.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.cell_size = Some(CellSize { width, height });
+        for pane in &mut self.panes {
+            pane.set_cell_size(width, height);
+        }
     }
 
     /// Push a new control-client size to tmux (`refresh-client -C`). Returns the
@@ -1194,7 +1221,11 @@ impl Viewer {
                 pane.resize(*width, *height);
                 rebuilt.push(pane);
             } else {
-                rebuilt.push(Pane::new(*id, *width, *height, &self.colors));
+                let mut pane = Pane::new(*id, *width, *height, &self.colors);
+                if let Some(cell) = self.cell_size {
+                    pane.set_cell_size(cell.width, cell.height);
+                }
+                rebuilt.push(pane);
             }
         }
         self.panes = rebuilt;
@@ -1311,12 +1342,22 @@ fn collect_pane_rects(layout: &Layout, out: &mut Vec<PaneRect>) {
 /// Start over with an empty terminal.
 fn clear_terminal(stream: &mut Stream<TerminalHandler>) {
     let t = stream.terminal_mut();
-    *t = Terminal::new(Options {
-        cols: t.cols,
-        rows: t.rows,
-        colors: t.colors.clone(),
+    let (width_px, height_px) = (t.width_px, t.height_px);
+    *t = new_terminal(t.cols, t.rows, &t.colors);
+    t.width_px = width_px;
+    t.height_px = height_px;
+}
+
+fn new_terminal(cols: CellCountInt, rows: CellCountInt, colors: &Colors) -> Terminal {
+    let mut t = Terminal::new(Options {
+        cols,
+        rows,
+        colors: colors.clone(),
         ..Default::default()
     });
+    // Images from files and shared memory stay off: tmux can be running on another machine.
+    t.screen_mut().kitty_images.png_decoder = Some(decode_png);
+    t
 }
 
 /// Write lines into the scrollback, leaving the primary screen empty.

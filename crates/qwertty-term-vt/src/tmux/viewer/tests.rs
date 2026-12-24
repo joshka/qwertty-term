@@ -394,6 +394,81 @@ fn layout_change_resizes_existing_pane_terminal() {
     );
 }
 
+/// The size in pixels at which a pane draws each of its images.
+fn drawn(v: &Viewer, pane: usize) -> Vec<(u32, u32)> {
+    let window = v.pane(pane).unwrap().terminal().snapshot_window(0);
+    let size = |p: &crate::kitty::render::RenderImagePlacement| (p.dest_width, p.dest_height);
+    window.kitty_placements.iter().map(size).collect()
+}
+
+/// A red pixel, scaled to 4x2 cells.
+const IMAGE: &str = "\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2;/wAA\x1b\\";
+
+#[test]
+fn panes_draw_images_at_their_cell_size() {
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.next(output(0, IMAGE));
+    assert_eq!(drawn(&v, 0), [], "no cell size yet");
+
+    v.set_cell_size(10, 20);
+    assert_eq!(drawn(&v, 0), [(40, 40)]);
+    v.next(layout_change(0, &checksummed("40x30,0,0,0")));
+    assert_eq!(drawn(&v, 0), [(40, 40)], "after a resize");
+
+    // Zoom one pane.
+    v.pane_mut(0).unwrap().set_cell_size(12, 24);
+    assert_eq!(drawn(&v, 0), [(48, 48)]);
+    v.next(layout_change(0, &checksummed("50x30,0,0,0")));
+    assert_eq!(drawn(&v, 0), [(48, 48)], "a resize keeps the zoom");
+}
+
+#[test]
+fn a_new_pane_has_the_cell_size() {
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.set_cell_size(10, 20);
+    v.next(layout_change(
+        0,
+        &checksummed("83x44,0,0{41x44,0,0,0,41x44,42,0,7}"),
+    ));
+    v.next(output(7, IMAGE));
+    assert_eq!(drawn(&v, 7), [(40, 40)]);
+
+    // A pane on its alternate screen starts over with an empty terminal.
+    let pane = v.pane_mut(7).unwrap();
+    clear_terminal(&mut pane.stream);
+    v.next(output(7, IMAGE));
+    assert_eq!(drawn(&v, 7), [(40, 40)], "after starting over");
+}
+
+#[test]
+fn panes_accept_png_but_no_files() {
+    use base64::Engine as _;
+    let base64 = |data: &[u8]| base64::engine::general_purpose::STANDARD.encode(data);
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[1, 2, 3, 255]).unwrap();
+    writer.finish().unwrap();
+    let path = std::env::temp_dir().join(format!("qt-tmux-{}.png", std::process::id()));
+    std::fs::write(&path, &png).unwrap();
+
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.set_cell_size(10, 20);
+    let name = base64(path.to_str().unwrap().as_bytes());
+    v.next(output(0, &format!("\x1b_Ga=T,f=100,t=f,i=1;{name}\x1b\\")));
+    assert_eq!(drawn(&v, 0), [], "tmux can be on another machine");
+    v.next(output(
+        0,
+        &format!("\x1b_Ga=T,f=100,i=2;{}\x1b\\", base64(&png)),
+    ));
+    assert_eq!(drawn(&v, 0), [(1, 1)]);
+    std::fs::remove_file(path).unwrap();
+}
+
 // ---- send-keys (ADR 006 slice 5d input) ------------------------------------
 
 /// A full checksummed layout string for `body` (mirrors the smoke helper).

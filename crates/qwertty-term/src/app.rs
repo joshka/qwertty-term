@@ -802,6 +802,7 @@ impl Surface {
             // The Viewer folds it into its startup sequence, ahead of the first
             // `list-windows`, so the very first layout is already correct.
             let _ = session.set_client_size(self.cols, self.rows);
+            session.set_cell_size(self.font.cell_width, self.font.cell_height);
             self.tmux = Some(session);
             // Control mode is live on this surface: stop painting its grid. tmux's
             // `tmux%` prompt and any stray non-DCS `%…` bytes would otherwise paint
@@ -2885,6 +2886,30 @@ impl Controller {
             range: Option<crate::selection::ScreenRange>,
             focused: bool,
             is_split: bool,
+        }
+
+        // Phase 0: give each pane its cell size and move its animations on.
+        {
+            let mut state = self.0.borrow_mut();
+            let panes: Vec<_> = state
+                .tabs
+                .values()
+                .flat_map(|tab| &tab.surfaces)
+                .filter_map(|(sid, s)| {
+                    let cell = (s.font.cell_width, s.font.cell_height);
+                    Some((*sid, s.display_source()?, cell))
+                })
+                .collect();
+            for (sid, src, (width, height)) in panes {
+                if let Some(session) = state
+                    .tabs
+                    .get_mut(&src.control_tab)
+                    .and_then(|tab| tab.surfaces.get_mut(&src.control_surface))
+                    .and_then(|control| control.tmux.as_mut())
+                {
+                    session.prepare_pane(sid, width, height);
+                }
+            }
         }
 
         // Phase 1: snapshot each display pane's foreign terminal (immutable).
