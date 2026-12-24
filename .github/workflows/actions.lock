@@ -12,7 +12,7 @@ workflows:
         - 'dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31'
         - 'release-plz/action@v0.5.149'
         - 'rust-lang/crates-io-auth-action@v1.0.6'
-        - 'taiki-e/install-action@v2.90.18'
+        - 'taiki-e/install-action@v2.91.3'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'
@@ -63,8 +63,8 @@ dependencies:
         commit: 'sha1-43dc658ea8a4fa76c68a84c0acd17c34169b6e2a'
         owner_id: 43724913
         repo_id: 442947557
-    'taiki-e/install-action@v2.90.18':
-        ref: 'v2.90.18'
-        commit: 'sha1-ddbdb3c12fbe943b2930a6348dda5ca57d70454f'
+    'taiki-e/install-action@v2.91.3':
+        ref: 'v2.91.3'
+        commit: 'sha1-501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c'
         owner_id: 43724913
         repo_id: 442947557
