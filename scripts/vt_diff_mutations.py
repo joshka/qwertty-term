@@ -200,8 +200,8 @@ MUTATIONS = {
     ),
     "glyph-kept-in-reset": (
         VT + "terminal/mod.rs",
-        "        self.glyph_glossary.clear();\n        self.screens.switch_to",
-        "        if !MUTATED { self.glyph_glossary.clear(); } self.screens.switch_to",
+        "self.glyph_glossary.clear();",
+        "if !MUTATED { self.glyph_glossary.clear(); }",
     ),
     "glyph-change-not-redrawn": (
         VT + "terminal/mod.rs",
@@ -308,12 +308,113 @@ MUTATIONS = {
         "primary: location != Location::Standard,",
         "primary: location == Location::Primary || (location == Location::Selection && !MUTATED),",
     ),
+    "dnd-129-requests": (
+        VT + "dnd/target.rs",
+        "s.queue.len() >= MAX_REQUESTS",
+        "s.queue.len() >= MAX_REQUESTS + usize::from(MUTATED)",
+    ),
+    "dnd-stale-request-served": (
+        VT + "dnd/target.rs",
+        "if s.serving != Some(id) {",
+        "if s.serving != Some(id) && !(MUTATED && s.serving.is_some()) {",
+    ),
+    "dnd-request-before-drop": (
+        VT + "dnd/target.rs",
+        "b'r' if !s.dropped => error(",
+        "b'r' if !s.dropped && !(MUTATED && s.hovered) => error(",
+    ),
+    "dnd-half-accepted-on-overflow": (
+        VT + "dnd/target.rs",
+        "DropEvent::Concluded(if s.accepting {",
+        "DropEvent::Concluded(if s.accepting && !MUTATED {",
+    ),
+    "dnd-displaced-drop-unreported": (
+        VT + "dnd/target.rs",
+        "if !s.hovered {\n                    if s.dropped {",
+        "if !s.hovered {\n                    if s.dropped && !MUTATED {",
+    ),
+    "dnd-registration-size-off-by-one": (
+        VT + "dnd/target.rs",
+        "self.registration.len() + p.len() > MAX_MIMES",
+        "self.registration.len() + p.len() > MAX_MIMES + usize::from(MUTATED)",
+    ),
+    "dnd-error-row-over-column": (
+        VT + "dnd/target.rs",
+        "if m.py != 0 {\n        header",
+        "if m.py != 0 && !(MUTATED && m.y != 0) {\n        header",
+    ),
+    "dnd-plain-chunk-size": (
+        VT + "dnd/wire.rs",
+        "if base64 { 3072 } else { 4096 }",
+        "if base64 { 3072 } else if MUTATED { 3072 } else { 4096 }",
+    ),
+    "dnd-signed-overflow-rejected": (
+        VT + "dnd/wire.rs",
+        "unsigned(v)? as i32\n",
+        "if MUTATED { i32::try_from(unsigned(v)?).ok()? } else { unsigned(v)? as i32 }\n",
+    ),
+    "dnd-state-kept": (
+        VT + "dnd/mod.rs",
+        "if !state.target.registered && !state.source.enabled {",
+        "if !MUTATED && !state.target.registered && !state.source.enabled {",
+    ),
+    "dnd-later-packet-metadata": (
+        VT + "dnd/mod.rs",
+        "..state.chunk.unwrap_or(raw)",
+        "..if MUTATED { raw } else { state.chunk.unwrap_or(raw) }",
+    ),
+    "dnd-allowed-operations-replaced": (
+        VT + "dnd/source.rs",
+        "if self.offer.allowed == 0 {\n                        self",
+        "if self.offer.allowed == 0 || MUTATED {\n                        self",
+    ),
+    "dnd-16-images": (
+        VT + "dnd/source.rs",
+        "if n + 1 >= self.images.len() {",
+        "if n + usize::from(!MUTATED) >= self.images.len() {",
+    ),
+    "dnd-image-limit-off-by-one": (
+        VT + "dnd/source.rs",
+        "self.image_bytes > limits.present_bytes",
+        "self.image_bytes > limits.present_bytes + usize::from(MUTATED)",
+    ),
+    "dnd-buffer-limit-by-text": (
+        VT + "dnd/source.rs",
+        "item.decoder.max_len(p.len()) > limits.buffered_bytes",
+        "(if MUTATED { p.len() } else { item.decoder.max_len(p.len()) }) > limits.buffered_bytes",
+    ),
+    "dnd-empty-image-kept": (
+        VT + "dnd/source.rs",
+        "if data.is_empty() {",
+        "if data.is_empty() && !MUTATED {",
+    ),
+    "dnd-image-change-after-drop": (
+        VT + "dnd/source.rs",
+        "if self.offer.phase == Phase::Started {",
+        "if self.offer.phase == Phase::Started || (MUTATED && self.running()) {",
+    ),
+    "dnd-item-requested-twice": (
+        VT + "dnd/source.rs",
+        "if item.requested {",
+        "if item.requested && !MUTATED {",
+    ),
+    "dnd-cancel-unreported": (
+        VT + "dnd/source.rs",
+        "if self.active() {\n            out",
+        "if self.active() && !(MUTATED && self.offer.phase == Phase::Dropped) {\n            out",
+    ),
+    "style-budget-of-rust-item": (
+        VT + "page/page_impl.rs",
+        "let styles_layout = StyleSet::layout_for::<u128>(cap.styles as usize);",
+        "let styles_layout = if MUTATED { StyleSet::layout(cap.styles as usize) } else { StyleSet::layout_for::<u128>(cap.styles as usize) };",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
 
 # Most of the suite's time.
-SLOW = ["generated_base", "generated_wide", "generated_options", "generated_glyphs", "fuzz_inputs_all"]
+SLOW = ["generated_base", "generated_wide", "generated_options", "generated_glyphs", "generated_history",
+        "fuzz_inputs_all"]
 
 SWITCH = """
 /// Whether this run is to break the code in the way `name` says.

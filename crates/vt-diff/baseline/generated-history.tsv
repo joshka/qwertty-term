@@ -1,0 +1,32 @@
+# Cases that differ from the reference. Lines should only ever be removed.
+# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
+# aspect	lane	fingerprint	case
+screens	core	38726a01c8bfd13f	500
+screens	core	8f1497d8a1fc1c51	501
+screens	core	575036a62012c025	502
+screens	core	8f1497d8a1fc1c51	503
+screens	core	8f1497d8a1fc1c51	504
+screens	core	8f1497d8a1fc1c51	505
+screens	core	674777be35a0c908	506
+screens	core	6c22c2dc0740a26e	507
+screens	core	6e3e2550dd574807	508
+screens	core	67c612d456ebb908	509
+screens	core	2fe365d8201b2781	510
+screens	core	27b49338d6c2605b	511
+screens	core	67b9368cff6d6fc4	512
+screens	core	7d39b31833fd111a	513
+screens	core	c7ce894f1fd875e9	514
+screens	core	c603c122c2f58771	515
+screens	core	cdf3eb128755bdab	516
+screens	core	8a6ce19ae5e91154	517
+screens	core	59709b861ba59a28	518
+screens	core	9389bd8149816548	519
+screens	core	c8b1479545888b9d	520
+screens	core	ad9515ca8ac8ea72	521
+screens	core	073abcf966fc2e20	522
+screens	core	1321a82f46649d7f	523
+screens	core	53945d93906eacda	524
+screens	core	86164615ea4e6c9f	525
+screens	core	3b581826f64d79bd	526
+dirty	output	90f2552d5392abb4	655
+dirty	output	7ce1bfc29349a960	683

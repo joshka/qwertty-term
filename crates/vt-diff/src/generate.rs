@@ -283,6 +283,46 @@ fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> T {
     items[rng.below(items.len() as u32) as usize]
 }
 
+/// Case `index` of the history sweep: enough lines to fill every page that the limit allows, at
+/// each width in turn. How many rows then remain depends on the exact size of a page, and lines
+/// with styles, links or clusters make a page hold fewer.
+pub fn history_case(index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0x4157_0000);
+    let rng = &mut rng;
+    let cols = 1 + (index % 250) as u16;
+    let rows = 1 + rng.below(40) as u16;
+    let kind = index / 250 % 5;
+    // At least two pages are always kept, so the smallest limits all mean that.
+    let limit = pick(rng, &[1, 10_000, 10_000, 600_000, 1_100_000]);
+    let pages = if limit < 600_000 { 3 } else { 5 };
+    let lines = (pages * 32_000 / (u32::from(cols) + 1)).min(12_000);
+    let mut out = Vec::new();
+    for i in 0..lines {
+        let text = match kind {
+            0 => "same text here".to_string(),
+            1 => format!(
+                "{i} \x1b[38;2;{};{};3mown style\x1b[m",
+                i % 256,
+                i / 256 % 256
+            ),
+            2 => format!(
+                "\x1b]8;;http://example.com/{}\x1b\\link\x1b]8;;\x1b\\",
+                i % 700
+            ),
+            3 => format!("{i} e\u{301}\u{302} \u{1f469}\u{200d}\u{1f4bb} 世界"),
+            _ => format!("{i} {}", "wraps ".repeat(rng.below(60) as usize)),
+        };
+        out.extend_from_slice(text.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+    Case {
+        cols,
+        rows,
+        scrollback: limit,
+        steps: vec![Step::Feed(out)],
+    }
+}
+
 /// Base64 of a simple TrueType outline, now and then with a mistake in it.
 fn outline(rng: &mut Rng) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

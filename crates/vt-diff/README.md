@@ -48,6 +48,7 @@ If a baseline conflicts, take either side and run the update again.
 | generated-wide    | 10,000 longer ones with resizes and queries | number    |
 | generated-options | 5,000 with options changed as they run      | number    |
 | generated-glyphs  | 5,000 that register and use glyphs          | number    |
+| generated-history | 1,250 that fill the history, at 250 widths  | number    |
 
 The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
 
@@ -90,13 +91,17 @@ It has no baseline, because nothing differs.
 `tests/clipboard.rs` compares OSC 52, OSC 5522 and pasting, which need callbacks that answer. Both
 engines get the same scripts, fixed answers and fixed "random" bytes.
 
+`tests/dnd.rs` compares drag and drop, which the C API leaves out. `dnd-reference/` is a small Zig
+program that runs the scripts on 1.1.0's own code. What it did is recorded in `baseline/dnd.tsv`, so
+the test needs neither Zig nor the library. The top of the test says how to record or see differences.
+
 `tests/write_until.rs` compares where `feed_until` stops, and why, with the C API's
 `ghostty_terminal_vt_write_until`. Every input is run four ways: whole and in small pieces, and with
 all boundaries or one.
 
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 33 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in many ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 

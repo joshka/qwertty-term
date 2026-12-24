@@ -56,7 +56,8 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with 43 more for the parser, formatter, images, scrolled views, options, glyphs and clipboards.
+with 63 more for the parser, formatter, images, scrolled views, options, glyphs, clipboards, drag and
+drop, and history.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -75,7 +76,8 @@ already fixed by `protocols`.
 
 ## Differences now
 
-None, in any area, in 39,259 cases. `output` and `core` fixed the last two, `dirty` and `row-ids`.
+None, in any area, in 39,259 cases. `output` and `core` fixed the last two, `dirty` and `row-ids`. A
+later sweep, of history, has 29 small ones, below.
 
 The formatter is now also compared untrimmed, unwrapped, with three selections per case, and with
 every extra. Nothing differs there either.
@@ -100,6 +102,22 @@ OSC 52, OSC 5522 and pasting match too, with callbacks that answer. `tests/clipb
 every request, reply and paste in 69 written scripts and 20,000 generated ones, about 296,000
 requests. `scripts/vt_diff_mutations.py` breaks the clipboard code in 15 ways, and the test notices
 each.
+
+Drag and drop matches in 320 written scripts and 10,000 generated ones: every event with its fields,
+every byte sent to the program, and whether each input was accepted. The C API leaves it out, so
+`tests/dnd.rs` compares with what a small Zig program recorded from 1.1.0's own code. The test notices
+19 of 19 breaks. Not compared: answering from inside a callback, which works differently here on
+purpose. The engine's own tests cover that.
+
+History is swept at 250 widths with five kinds of text, in 1,250 cases that fill every page the limit
+allows. It found that the number of rows kept differed at 185 widths, often by half, and `memory`
+fixed that. All 1,250 now keep the same rows. The 29 differences left are listed as known in
+`baseline/generated-history.tsv`:
+
+- 27 where a link does not fit in the page. 1.1.0 takes back the number it gave the link, and this
+  engine does not yet. `core` has this. Only the numbers of later links differ, not what is shown.
+- 2 where 1.1.0 redraws only some rows and this engine redraws all. 1.1.0 frees a page and gets a new
+  one at the same address, so it sees no change of page. Redrawing more is harmless.
 
 ## Speed
 
