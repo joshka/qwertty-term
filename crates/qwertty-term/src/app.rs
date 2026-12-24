@@ -11958,7 +11958,8 @@ impl AppDelegate {
 
     /// Image smoke: draw a Kitty image at its own size and one scaled to 4x2
     /// cells, and find both in the surface's pixels, before and after a zoom.
-    /// Also checks the size reports, which use the same cell size.
+    /// Also checks the size reports, which use the same cell size, and that an
+    /// animation plays.
     fn run_images_smoke(&self) {
         use crate::smoke::color_bounds;
         let controller = &self.ivars().controller;
@@ -12014,9 +12015,40 @@ impl AppDelegate {
             fail(format!("the zoom did not change the {:?} cells", cells[0]));
         }
 
+        // An animation with a red frame and a blue one has to change color more
+        // than once, with nothing but the app's own ticks to move it on.
+        controller.feed_surface_output(
+            tab,
+            surface,
+            b"\x1b[2J\x1b[H\x1b_Ga=T,f=24,s=1,v=1,i=3,c=4,r=2,q=2;/wAA\x1b\\\
+              \x1b_Ga=f,i=3,f=24,s=1,v=1,z=100,q=2;AAD/\x1b\\\
+              \x1b_Ga=a,i=3,r=1,z=100,s=3,q=2\x1b\\",
+        );
+        let mut seen: Vec<char> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while seen.len() < 4 && std::time::Instant::now() < deadline {
+            Self::spin(0.02);
+            let Some((pixels, width, ..)) = controller.surface_frame(tab, surface) else {
+                fail("no frame during the animation".into());
+            };
+            let red = color_bounds(&pixels, width, |r, g, b| r > 200 && g < 90 && b < 90);
+            let blue = color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+            let color = match (red, blue) {
+                (Some(_), None) => 'r',
+                (None, Some(_)) => 'b',
+                _ => continue,
+            };
+            if seen.last() != Some(&color) {
+                seen.push(color);
+            }
+        }
+        if seen.len() < 4 {
+            fail(format!("the animation only showed {seen:?}"));
+        }
+
         println!(
             "OK: images smoke — Kitty images have the right size and place with {:?} cells, \
-             and with {:?} cells after a zoom.",
+             and with {:?} cells after a zoom, and an animation plays.",
             cells[0], cells[1]
         );
         std::process::exit(0);
