@@ -3,7 +3,7 @@
 The first stack landed at 78b62f4dfa32. It covers synchronous effects, render holds, feed
 boundaries, controls, cancellation, modes, colors and Unicode 18. The reply stack (bc8be1b4) adds DCS,
 checksums, device and size reports, terminal cursor and reset dispatch, unknown OSC/APC capture,
-program status and raw OSC 133 command bytes. Proof is routing harness resize events
+program status and raw OSC 133 command bytes. The harness now routes resize events
 through `TerminalHandler::resize`. Clipboard grants, drag and drop and the glyph glossary
 remain parked pending Betamax parity. Snapshot owns continuation.
 
@@ -34,8 +34,7 @@ remain parked pending Betamax parity. Snapshot owns continuation.
 - The upstream StringMap URL search tests concern search and click handling. There is no StringMap
   in the Rust stream. GTK codepoint indexing and SIMD UTF-8 counting are outside this engine path.
   The VT decoder has scalar and bulk differential tests.
-- SGR action dispatch uses the handler fallback until the terminal exposes batched attributes.
-  The resulting style count is tested, but the number of transient lookups is not.
+- Core wired batched SGR updates in 008a43c6. The stream test checks resulting style counts.
 
 ## Claims
 
@@ -51,13 +50,15 @@ All 270 static XTGETTCAP values, 32 checksum flag combinations and 25 targeted r
 the reference. The checksum traversal and SGR style test use the existing unsafe page accessors
 under an immutable borrow. Replace those reads when safe page views are available.
 
-The combined branch at 17d0d5354042 has zero known differences on 219 curated cases, 94 seeds,
-the full fuzz suite and 20,000 base cases. All 78 differences in 10,000 wide cases are mode 2048
-resize replies. The harness calls the terminal directly, bypassing the stream handler. The landing
-script owns baseline reductions. Proof measures parsing speed after concurrent builds finish.
+The follow-up at d38f29e009b0 passed 2,368 active VT tests and the release reference comparison.
+Zero stream differences remain across 219 curated cases, 94 seeds, the full fuzz suite, 20,000 base
+and 10,000 wide cases. Routing resize through the handler fixed all 78 remaining mode 2048 replies.
+The new comparisons still flag dirty rows and row IDs in other lanes. Proof measures parsing speed
+after concurrent builds finish.
 
-Follow-up probes for origin-mode CHA, VPA, HPR and VPR, default cursor blink, mode 5522 without a
-clipboard read effect and empty OSC 22 all passed against the combined branch.
+Follow-up probes cover origin-mode CHA, VPA, HPR and VPR, default cursor blink, mode 5522 with
+and without clipboard read support and empty OSC 22 with both terminators. The follow-up passed
+2,359 VT tests in release and slow_runtime_safety before the combined rebase.
 
 Reply stack passed 2,177 engine tests in debug, release and slow_runtime_safety plus 353 app unit
 tests, the app integrations, fmt, pinned Clippy, Markdown lint and the reference suite.
