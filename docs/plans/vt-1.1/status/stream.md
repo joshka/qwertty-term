@@ -1,10 +1,10 @@
 # Stream
 
 The first stack landed at 78b62f4dfa32. It covers synchronous effects, render holds, feed
-boundaries, controls, cancellation, modes, colors and Unicode 18. The reply stack adds DCS,
+boundaries, controls, cancellation, modes, colors and Unicode 18. The reply stack (bc8be1b4) adds DCS,
 checksums, device and size reports, terminal cursor and reset dispatch, unknown OSC/APC capture,
-program status and raw OSC 133 command bytes. The comparison harness needs to route resize through
-`TerminalHandler::resize` (proof notified). Clipboard grants, drag and drop and the glyph glossary
+program status and raw OSC 133 command bytes. Proof is routing harness resize events
+through `TerminalHandler::resize`. Clipboard grants, drag and drop and the glyph glossary
 remain parked pending Betamax parity. Snapshot owns continuation.
 
 ## Decisions to justify
@@ -26,6 +26,17 @@ remain parked pending Betamax parity. Snapshot owns continuation.
 - Zig failing-allocator and C-layout tests have no Rust equivalent here. Rust allocation failure
   aborts. The C adapter owns ABI checks. GTK text indexing is outside Betamax.
 
+## Test scope
+
+- The snapshot wrapper covers continuation. The protocol parsers cover kitty color and clipboard
+  refusal. Clipboard transactions and grants, their streaming base64 tests, secure random overrides,
+  drag and drop and font glyphs await the corresponding host features after Betamax parity.
+- The upstream StringMap URL search tests concern search and click handling. There is no StringMap
+  in the Rust stream. GTK codepoint indexing and SIMD UTF-8 counting are outside this engine path.
+  The VT decoder has scalar and bulk differential tests.
+- SGR action dispatch uses the handler fallback until the terminal exposes batched attributes.
+  The resulting style count is tested, but the number of transient lookups is not.
+
 ## Claims
 
 The protocols lane handed off DCS parsing. App changes configure the terminal name and test
@@ -40,12 +51,13 @@ All 270 static XTGETTCAP values, 32 checksum flag combinations and 25 targeted r
 the reference. The checksum traversal and SGR style test use the existing unsafe page accessors
 under an immutable borrow. Replace those reads when safe page views are available.
 
-After core and protocol integration, all 205 stream tests passed including the external corpus.
-The earlier DECRQSS underline and overline failures are fixed. Triage on 78b62f4dfa32 plus replies
-found 0 mode or color differences in 30,313 cases. All 57 input differences reduce to mouse shape
-after RIS. Of 136 reply differences, 78 reduce to mode 2048 resize in the harness. The rest involve
-image removal or cursor positions after erase and reflow. Core is addressing those paths.
-The landing script owns baseline reductions. The coordinator runs the speed floors.
+The combined branch at 17d0d5354042 has zero known differences on 219 curated cases, 94 seeds,
+the full fuzz suite and 20,000 base cases. All 78 differences in 10,000 wide cases are mode 2048
+resize replies. The harness calls the terminal directly, bypassing the stream handler. The landing
+script owns baseline reductions. Proof measures parsing speed after concurrent builds finish.
+
+Follow-up probes for origin-mode CHA, VPA, HPR and VPR, default cursor blink, mode 5522 without a
+clipboard read effect and empty OSC 22 all passed against the combined branch.
 
 Reply stack passed 2,177 engine tests in debug, release and slow_runtime_safety plus 353 app unit
 tests, the app integrations, fmt, pinned Clippy, Markdown lint and the reference suite.

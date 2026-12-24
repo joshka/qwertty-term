@@ -183,11 +183,13 @@ fn resize_releases_hold_before_reporting_geometry() {
 #[test]
 fn empty_mouse_shape_restores_text_pointer() {
     use crate::terminal::MouseShape;
-    let mut s = term(10, 10);
-    s.feed(b"\x1b]22;pointer\x07");
-    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Pointer);
-    s.feed(b"\x1b]22;\x1b\\");
-    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Text);
+    for end in ["\x07", "\x1b\\"] {
+        let mut s = term(10, 10);
+        s.feed(b"\x1b]22;pointer\x07");
+        assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Pointer);
+        s.feed(format!("\x1b]22;{end}").as_bytes());
+        assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Text);
+    }
 }
 
 struct ReportHost;

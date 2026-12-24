@@ -180,3 +180,70 @@ fn full_reset() {
     assert!(t.modes.get(Mode::Wraparound));
     assert_eq!(t.plain_string(), "");
 }
+
+#[test]
+fn origin_mode_axis_moves_preserve_the_other_axis() {
+    let mut s = term(5, 3);
+    s.feed(b"\x1b[2;3r\x1b[?6h\x1b[2G");
+    assert_eq!(cursor(&s), (1, 1));
+    s.feed(b"\x1b[2a");
+    assert_eq!(cursor(&s), (3, 1));
+
+    // With both margins offset, reapplying even the unmodified coordinate
+    // as an absolute row or column would add its margin twice.
+    let mut s = term(7, 6);
+    s.feed(b"\x1b[?69h\x1b[2;6s\x1b[2;5r\x1b[?6h\x1b[2;2H");
+    assert_eq!(cursor(&s), (2, 2));
+    s.feed(b"\x1b[1d");
+    assert_eq!(cursor(&s), (2, 1));
+    s.feed(b"\x1b[1e");
+    assert_eq!(cursor(&s), (2, 2));
+    s.feed(b"\x1b[1a");
+    assert_eq!(cursor(&s), (3, 2));
+    s.feed(b"\x1b[1G");
+    assert_eq!(cursor(&s), (1, 2));
+    s.feed(b"\x1b[99a\x1b[99e");
+    assert_eq!(cursor(&s), (5, 4));
+}
+
+#[test]
+fn decscusr_tracks_default_blink_only_for_default_style() {
+    let mut s = term(5, 3);
+    s.handler.terminal.set_default_cursor_blink(Some(true));
+    s.feed(b"\x1b[2 q\x1b[0 q");
+    assert!(s.handler.terminal.modes.get(Mode::CursorBlinking));
+    s.handler.terminal.set_default_cursor_blink(Some(false));
+    assert!(!s.handler.terminal.modes.get(Mode::CursorBlinking));
+    s.handler.terminal.set_default_cursor_blink(None);
+    assert!(s.handler.terminal.modes.get(Mode::CursorBlinking));
+    s.handler.terminal.set_default_cursor_blink(Some(false));
+    s.feed(b"\x1b[2 q");
+    s.handler.terminal.set_default_cursor_blink(Some(true));
+    assert!(!s.handler.terminal.modes.get(Mode::CursorBlinking));
+}
+
+#[test]
+fn paste_events_unrecognized_without_clipboard_read() {
+    let mut s = term(5, 3);
+    s.feed(b"\x1b[?5522$p\x1b[?5522h\x1b[?5522$p");
+    assert_eq!(s.handler.take_output(), b"\x1b[?5522;0$y\x1b[?5522;0$y");
+}
+
+#[test]
+fn paste_events_report_mode_when_clipboard_read_is_available() {
+    use super::{EffectKind, Effects};
+    struct Host;
+    impl Effects for Host {
+        fn supports(&self, kind: EffectKind) -> bool {
+            matches!(kind, EffectKind::WritePty | EffectKind::ClipboardRead)
+        }
+
+        fn write_pty(&mut self, ctx: &mut TerminalHandler, bytes: &[u8]) {
+            ctx.output.extend_from_slice(bytes);
+        }
+    }
+    let mut s = term(5, 3);
+    s.handler.set_effects(Box::new(Host));
+    s.feed(b"\x1b[?5522$p\x1b[?5522h\x1b[?5522$p");
+    assert_eq!(s.handler.take_output(), b"\x1b[?5522;2$y\x1b[?5522;1$y");
+}
