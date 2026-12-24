@@ -1,55 +1,20 @@
-//! Kitty graphics command execution against a live [`Terminal`] (port of
-//! `src/terminal/kitty/graphics_exec.zig`, commit `2da015cd6`).
-//!
-//! [`execute`] is the top of the subsystem: it takes a fully-parsed
-//! [`command::Command`] (produced by [`command::Parser`] from the APC payload)
-//! and applies it to the terminal's active-screen [`ImageStorage`], returning an
-//! optional [`Response`] that the stream handler writes back out the reply queue.
-//!
-//! This is the layer that couples the renderer-independent kitty *model*
-//! ([`command`]/[`image`]/[`storage`](super::storage)) to the live `Terminal`:
-//! it advances the cursor for `T`/`p` placements, tracks placement pins against
-//! the active screen's [`crate::pagelist::PageList`], carries the `q`
-//! (quiet-mode) inheritance rule across chunked transmissions, and applies the
-//! quiet filter to decide whether a response is emitted.
-//!
-//! # Decoder / medium seams
-//!
-//! Upstream calls into a linked PNG decoder (wuffs) and reads file/shm media
-//! from the OS. This port keeps both behind seams: [`execute`] uses
-//! [`image::NoDecoder`] (no zlib/png) and rejects all non-`direct` media, which
-//! matches the default `image_limits = .direct` (all path-media disabled) that
-//! the model ships with. A future integration can call
-//! [`execute_with`] with a real decoder and medium reader.
+//! Kitty graphics commands against the live terminal (graphics_exec.zig, vt-1.1.0).
+//! Uploads belong to the active screen. Continuations contribute bytes and
+//! may change quiet mode, but retain the opening command's identifiers,
+//! frame parameters and deferred display.
 
-use super::command::{self, Command, Response};
-use super::image::{self, Image, ImageDecoder, LoadingImage};
-use super::storage::{Location, Placement};
+use super::animation;
+use super::command::{self, Command, Control, Response};
+use super::image::{self, ImageDecoder, LoadingImage};
+use super::storage::{Location, Placement, PlacementKey, Relative};
 use crate::terminal::Terminal;
 
-/// Execute a kitty graphics command against the terminal using the default
-/// (no-op) decoder and a medium reader that rejects all non-direct media. Port
-/// of `graphics_exec.execute`.
-///
-/// This never fails; the returned [`Response`], if any, may carry an error
-/// message but the terminal is always left in a recoverable state.
 pub fn execute(terminal: &mut Terminal, cmd: &Command) -> Option<Response> {
-    execute_with(terminal, cmd, &image::NoDecoder, reject_non_direct)
+    let decoder = image::Decoder(terminal.screen().kitty_images.png_decoder);
+    execute_with(terminal, cmd, &decoder, image::read_medium)
 }
 
-/// A medium reader that rejects every non-direct transmission medium. The direct
-/// medium never reaches this seam (it is handled inline by
-/// [`LoadingImage::init`]). Matches the default `.direct` limits.
-fn reject_non_direct(
-    _medium: command::Medium,
-    _t: command::Transmission,
-    _data: &[u8],
-) -> Result<Vec<u8>, image::Error> {
-    Err(image::Error::UnsupportedMedium)
-}
-
-/// Execute with a caller-supplied decoder and medium reader. Port of
-/// `graphics_exec.execute` (`graphics_exec.zig:23-91`).
+/// Execute with an embedding application's decoder and medium reader.
 pub fn execute_with(
     terminal: &mut Terminal,
     cmd: &Command,
@@ -57,241 +22,260 @@ pub fn execute_with(
     read_medium: impl Fn(command::Medium, command::Transmission, &[u8]) -> Result<Vec<u8>, image::Error>
     + Copy,
 ) -> Option<Response> {
-    // If storage is disabled then the whole protocol is disabled: we don't even
-    // respond to queries, so the terminal acts as if the feature is unsupported.
-    if !terminal.screen().kitty_images.enabled() {
+    let storage = &terminal.screen().kitty_images;
+    if !storage.enabled() {
         return None;
     }
-
-    // The quiet setting controls the response. It is a `var` in Zig because for
-    // chunked transmissions it can be adjusted from the in-progress load.
     let mut quiet = cmd.quiet;
-
-    let resp: Option<Response> = match &cmd.control {
-        command::Control::Query(_) => Some(query(cmd, decoder, read_medium)),
-        command::Control::Display(_) => Some(display(terminal, cmd)),
-        command::Control::Delete(_) => Some(delete(terminal, cmd)),
-
-        command::Control::Transmit(_) | command::Control::TransmitAndDisplay { .. } => {
-            // The `q` setting for a transmission is complicated: it inherits the
-            // value from the starting chunk unless `q >= 1` on this command, in
-            // which case that becomes the new `q` setting for the transfer.
-            // Port of `graphics_exec.zig:56-67`.
-            if let Some(loading) = terminal.screen().kitty_loading.as_ref() {
-                match cmd.quiet {
-                    // q=0: use whatever the start command's value was.
-                    command::Quiet::No => quiet = loading.quiet,
-                    // q>=1: use the new value (we're already set to it, since
-                    // `quiet == cmd.quiet` here), and persist it onto the
-                    // in-progress load. Port of the `assert(quiet == tag)` +
-                    // `loading.quiet = tag` in `graphics_exec.zig:62-65`.
-                    command::Quiet::Ok | command::Quiet::Failures => {
-                        debug_assert_eq!(quiet, cmd.quiet);
-                        let _ = loading;
-                        if let Some(loading) = terminal.screen_mut().kitty_loading.as_mut() {
-                            loading.quiet = cmd.quiet;
-                        }
-                    }
+    let ids = cmd.control.identifiers();
+    let mut response = Response {
+        id: ids.image_id,
+        image_number: ids.image_number,
+        placement_id: ids.placement_id,
+        ..Default::default()
+    };
+    // Reject before any action can interrupt an upload or mutate storage.
+    if ids.image_id != 0 && ids.image_number != 0 {
+        response.message = "EINVAL: image ID and number are mutually exclusive".into();
+        return (quiet != command::Quiet::Failures).then_some(response);
+    }
+    let resp = match &cmd.control {
+        Control::Query(t) => {
+            if t.image_id == 0 {
+                return None;
+            }
+            if let Err(err) = LoadingImage::init(cmd, storage.image_limits, decoder, read_medium)
+                .and_then(|mut l| l.complete(decoder))
+            {
+                encode_error(&mut response, err);
+            }
+            response
+        }
+        Control::Display(_) => display(terminal, cmd),
+        Control::Delete(d) => {
+            abandon_load(terminal);
+            delete(terminal, d.action);
+            return None;
+        }
+        Control::Transmit(_)
+        | Control::TransmitAndDisplay { .. }
+        | Control::TransmitAnimationFrame(_) => {
+            let t = cmd.transmission().unwrap();
+            if t.medium != command::Medium::Direct {
+                abandon_load(terminal);
+            }
+            if let Some(load) = &mut terminal.screen_mut().kitty_loading {
+                if quiet == command::Quiet::No {
+                    quiet = load.quiet
+                } else {
+                    load.quiet = quiet
                 }
             }
-
-            Some(transmit(terminal, cmd, decoder, read_medium))
+            transmit(terminal, cmd, decoder, read_medium)
         }
-
-        command::Control::TransmitAnimationFrame(_)
-        | command::Control::ControlAnimation(_)
-        | command::Control::ComposeAnimation(_) => Some(Response {
-            message: "ERROR: unimplemented action".to_string(),
-            ..Response::default()
-        }),
+        Control::ControlAnimation(a) => {
+            animation::control(&mut terminal.screen_mut().kitty_images, a)
+        }
+        Control::ComposeAnimation(c) => {
+            animation::compose(&mut terminal.screen_mut().kitty_images, c)
+        }
     };
-
-    // Handle the quiet settings (`graphics_exec.zig:78-88`).
-    let resp = resp?;
     match quiet {
-        command::Quiet::No => {
-            if resp.is_empty() {
-                None
-            } else {
-                Some(resp)
-            }
-        }
-        command::Quiet::Ok => {
-            if resp.ok() {
-                None
-            } else {
-                Some(resp)
-            }
-        }
-        command::Quiet::Failures => None,
+        command::Quiet::No if !resp.is_empty() => Some(resp),
+        command::Quiet::Ok if !resp.ok() => Some(resp),
+        _ => None,
     }
 }
 
-/// Execute a "query" command: attempt to load an image and respond with
-/// success/error, but never persist anything. Port of `graphics_exec.query`.
-fn query(
-    cmd: &Command,
-    decoder: &dyn ImageDecoder,
-    read_medium: impl Fn(command::Medium, command::Transmission, &[u8]) -> Result<Vec<u8>, image::Error>,
-) -> Response {
-    let t = match &cmd.control {
-        command::Control::Query(t) => *t,
-        _ => unreachable!("query called on non-query command"),
-    };
+fn delete(terminal: &mut Terminal, action: command::Delete) {
+    let geo = geometry(terminal);
+    let s = terminal.screen_mut();
+    s.kitty_images
+        .delete(&mut s.pages, &geo, (s.cursor.x, s.cursor.y), action);
+}
 
-    // Query requires an image ID. We cannot send a response without one either,
-    // but we return the error which is logged downstream.
-    if t.image_id == 0 {
-        return Response {
-            message: "EINVAL: image ID required".to_string(),
-            ..Response::default()
-        };
-    }
-
-    let mut result = Response {
-        id: t.image_id,
-        image_number: t.image_number,
-        placement_id: t.placement_id,
-        message: "OK".to_string(),
-    };
-
-    // Attempt to load the image. If we cannot, set the appropriate error.
-    // The default `.direct` limits are used (query never persists so storage
-    // limits are irrelevant); the loaded image is dropped immediately.
-    match LoadingImage::init(cmd, image::Limits::DIRECT, decoder, |m, tt, d| {
-        read_medium(m, tt, d)
-    }) {
-        Ok(_loading) => result,
-        Err(err) => {
-            encode_error(&mut result, err);
-            result
-        }
+fn delete_replaced(terminal: &mut Terminal, id: u32) {
+    if id != 0 {
+        delete(
+            terminal,
+            command::Delete::Id {
+                image_id: id,
+                placement_id: 0,
+                delete: true,
+            },
+        );
     }
 }
 
-/// Transmit image data: load, validate, and store the image. Does not display.
-/// Port of `graphics_exec.transmit`.
+fn abandon_load(terminal: &mut Terminal) {
+    if let Some(load) = terminal.screen_mut().kitty_loading.take()
+        && load.frame.is_none()
+    {
+        delete_replaced(terminal, load.response.id);
+    }
+}
+
 fn transmit(
     terminal: &mut Terminal,
     cmd: &Command,
     decoder: &dyn ImageDecoder,
-    read_medium: impl Fn(command::Medium, command::Transmission, &[u8]) -> Result<Vec<u8>, image::Error>
-    + Copy,
+    read_medium: impl Fn(command::Medium, command::Transmission, &[u8]) -> Result<Vec<u8>, image::Error>,
 ) -> Response {
-    let t = cmd
-        .transmission()
-        .expect("transmit called on non-transmit command");
-    let mut result = Response {
-        id: t.image_id,
-        image_number: t.image_number,
-        placement_id: t.placement_id,
-        message: "OK".to_string(),
-    };
-    if t.image_id > 0 && t.image_number > 0 {
-        return Response {
-            message: "EINVAL: image ID and number are mutually exclusive".to_string(),
-            ..Response::default()
+    let t = cmd.transmission().unwrap();
+    let screen = terminal.screen_mut();
+    let storage = &mut screen.kitty_images;
+    let mut load = if let Some(mut load) = screen.kitty_loading.take() {
+        if load.data.len().saturating_add(cmd.data.len()) > storage.total_limit {
+            let mut response = std::mem::take(&mut load.response);
+            if load.frame.is_none() {
+                delete_replaced(terminal, response.id);
+            }
+            encode_error(&mut response, image::Error::OutOfMemory);
+            return response;
+        }
+        if let Err(err) = load.add_data(&cmd.data) {
+            let mut response = load.response.clone();
+            let frame = load.frame.is_some();
+            screen.kitty_loading = Some(load);
+            if !frame {
+                delete_replaced(terminal, response.id);
+            }
+            encode_error(&mut response, err);
+            return response;
+        }
+        load
+    } else if matches!(cmd.control, Control::TransmitAnimationFrame(_)) {
+        match animation::start_frame(storage, cmd, decoder, read_medium) {
+            Ok(load) => load,
+            Err(response) => return response,
+        }
+    } else {
+        let mut load = match LoadingImage::init(cmd, storage.image_limits, decoder, read_medium) {
+            Ok(load) => load,
+            Err(err) => {
+                delete_replaced(terminal, t.image_id);
+                let mut response = Response {
+                    id: t.image_id,
+                    image_number: t.image_number,
+                    placement_id: t.placement_id,
+                    ..Default::default()
+                };
+                encode_error(&mut response, err);
+                return response;
+            }
         };
+        if load.image.id == 0 {
+            load.image.implicit_id = load.image.number == 0;
+            load.image.id = storage.next_image_id(load.image.implicit_id);
+        }
+        load
+    };
+
+    if t.more_chunks {
+        if load.data.len() > storage.total_limit {
+            delete_replaced(terminal, load.response.id);
+            encode_error(&mut load.response, image::Error::OutOfMemory);
+            return load.response;
+        }
+        screen.kitty_loading = Some(load);
+        return Response::default();
+    }
+    if load.frame.is_some() {
+        return animation::complete_frame(storage, &mut screen.pages, &mut load, decoder);
     }
 
-    let load = match load_and_add_image(terminal, cmd, decoder, read_medium) {
-        Ok(load) => load,
+    let result = load.complete(decoder);
+    // Keep the original visible during a retransmission. Completion, even
+    // a failed one, retires the old image and any dependent placements.
+    let mut response = load.response;
+    delete_replaced(terminal, response.id);
+    let screen = terminal.screen_mut();
+    let image = match result {
+        Ok(image) => image,
         Err(err) => {
-            encode_error(&mut result, err);
-            return result;
+            encode_error(&mut response, err);
+            return response;
         }
     };
-
-    // If we're also displaying, do it now (this fn does both transmit and
-    // transmit-and-display). Display may be deferred if multi-chunk.
-    if let Some(d) = load.display {
-        debug_assert!(!load.more);
-        let mut d_copy = d;
-        d_copy.image_id = load.image_id;
-        let display_cmd = Command {
-            control: command::Control::Display(d_copy),
-            quiet: cmd.quiet,
-            data: Vec::new(),
-        };
-        result = display(terminal, &display_cmd);
+    let id = image.id;
+    let implicit = image.implicit_id;
+    if screen
+        .kitty_images
+        .add_image(&mut screen.pages, image)
+        .is_err()
+    {
+        encode_error(&mut response, image::Error::OutOfMemory);
+        return response;
     }
-
-    // More chunks expected: no response.
-    if load.more {
+    if let Some(mut d) = load.display {
+        d.image_id = id;
+        response = display(
+            terminal,
+            &Command {
+                control: Control::Display(d),
+                quiet: cmd.quiet,
+                data: Vec::new(),
+            },
+        );
+    }
+    if implicit {
         return Response::default();
     }
-
-    // Auto-assigned (implicit) IDs are not responded to.
-    if load.implicit_id {
-        return Response::default();
-    }
-
-    // After the image is added, set the ID in case it changed.
-    result.id = load.image_id;
-    result
+    response.id = id;
+    response
 }
 
-/// Display a previously-transmitted image at the cursor. Port of
-/// `graphics_exec.display`.
 fn display(terminal: &mut Terminal, cmd: &Command) -> Response {
-    let d = cmd
-        .display()
-        .expect("display called on non-display command");
-
-    // Display requires an image ID or number.
-    if d.image_id == 0 && d.image_number == 0 {
-        return Response {
-            message: "EINVAL: image ID or number required".to_string(),
-            ..Response::default()
-        };
-    }
-
+    let d = cmd.display().unwrap();
     let mut result = Response {
         id: d.image_id,
         image_number: d.image_number,
         placement_id: d.placement_id,
-        message: "OK".to_string(),
+        ..Default::default()
     };
-
-    // Verify the requested image exists.
-    let img_id = {
-        let storage = &terminal.screen().kitty_images;
-        let img = if d.image_id != 0 {
-            storage.image_by_id(d.image_id)
-        } else {
-            storage.image_by_number(d.image_number)
-        };
-        match img {
-            Some(img) => img.id,
-            None => {
-                result.message = "ENOENT: image not found".to_string();
+    if result.is_empty() {
+        result.message = "EINVAL: image ID or number required".into();
+        return result;
+    }
+    if d.virtual_placement && d.parent_id > 0 {
+        result.message = "EINVAL: virtual placement cannot refer to a parent".into();
+        return result;
+    }
+    let geo = geometry(terminal);
+    let screen = terminal.screen_mut();
+    let storage = &mut screen.kitty_images;
+    let img = if d.image_id != 0 {
+        storage.image_by_id(d.image_id)
+    } else {
+        storage.image_by_number(d.image_number)
+    };
+    let Some(img) = img else {
+        result.message = "ENOENT: image not found".into();
+        return result;
+    };
+    result.id = img.id;
+    let location = if d.virtual_placement {
+        Location::Virtual
+    } else if d.parent_id != 0 {
+        let child =
+            (d.placement_id != 0).then(|| PlacementKey::external(result.id, d.placement_id));
+        match storage.resolve_parent(&mut screen.pages, child, d.parent_id, d.parent_placement_id) {
+            Ok(parent) => Location::Relative(Relative {
+                parent,
+                horizontal_offset: d.horizontal_offset,
+                vertical_offset: d.vertical_offset,
+            }),
+            Err(message) => {
+                result.message = message.into();
                 return result;
             }
         }
-    };
-
-    // Make sure our response has the image id in case we looked up by number.
-    result.id = img_id;
-
-    // Determine the placement location.
-    let location: Location = if d.virtual_placement {
-        // Virtual placements are not tracked.
-        if d.parent_id > 0 {
-            result.message = "EINVAL: virtual placement cannot refer to a parent".to_string();
-            return result;
-        }
-        Location::Virtual
     } else {
-        // Track a new pin for our cursor. The cursor is always tracked but we
-        // don't want this one to move with the cursor.
-        let screen = terminal.screen_mut();
-        // SAFETY: the cursor's page_pin is a live tracked pin in `pages`.
-        let cursor_pin = unsafe { *screen.cursor.page_pin };
-        let pin = screen.pages.track_pin(cursor_pin);
-        Location::Pin(pin)
+        // SAFETY: the cursor owns a tracked pin in this screen's list.
+        let mut pin = unsafe { *screen.cursor.page_pin };
+        pin.garbage = false;
+        Location::Pin(screen.pages.track_pin(pin))
     };
-
-    // Build the placement.
     let mut p = Placement::new(location);
     p.x_offset = d.x_offset;
     p.y_offset = d.y_offset;
@@ -302,161 +286,50 @@ fn display(terminal: &mut Terminal, cmd: &Command) -> Response {
     p.columns = d.columns;
     p.rows = d.rows;
     p.z = d.z;
-
-    // Add the placement.
-    terminal
-        .screen_mut()
-        .kitty_images
-        .add_placement(img_id, result.placement_id, p);
-
-    // Apply cursor movement. This only applies to pin (non-virtual) placements.
-    if let Location::Pin(pin) = p.location
-        && d.cursor_movement.0 == command::CursorMovement::After
+    let (x, y) = p.cell_offset(&geo);
+    if geo.width_px >= u32::from(geo.cols) {
+        p.x_offset = x
+    }
+    if geo.height_px >= u32::from(geo.rows) {
+        p.y_offset = y
+    }
+    if storage
+        .add_placement(&mut screen.pages, result.id, result.placement_id, p)
+        .is_err()
     {
-        // Compute the grid size the placement occupies.
-        let (cols, rows) = {
-            let screen = terminal.screen();
-            let img = screen
-                .kitty_images
-                .image_by_id(img_id)
-                .expect("image just confirmed to exist");
-            let geo = geometry(terminal);
-            p.grid_size(img, &geo)
+        p.deinit(&mut screen.pages);
+        encode_error(&mut result, image::Error::OutOfMemory);
+        return result;
+    }
+    if matches!(location, Location::Pin(_)) && d.cursor_movement.0 == command::CursorMovement::After
+    {
+        let (cols, rows) = p.grid_size(&storage.images[&result.id], &geo);
+        let cursor = &screen.cursor;
+        let target = u32::from(cursor.x).saturating_add(cols);
+        let wraps = target >= u32::from(geo.cols);
+        let requested = rows.saturating_sub(1).saturating_add(u32::from(wraps));
+        let (x, y) = (cursor.x, cursor.y);
+        let region = terminal.scrolling_region;
+        let before_scroll = if (region.top..=region.bottom).contains(&y)
+            && (region.left..=region.right).contains(&x)
+        {
+            region.bottom - y
+        } else {
+            0
         };
-
-        // Move the cursor down `rows` lines using index() (honors scroll region).
-        for _ in 0..rows {
+        // Bound work independently of client-supplied dimensions.
+        for _ in 0..requested.min(u32::from(before_scroll) + u32::from(geo.rows)) {
             terminal.index();
         }
-
-        // SAFETY: `pin` is a live tracked placement pin.
-        let pin_x = unsafe { (*pin).x() };
-        let new_y = terminal.screen().cursor.y as usize;
-        terminal.set_cursor_pos(new_y + 1, pin_x as usize + cols as usize + 1);
+        let screen = terminal.screen_mut();
+        screen.cursor.pending_wrap = false;
+        screen.cursor_horizontal_absolute(if wraps { 0 } else { target as _ });
     }
-
     result
 }
 
-/// Delete image(s)/placement(s). Port of `graphics_exec.delete`.
-fn delete(terminal: &mut Terminal, cmd: &Command) -> Response {
-    let del = match &cmd.control {
-        command::Control::Delete(d) => *d,
-        _ => unreachable!("delete called on non-delete command"),
-    };
-
-    let geo = geometry(terminal);
-    let screen = terminal.screen_mut();
-    let cursor = (screen.cursor.x, screen.cursor.y);
-    // Split-borrow the screen so storage.delete can hold `&mut pages` while the
-    // storage is also borrowed mutably (disjoint fields of `Screen`).
-    let crate::screen::Screen {
-        kitty_images,
-        pages,
-        ..
-    } = screen;
-    kitty_images.delete(pages, &geo, cursor, del);
-
-    // Delete never responds on success.
-    Response::default()
-}
-
-/// The successful result of loading (and possibly deferring) an image.
-struct LoadResult {
-    /// The final image id (0 for a still-chunking transfer without an id).
-    image_id: u32,
-    /// True if the image's id was auto-assigned (implicit) — should not respond.
-    implicit_id: bool,
-    /// True if more chunks are expected (do not respond, do not display).
-    more: bool,
-    /// A deferred display, if the command was transmit-and-display.
-    display: Option<command::Display>,
-}
-
-/// Load an image (handling chunking) and add it to storage on completion. Port
-/// of `graphics_exec.loadAndAddImage`.
-fn load_and_add_image(
-    terminal: &mut Terminal,
-    cmd: &Command,
-    decoder: &dyn ImageDecoder,
-    read_medium: impl Fn(command::Medium, command::Transmission, &[u8]) -> Result<Vec<u8>, image::Error>,
-) -> Result<LoadResult, image::Error> {
-    let t = cmd
-        .transmission()
-        .expect("load_and_add_image on non-transmit command");
-
-    // Determine our (loading) image: continue an in-progress chunked transfer,
-    // or start a new one.
-    let mut loading: LoadingImage = if terminal.screen().kitty_loading.is_some() {
-        // Continue the in-progress transfer.
-        let more = t.more_chunks;
-        {
-            let loading = terminal.screen_mut().kitty_loading.as_mut().unwrap();
-            loading.add_data(&cmd.data)?;
-        }
-
-        // If we have more, we're done for now (defer completion). The display,
-        // if any, stays deferred too — it is only surfaced on the chunk that
-        // completes the transfer, matching the opening branch below.
-        if more {
-            let image_id = terminal.screen().kitty_loading.as_ref().unwrap().image.id;
-            return Ok(LoadResult {
-                image_id,
-                implicit_id: false,
-                more: true,
-                display: None,
-            });
-        }
-
-        // No more chunks: take the loading image out to complete it.
-        terminal.screen_mut().kitty_loading.take().unwrap()
-    } else {
-        let limits = terminal.screen().kitty_images.image_limits;
-        LoadingImage::init(cmd, limits, decoder, |m, tt, d| read_medium(m, tt, d))?
-    };
-
-    // If the image has no ID, assign one.
-    if loading.image.id == 0 {
-        let storage = &mut terminal.screen_mut().kitty_images;
-        loading.image.id = storage.next_image_id;
-        storage.next_image_id = storage.next_image_id.wrapping_add(1);
-
-        // If it also has no number, its auto-ID is "implicit".
-        if loading.image.number == 0 {
-            loading.image.implicit_id = true;
-        }
-    }
-
-    // If this is chunked, this is the beginning of a new chunked transmission.
-    if t.more_chunks {
-        let image_id = loading.image.id;
-        terminal.screen_mut().kitty_loading = Some(loading);
-        return Ok(LoadResult {
-            image_id,
-            implicit_id: false,
-            more: true,
-            display: None,
-        });
-    }
-
-    // Validate and store the image.
-    let display = loading.display;
-    let img: Image = loading.complete(decoder)?;
-    let image_id = img.id;
-    let implicit_id = img.implicit_id;
-    terminal
-        .screen_mut()
-        .kitty_images
-        .add_image(img)
-        .map_err(|_| image::Error::OutOfMemory)?;
-
-    Ok(LoadResult {
-        image_id,
-        implicit_id,
-        more: false,
-        display,
-    })
-}
+#[cfg(test)]
+mod parity;
 
 /// Snapshot the terminal geometry the placement model reads. Port of the ad-hoc
 /// `t.cols`/`t.rows`/`t.width_px`/`t.height_px` reads in the Zig exec/storage.
@@ -470,9 +343,10 @@ fn geometry(terminal: &Terminal) -> super::TerminalGeometry {
 }
 
 /// Encode an error code into a response message. Port of `graphics_exec.encodeError`.
-fn encode_error(r: &mut Response, err: image::Error) {
+pub(super) fn encode_error(r: &mut Response, err: image::Error) {
     r.message = match err {
         image::Error::OutOfMemory => "ENOMEM: out of memory",
+        image::Error::InsufficientData => "ENODATA: insufficient data",
         image::Error::InvalidData => "EINVAL: invalid data",
         image::Error::DecompressionFailed => "EINVAL: decompression failed",
         image::Error::FilePathTooLong => "EINVAL: file path too long",
