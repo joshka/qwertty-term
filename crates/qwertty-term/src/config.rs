@@ -15,8 +15,9 @@
 //! includes, then CLI `--key=value` overrides. `$QWERTTY_TERM_CONFIG_DIR`, if set,
 //! collapses the default list to a single `<dir>/config.toml`. A commented
 //! example is written on first run when no file exists anywhere. Parsing is
-//! lenient — unknown keys are ignored and a malformed file falls back to defaults
-//! rather than failing startup.
+//! lenient — an unknown key is skipped with a warning, so that a config written for
+//! a newer version still loads, and a malformed file falls back to defaults rather
+//! than failing startup.
 
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
@@ -1199,7 +1200,7 @@ impl MouseShiftCapture {
 const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 #
 # This file is created automatically on first run. Uncomment and edit any of
-# the lines below; unknown keys are ignored.
+# the lines below; unknown keys are skipped with a warning.
 
 # Theme name, looked up in ~/.config/qwertty-term/themes/, then the legacy
 # ~/.config/ghostty/themes/ directory, then the shared ghostty themes directory
@@ -1535,9 +1536,74 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) -> bool {
             let (rel, opt) = parse_include_spec(&spec);
             queue.push_back((resolve_include(dir, rel), opt));
         }
+        for (name, value) in unknown_settings(&table) {
+            eprintln!("{}: ignoring unknown setting {name:?}", path.display());
+            // It may be a misspelled or misplaced `deny`.
+            is_complete &= !format!("{name} = {value}").contains("clipboard");
+        }
         merge_tables(merged, table);
     }
     is_complete
+}
+
+/// The settings in `table` that this version of the app doesn't have, by their full
+/// names. Serde skips them silently.
+fn unknown_settings(table: &toml::Table) -> Vec<(String, &toml::Value)> {
+    const SCROLL: &str = "mouse-scroll-multiplier";
+    let settings = setting_names::<Config>();
+    let scroll_settings = setting_names::<MouseScrollMultiplier>();
+    let mut unknown = Vec::new();
+    for (key, value) in table {
+        if !settings.contains(&key.as_str()) {
+            unknown.push((key.clone(), value));
+        } else if key == SCROLL
+            && let Some(inner) = value.as_table()
+        {
+            // The only table. A setting below its heading by mistake ends up in it.
+            let is_unknown = |(key, _): &(&String, _)| !scroll_settings.contains(&key.as_str());
+            let inner = inner.iter().filter(is_unknown);
+            unknown.extend(inner.map(|(key, value)| (format!("{SCROLL}.{key}"), value)));
+        }
+    }
+    unknown
+}
+
+/// The names under which serde reads the fields of the struct `T`.
+fn setting_names<T: Deserialize<'static>>() -> &'static [&'static str] {
+    /// Notes the names that a struct asks for, and gives it nothing.
+    struct Names<'a>(&'a mut &'static [&'static str]);
+
+    impl<'de> serde::Deserializer<'de> for Names<'_> {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("only the names are wanted"))
+        }
+
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            visitor: V,
+        ) -> Result<V::Value, Self::Error> {
+            *self.0 = fields;
+            self.deserialize_any(visitor)
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map enum identifier ignored_any
+        }
+    }
+
+    let mut names: &'static [&'static str] = &[];
+    // Always an error, see `Names`.
+    let _ = T::deserialize(Names(&mut names));
+    names
 }
 
 /// Test-only thin wrapper: load a single file (plus includes) into a fresh
@@ -1591,6 +1657,9 @@ fn parse_cli_override(arg: &str) -> Result<(&str, toml::Value), String> {
     };
     let mut one = toml::Table::new();
     one.insert(key.to_string(), value.clone());
+    if let Some((name, _)) = unknown_settings(&one).first() {
+        return Err(format!("ignoring {arg}: unknown setting {name:?}"));
+    }
     match toml::Value::Table(one).try_into::<Config>() {
         Ok(_) => Ok((key, value)),
         Err(_) if raw.is_none() => Err(format!(
@@ -1620,7 +1689,7 @@ fn apply_cli_overrides(merged: &mut toml::Table, args: &[String]) -> bool {
             }
             Err(problem) => {
                 eprintln!("{problem}");
-                is_complete &= !arg.contains("clipboard-");
+                is_complete &= !arg.contains("clipboard");
             }
         }
     }
@@ -2452,6 +2521,59 @@ mod tests {
     }
 
     #[test]
+    fn unknown_settings_are_found() {
+        for (toml, expected) in [
+            ("", &[][..]),
+            (EXAMPLE_CONFIG, &[]),
+            ("theme = \"A\"\nkeybind = [\"a=text:x\"]", &[]),
+            ("mouse-scroll-multiplier = 2", &[]),
+            (
+                "[mouse-scroll-multiplier]\nprecision = 1\ndiscrete = 2",
+                &[],
+            ),
+            ("font-szie = 12\ntheme = \"A\"", &["font-szie"]),
+            ("copy_on_select = true", &["copy_on_select"]),
+            // Not a setting, although it is a field.
+            ("is_incomplete = false", &["is_incomplete"]),
+            ("[clipboard]\nwrite = \"deny\"", &["clipboard"]),
+            (
+                "[mouse-scroll-multiplier]\nclipboard-write = \"deny\"",
+                &["mouse-scroll-multiplier.clipboard-write"],
+            ),
+        ] {
+            let table: toml::Table = toml.parse().unwrap();
+            let names = unknown_settings(&table).into_iter().map(|(name, _)| name);
+            assert_eq!(names.collect::<Vec<_>>(), expected, "{toml}");
+        }
+    }
+
+    #[test]
+    fn a_config_with_an_unknown_setting_still_loads() {
+        let dir = scratch_dir(&format!("unknown_{}", std::process::id()));
+        let load = |contents: &str| {
+            fs::write(dir.join("config.toml"), contents).unwrap();
+            load_from(&dir.join("config.toml"))
+        };
+        let config = load("theme = \"A\"\nfrom-a-newer-version = true");
+        assert_eq!(config.theme.as_deref(), Some("A"));
+        assert_eq!(config.clipboard_write(), Access::Allow);
+
+        // This may have been meant as a `deny`.
+        for misspelled in [
+            "clipboard-wriet = \"deny\"",
+            "[mouse-scroll-multiplier]\nclipboard-write = \"deny\"",
+            "[privacy]\nclipboard-write = \"deny\"",
+        ] {
+            let config = load(&format!("theme = \"A\"\n{misspelled}"));
+            assert_eq!(config.theme.as_deref(), Some("A"));
+            assert_eq!(config.clipboard_write(), Access::Ask, "{misspelled}");
+        }
+        let config = merge_files(&[], &["--clipboard-wriet=deny".to_string()]);
+        assert_eq!(config.clipboard_write(), Access::Ask);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn take_includes_reports_values_that_are_no_paths() {
         for (toml, paths, bad) in [
             ("", &[][..], &[][..]),
@@ -2760,6 +2882,9 @@ mod tests {
             ("--", "\"--\""),
             ("--=deny", "\"--=deny\""),
             ("--font-size=huge", "--font-size=huge"),
+            ("--font-szie=12", "unknown setting \"font-szie\""),
+            ("--font-szie", "unknown setting \"font-szie\""),
+            ("--config-file=a.toml", "unknown setting \"config-file\""),
         ] {
             let problem = parse_cli_override(arg).unwrap_err();
             assert!(problem.contains(expected), "{arg}: {problem}");
