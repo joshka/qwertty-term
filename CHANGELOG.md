@@ -14,6 +14,42 @@ additive.
 
 ## [Unreleased]
 
+### Added
+
+- **`qwertty-term-vt` matches libghostty 1.1.0.** Its output is compared with
+  the original library's on generated input. The differences that remain are
+  listed in `docs/plans/vt-1.1/status`.
+- **`qwertty-term-vt`, new features:**
+  - Kitty animations, relative placements, and images from files and shared
+    memory if the embedder allows them.
+  - Snapshots, which save a terminal and restore it later.
+  - Compression of scrollback, and a limit on scrollback in lines as well as
+    bytes.
+  - The glyph protocol, drag and drop, OSC 5522 clipboard access and OSC 99
+    notifications, through callbacks.
+  - A viewer for tmux control mode, in `tmux::viewer`.
+- **`qwertty-term` (app):**
+  - Kitty images and animations, also in the panes of a `tmux -CC` session.
+  - Programs can copy with OSC 52. `clipboard-write` allows this, denies it, or
+    asks each time.
+  - `link-osc8` turns off links that programs mark with OSC 8.
+- **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
+  animations.
+- **`qwertty-term-vt-compat`** has the API of libghostty-rs on this engine. It is
+  not published.
+
+### Fixed
+
+- The last output of a program that exits straight away is no longer lost on
+  Linux. ([#346](https://github.com/joshka/qwertty-term/pull/346))
+- New tabs open in the current directory.
+  ([#345](https://github.com/joshka/qwertty-term/pull/345))
+- Links to local files are checked before they open, and a program can no longer
+  set a directory on another host.
+  ([#340](https://github.com/joshka/qwertty-term/pull/340))
+- Scrollback keeps as many rows as libghostty 1.1.0 does.
+  ([#344](https://github.com/joshka/qwertty-term/pull/344))
+
 ### Changed
 
 - **Breaking:** dependencies that appear in public signatures moved to new

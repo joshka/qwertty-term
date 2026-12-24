@@ -140,9 +140,6 @@ Nothing.
 - The rest of the pin API, such as `Screen::select`, `PageList::track_pin` and the snapshot's use of
   the public field `Screen.selection`, still consists of safe functions that trust the pin. That is
   older than this work, and it stays until pins become a checked type.
-- The unlanded changes `tuwtyutr` and `zorkqzsv` are the same diff, a tighter loop for writing wide
-  cells. That loop had already landed, and the 1.1 fill has replaced it at the same cost. Both can
-  be abandoned.
 - `promptClickMove` is not ported. No C function needs it, only the app does.
 - A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
   1.1.0 has the same limit.
