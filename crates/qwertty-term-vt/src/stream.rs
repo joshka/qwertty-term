@@ -2868,6 +2868,9 @@ impl Handler for TerminalHandler {
         self.terminal.invoke_charset(active, slot, single);
     }
 
+    fn set_attributes(&mut self, attrs: sgr::Parser<'_>) {
+        self.terminal.set_attributes(attrs);
+    }
     fn set_attribute(&mut self, attr: sgr::Attribute) {
         // Ignore Unset/Unknown like upstream (`.unknown => {}`).
         match attr {
