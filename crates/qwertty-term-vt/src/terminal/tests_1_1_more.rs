@@ -240,6 +240,9 @@ fn grapheme_transfer_when_widening_wraps_to_a_page_without_grapheme_capacity() {
     assert_ne!(p.first_node(), p.last_node());
     assert!(p.compact(p.last_node()).is_some());
     assert_eq!(p.node_page(p.last_node()).capacity.grapheme_bytes, 0);
+    // Direct compaction updates tracked pins, but the screen still caches
+    // the old row and cell. Reload before moving marks the old row dirty.
+    t.screen_mut().cursor_reload();
     t.set_cursor_pos((t.rows - 1).into(), t.cols.into());
     for cp in [0x2764, 0x200d, 0x1f44d] {
         t.print(cp);
