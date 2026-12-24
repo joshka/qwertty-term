@@ -83,6 +83,10 @@ impl Default for FlagStack {
 }
 
 impl FlagStack {
+    pub(crate) fn snapshot(self) -> (u8, [u8; 8]) {
+        (self.idx, self.flags.map(Flags::int))
+    }
+
     const LEN: usize = 8;
     /// Mask for the `u3` index wrapping (`idx +%= 1` / `idx -%= 1`).
     const IDX_MASK: u8 = 0b111;
