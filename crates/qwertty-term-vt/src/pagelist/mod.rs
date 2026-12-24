@@ -62,6 +62,12 @@ impl Node {
         self.serial
     }
 
+    /// Read history without changing its residency.
+    #[allow(dead_code)] // Snapshot reader lands separately.
+    pub(crate) fn preserved_page(&self) -> impl std::ops::Deref<Target = Page> + '_ {
+        &self.data
+    }
+
     fn new(data: Page, serial: u64) -> Box<Node> {
         Box::new(Node {
             prev: std::ptr::null_mut(),
@@ -398,12 +404,97 @@ impl PageList {
         let mut pool = MemoryPool::init(PAGE_PREHEAT);
         let mut page_serial: u64 = 0;
         let (pages, page_size) = init_pages(&mut pool, &mut page_serial, cols, rows);
+        let list = Self::with_nodes(cols, rows, max_size, pool, pages, page_size, page_serial);
+        list.assert_integrity();
+        list
+    }
+
+    /// Install validated snapshot pages in chronological order. Page boundaries
+    /// are significant because image placements refer to page-local rows.
+    #[allow(dead_code)] // Snapshot reader lands separately.
+    pub(crate) fn from_pages(
+        cols: u16,
+        rows: u16,
+        max_bytes: Option<usize>,
+        max_lines: Option<usize>,
+        pages: Vec<Page>,
+    ) -> Self {
+        let total_rows = pages
+            .iter()
+            .map(|p| usize::from(p.size.rows))
+            .sum::<usize>();
+        assert!(rows > 0 && total_rows >= usize::from(rows));
+        assert!(pages.iter().all(|p| p.size.cols > 0 && p.size.rows > 0));
+        let page_size = pages.iter().map(Page::byte_len).sum();
+        let mut nodes = NodeList::empty();
+        let serial = pages.len() as u64;
+        for (i, page) in pages.into_iter().enumerate() {
+            let node = Box::into_raw(Node::new(page, i as u64));
+            // SAFETY: each new box transfers to exactly one list.
+            unsafe { nodes.append(node) };
+        }
+        let mut list = Self::with_nodes(
+            cols,
+            rows,
+            max_bytes,
+            MemoryPool::init(0),
+            nodes,
+            page_size,
+            serial,
+        );
+        list.explicit_max_lines = max_lines.unwrap_or(usize::MAX);
+        list.total_rows = total_rows;
+        list.assert_integrity();
+        list
+    }
+
+    /// Transfer one older page if it fits both limits (PageAllocation.prepend).
+    #[allow(dead_code)] // Snapshot reader lands separately.
+    pub(crate) fn prepend_history(&mut self, page: Page, _compress: bool) -> bool {
+        let rows = usize::from(page.size.rows);
+        let Some(total) = self.total_rows.checked_add(rows) else {
+            return false;
+        };
+        let Some(bytes) = self.page_size.checked_add(page.byte_len()) else {
+            return false;
+        };
+        if rows == 0
+            || page.size.cols == 0
+            || bytes > self.max_size()
+            || total - usize::from(self.rows) > self.max_lines()
+        {
+            return false;
+        }
+        let node = Box::into_raw(Node::new(page, self.page_serial));
+        self.page_serial += 1;
+        // SAFETY: the fresh node is detached and now belongs to self.
+        unsafe { self.pages.prepend(node) };
+        self.total_rows = total;
+        self.page_size = bytes;
+        if self.viewport == Viewport::Pin
+            && let Some(offset) = &mut self.viewport_pin_row_offset
+        {
+            *offset += rows;
+        }
+        self.assert_integrity();
+        true
+    }
+
+    fn with_nodes(
+        cols: u16,
+        rows: u16,
+        max_size: Option<usize>,
+        mut pool: MemoryPool,
+        pages: NodeList,
+        page_size: usize,
+        page_serial: u64,
+    ) -> Self {
         let min_max = min_max_size(cols, rows);
 
         let viewport_pin = pool.create_pin(Pin::at(pages.first));
         let tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
-        let result = PageList {
+        PageList {
             id: next_list_id(),
             pool,
             pages,
@@ -424,9 +515,7 @@ impl PageList {
             integrity_checks_paused: false,
             cols,
             rows,
-        };
-        result.assert_integrity();
-        result
+        }
     }
 
     /// Differs from the ID of every other list, including clones of this one.
