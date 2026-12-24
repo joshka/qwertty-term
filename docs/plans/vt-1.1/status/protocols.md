@@ -15,6 +15,9 @@
   `TerminalHandler::paste` with Kitty paste events (`clipboard.rs`, `paste.rs`,
   `kitty/clipboard/`, `stream/clipboard.rs`). Without a callback, OSC 52 is ignored, and OSC 5522
   replies `EPERM` to a read and `ENOSYS` to a write.
+- OSC 99 notifications reach the optional `kitty_notification` callback, which Josh asked for. 1.1.0
+  has none: it parses the notification and drops it. The engine passes on each sequence as sent and
+  never replies. Joining chunks and answering queries are up to the embedder.
 - OSC 7501 reports, queries and the clear on a full reset reach the `program_status` callback.
 
 Everything in this lane that can change Betamax's output or replies is done. The corpus cases are
@@ -36,7 +39,6 @@ comparison. Drag and drop moved to stream, the glyph protocol to graphics, and t
 - A reply to a clipboard read is sent after the callback returns, not from inside the reply call as
   in 1.1.0. The bytes and their order are the same. It keeps `write_pty` from running while the
   embedder's callback is still borrowed.
-- OSC 99 has no callback, because 1.1.0 has none: it parses the notification and drops it.
 - `qwertty-term-vt` now depends on `qwertty-term-input`, so that the rule for unsafe pastes exists
   once, and on `getrandom` for one-time passwords. On platforms other than Unix and Windows, an
   embedder has to call `set_random_source`, or paste events fail.

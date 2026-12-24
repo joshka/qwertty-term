@@ -12,6 +12,7 @@ pub enum EffectKind {
     WritePty,
     Bell,
     DesktopNotification,
+    KittyNotification,
     Drop,
     Drag,
     ColorScheme,
@@ -121,6 +122,17 @@ pub trait Effects {
     fn drag_event(&mut self, ctx: &mut TerminalHandler, event: &crate::dnd::DragEvent) {}
     fn bell(&mut self, ctx: &mut TerminalHandler) {}
     fn desktop_notification(&mut self, ctx: &mut TerminalHandler, title: &[u8], body: &[u8]) {}
+    /// One OSC 99 sequence, as the program sent it.
+    ///
+    /// The host joins the chunks of a notification, decodes the payload, and
+    /// answers queries and reports itself: the engine sends no reply. libghostty
+    /// has no such callback; it parses the sequence and drops it.
+    fn kitty_notification(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        notification: &osc::KittyDesktopNotification,
+    ) {
+    }
     fn color_scheme(&mut self, ctx: &mut TerminalHandler) -> Option<ColorScheme> {
         None
     }

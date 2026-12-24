@@ -654,6 +654,8 @@ pub trait Handler {
     /// delivers the OS notification (gated by `desktop-notifications`); this
     /// trait method is the same seam. `title` is empty for the OSC 9 form.
     fn show_desktop_notification(&mut self, title: &[u8], body: &[u8]) {}
+    /// OSC 99, a Kitty desktop notification.
+    fn kitty_notification(&mut self, notification: &osc::KittyDesktopNotification) {}
     /// OSC 9;4 ConEmu progress report (`ESC ] 9 ; 4 ; state ; progress ST`).
     /// Upstream surfaces this to the apprt, which renders an in-surface progress
     /// bar (gated by `progress-style`); this trait method is the same seam.
@@ -2104,6 +2106,7 @@ impl<H: Handler> Stream<H> {
             C::ShowDesktopNotification { title, body } => {
                 self.handler.show_desktop_notification(&title, &body);
             }
+            C::KittyDesktopNotification(n) => self.handler.kitty_notification(&n),
             C::ConemuProgressReport(report) => self.handler.progress_report(report),
             C::ProgramStatus(status) => self.handler.program_status(&status),
             C::Unknown(sequence) => self.handler.unknown_osc(&sequence),
@@ -2727,6 +2730,11 @@ impl Handler for TerminalHandler {
             ));
         } else if self.supports(EffectKind::DesktopNotification) {
             self.with_effects(|fx, ctx| fx.desktop_notification(ctx, title, body));
+        }
+    }
+    fn kitty_notification(&mut self, notification: &osc::KittyDesktopNotification) {
+        if self.supports(EffectKind::KittyNotification) {
+            self.with_effects(|fx, ctx| fx.kitty_notification(ctx, notification));
         }
     }
     fn program_status(&mut self, status: &osc::ProgramStatus) {
