@@ -396,7 +396,7 @@ fn layout_change_resizes_existing_pane_terminal() {
 
 /// A full checksummed layout string for `body` (mirrors the smoke helper).
 fn checksummed(body: &str) -> String {
-    let c = qwertty_term_vt::tmux::Checksum::calculate(body.as_bytes()).as_string();
+    let c = crate::tmux::Checksum::calculate(body.as_bytes()).as_string();
     format!("{},{}", String::from_utf8_lossy(&c), body)
 }
 

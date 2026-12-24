@@ -42,9 +42,9 @@ pub mod tabs;
 // compiled everywhere (doc-links stay intact) but allow the dead code off-macOS.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub mod theme;
-// Headless tmux control-mode Viewer model (ADR 006 / ADR 004 slice 5a). Pure,
-// AppKit-free — consumes the engine's tmux notification stream. Platform-agnostic.
-pub mod tmux_viewer;
+// Headless tmux control-mode Viewer model (ADR 006 / ADR 004 slice 5a). It lives in the VT crate, so
+// that other embedders can use it.
+pub use qwertty_term_vt::tmux::viewer as tmux_viewer;
 
 // tmux Viewer layout → SplitTree converter + window → tab reconciler (ADR 006
 // slice 5b — pure logic). Maps the Viewer's window/pane model onto native

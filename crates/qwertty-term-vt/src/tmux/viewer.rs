@@ -3,10 +3,10 @@
 //! Port of the *pure, AppKit-free* core of Ghostty's
 //! `src/terminal/tmux/viewer.zig` (`2da015cd6`, ~2,283 LoC). A [`Viewer`] is a
 //! tmux control-mode client: it consumes the engine's decoded
-//! [`Notification`](qwertty_term_vt::tmux::Notification) stream (drained from
+//! [`Notification`](crate::tmux::Notification) stream (drained from
 //! `stream::TerminalHandler::take_tmux_notifications`), maintains the tmux
 //! **session → windows → panes** tree, owns a per-tmux-pane
-//! [`Terminal`](qwertty_term_vt::terminal::Terminal), routes `%output` bytes to
+//! [`Terminal`](crate::terminal::Terminal), routes `%output` bytes to
 //! the right pane, and emits [`Action`]s telling the caller what to do next
 //! (send a command to tmux, re-render surfaces, or tear down).
 //!
@@ -53,11 +53,11 @@
 
 use std::collections::VecDeque;
 
-use qwertty_term_vt::stream::{Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{Colors, Options, Terminal};
-use qwertty_term_vt::tmux::Notification;
-use qwertty_term_vt::tmux::layout::{Content, Layout};
-use qwertty_term_vt::tmux::output::{self, Value, Variable};
+use crate::stream::{Stream, TerminalHandler};
+use crate::terminal::{Colors, Options, Terminal};
+use crate::tmux::Notification;
+use crate::tmux::layout::{Content, Layout};
+use crate::tmux::output::{self, Value, Variable};
 
 #[cfg(test)]
 mod tests;
