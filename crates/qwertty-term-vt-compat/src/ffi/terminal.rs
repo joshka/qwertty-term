@@ -426,11 +426,10 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             });
         }
         O::KITTY_IMAGE_MEDIUM_TEMP_FILE => {
-            let dir =
-                (!value.is_null()).then(|| PathBuf::from(OsString::from_vec(text().to_vec())));
+            let dir = (!value.is_null())
+                .then(|| PathBuf::from(OsString::from_vec(text().to_vec())).into());
             each_storage(t, |images| {
-                images.image_limits.temporary_file = dir.is_some();
-                images.temporary_directory.clone_from(&dir);
+                images.image_limits.temporary_directory.clone_from(&dir);
             });
         }
         O::SELECTION if value.is_null() => t.screen_mut().clear_selection(),
@@ -608,7 +607,12 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                 put(out, t.screen().kitty_images.image_limits.shared_memory)
             }
             D::KITTY_IMAGE_MEDIUM_TEMP_FILE => {
-                let dir = t.screen().kitty_images.temporary_directory.as_deref();
+                let dir = t
+                    .screen()
+                    .kitty_images
+                    .image_limits
+                    .temporary_directory
+                    .as_deref();
                 put(
                     out,
                     String::from(dir.map_or(&[][..], |d| d.as_os_str().as_bytes())),

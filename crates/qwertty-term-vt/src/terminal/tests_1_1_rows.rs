@@ -953,26 +953,26 @@ fn scrolling_without_scrollback_drops_the_wrap_of_the_discarded_row() {
 #[test]
 fn kitty_graphics_settings_reach_every_screen() {
     use crate::kitty::image::Limits;
-    let settings = |t: &Terminal| {
-        let images = &t.screen().kitty_images;
-        (images.image_limits, images.temporary_directory.clone())
-    };
     let mut t = term(5, 5);
-    let limits = Limits {
-        file: true,
-        ..Limits::DIRECT
-    };
-    let dir = Some(std::path::PathBuf::from("/somewhere"));
-    t.set_kitty_graphics_loading_limits(limits);
-    t.screen_mut().kitty_images.temporary_directory = dir.clone();
+    let mut limits = Limits::all_with_temp_dir(std::path::Path::new("/somewhere"));
+    t.set_kitty_graphics_loading_limits(limits.clone());
     vt_write(&mut t, "\x1b[?1049h");
-    assert_eq!(settings(&t), (limits, dir.clone()));
-    t.set_kitty_graphics_loading_limits(Limits::DIRECT);
-    assert_eq!(settings(&t), (Limits::DIRECT, dir.clone()));
+    assert_eq!(t.screen().kitty_images.image_limits, limits);
+
+    limits.file = false;
+    limits.shared_memory = false;
+    t.set_kitty_graphics_loading_limits(limits.clone());
+    assert_eq!(t.screen().kitty_images.image_limits, limits);
     vt_write(&mut t, "\x1b[?1049l");
-    assert_eq!(settings(&t), (Limits::DIRECT, dir.clone()));
+    assert_eq!(t.screen().kitty_images.image_limits, limits);
     vt_write(&mut t, "\x1bc");
-    assert_eq!(settings(&t), (Limits::DIRECT, dir));
+    assert_eq!(t.screen().kitty_images.image_limits, limits);
+
+    // Terminal.zig:4795 replaces every permission, including the temporary directory.
+    t.set_kitty_graphics_loading_limits(Limits::DIRECT);
+    assert_eq!(t.screen().kitty_images.image_limits, Limits::DIRECT);
+    vt_write(&mut t, "\x1b[?1049h");
+    assert_eq!(t.screen().kitty_images.image_limits, Limits::DIRECT);
 }
 
 // Not a Zig test: `scrollViewport` with `delta_prompt` moves between prompts.

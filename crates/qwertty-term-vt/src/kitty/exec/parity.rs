@@ -690,3 +690,62 @@ fn placement_ending_on_bottom_row_does_not_create_scrollback() {
     assert_eq!((screen.cursor.x, screen.cursor.y), (4, 5));
     assert_eq!(screen.pages.total_rows(), 6);
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn check_temporary_directory(sequence: &[u8], name: &str) {
+    use crate::stream::{Stream, TerminalHandler};
+    use base64::Engine;
+    use std::io::Write;
+
+    let mut t = term();
+    let root = std::env::temp_dir().canonicalize().unwrap();
+    let allowed = root.join("kitty-allowed");
+    t.screen_mut().kitty_images.image_limits.temporary_directory = Some(allowed.clone().into());
+    let mut stream = Stream::new(TerminalHandler::new(t));
+    stream.feed(sequence);
+    let t = &mut stream.handler.terminal;
+    assert_eq!(
+        t.screen()
+            .kitty_images
+            .image_limits
+            .temporary_directory
+            .as_deref(),
+        Some(allowed.as_path())
+    );
+
+    // The protocol always allows /tmp and /dev/shm, even with a custom directory.
+    // Exercise rejection when the system temporary directory is outside those paths.
+    if crate::kitty::image::in_temp_dir(&allowed, &root) {
+        return;
+    }
+    let path = root.join(format!(
+        "tty-graphics-protocol-{name}-{}",
+        std::process::id()
+    ));
+    std::fs::File::create_new(&path)
+        .unwrap()
+        .write_all(b"rgb")
+        .unwrap();
+    let payload =
+        base64::engine::general_purpose::STANDARD.encode(path.as_os_str().as_encoded_bytes());
+    let response = send(t, &format!("a=t,t=t,f=24,s=1,v=1,i=1;{payload}")).unwrap();
+    let contents = std::fs::read(&path);
+    if contents.is_ok() {
+        std::fs::remove_file(&path).unwrap();
+    }
+    assert_eq!(response.message, "EINVAL: temporary file not in temp dir");
+    assert_eq!(contents.unwrap(), b"rgb");
+    assert!(t.screen().kitty_images.images.is_empty());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn reset_keeps_temporary_directory() {
+    check_temporary_directory(b"\x1bc", "reset");
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn first_alternate_screen_keeps_temporary_directory() {
+    check_temporary_directory(b"\x1b[?1049h", "alternate");
+}

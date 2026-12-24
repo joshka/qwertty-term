@@ -2206,7 +2206,7 @@ impl Terminal {
     pub fn set_kitty_graphics_loading_limits(&mut self, limits: crate::kitty::image::Limits) {
         for key in [ScreenKey::Primary, ScreenKey::Alternate] {
             if let Some(screen) = self.screens.get_mut(key) {
-                screen.kitty_images.image_limits = limits;
+                screen.kitty_images.image_limits.clone_from(&limits);
             }
         }
     }

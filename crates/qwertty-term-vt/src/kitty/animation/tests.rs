@@ -194,7 +194,7 @@ fn non_direct_transmission_abandons_chunked_frame_load() {
     let mut t = term(WIDE);
     assert_eq!(send(&mut t, CHUNK), None);
     assert!(t.screen().kitty_loading.is_some());
-    t.screen_mut().kitty_images.image_limits = Limits::ALL;
+    t.screen_mut().kitty_images.image_limits = Limits::all_with_temp_dir(std::env::temp_dir());
     let cmd = CommandParser::parse_string(b"a=f,t=f,i=1,f=24,s=2,v=1;ZmlsZQ==").unwrap();
     let r = execute_with(&mut t, &cmd, &NoDecoder, |_, _, path| {
         assert_eq!(path, b"file");

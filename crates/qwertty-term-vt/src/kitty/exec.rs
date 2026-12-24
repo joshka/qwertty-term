@@ -10,8 +10,9 @@ use super::storage::{Location, Placement, PlacementKey, Relative};
 use crate::terminal::Terminal;
 
 pub fn execute(terminal: &mut Terminal, cmd: &Command) -> Option<Response> {
-    let decoder = image::Decoder(terminal.screen().kitty_images.png_decoder);
-    let dir = terminal.screen().kitty_images.temporary_directory.clone();
+    let images = &terminal.screen().kitty_images;
+    let decoder = image::Decoder(images.png_decoder);
+    let dir = images.image_limits.temporary_directory.clone();
     execute_with(terminal, cmd, &decoder, |medium, t, payload| match &dir {
         Some(dir) => image::read_medium_in(dir, medium, t, payload),
         None => image::read_medium(medium, t, payload),
@@ -48,7 +49,7 @@ pub fn execute_with(
             if t.image_id == 0 {
                 return None;
             }
-            if let Err(err) = LoadingImage::init(cmd, storage.image_limits, decoder, read_medium)
+            if let Err(err) = LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium)
                 .and_then(|mut l| l.complete(decoder))
             {
                 encode_error(&mut response, err);
@@ -154,7 +155,7 @@ fn transmit(
             Err(response) => return response,
         }
     } else {
-        let mut load = match LoadingImage::init(cmd, storage.image_limits, decoder, read_medium) {
+        let mut load = match LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium) {
             Ok(load) => load,
             Err(err) => {
                 delete_replaced(terminal, t.image_id);

@@ -47,7 +47,7 @@ pub(crate) fn start_frame(
         ..Default::default()
     };
     response.id = resolve(storage, &response)?;
-    let mut loading = match LoadingImage::init(cmd, storage.image_limits, decoder, read_medium) {
+    let mut loading = match LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium) {
         Ok(loading) => loading,
         Err(e) => {
             encode_error(&mut response, e);

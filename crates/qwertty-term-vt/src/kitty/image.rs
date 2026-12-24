@@ -10,6 +10,7 @@
 //! is opt-in through [`Limits`].
 
 use std::path::Path;
+use std::sync::Arc;
 
 use super::command::{self, Compression, Format, Medium, Transmission};
 use crate::pagelist::Pin;
@@ -196,26 +197,29 @@ fn decode_png_limited(data: &[u8], limit: usize) -> Result<DecodedPng, Error> {
 
 /// The limits of the kitty graphics protocol we should allow. Restricts transmission mediums
 /// for resource/security reasons. Port of `LoadingImage.Limits`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
     pub file: bool,
-    pub temporary_file: bool,
+    /// Enables temporary files in this directory and the protocol’s built-in locations.
+    pub temporary_directory: Option<Arc<Path>>,
     pub shared_memory: bool,
 }
 
 impl Limits {
-    /// All non-direct mediums permitted. Port of `Limits.all`.
-    pub const ALL: Limits = Limits {
-        file: true,
-        temporary_file: true,
-        shared_memory: true,
-    };
+    /// Permit all media using the supplied host temporary directory.
+    pub fn all_with_temp_dir(directory: impl Into<Arc<Path>>) -> Self {
+        Self {
+            file: true,
+            temporary_directory: Some(directory.into()),
+            shared_memory: true,
+        }
+    }
 
     /// Only the direct medium permitted (direct is always allowed regardless). Port of
     /// `Limits.direct`.
     pub const DIRECT: Limits = Limits {
         file: false,
-        temporary_file: false,
+        temporary_directory: None,
         shared_memory: false,
     };
 }
@@ -254,7 +258,7 @@ impl LoadingImage {
     /// (which belong to the exec/integration layer). For the direct medium it is never called.
     pub fn init(
         cmd: &command::Command,
-        limits: Limits,
+        limits: &Limits,
         decoder: &dyn ImageDecoder,
         read_medium: impl FnOnce(command::Medium, Transmission, &[u8]) -> Result<Vec<u8>, Error>,
     ) -> Result<LoadingImage, Error> {
@@ -304,7 +308,7 @@ impl LoadingImage {
                 }
             }
             command::Medium::TemporaryFile => {
-                if !limits.temporary_file {
+                if limits.temporary_directory.is_none() {
                     return Err(Error::UnsupportedMedium);
                 }
             }
@@ -598,7 +602,7 @@ pub fn is_path_in_temp_dir(path: &Path) -> bool {
     in_temp_dir(&std::env::temp_dir(), path)
 }
 
-fn in_temp_dir(dir: &Path, path: &Path) -> bool {
+pub(super) fn in_temp_dir(dir: &Path, path: &Path) -> bool {
     path.starts_with("/tmp")
         || path.starts_with("/dev/shm")
         || (cfg!(target_os = "macos") && path.starts_with("/private/tmp"))
@@ -744,6 +748,10 @@ mod tests {
 
     const TEST_DECODER: Decoder = Decoder(Some(decode_png));
 
+    fn all_limits() -> Limits {
+        Limits::all_with_temp_dir(std::env::temp_dir())
+    }
+
     fn transmit_cmd(t: Transmission, data: &[u8]) -> Command {
         Command {
             control: Control::Transmit(t),
@@ -785,7 +793,7 @@ mod tests {
             },
             b"/kitty\0image",
         );
-        let err = LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, |_, _, _| {
+        let err = LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, |_, _, _| {
             panic!("must reject before open")
         })
         .unwrap_err();
@@ -835,7 +843,7 @@ mod tests {
             },
             name.as_bytes(),
         );
-        let image = LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+        let image = LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         assert_eq!(image.data, b"rgb");
         // SAFETY: name is still alive and NUL-terminated.
         assert_eq!(
@@ -908,7 +916,7 @@ mod tests {
             &data,
         );
         let decoder = Decoder::default();
-        let mut load = LoadingImage::init(&cmd, Limits::DIRECT, &decoder, read_medium).unwrap();
+        let mut load = LoadingImage::init(&cmd, &Limits::DIRECT, &decoder, read_medium).unwrap();
         let image = load.complete(&decoder).unwrap();
         assert_eq!(image.data, raw);
         assert_eq!(image.compression, Compression::None);
@@ -974,7 +982,7 @@ mod tests {
             },
             file.as_os_str().as_encoded_bytes(),
         );
-        let load = LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+        let load = LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         assert_eq!(load.data, b"rgb");
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -993,7 +1001,7 @@ mod tests {
             file.as_os_str().as_encoded_bytes(),
         );
         assert_eq!(
-            LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap_err(),
+            LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap_err(),
             Error::InvalidData
         );
         std::fs::remove_dir_all(dir).unwrap();
@@ -1012,7 +1020,7 @@ mod tests {
             },
             path.as_bytes(),
         );
-        let mut load = LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+        let mut load = LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         assert_eq!(
             load.complete(&TEST_DECODER).unwrap().data,
             include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data")
@@ -1055,7 +1063,7 @@ mod tests {
             &compressed(png),
         );
         let mut load =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         let image = load.complete(&TEST_DECODER).unwrap();
         assert_eq!(
             (image.width, image.height, image.format, image.compression),
@@ -1063,7 +1071,7 @@ mod tests {
         );
         assert_eq!(image.data.len(), 50 * 76 * 4);
         let decoder = Decoder::default();
-        let mut load = LoadingImage::init(&cmd, Limits::DIRECT, &decoder, read_medium).unwrap();
+        let mut load = LoadingImage::init(&cmd, &Limits::DIRECT, &decoder, read_medium).unwrap();
         assert_eq!(load.complete(&decoder), Err(Error::UnsupportedFormat));
     }
 
@@ -1137,7 +1145,7 @@ mod tests {
             b"AAAA",
         );
         let _loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
     }
 
     #[test]
@@ -1153,7 +1161,7 @@ mod tests {
             b"AAAA",
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         assert_eq!(
             loading.complete(&TEST_DECODER).unwrap_err(),
             Error::DimensionsTooLarge
@@ -1173,7 +1181,7 @@ mod tests {
             b"AAAA",
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         assert_eq!(
             loading.complete(&TEST_DECODER).unwrap_err(),
             Error::DimensionsTooLarge
@@ -1196,7 +1204,7 @@ mod tests {
             data,
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         let img = loading.complete(&TEST_DECODER).unwrap();
         assert_eq!(img.compression, Compression::None);
     }
@@ -1217,7 +1225,7 @@ mod tests {
             data,
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         let img = loading.complete(&TEST_DECODER).unwrap();
         assert_eq!(img.compression, Compression::None);
     }
@@ -1239,7 +1247,7 @@ mod tests {
             &data[0..1024],
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         for chunk in data[1024..].chunks(1024) {
             loading.add_data(chunk).unwrap();
         }
@@ -1264,7 +1272,7 @@ mod tests {
             b"",
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
         for chunk in data.chunks(1024) {
             loading.add_data(chunk).unwrap();
         }
@@ -1292,7 +1300,7 @@ mod tests {
             },
             path.to_string_lossy().as_bytes(),
         );
-        let err = LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap_err();
+        let err = LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap_err();
         assert_eq!(err, Error::TemporaryFileNotNamedCorrectly);
         // File should still be there.
         assert!(path.exists());
@@ -1320,7 +1328,7 @@ mod tests {
             path.to_string_lossy().as_bytes(),
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         let img = loading.complete(&TEST_DECODER).unwrap();
         assert_eq!(img.compression, Compression::None);
         // Temporary file should be gone.
@@ -1349,7 +1357,7 @@ mod tests {
             path.to_string_lossy().as_bytes(),
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         let img = loading.complete(&TEST_DECODER).unwrap();
         assert_eq!(img.compression, Compression::None);
         assert!(path.exists());
@@ -1377,7 +1385,7 @@ mod tests {
             path.to_string_lossy().as_bytes(),
         );
         let mut loading =
-            LoadingImage::init(&cmd, Limits::ALL, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &all_limits(), &TEST_DECODER, read_medium).unwrap();
         let img = loading.complete(&TEST_DECODER).unwrap();
         assert_eq!(img.compression, Compression::None);
         assert_eq!(img.format, Format::Rgba);
@@ -1400,7 +1408,7 @@ mod tests {
         );
         // Direct works even with the most restrictive limits.
         let _loading =
-            LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap();
     }
 
     #[test]
@@ -1423,7 +1431,8 @@ mod tests {
             },
             path.to_string_lossy().as_bytes(),
         );
-        let err = LoadingImage::init(&cmd, Limits::DIRECT, &TEST_DECODER, read_medium).unwrap_err();
+        let err =
+            LoadingImage::init(&cmd, &Limits::DIRECT, &TEST_DECODER, read_medium).unwrap_err();
         assert_eq!(err, Error::UnsupportedMedium);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1450,9 +1459,9 @@ mod tests {
         );
         let _loading = LoadingImage::init(
             &cmd,
-            Limits {
+            &Limits {
                 file: true,
-                temporary_file: false,
+                temporary_directory: None,
                 shared_memory: false,
             },
             &TEST_DECODER,
@@ -1484,9 +1493,9 @@ mod tests {
         );
         let err = LoadingImage::init(
             &cmd,
-            Limits {
+            &Limits {
                 file: true,
-                temporary_file: false,
+                temporary_directory: None,
                 shared_memory: true,
             },
             &TEST_DECODER,
@@ -1521,9 +1530,9 @@ mod tests {
         );
         let _loading = LoadingImage::init(
             &cmd,
-            Limits {
+            &Limits {
                 file: false,
-                temporary_file: true,
+                temporary_directory: Some(std::env::temp_dir().into()),
                 shared_memory: false,
             },
             &TEST_DECODER,
