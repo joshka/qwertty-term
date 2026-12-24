@@ -205,6 +205,12 @@ impl TmuxSession {
         self.viewer.set_cell_size(width, height);
     }
 
+    /// Take the last text that a program in a pane copied with OSC 52, as
+    /// [`crate::osc52::text`] takes it. It isn't in [`SessionUpdate`], which can be printed.
+    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
+        self.viewer.take_clipboard()
+    }
+
     /// Get a pane ready to be drawn with cells of this size, and move its running Kitty
     /// animations on to the frame that is due.
     pub fn prepare_pane(&mut self, surface: SurfaceId, cell_width: u32, cell_height: u32) {

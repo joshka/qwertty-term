@@ -716,7 +716,8 @@ impl Surface {
         // `Enter` the DCS `1000p` seam emits — write its outgoing command bytes
         // back to this same pty (control mode is in-band), and surface its
         // reconcile plan / exit for the native tab layer.
-        let (tmux_plan, tmux_exit, tmux_focus) = self.pump_tmux(tmux_notifications);
+        let (tmux_plan, tmux_exit, tmux_focus, tmux_clipboard) = self.pump_tmux(tmux_notifications);
+        let clipboard = tmux_clipboard.or(clipboard);
         // Pair OSC 133 `C` (output start) with the following `D` (command end)
         // to time each command for `notify-on-command-finish`. Multiple
         // commands finishing in one ~16ms tick is vanishingly rare; keep the
@@ -783,11 +784,12 @@ impl Surface {
         Option<crate::tmux_reconcile::ReconcilePlan>,
         bool,
         Option<SurfaceId>,
+        Option<(u8, String)>,
     ) {
         use qwertty_term_vt::tmux::Notification;
 
         if notifications.is_empty() {
-            return (None, false, None);
+            return (None, false, None, None);
         }
         // Lazily start a session on the first `Enter` (the only notification
         // emitted before a session exists). A stray notification with no session
@@ -824,7 +826,7 @@ impl Surface {
             self.engine().set_tmux_suppress_print(true);
         }
         let Some(update) = self.tmux.as_mut().map(|s| s.ingest(notifications)) else {
-            return (None, false, None);
+            return (None, false, None, None);
         };
         // Write each command block back to the control pty (already newline-
         // terminated). This is the in-band request half of control mode.
@@ -841,6 +843,7 @@ impl Surface {
             }
         }
         let focus = update.focus;
+        let clipboard = self.tmux.as_mut().and_then(|s| s.take_clipboard());
         // On exit (or a defunct session) drop it so a later re-entry starts
         // fresh; the controller tears the native tabs down from `tmux_exit`.
         if update.exit || self.tmux.as_ref().is_some_and(|s| s.is_defunct()) {
@@ -849,7 +852,7 @@ impl Surface {
             // shell (which regains this pty as `tmux -CC` exits) repaints.
             self.engine().set_tmux_suppress_print(false);
         }
-        (update.plan, update.exit, focus)
+        (update.plan, update.exit, focus, clipboard)
     }
 
     /// Read access to this surface's live tmux control-mode session, if it is
@@ -7505,11 +7508,10 @@ impl Controller {
         // `QWERTTY_TERM_SMOKE_TMUXLIFE=closeall` runs the "close every tmux tab"
         // scenario instead: the user closed their way out of tmux, so the control
         // surface must come back *usable* and `tmux -CC` must actually exit.
-        let closeall = std::env::var("QWERTTY_TERM_SMOKE_TMUXLIFE")
-            .map(|v| v == "closeall")
-            .unwrap_or(false);
-        if closeall {
-            return self.run_tmuxlife_closeall(step);
+        match std::env::var("QWERTTY_TERM_SMOKE_TMUXLIFE").as_deref() {
+            Ok("closeall") => return self.run_tmuxlife_closeall(step),
+            Ok("program") => return self.run_tmuxlife_program(step),
+            _ => {}
         }
         match step {
             0 => {
@@ -7608,6 +7610,49 @@ impl Controller {
         }
         // Chain the next step once tmux has round-tripped.
         true
+    }
+
+    /// `program` scenario: the pane runs a program that waits for a line, then shows a blue Kitty
+    /// image of 4x2 cells at the top left and copies "hello" with OSC 52.
+    fn run_tmuxlife_program(&self, step: usize) -> bool {
+        let pane = {
+            let state = self.0.borrow();
+            state.tabs.iter().find_map(|(tab, t)| {
+                let pane = t
+                    .surfaces
+                    .iter()
+                    .find(|(_, s)| s.display_source().is_some());
+                pane.map(|(surface, _)| (*tab, *surface))
+            })
+        };
+        let Some((tab, surface)) = pane else {
+            tmuxlife_fail("no tmux pane".to_string());
+        };
+        if step == 0 {
+            self.set_clipboard_recording();
+            let mut state = self.0.borrow_mut();
+            let source = state.tabs[&tab].surfaces[&surface].display_source();
+            if let Some(source) = source {
+                self.route_keys_to_tmux(&mut state, source, surface, b"\r");
+            }
+            return true;
+        }
+        let Some((pixels, width, cw, ch)) = self.surface_frame(tab, surface) else {
+            tmuxlife_fail("the tmux pane has no frame".to_string());
+        };
+        let blue =
+            crate::smoke::color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+        let expected = Some((0, 0, 4 * cw as usize, 2 * ch as usize));
+        if blue != expected {
+            tmuxlife_fail(format!(
+                "the image in the tmux pane is at {blue:?}, expected {expected:?}"
+            ));
+        }
+        if self.recorded_clipboard() != ["hello"] {
+            tmuxlife_fail("the program in the tmux pane did not copy its text once".to_string());
+        }
+        eprintln!("TMUXLIFE ok: a program in a tmux pane shows an image and copies text");
+        std::process::exit(0);
     }
 
     /// The visible text of the control surface (the one that ran `tmux -CC`),

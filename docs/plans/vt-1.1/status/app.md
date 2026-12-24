@@ -13,6 +13,7 @@ Done:
 7. The bash title leaves out control characters from the directory before bash 5.2.
 8. New tabs, splits and restored sessions keep the directory that zsh, bash and elvish report.
 9. OSC 52 copy, with upstream's `clipboard-write` setting. Reads stay refused.
+10. OSC 52 copy from the panes of a `tmux -CC` session (on the `vt-1.1` branch).
 
 Next: nothing assigned.
 
@@ -30,9 +31,10 @@ Next: nothing assigned.
 - `rustix` is a new direct dependency of the app, for this machine's name.
 - Panes of a `tmux -CC` session refuse images from files and shared memory, because tmux can be
   running on another machine.
+- OSC 52 from those panes follows `clipboard-write`, not tmux's `set-clipboard`. tmux passes the
+  sequence to a control client whatever `set-clipboard` says. Upstream ignores it.
 
 ## Known gaps
 
-- Panes of a `tmux -CC` session don't pass on OSC 52.
 - `link-osc8`, upstream's setting to turn OSC 8 links off, is not ported.
 - The GTK app now sets the cell size, but that was only type-checked for Linux, not run.

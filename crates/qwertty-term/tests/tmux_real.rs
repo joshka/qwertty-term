@@ -303,6 +303,21 @@ fn real_tmux_panes_track_layout_across_split() {
         }
         let (red, blue) = (vec![255, 0, 0, 255], vec![0, 0, 255, 255]);
         assert_eq!(colors, [red.clone(), blue, red], "the animation's frames");
+
+        // 5. A program in a pane copies text with OSC 52.
+        let copy = r"printf '\033]52;c;aGVsbG8=\007'; sleep 60";
+        assert!(
+            tmux(&sock, &["respawn-pane", "-k", "-t", "%0", copy]),
+            "respawn-pane failed"
+        );
+        let mut copied = None;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while copied.is_none() && Instant::now() < deadline {
+            pump_until(&engine, &io, &mut session, 1, |_| true);
+            copied = session.take_clipboard();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(copied, Some((b'c', "aGVsbG8=".to_string())));
     }));
 
     cleanup(&sock);

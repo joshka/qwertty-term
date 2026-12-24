@@ -930,6 +930,30 @@ fn output_can_split_a_sequence() {
     }
 }
 
+#[test]
+fn programs_in_panes_can_copy() {
+    let copy = |data: &str| output(0, &format!("\x1b]52;c;{data}\x07"));
+    let copied = |data: &str| Some((b'c', data.to_string()));
+
+    // A new pane on its alternate screen handles its first output again once its state arrives.
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    capture(&mut v, "", "", "");
+    v.next(copy("b25l"));
+    assert_eq!(v.take_clipboard(), copied("b25l"));
+    v.next(block_end(&format!(
+        "%0;0;0;1;;;;1;0;0;0;1;0;0;0;0;0;0;0;0;;;0;43;{TABS}"
+    )));
+    assert!(v.pane(0).unwrap().state().unwrap().alternate_on);
+    v.next(output(0, "more"));
+    assert_eq!(v.take_clipboard(), None, "copied twice");
+
+    // The last one counts.
+    v.next(copy("b25l"));
+    v.next(copy("dHdv"));
+    assert_eq!(v.take_clipboard(), copied("dHdv"));
+    assert_eq!(v.take_clipboard(), None);
+}
+
 /// Port of "pane state ignores out of bounds scroll region".
 #[test]
 fn pane_state_ignores_out_of_bounds_scroll_region() {

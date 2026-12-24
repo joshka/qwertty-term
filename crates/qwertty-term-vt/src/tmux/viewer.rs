@@ -389,12 +389,13 @@ impl Pane {
         }
     }
 
-    /// Handle output that is no longer escaped.
-    fn write(&mut self, data: &[u8]) {
+    /// Handle output that is no longer escaped. Returns what the program copied with OSC 52.
+    fn write(&mut self, data: &[u8]) -> Option<(u8, String)> {
         self.stream.feed(data);
         if let Some(capture) = &mut self.capture {
             capture.output.extend_from_slice(data);
         }
+        self.stream.handler.take_clipboard()
     }
 
     /// Port of `receivedPaneHistory`.
@@ -449,6 +450,8 @@ impl Pane {
             t.save_cursor();
             restore_screen(stream, ScreenKey::Alternate, &capture.visible);
             stream.feed_separate(&capture.output);
+            // `write` already returned what this output copied.
+            stream.handler.take_clipboard();
         }
 
         let t = self.stream.terminal_mut();
@@ -586,6 +589,8 @@ pub struct Viewer {
     last_refresh: Option<(usize, usize)>,
     /// A cell in pixels, for new panes.
     cell_size: Option<CellSize>,
+    /// The last text that a program in a pane copied with OSC 52.
+    clipboard: Option<(u8, String)>,
 }
 
 impl Default for Viewer {
@@ -611,6 +616,7 @@ impl Viewer {
             client_size: None,
             last_refresh: None,
             cell_size: None,
+            clipboard: None,
         }
     }
 
@@ -659,6 +665,13 @@ impl Viewer {
         for pane in &mut self.panes {
             pane.set_cell_size(width, height);
         }
+    }
+
+    /// Take the last text that a program in any pane copied with OSC 52: the clipboard's kind and
+    /// the data, still in base64. tmux doesn't handle it for a control client, and upstream's
+    /// viewer ignores it.
+    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
+        self.clipboard.take()
     }
 
     /// Push a new control-client size to tmux (`refresh-client -C`). Returns the
@@ -1162,8 +1175,10 @@ impl Viewer {
     }
 
     fn received_output(&mut self, id: usize, data: &[u8]) {
-        if let Some(pane) = self.pane_mut(id) {
-            pane.write(&unescape_output(data));
+        if let Some(pane) = self.pane_mut(id)
+            && let Some(copied) = pane.write(&unescape_output(data))
+        {
+            self.clipboard = Some(copied);
         }
     }
 
