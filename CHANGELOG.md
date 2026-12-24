@@ -12,6 +12,16 @@ joined as the ninth — reserved on crates.io at 0.0.0 and released from 0.5.0 o
 bump (`0.x.0`) may carry breaking changes and a patch bump (`0.x.y`) is
 additive.
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** dependencies that appear in public signatures moved to new
+  major versions:
+  - `qwertty-term-renderer`: `OpenGL::from_glow` and
+    `OpenGL::set_default_framebuffer` (Linux) take `glow` 0.18 types.
+  - `qwertty-term`: `config::parse` returns a `toml` 1.x error.
+
 ## [0.4.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.3.0...qwertty-term-v0.4.0) - 2026-07-15
 
 ### Added

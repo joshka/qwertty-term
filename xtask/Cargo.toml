@@ -5,5 +5,5 @@ edition = "2024"
 publish = false
 
 [dependencies]
-png = "0.17"
+png = "0.18"
 ucd-parse = "0.1.13"

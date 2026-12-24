@@ -147,7 +147,7 @@ pub fn decode_png(data: &[u8]) -> Result<DecodedPng, Error> {
 }
 
 fn decode_png_limited(data: &[u8], limit: usize) -> Result<DecodedPng, Error> {
-    let mut decoder = png::Decoder::new(data);
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     // Reject oversize IHDRs before the decoder or caller allocates a frame.
     let header = decoder.read_header_info().map_err(|_| Error::InvalidData)?;

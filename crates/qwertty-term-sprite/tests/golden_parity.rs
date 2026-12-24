@@ -279,7 +279,7 @@ fn load_golden(base: u32, cfg: &SizeCfg) -> Option<Atlas> {
     let file = std::fs::File::open(&path).ok()?;
     let decoder = png::Decoder::new(std::io::BufReader::new(file));
     let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let mut buf = vec![0u8; reader.output_buffer_size()?];
     let info = reader.next_frame(&mut buf).ok()?;
     let w = info.width as usize;
     let h = info.height as usize;
