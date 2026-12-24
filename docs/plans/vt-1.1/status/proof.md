@@ -8,6 +8,9 @@
 - `scripts/betamax-ab/` records Betamax's calls to its terminal once and replays them on two engines.
   All 57 recorded example tapes repeat exactly on 1.1.0 against 1.1.0: frames, text, cells, state,
   titles, replies and mouse bytes.
+- Key, mouse and paste encoding match on 1,000,000 key events, 400,000 mouse events and 200,000
+  pastes. The same test fails on the encoders from before the `input` lane. Win32 input mode is not
+  compared, because it is not ported.
 
 ## Counts at the start
 
@@ -38,7 +41,7 @@ do not exist here yet.
 1. Betamax on the `api` crate. It builds, but every session stops at the first frame until render
    state lands from `output`. The scrollback line limit from `memory` is also missing; the
    comparison checkout ignores that error for now.
-2. Compare render state, dirty rows, key and mouse encoding, and hidden state through snapshots.
+2. Compare render state, dirty rows, and hidden state through snapshots.
 3. Options that are off by default: title reports, checksum reports, size and attribute callbacks.
 4. Speed, once other lanes have stopped building.
 

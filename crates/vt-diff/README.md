@@ -60,6 +60,9 @@ formatter.
 
 The product name in the XTVERSION reply is left out, because it differs on purpose.
 
+`tests/input_encoding.rs` compares key, mouse and paste encoding on 1.6 million random events. It has
+no baseline, because nothing differs.
+
 ## Add a case
 
 Make a directory under `corpus/` with an `input.esc`. `\e`, `\n`, `\r`, `\t`, `\\` and `\xHH` are
