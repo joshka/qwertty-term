@@ -92,8 +92,8 @@ output and a resize cover tracked pins.
 
 1. The glyph protocol (`GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL`), once `set_glyph_protocol` lands.
 2. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
-   disabled case can be compared through it, and `replies_1_1/osc_no_callback` does. The rest needs a
-   small Zig program that sets the handler's effects.
+   disabled case can be compared through it, and `replies_1_1/osc_no_callback` does. The rest needs
+   a small Zig program that sets the handler's effects.
 3. Scrollback limits changed at run time, and other options that are off by default.
 4. Speed, once other lanes have stopped building.
 
