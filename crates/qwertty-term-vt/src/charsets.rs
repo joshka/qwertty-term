@@ -104,7 +104,7 @@ impl Default for CharsetState {
 
 /// Our table length is 256 so we can contain all ASCII/8-bit chars. Port of
 /// `charsets.zig` `table_len`.
-const TABLE_LEN: usize = 256;
+pub(crate) const TABLE_LEN: usize = 256;
 
 /// The table for the given charset: a 256-entry map from input byte to
 /// Unicode codepoint. Port of `charsets.zig` `table`.

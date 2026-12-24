@@ -30,6 +30,7 @@ use crate::page::size::CellCountInt;
 use crate::page::{Capacity, Cell as PageCell, Page, Row};
 use crate::point::{Coordinate, Point, Tag};
 
+mod grow;
 mod iter;
 mod pin;
 mod reflow;
@@ -37,7 +38,9 @@ mod resize;
 
 pub use iter::{CellIterator, Chunk, Direction, PageIterator, RowIterator};
 pub use ops::{Cell, IncreaseCapacity, Scroll, Scrollbar};
+pub(crate) use pin::Overflow;
 pub use pin::{CellSubset, Pin};
+pub(crate) use resize::{BlankExtent, ResizeBlank};
 pub use resize::{Resize, ResizeCursor, SplitError};
 
 /// The number of nodes/pages to preheat pools with. Port of `page_preheat = 4`.
@@ -54,6 +57,11 @@ pub(crate) struct Node {
 }
 
 impl Node {
+    /// Generation of the current row layout.
+    pub(crate) fn serial(&self) -> u64 {
+        self.serial
+    }
+
     fn new(data: Page, serial: u64) -> Box<Node> {
         Box::new(Node {
             prev: std::ptr::null_mut(),
@@ -212,7 +220,7 @@ struct MemoryPool {
 impl MemoryPool {
     fn init(preheat: usize) -> MemoryPool {
         let mut free_pins = Vec::new();
-        for _ in 0..preheat.max(8) {
+        for _ in 0..2 {
             free_pins.push(Box::new(Pin::default()));
         }
         MemoryPool {
@@ -221,27 +229,30 @@ impl MemoryPool {
         }
     }
 
-    /// Allocate a node holding `data` with `serial`, returning a raw owning pointer.
-    fn create_node(&mut self, data: Page, serial: u64) -> *mut Node {
-        let boxed = if let Some(mut b) = self.free_nodes.pop() {
-            b.prev = std::ptr::null_mut();
-            b.next = std::ptr::null_mut();
-            b.data = data;
-            b.serial = serial;
-            b
-        } else {
-            Node::new(data, serial)
-        };
-        Box::into_raw(boxed)
+    /// Reuse a standard buffer only after zeroing it and rebuilding all offsets.
+    /// Idle pages keep their contents untouched until this point.
+    fn allocate_node(&mut self, cap: Capacity, serial: u64) -> *mut Node {
+        if crate::page::layout_total_size(cap) <= std_size()
+            && let Some(mut node) = self.free_nodes.pop()
+        {
+            node.data.reinit_with_capacity(cap);
+            node.prev = std::ptr::null_mut();
+            node.next = std::ptr::null_mut();
+            node.serial = serial;
+            return Box::into_raw(node);
+        }
+        Box::into_raw(Node::new(Page::init_at_least(cap, std_size()), serial))
     }
 
-    /// Reclaim a node's box onto the free-list (its page is dropped/replaced).
+    /// Bound retained memory independently of the high-water mark of the list.
     ///
     /// # Safety
     /// `node` was produced by `create_node` and is no longer referenced.
     unsafe fn destroy_node(&mut self, node: *mut Node) {
         let boxed = unsafe { Box::from_raw(node) };
-        self.free_nodes.push(boxed);
+        if self.free_nodes.len() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
+            self.free_nodes.push(boxed);
+        }
     }
 
     /// Allocate a pin, returning a raw owning pointer.
@@ -316,18 +327,30 @@ fn min_max_size(cols: CellCountInt, rows: CellCountInt) -> usize {
 
 // ---- PageList ----
 
+fn next_list_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// The paged scrollback list. Port of `PageList`.
 pub struct PageList {
+    /// Identifies this list for as long as the process runs. Pins and nodes can't: another list can
+    /// reuse their addresses.
+    id: u64,
     pool: MemoryPool,
     pub(crate) pages: NodeList,
 
     page_serial: u64,
-    page_serial_min: u64,
+    page_serial_epoch: u64,
+    grow_hints: [Option<grow::GrowHint>; 3],
 
     /// Total bytes of allocated page buffers (not pool preheat).
     page_size: usize,
     /// Scrollback byte cap (explicit); `usize::MAX` when unbounded.
     explicit_max_size: usize,
+    explicit_max_lines: usize,
+    min_max_lines: usize,
     /// Byte floor: always fits active area + 2 pages.
     min_max_size: usize,
 
@@ -341,6 +364,10 @@ pub struct PageList {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_pin: *mut Pin,
     viewport_pin_row_offset: Option<usize>,
+    /// Whether an operation is part way through a change that breaks the
+    /// integrity rules. Port of `pause_integrity_checks`.
+    #[cfg(feature = "slow_runtime_safety")]
+    integrity_checks_paused: bool,
 
     pub(crate) cols: CellCountInt,
     pub(crate) rows: CellCountInt,
@@ -377,11 +404,15 @@ impl PageList {
         let tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
         let result = PageList {
+            id: next_list_id(),
             pool,
             pages,
             page_serial,
-            page_serial_min: 0,
+            page_serial_epoch: 0,
+            grow_hints: [None; 3],
             page_size,
+            explicit_max_lines: usize::MAX,
+            min_max_lines: initial_capacity(cols).rows as usize,
             explicit_max_size: max_size.unwrap_or(usize::MAX),
             min_max_size: min_max,
             total_rows: rows as usize,
@@ -389,11 +420,47 @@ impl PageList {
             viewport: Viewport::Active,
             viewport_pin,
             viewport_pin_row_offset: None,
+            #[cfg(feature = "slow_runtime_safety")]
+            integrity_checks_paused: false,
             cols,
             rows,
         };
         result.assert_integrity();
         result
+    }
+
+    /// Differs from the ID of every other list, including clones of this one.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Renew a live node's generation after moving or retiring its rows.
+    pub(crate) fn invalidate_node_layout(&mut self, node: *mut Node) {
+        // All callers hold a live node in this list.
+        unsafe { (*node).serial = self.page_serial };
+        self.page_serial += 1;
+    }
+
+    /// Whether a cached highlight chunk still identifies its original rows.
+    pub fn chunk_is_valid(&self, chunk: &crate::highlight::Chunk) -> bool {
+        self.node_is_valid(chunk.node, chunk.serial)
+    }
+
+    /// Check membership before dereferencing a possibly retired node.
+    pub(crate) fn node_is_valid(&self, node: *mut Node, serial: u64) -> bool {
+        if serial < self.page_serial_epoch {
+            return false;
+        }
+        let mut current = self.pages.first;
+        while !current.is_null() {
+            unsafe {
+                if current == node {
+                    return (*current).serial() == serial;
+                }
+                current = (*current).next;
+            }
+        }
+        false
     }
 
     // ---- integrity ----
@@ -405,6 +472,9 @@ impl PageList {
     pub(crate) fn assert_integrity(&self) {
         #[cfg(feature = "slow_runtime_safety")]
         {
+            if self.integrity_checks_paused {
+                return;
+            }
             if let Err(e) = self.verify_integrity() {
                 panic!("PageList integrity check failed: {e:?}");
             }
@@ -414,13 +484,13 @@ impl PageList {
     /// Verify integrity. Port of `verifyIntegrity`.
     #[cfg(feature = "slow_runtime_safety")]
     fn verify_integrity(&self) -> Result<(), IntegrityError> {
-        // total_rows matches actual, and no serial below min.
+        // total_rows matches actual, and no serial before the last reset.
         let mut actual_total: usize = 0;
         let mut node = self.pages.first;
         while !node.is_null() {
             unsafe {
                 actual_total += (*node).data.size.rows as usize;
-                if (*node).serial < self.page_serial_min {
+                if (*node).serial() < self.page_serial_epoch {
                     return Err(IntegrityError::PageSerialInvalid);
                 }
                 node = (*node).next;
@@ -428,6 +498,11 @@ impl PageList {
         }
         if actual_total != self.total_rows {
             return Err(IntegrityError::TotalRowsMismatch);
+        }
+
+        // SAFETY: the viewport pin is owned for the lifetime of the list.
+        if unsafe { (*self.viewport_pin).garbage } {
+            return Err(IntegrityError::ViewportPinGarbage);
         }
 
         // Every tracked pin must be valid.
@@ -525,6 +600,16 @@ impl PageList {
         self.explicit_max_size
     }
 
+    /// Configured physical scrollback row limit, or usize::MAX when unlimited.
+    pub fn explicit_max_lines(&self) -> usize {
+        self.explicit_max_lines
+    }
+
+    /// At least one standard page of history is permitted by the line limit.
+    pub fn max_lines(&self) -> usize {
+        self.explicit_max_lines.max(self.min_max_lines)
+    }
+
     /// The active-area top-left node/y helper used widely.
     #[allow(dead_code)]
     pub(crate) fn active_top_left(&self) -> Pin {
@@ -553,6 +638,7 @@ impl PageList {
     ///
     /// # Safety
     /// `node` must be a live node in this list.
+    #[cfg(test)]
     #[allow(clippy::mut_from_ref)]
     pub(crate) unsafe fn node_data_mut(&self, node: *mut Node) -> &mut Page {
         unsafe { &mut (*node).data }
@@ -618,12 +704,11 @@ impl PageList {
 
     // ---- test-support accessors (same-crate only) ----
 
-    #[cfg(test)]
     pub(crate) fn first_node(&self) -> *mut Node {
         self.pages.first
     }
-    #[cfg(test)]
-    pub(crate) fn page_size_bytes(&self) -> usize {
+    /// The bytes allocated for the pages in the list.
+    pub fn page_size_bytes(&self) -> usize {
         self.page_size
     }
     #[cfg(test)]
@@ -661,12 +746,11 @@ fn init_pages(
 
     let mut rem = rows;
     while rem > 0 {
-        let mut page = Page::init(cap);
-        let n = rem.min(page.capacity.rows);
-        page.size.rows = n;
+        let node = pool.allocate_node(cap, *serial);
+        let n = rem.min(cap.rows);
+        unsafe { (*node).data.size.rows = n };
         rem -= n;
-        let byte_len = crate::page::page_byte_len(&page);
-        let node = pool.create_node(page, *serial);
+        let byte_len = unsafe { (*node).data.byte_len() };
         unsafe { page_list.append(node) };
         page_size += byte_len;
         *serial += 1;
@@ -682,6 +766,7 @@ enum IntegrityError {
     PageSerialInvalid,
     TotalRowsMismatch,
     TrackedPinInvalid,
+    ViewportPinGarbage,
     ViewportPinOffsetMismatch,
     ViewportPinInsufficientRows,
 }

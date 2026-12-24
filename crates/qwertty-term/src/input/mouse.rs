@@ -55,6 +55,7 @@ pub fn encode(
             screen_height: ctx.screen_height,
             cell_width: ctx.cell_width,
             cell_height: ctx.cell_height,
+            padding: Default::default(),
         },
         any_button_pressed: ctx.any_button_pressed,
     };

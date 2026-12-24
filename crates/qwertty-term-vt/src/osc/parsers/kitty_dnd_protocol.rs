@@ -82,7 +82,7 @@ impl KittyDndProtocol {
 
 /// Parse OSC 72. Port of `kitty_dnd_protocol.zig` `parse`.
 pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
+    let data = rest.strip_prefix(';')?;
     let (metadata, payload) = match data.find(';') {
         Some(sep) => (&data[..sep], Some(data[sep + 1..].to_string())),
         None => (data, None),

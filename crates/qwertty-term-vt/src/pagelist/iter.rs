@@ -49,6 +49,7 @@ impl Chunk {
 enum Limit {
     None,
     Row(Pin),
+    Count(usize),
 }
 
 /// Iterates page chunks in a region. Port of `PageIterator`.
@@ -77,6 +78,17 @@ impl PageIterator {
         let row = self.row?;
         unsafe {
             match self.limit {
+                Limit::Count(ref mut remaining) => {
+                    let available = (*row.node).data.size.rows - row.y;
+                    let len = (*remaining).min(usize::from(available));
+                    *remaining -= len;
+                    self.row = if *remaining == 0 { None } else { row.down(len) };
+                    Some(Chunk {
+                        node: row.node,
+                        start: row.y,
+                        end: row.y + len as CellCountInt,
+                    })
+                }
                 Limit::None => {
                     let next = (*row.node).next;
                     self.row = if next.is_null() {
@@ -123,6 +135,17 @@ impl PageIterator {
         let row = self.row?;
         unsafe {
             match self.limit {
+                Limit::Count(ref mut remaining) => {
+                    let end = row.y + 1;
+                    let len = (*remaining).min(usize::from(end));
+                    *remaining -= len;
+                    self.row = if *remaining == 0 { None } else { row.up(len) };
+                    Some(Chunk {
+                        node: row.node,
+                        start: end - len as CellCountInt,
+                        end,
+                    })
+                }
                 Limit::None => {
                     let prev = (*row.node).prev;
                     self.row = if prev.is_null() {
@@ -270,6 +293,16 @@ impl Pin {
         }
     }
 
+    /// Iterate at most `count` rows, including this pin's row.
+    #[allow(dead_code)]
+    pub(crate) fn page_iterator_count(self, direction: Direction, count: usize) -> PageIterator {
+        PageIterator {
+            row: (count != 0).then_some(self),
+            limit: Limit::Count(count),
+            direction,
+        }
+    }
+
     /// Row iterator from this pin. Port of `Pin.rowIterator`.
     ///
     /// # Safety
@@ -324,10 +357,10 @@ impl Pin {
         }
     }
 
-    /// Prompt iterator from this pin. Port of `Pin.promptIterator` (null limit;
-    /// see [`super::ops::PromptIterator`] for the simplification note).
+    /// Prompt iterator from this pin. Port of `Pin.promptIterator` with no
+    /// limit.
     pub(crate) fn prompt_iterator(self, direction: Direction) -> super::ops::PromptIterator {
-        super::ops::PromptIterator::new(self, direction)
+        super::ops::PromptIterator::new(self, direction, None)
     }
 }
 
@@ -430,6 +463,69 @@ impl PageList {
                 tl_pin.cell_iterator(Direction::RightDown, Some(bl_pin))
             },
             Direction::LeftUp => unsafe { bl_pin.cell_iterator(Direction::LeftUp, Some(tl_pin)) },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::point::Tag;
+
+    #[test]
+    fn active_chunks_across_two_pages() {
+        let mut s = PageList::init(80, 24, None);
+        let first = s.first_node();
+        let rows = unsafe { (*first).data.capacity.rows };
+        s.grow_rows(usize::from(rows - s.rows() + 1));
+        let second = s.last_node();
+        assert_ne!(first, second);
+
+        let tail = (first, rows - s.rows() + 1, rows);
+        let head = (second, 0, 1);
+        for (direction, expected) in [
+            (Direction::RightDown, [tail, head]),
+            (Direction::LeftUp, [head, tail]),
+        ] {
+            let mut it = s.page_iterator(direction, Point::active(0, 0), None);
+            for bounds in expected {
+                let chunk = unsafe { it.next() }.unwrap();
+                assert_eq!((chunk.node, chunk.start, chunk.end), bounds);
+            }
+            assert!(unsafe { it.next() }.is_none());
+        }
+    }
+
+    #[test]
+    fn reverse_count_includes_row_zero() {
+        let s = PageList::init(2, 2, None);
+        let first = s.get_top_left(Tag::Screen);
+        let mut it = first.page_iterator_count(Direction::LeftUp, 1);
+        let chunk = unsafe { it.next() }.unwrap();
+        assert_eq!((chunk.start, chunk.end), (0, 1));
+        assert!(unsafe { it.next() }.is_none());
+
+        let mut empty = first.page_iterator_count(Direction::RightDown, 0);
+        assert!(unsafe { empty.next() }.is_none());
+    }
+
+    #[test]
+    fn count_crosses_page_boundaries() {
+        let mut s = PageList::init(80, 4, None);
+        s.split(s.pin(Point::screen(0, 2)).unwrap()).unwrap();
+        let first = s.pin(Point::screen(0, 1)).unwrap();
+        let second = s.pin(Point::screen(0, 2)).unwrap();
+        for (direction, start, next) in [
+            (Direction::RightDown, first, second),
+            (Direction::LeftUp, second, first),
+        ] {
+            let mut it = start.page_iterator_count(direction, 2);
+            for pin in [start, next] {
+                let chunk = unsafe { it.next() }.unwrap();
+                assert_eq!(chunk.node, pin.node);
+                assert_eq!((chunk.start, chunk.end), (pin.y, pin.y + 1));
+            }
+            assert!(unsafe { it.next() }.is_none());
         }
     }
 }

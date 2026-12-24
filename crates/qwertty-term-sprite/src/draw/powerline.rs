@@ -147,7 +147,10 @@ fn half_circle_right_outline(canvas: &mut Canvas, width: u32, height: u32, m: &M
     let c = (std::f64::consts::SQRT_2 - 1.0) * 4.0 / 3.0;
     let radius = fw.min(fh / 2.0);
     let mut pb = canvas.path();
+    // The short horizontal segments at both ends keep the ends of the stroke
+    // exactly perpendicular.
     pb.move_to(0.0, 0.0);
+    pb.line_to(1.0, 0.0);
     pb.cubic_to(
         (radius * c) as f32,
         0.0,
@@ -162,9 +165,10 @@ fn half_circle_right_outline(canvas: &mut Canvas, width: u32, height: u32, m: &M
         (fh - radius + radius * c) as f32,
         (radius * c) as f32,
         fh as f32,
-        0.0,
+        1.0,
         fh as f32,
     );
+    pb.line_to(0.0, fh as f32);
     canvas.inner_stroke_path(
         pb,
         f64::from(m.box_thickness),

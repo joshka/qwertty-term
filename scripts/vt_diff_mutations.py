@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Break the engine on purpose, one way at a time, and check that vt-diff notices.
+
+Usage: vt_diff_mutations.py [mutation]...
+
+A comparison that finds no differences only means something if it would find them. This copies the
+sources to target/mutations, adds every mutation behind an environment variable, builds once, and
+runs the reference suite for each, quick tests first. It fails if a mutation goes unnoticed, or if
+the suite fails with none. Takes under two minutes after the first build.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+COPY = ROOT / "target" / "mutations"
+VT = "crates/qwertty-term-vt/src/"
+INPUT = "crates/qwertty-term-input/src/"
+ON = 'crate::mutation("%s")'
+
+# Name: file, code that occurs once, and what replaces it. MUTATED is true in that mutation.
+MUTATIONS = {
+    "split-apc-panics": (
+        VT + "stream.rs",
+        "pub fn feed(&mut self, input: &[u8]) {",
+        'pub fn feed(&mut self, input: &[u8]) { if input == b"\\x1b_Ga=T," && MUTATED { panic!("mutation") }',
+    ),
+    "cancel-reported-as-abort": (
+        VT + "stream/boundary.rs",
+        "0x18 | 0x1a => EndReason::Cancelled,",
+        "0x18 | 0x1a if MUTATED => EndReason::Aborted, 0x18 | 0x1a => EndReason::Cancelled,",
+    ),
+    "cancelled-osc-runs": (
+        # Both the stream and the OSC parser drop these, so make both see a BEL.
+        VT + "stream.rs",
+        "if matches!(term, 0x18 | 0x1a) {",
+        "let term = if MUTATED { 0x07 } else { term }; if matches!(term, 0x18 | 0x1a) {",
+    ),
+    "any-motion-ignored": (
+        VT + "stream.rs",
+        "crate::terminal::MouseEvent::Any\n",
+        "if MUTATED { crate::terminal::MouseEvent::None } else { crate::terminal::MouseEvent::Any }\n",
+    ),
+    "sgr-mouse-as-x10": (
+        VT + "stream.rs",
+        "crate::terminal::MouseFormat::Sgr\n",
+        "if MUTATED { crate::terminal::MouseFormat::X10 } else { crate::terminal::MouseFormat::Sgr }\n",
+    ),
+    "modify-other-keys-ignored": (
+        VT + "stream.rs",
+        "modify_other_keys_2 = format == ModifyKeyFormat::OtherKeysNumeric;",
+        "modify_other_keys_2 = format == ModifyKeyFormat::OtherKeysNumeric && !MUTATED;",
+    ),
+    "steady-bar-as-block": (
+        VT + "terminal/mod.rs",
+        "Request::BlinkingBar | Request::SteadyBar => CursorStyle::Bar,",
+        "Request::SteadyBar if MUTATED => CursorStyle::Block,"
+        " Request::BlinkingBar | Request::SteadyBar => CursorStyle::Bar,",
+    ),
+    "bell-ignored": (
+        VT + "stream.rs",
+        "0x07 => self.handler.bell(),",
+        "0x07 => if !MUTATED { self.handler.bell() },",
+    ),
+    "wrong-link-id": (
+        VT + "stream.rs",
+        "C::HyperlinkStart { id, uri } => self.handler.start_hyperlink(&uri, id.as_deref()),",
+        "C::HyperlinkStart { id, uri } => self.handler.start_hyperlink(&uri,"
+        ' if id.is_some() && MUTATED { Some(b"wrong".as_slice()) } else { id.as_deref() }),',
+    ),
+    "wrong-title-report": (
+        VT + "stream.rs",
+        'self.write_pty(&[b"\\x1b]l", title, b"\\x1b\\\\"].concat());',
+        'let title = if MUTATED { b"WRONG".as_slice() } else { title };'
+        ' self.write_pty(&[b"\\x1b]l", title, b"\\x1b\\\\"].concat());',
+    ),
+    "resize-without-pixels": (
+        VT + "terminal/mod.rs",
+        "u32::from(cols).saturating_mul(cell.width);",
+        "if MUTATED { 0 } else { u32::from(cols).saturating_mul(cell.width) };",
+    ),
+    "image-99-dropped": (
+        VT + "kitty/storage.rs",
+        "pub fn add_image(&mut self, pages: &mut PageList, mut img: Image) -> Result<(), AddImageError> {",
+        "pub fn add_image(&mut self, pages: &mut PageList, mut img: Image) -> Result<(), AddImageError> {"
+        " if img.id == 99 && MUTATED { return Ok(()); }",
+    ),
+    "long-paste-dropped": (
+        INPUT + "paste.rs",
+        "pub fn encode(data: &str, opts: Options) -> (String, String, String) {",
+        "pub fn encode(data: &str, opts: Options) -> (String, String, String) {"
+        " if data.len() > 32 && MUTATED { return Default::default(); }",
+    ),
+    "emoji-key-dropped": (
+        INPUT + "key_encode.rs",
+        "pub fn encode(event: &KeyEvent, opts: &Options) -> Vec<u8> {",
+        "pub fn encode(event: &KeyEvent, opts: &Options) -> Vec<u8> {"
+        " if event.utf8.chars().any(|c| c as u32 > 0xffff) && MUTATED { return vec![]; }",
+    ),
+    "copy-loses-first-wide": (
+        VT + "formatter.rs",
+        "Wide::SpacerTail => start_x - 1,",
+        "Wide::SpacerTail => if MUTATED { start_x } else { start_x - 1 },",
+    ),
+    "copy-loses-last-wide": (
+        VT + "formatter.rs",
+        "if opts.unwrap && !rectangle && (*br",
+        "if !MUTATED && opts.unwrap && !rectangle && (*br",
+    ),
+    "restore-loses-right-charset": (
+        VT + "formatter.rs",
+        'Slots::G3 => b"\\x1b|",',
+        'Slots::G3 if MUTATED => b"", Slots::G3 => b"\\x1b|",',
+    ),
+    "restore-loses-margin-wrap": (
+        VT + "formatter.rs",
+        "if t.screen().cursor.x <= region.right {",
+        "if t.screen().cursor.x <= region.right && !MUTATED {",
+    ),
+    "restore-loses-wide-wrap": (
+        VT + "formatter.rs",
+        "let start_x = cursor.x - CellCountInt::from(is_tail);",
+        "let start_x = cursor.x - CellCountInt::from(is_tail && !MUTATED);",
+    ),
+    "restore-ignores-origin": (
+        VT + "formatter.rs",
+        "screen.cursor_origin = (region.left, region.top);",
+        "if !MUTATED { screen.cursor_origin = (region.left, region.top); }",
+    ),
+    "restore-loses-key-mode": (
+        VT + "formatter.rs",
+        "if extra.keyboard && t.flags.modify_other_keys_2 {",
+        "if extra.keyboard && t.flags.modify_other_keys_2 && !MUTATED {",
+    ),
+    "restore-loses-protection": (
+        VT + "formatter.rs",
+        "if self.extra.protection && cursor.protected {",
+        "if self.extra.protection && cursor.protected && !MUTATED {",
+    ),
+    "frame-gap-wrong": (
+        VT + "kitty/animation/commands.rs",
+        "    let gap_ms = if f.gap_ms == 0 {",
+        "    let gap_ms = if MUTATED { 1 } else if f.gap_ms == 0 {",
+    ),
+    "half-sent-image-not-quiet": (
+        VT + "kitty/image.rs",
+        "quiet: cmd.quiet,",
+        "quiet: if MUTATED { command::Quiet::No } else { cmd.quiet },",
+    ),
+    "next-image-id-wrong": (
+        VT + "kitty/storage.rs",
+        "self.next_image_id = id.wrapping_add(1);",
+        "self.next_image_id = id.wrapping_add(if MUTATED { 2 } else { 1 });",
+    ),
+    "selection-loses-last-wide": (
+        VT + "render.rs",
+        "if !sel.rectangle && wide(cache.br_pin)",
+        "if !MUTATED && !sel.rectangle && wide(cache.br_pin)",
+    ),
+    "selection-not-tracked": (
+        VT + "screen/mod.rs",
+        "let tracked_sel = if sel.tracked() {",
+        "let tracked_sel = if sel.tracked() || MUTATED {",
+    ),
+    "overscan-below-wrong": (
+        VT + "render.rs",
+        "Overflow::Overflow { remaining, .. } => below_req - remaining,",
+        "Overflow::Overflow { remaining, .. } => below_req - if MUTATED { 0 } else { remaining },",
+    ),
+    "prompt-scroll-ignored": (
+        VT + "pagelist/ops.rs",
+        "fn scroll_prompt(&mut self, delta: isize) {",
+        "fn scroll_prompt(&mut self, delta: isize) { if MUTATED { return; }",
+    ),
+    "line-limit-ignored": (
+        VT + "pagelist/ops.rs",
+        "self.explicit_max_lines = max.unwrap_or(usize::MAX);",
+        "self.explicit_max_lines = max.filter(|_| !MUTATED).unwrap_or(usize::MAX);",
+    ),
+    "rows-always-pulled": (
+        VT + "terminal/mod.rs",
+        "let pull_scrollback = self.flags.resize_pull_scrollback;",
+        "let pull_scrollback = self.flags.resize_pull_scrollback || MUTATED;",
+    ),
+    "default-mode-lost-in-reset": (
+        VT + "modes.rs",
+        "        self.default.set(mode, value);",
+        "        if !MUTATED { self.default.set(mode, value); }",
+    ),
+    "default-checksum-lost-in-reset": (
+        VT + "terminal/mod.rs",
+        "        self.default_xt_checksum = flags;",
+        "        if !MUTATED { self.default_xt_checksum = flags; }",
+    ),
+}
+
+TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
+
+# Most of the suite's time.
+SLOW = ["generated_base", "generated_wide", "generated_options", "fuzz_inputs_all"]
+
+SWITCH = """
+/// Whether this run is to break the code in the way `name` says.
+pub fn mutation(name: &str) -> bool {
+    static WANTED: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    WANTED.get_or_init(|| std::env::var("MUTATION").unwrap_or_default()) == name
+}
+"""
+
+
+def prepare() -> None:
+    """Copy the sources, keeping times so that a second run builds little, and add mutations."""
+    COPY.mkdir(parents=True, exist_ok=True)
+    keep = ["--exclude=/target", "--exclude=/.jj", "--exclude=/.git"]
+    subprocess.run(["rsync", "-a", "--delete", *keep, f"{ROOT}/", f"{COPY}/"], check=True)
+    for crate in (VT, INPUT):
+        with (COPY / crate / "lib.rs").open("a") as file:
+            file.write(SWITCH)
+    for name, (path, old, new) in MUTATIONS.items():
+        file = COPY / path
+        text = file.read_text()
+        if text.count(old) != 1:
+            sys.exit(f"{name}: its code is in {path} {text.count(old)} times, not once; update it")
+        file.write_text(text.replace(old, new.replace("MUTATED", ON % name)))
+
+
+def build() -> list[str]:
+    """Build the tests once and return their programs, so that no later run waits for cargo."""
+    command = [*TEST, "--no-run", "--message-format=json"]
+    result = subprocess.run(command, cwd=COPY, check=True, stdout=subprocess.PIPE, text=True)
+    lines = (json.loads(line) for line in result.stdout.splitlines() if line.startswith("{"))
+    # Examples are built as well, but are not tests.
+    tests = (line for line in lines if line.get("profile", {}).get("test"))
+    programs = [program for line in tests if (program := line.get("executable"))]
+    return programs or sys.exit("cargo built no tests")
+
+
+def run(programs: list[str], name: str, *args: str) -> tuple[bool, list[str]]:
+    """Run the suite with one mutation. Returns whether it passed, and what failed."""
+    passed, failed = True, []
+    for program in programs:
+        result = subprocess.run([program, *args], cwd=COPY / "crates" / "vt-diff",
+                                env={**os.environ, "MUTATION": name}, capture_output=True, text=True)
+        passed &= result.returncode == 0
+        failed += re.findall(r"^test (\S+) \.\.\. FAILED", result.stdout, re.M)
+    return passed, failed
+
+
+def check(programs: list[str], name: str) -> tuple[str, bool, list[str]]:
+    """Try the quick tests, then the whole suite if they pass."""
+    passed, failed = run(programs, name, *(arg for test in SLOW for arg in ("--skip", test)))
+    if passed:
+        passed, failed = run(programs, name)
+    return name, passed, failed
+
+
+def main() -> None:
+    names = sys.argv[1:] or list(MUTATIONS)
+    if unknown := set(names) - set(MUTATIONS):
+        sys.exit(f"unknown mutation: {', '.join(sorted(unknown))}")
+    prepare()
+    programs = build()
+    passed, failed = run(programs, "")
+    if not passed:
+        sys.exit(f"the suite fails without a mutation: {', '.join(failed) or 'see cargo test'}")
+    missed = 0
+    with ThreadPoolExecutor(2) as pool:
+        for name, passed, failed in pool.map(partial(check, programs), names):
+            missed += passed
+            print(f"{'MISSED' if passed else 'caught'}  {name:<28} {', '.join(failed)}", flush=True)
+    print(f"{len(names) - missed} of {len(names)} caught")
+    sys.exit(missed > 0)
+
+
+if __name__ == "__main__":
+    main()

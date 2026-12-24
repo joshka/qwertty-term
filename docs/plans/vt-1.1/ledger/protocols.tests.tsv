@@ -1,0 +1,329 @@
+status	kind	file	test	evidence
+todo	new	terminal/apc.zig	capture unknown APC command	
+todo	new	terminal/apc.zig	capture short unknown APC command	
+todo	new	terminal/apc.zig	disabled known APC protocol is not unknown	
+todo	changed	terminal/apc.zig	valid Kitty command	
+todo	changed	terminal/apc.zig	valid glyph command	
+todo	new	terminal/apc.zig	feedSlice valid Kitty command	
+todo	new	terminal/apc.zig	feedSlice identify split across slices	
+todo	new	terminal/apc.zig	feedSlice unknown APC command is ignored	
+todo	new	terminal/apc.zig	feedSlice valid glyph command	
+todo	new	terminal/apc.zig	feedSlice kitty max bytes exceeded	
+todo	new	terminal/apc/glyph/Glossary.zig	Entry init rejects glyf allocation over limit	
+todo	new	terminal/apc/glyph/Glossary.zig	Entry init accepts largest glyf points allocation under limit	
+todo	changed	terminal/apc/glyph/request.zig	register decodes glyf payload	
+todo	changed	terminal/apc/glyph/request.zig	register rejects malformed glyf payload	
+todo	new	terminal/clipboard.zig	isTextMime	
+todo	changed	terminal/dcs.zig	DECRQSS invalid command	
+todo	new	terminal/dcs.zig	DECRQSS response encoding	
+todo	new	terminal/dcs.zig	DECRQSS largest response fits fixed buffer	
+todo	new	terminal/dcs.zig	DECRQSS XTQMODKEYS modifyOtherKeys	
+todo	new	terminal/dcs.zig	DECRQSS XTQMODKEYS unsupported resource	
+todo	new	terminal/dnd.zig	MimeList iterates either separator	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: empty is dropped	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: record without = is dropped	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: missing or unknown type is dropped	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: duplicate keys keep the last occurrence	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: basic read	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: unknown keys ignored	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: loc	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: id sanitized	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: id truncated to max	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: mime decoded	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: invalid mime base64 reported	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: invalid mime utf8 reported	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: pw and name	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: over-long name reported	
+todo	new	terminal/kitty/clipboard_command.zig	metadata: empty name	
+todo	new	terminal/kitty/clipboard_command.zig	read prompt exemption: only requests without data types	
+todo	new	terminal/kitty/clipboard_command.zig	payload: mime iterator	
+todo	new	terminal/kitty/clipboard_command.zig	payload: invalid base64	
+todo	new	terminal/kitty/clipboard_command.zig	payload: decoded text must be valid utf8	
+todo	new	terminal/kitty/clipboard_grants.zig	grants: basic grant and use	
+todo	new	terminal/kitty/clipboard_grants.zig	grants: one-time consumed on check	
+todo	new	terminal/kitty/clipboard_grants.zig	grants: one-time consumed even on direction mismatch	
+todo	new	terminal/kitty/clipboard_grants.zig	grants: directions are independent	
+todo	new	terminal/kitty/clipboard_grants.zig	grants: capacity evicts the oldest	
+todo	new	terminal/kitty/clipboard_grants.zig	generateOtp: length and alphabet with a real Io	
+todo	new	terminal/kitty/clipboard_grants.zig	generateOtp: no entropy is an error, never a weak password	
+todo	new	terminal/kitty/clipboard_grants.zig	generateOtp: sys override supplies entropy without an Io source	
+todo	new	terminal/kitty/clipboard_response.zig	response: basic status packet	
+todo	new	terminal/kitty/clipboard_response.zig	response: id echo and terminator	
+todo	new	terminal/kitty/clipboard_response.zig	response: key order type,status,loc,id,mime,pw and payload	
+todo	new	terminal/kitty/clipboard_response.zig	read success: empty request is OK then DONE	
+todo	new	terminal/kitty/clipboard_response.zig	read success: targets listing with text	
+todo	new	terminal/kitty/clipboard_response.zig	read success: targets listing joins multiple types	
+todo	new	terminal/kitty/clipboard_response.zig	read success: empty targets listing packet still sent	
+todo	new	terminal/kitty/clipboard_response.zig	read success: data chunks under requested mime	
+todo	new	terminal/kitty/clipboard_response.zig	read success: each representation carries its own data	
+todo	new	terminal/kitty/clipboard_response.zig	read success: chunking at read_chunk_size	
+todo	new	terminal/kitty/clipboard_response.zig	read success: no data packets for empty clipboard	
+todo	new	terminal/kitty/clipboard_response.zig	read success: paste event carries pw in every packet	
+todo	new	terminal/kitty/clipboard_response.zig	paste event: pw in every packet, listing of every type	
+todo	new	terminal/kitty/clipboard_response.zig	paste event: primary is reported only on the OK packet	
+todo	new	terminal/kitty/clipboard_response.zig	paste event: empty listing packet is still sent	
+todo	new	terminal/kitty/clipboard_write.zig	write: basic transaction	
+todo	new	terminal/kitty/clipboard_write.zig	write: chunked data accumulates	
+todo	new	terminal/kitty/clipboard_write.zig	write: multiple mimes in order	
+todo	new	terminal/kitty/clipboard_write.zig	write: reused mime overwrites	
+todo	new	terminal/kitty/clipboard_write.zig	write: invalid base64 chunk aborts the transaction	
+todo	new	terminal/kitty/clipboard_write.zig	write: chunks split one base64 stream at arbitrary boundaries	
+todo	new	terminal/kitty/clipboard_write.zig	write: incorrectly padded stream aborts at commit	
+todo	new	terminal/kitty/clipboard_write.zig	write: incorrectly padded stream aborts at MIME switch	
+todo	new	terminal/kitty/clipboard_write.zig	write: independently padded chunks accumulate	
+todo	new	terminal/kitty/clipboard_write.zig	write: data after padding within one chunk aborts	
+todo	new	terminal/kitty/clipboard_write.zig	write: aliases resolve at commit	
+todo	new	terminal/kitty/clipboard_write.zig	write: repeated alias updates do not grow memory	
+todo	new	terminal/kitty/clipboard_write.zig	write: alias payload must be valid utf8	
+todo	new	terminal/kitty/clipboard_write.zig	write: default limit when unset	
+todo	new	terminal/kitty/clipboard_write.zig	write: text over limit rejects transaction	
+todo	new	terminal/kitty/clipboard_write.zig	write: text crossing limit across chunks rejects transaction	
+todo	new	terminal/kitty/clipboard_write.zig	write: data exactly at limit is accepted	
+todo	new	terminal/kitty/clipboard_write.zig	write: non-text under limit is unaffected	
+todo	new	terminal/kitty/clipboard_write.zig	write: non-text over limit rejects transaction	
+todo	new	terminal/kitty/clipboard_write.zig	write: total data across MIME types is limited	
+todo	new	terminal/kitty/clipboard_write.zig	write: alias without data target is dropped	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: empty	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: all keys	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: all event types	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: case-sensitive coordinate keys	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: negative coordinates	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: malformed inputs rejected	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: trailing separator accepted	
+todo	new	terminal/kitty/dnd_command.zig	Metadata: u32 boundary accepted	
+todo	new	terminal/kitty/dnd_command.zig	Request: classification	
+todo	new	terminal/kitty/dnd_command.zig	Chunking: reassembly reuses first chunk metadata	
+todo	new	terminal/kitty/dnd_command.zig	Chunking: unchunked commands pass through	
+todo	new	terminal/kitty/dnd_response.zig	encode: bare message	
+todo	new	terminal/kitty/dnd_response.zig	encode: bare message with client id	
+todo	new	terminal/kitty/dnd_response.zig	encode: plain payload single chunk	
+todo	new	terminal/kitty/dnd_response.zig	encode: base64 payload chunking	
+todo	new	terminal/kitty/dnd_response.zig	encodeError: with and without description	
+todo	new	terminal/kitty/dnd_response.zig	RequestKeys: only non-zero keys written	
+todo	new	terminal/kitty/dnd_test.zig	dnd: query response	
+todo	new	terminal/kitty/dnd_test.zig	dnd: query response echoes client id	
+todo	new	terminal/kitty/dnd_test.zig	dnd: register and unregister	
+todo	new	terminal/kitty/dnd_test.zig	dnd: no state before registration	
+todo	new	terminal/kitty/dnd_test.zig	dnd: move event carries position, operations, and mime list	
+todo	new	terminal/kitty/dnd_test.zig	dnd: move event echoes registration client id	
+todo	new	terminal/kitty/dnd_test.zig	dnd: re-registration updates client id in place	
+todo	new	terminal/kitty/dnd_test.zig	dnd: mime list sent on every move	
+todo	new	terminal/kitty/dnd_test.zig	dnd: leave event	
+todo	new	terminal/kitty/dnd_test.zig	dnd: client acceptance recorded	
+todo	new	terminal/kitty/dnd_test.zig	dnd: chunked client acceptance	
+todo	new	terminal/kitty/dnd_test.zig	dnd: drop and data serving round trip	
+todo	new	terminal/kitty/dnd_test.zig	dnd: empty item served as a single end-of-data message	
+todo	new	terminal/kitty/dnd_test.zig	dnd: data is sent as the embedder provides it	
+todo	new	terminal/kitty/dnd_test.zig	dnd: read errors carry the request keys	
+todo	new	terminal/kitty/dnd_test.zig	dnd: requests are served in order	
+todo	new	terminal/kitty/dnd_test.zig	dnd: errors are answered in queue order	
+todo	new	terminal/kitty/dnd_test.zig	dnd: queue overflow returns EMFILE and ends the drop	
+todo	new	terminal/kitty/dnd_test.zig	dnd: replies to abandoned requests are stale	
+todo	new	terminal/kitty/dnd_test.zig	dnd: leave without hover sends nothing	
+todo	new	terminal/kitty/dnd_test.zig	dnd: data request with no drop	
+todo	new	terminal/kitty/dnd_test.zig	dnd: leave after drop is ignored	
+todo	new	terminal/kitty/dnd_test.zig	dnd: new drag discards an unconcluded drop	
+todo	new	terminal/kitty/dnd_test.zig	dnd: remote transfer requests refused	
+todo	new	terminal/kitty/dnd_test.zig	dnd: unregister ends a held drop	
+todo	new	terminal/kitty/dnd_test.zig	dnd: chunked registration reuses first chunk metadata	
+todo	new	terminal/kitty/dnd_test.zig	dnd: malformed metadata ignored	
+todo	new	terminal/kitty/dnd_test.zig	dnd: bel terminator echoed in responses	
+todo	new	terminal/kitty/dnd_test.zig	dnd: kitten 0.47 conversation replay	
+todo	new	terminal/kitty/dnd_test.zig	dnd: large data served in chunks	
+todo	new	terminal/kitty/dnd_test.zig	dnd: over-cap registration list never completes	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: enable and disable offers	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: drops and drags share the state	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: offer without enabling	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: offer needs operations	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: offer mime list	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: chunked offer	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: over-cap offer	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: second offer replaces the first	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: pre-sent data	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: embedder limits pre-sent data and images	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: pre-sent data errors	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: images	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: image errors	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: image size checked at start	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: start	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: start refused by the OS	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: gesture asks the client to offer a drag	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: reports to the client	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: data requested during the drag	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: data before the drag started	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: buffered data is limited across all items	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: client cancels	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: disabling offers cancels the drag	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: errors during the drag cancel it	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: image change during the drag	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: freeing the offer releases everything	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: kitten 0.49 conversation replay	
+todo	new	terminal/kitty/dnd_test.zig	dnd drag: unpadded pre-sent data and images end at start	
+todo	new	terminal/kitty/dnd_test.zig	dnd: drag out refused without drag support	
+todo	new	terminal/kitty/dnd_test.zig	dnd: drops ignored without drop support	
+todo	new	terminal/kitty/dnd_test.zig	dnd embed: drop input and follow-up events	
+todo	new	terminal/kitty/dnd_test.zig	dnd embed: drag input	
+todo	changed	terminal/osc.zig	ghostty.h Command.ProgressReport.State	
+todo	new	terminal/osc.zig	Parser end with CAN or SUB cancels the command	
+todo	new	terminal/osc.zig	Parser allocating captures have a hard limit	
+todo	new	terminal/osc.zig	Parser nextSlice allocating captures have a hard limit	
+todo	new	terminal/osc.zig	Parser nextSlice overflowing slice is truncated at the limit	
+todo	new	terminal/osc.zig	Parser nextSlice matches per-byte parsing	
+todo	new	terminal/osc.zig	Parser allocating capture limit includes parser-added bytes	
+todo	new	terminal/osc/kitty_metadata.zig	ValueIterator skips malformed and prefix-matching keys	
+todo	new	terminal/osc/kitty_metadata.zig	ValueIterator skips values containing disallowed characters	
+todo	changed	terminal/osc/parsers/change_window_title.zig	OSC 0: longer than buffer	
+todo	changed	terminal/osc/parsers/change_window_title.zig	OSC 0: one shorter than buffer length	
+todo	changed	terminal/osc/parsers/change_window_title.zig	OSC 0: exactly at buffer length	
+todo	changed	terminal/osc/parsers/clipboard_operation.zig	OSC 52: get/set clipboard	
+todo	new	terminal/osc/parsers/clipboard_operation.zig	OSC 52: get clipboard with BEL terminator	
+todo	new	terminal/osc/parsers/color.zig	OSC color indexes reject digit separators	
+todo	changed	terminal/osc/parsers/color.zig	OSC 4:	
+todo	changed	terminal/osc/parsers/color.zig	OSC 5:	
+todo	changed	terminal/osc/parsers/color.zig	OSC 104:	
+todo	changed	terminal/osc/parsers/color.zig	OSC 10: OSC 11: OSC 12: OSC: 13: OSC 14: OSC 15: OSC: 16: OSC 17: OSC 18: OSC 19: dynamic	
+todo	changed	terminal/osc/parsers/color.zig	OSC 110: OSC 111: OSC 112: OSC: 113: OSC 114: OSC 115: OSC: 116: OSC 117: OSC 118: OSC 119: reset dynamic	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: basic start command	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: basic end command	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: start with metadata fields	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: start with all common fields	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: end with exit metadata	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: end with failure exit	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: numeric fields reject non-digits	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: unknown fields are ignored	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: missing field returns null	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: invalid prefix	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: empty data	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: max length context ID	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: over-length context ID	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: context type enum coverage	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: exit status enum coverage	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: spec example - container start	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: spec example - context end	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: cwd and cmdline fields	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: start command with no fields	
+todo	new	terminal/osc/parsers/hierarchical_context.zig	OSC 3008: string unescaping	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: empty metadata and payload	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: empty metadata with payload	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: payload size limits	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: unknown prefix does not hide dotted identifier	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: single parameter i	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: repeated parameter i	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: multiple types	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: a 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: a 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: a 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: a 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: c 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: c 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: c 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: d 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: d 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: d 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: e 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: e 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: e 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: f 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: f 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: g 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: g 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 5	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: i 6	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: n 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: n 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: o 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: o 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: o 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: o 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: o 5	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 5	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 6	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 7	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 8	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: p 9	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: s 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: t 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: t 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: u 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: u 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: u 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: u 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: w 1	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: w 2	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: w 3	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: w 4	
+todo	new	terminal/osc/parsers/kitty_desktop_notification.zig	OSC 99: w 5	
+todo	new	terminal/osc/parsers/kitty_dnd_protocol.zig	OSC 72: empty metadata with payload	
+todo	new	terminal/osc/parsers/kitty_text_sizing.zig	OSC 66: numeric fields reject digit separators	
+todo	changed	terminal/osc/parsers/kitty_text_sizing.zig	OSC 66: overlong UTF-8	
+todo	new	terminal/osc/parsers/osc9.zig	OSC 9: numeric fields reject digit separators	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: query	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: query reply lists every state and kind	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: minimal report	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: all keys	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: base64 padding is optional	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: whitespace around keys and values	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: last value wins	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: malformed pairs and unknown keys are skipped	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: kind and progress only apply to some states	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: out of range progress is absent	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: invalid app is ignored	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: ids	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: limits apply to values with disallowed bytes	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: text must decode to safe UTF-8	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: empty text is absent	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: discarded reports	
+todo	new	terminal/osc/parsers/program_status.zig	OSC 7501: no allocator	
+todo	new	terminal/osc/parsers/semantic_prompt.zig	OSC 133: exit codes reject digit separators	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: prefix state names are the bytes consumed	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: disabled by default	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: reported	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: supported commands are unchanged	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: aborted sequences are dropped	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: truncated at the limit	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: limit smaller than the identifier	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: fixed tier does not allocate	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: allocating tier	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: large limit without allocator uses fixed buffer	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: allocation failure falls back to fixed buffer	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: allocation failure while growing truncates	
+todo	new	terminal/osc/parsers/unknown.zig	OSC unknown: nextSlice matches per-byte parsing	
+todo	new	terminal/tmux/control.zig	tmux notification exactly max_bytes	
+todo	new	terminal/tmux/control.zig	tmux block terminator exactly max_bytes	
+todo	new	terminal/tmux/control.zig	tmux exceeding max_bytes	
+todo	new	terminal/tmux/control.zig	tmux output with invalid UTF-8	
+todo	new	terminal/tmux/control.zig	tmux output with empty data	
+todo	new	terminal/tmux/control.zig	tmux output rejects an oversized id	
+todo	new	terminal/tmux/control.zig	tmux output rejects malformed lines	
+todo	new	terminal/tmux/control.zig	tmux window-close	
+todo	new	terminal/tmux/control.zig	tmux unlinked-window-close	
+todo	new	terminal/tmux/control.zig	tmux window-close rejects an oversized id	
+todo	new	terminal/tmux/control.zig	tmux window-close rejects trailing junk	
+todo	new	terminal/tmux/control.zig	tmux session-window-changed	
+todo	new	terminal/tmux/control.zig	tmux session-window-changed rejects an oversized id	
+todo	new	terminal/tmux/control.zig	tmux exit	
+todo	new	terminal/tmux/control.zig	tmux exit with reason	
+todo	new	terminal/tmux/layout.zig	syntax error zero width	
+todo	new	terminal/tmux/layout.zig	syntax error zero height	
+todo	new	terminal/tmux/layout.zig	syntax error zero size child in split	
+todo	new	terminal/tmux/layout.zig	parseWithChecksum zero size with valid checksum	
+todo	changed	terminal/tmux/viewer.zig	session changed resets state	
+todo	new	terminal/tmux/viewer.zig	layout change with zero width pane becomes defunct	
+todo	new	terminal/tmux/viewer.zig	layout change with oversized pane becomes defunct	
+todo	new	terminal/tmux/viewer.zig	session_window_changed emits active_window for this session	
+todo	new	terminal/tmux/viewer.zig	window_close queues list_windows	
+todo	new	terminal/tmux/viewer.zig	list-windows parse failure frees earlier windows	
+todo	changed	terminal/tmux/viewer.zig	two pane flow with pane state	
+todo	new	terminal/tmux/viewer.zig	tmux output state unsplit CSI	
+todo	new	terminal/tmux/viewer.zig	tmux output state split CSI	
+todo	new	terminal/tmux/viewer.zig	pane state ignores out of bounds scroll region	
+todo	new	terminal/tmux/viewer.zig	tmux raw startup selects primary screen	
+todo	new	terminal/tmux/viewer.zig	tmux raw startup selects alternate screen	

@@ -1,0 +1,1 @@
+primary text that wraps\e[?1049halternate text\{resize 8x4}\e[?1049l

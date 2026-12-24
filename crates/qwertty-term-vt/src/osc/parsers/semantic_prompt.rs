@@ -3,7 +3,7 @@
 
 use crate::osc::Command;
 use crate::osc::string_encoding::{printf_q_decode, url_percent_decode};
-use crate::osc::support::read_semicolon_field;
+use crate::osc::support::read_semicolon_bytes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemanticPromptAction {
@@ -30,7 +30,7 @@ pub enum SemanticPromptAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticPrompt {
     pub action: SemanticPromptAction,
-    pub options_unvalidated: String,
+    pub options_unvalidated: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,31 +92,37 @@ pub enum ClickEvents {
 }
 
 impl SemanticPrompt {
-    pub fn aid(&self) -> Option<&str> {
-        read_semicolon_field(&self.options_unvalidated, "aid")
+    fn option(&self, key: &str) -> Option<&str> {
+        std::str::from_utf8(self.raw_option(key)?).ok()
+    }
+    fn raw_option(&self, key: &str) -> Option<&[u8]> {
+        read_semicolon_bytes(&self.options_unvalidated, key)
+    }
+    pub fn aid(&self) -> Option<&[u8]> {
+        self.raw_option("aid")
     }
     pub fn cl(&self) -> Option<Click> {
-        read_semicolon_field(&self.options_unvalidated, "cl").and_then(Click::init)
+        self.option("cl").and_then(Click::init)
     }
     pub fn prompt_kind(&self) -> Option<PromptKind> {
-        let v = read_semicolon_field(&self.options_unvalidated, "k")?;
+        let v = self.option("k")?;
         if v.len() == 1 {
             PromptKind::init(v.as_bytes()[0])
         } else {
             None
         }
     }
-    pub fn err(&self) -> Option<&str> {
-        read_semicolon_field(&self.options_unvalidated, "err")
+    pub fn err(&self) -> Option<&[u8]> {
+        self.raw_option("err")
     }
-    pub fn cmdline(&self) -> Option<&str> {
-        read_semicolon_field(&self.options_unvalidated, "cmdline")
+    pub fn cmdline(&self) -> Option<&[u8]> {
+        self.raw_option("cmdline")
     }
-    pub fn cmdline_url(&self) -> Option<&str> {
-        read_semicolon_field(&self.options_unvalidated, "cmdline_url")
+    pub fn cmdline_url(&self) -> Option<&[u8]> {
+        self.raw_option("cmdline_url")
     }
     pub fn redraw(&self) -> Option<Redraw> {
-        let v = read_semicolon_field(&self.options_unvalidated, "redraw")?;
+        let v = self.option("redraw")?;
         match v {
             "0" => Some(Redraw::False),
             "1" => Some(Redraw::True),
@@ -125,7 +131,7 @@ impl SemanticPrompt {
         }
     }
     pub fn special_key(&self) -> Option<bool> {
-        let v = read_semicolon_field(&self.options_unvalidated, "special_key")?;
+        let v = self.option("special_key")?;
         if v.len() == 1 {
             match v.as_bytes()[0] {
                 b'0' => Some(false),
@@ -137,7 +143,7 @@ impl SemanticPrompt {
         }
     }
     pub fn click_events(&self) -> Option<ClickEvents> {
-        let v = read_semicolon_field(&self.options_unvalidated, "click_events")?;
+        let v = self.option("click_events")?;
         if v.len() == 1 {
             match v.as_bytes()[0] {
                 b'1' => Some(ClickEvents::Absolute),
@@ -151,8 +157,8 @@ impl SemanticPrompt {
     /// The `D` action's positional exit-code field (the first
     /// `;`-delimited field, not a `key=value` pair).
     pub fn exit_code(&self) -> Option<i32> {
-        let field = self.options_unvalidated.split(';').next()?;
-        field.parse().ok()
+        let field = self.options_unvalidated.split(|b| *b == b';').next()?;
+        crate::parse_int::parse_signed(std::str::from_utf8(field).ok()?)
     }
 
     /// Decode the effective command line (`cmdline` or `cmdline_url`) into
@@ -161,18 +167,23 @@ impl SemanticPrompt {
         &self,
         out: &mut String,
     ) -> Result<(), super::super::string_encoding::DecodeError> {
+        let mut bytes = Vec::new();
+        self.write_command_line_bytes(&mut bytes)?;
+        out.push_str(&String::from_utf8_lossy(&bytes));
+        Ok(())
+    }
+
+    /// Like [`write_command_line`](Self::write_command_line), but keeps
+    /// decoded bytes that are not valid UTF-8.
+    pub fn write_command_line_bytes(
+        &self,
+        out: &mut Vec<u8>,
+    ) -> Result<(), super::super::string_encoding::DecodeError> {
         if let Some(cmdline) = self.cmdline() {
             return printf_q_decode(out, cmdline);
         }
         if let Some(cmdline_url) = self.cmdline_url() {
-            let mut bytes = Vec::new();
-            url_percent_decode(&mut bytes, cmdline_url)?;
-            // Ghostty's cmdline_url is percent-decoded bytes reinterpreted
-            // as UTF-8; lossy fallback mirrors ghostty's writer-based
-            // approach closely enough for this chunk's test corpus (all
-            // ASCII).
-            out.push_str(&String::from_utf8_lossy(&bytes));
-            return Ok(());
+            return url_percent_decode(out, cmdline_url);
         }
         Ok(())
     }
@@ -183,37 +194,36 @@ impl SemanticPrompt {
 pub(super) fn fresh_line_new_prompt() -> SemanticPrompt {
     SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     }
 }
 
 /// Parse OSC 133. Port of `semantic_prompt.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
     if data.is_empty() {
         return None;
     }
-    let bytes = data.as_bytes();
 
     macro_rules! with_options {
         ($action:expr) => {{
             if data.len() == 1 {
                 SemanticPrompt {
                     action: $action,
-                    options_unvalidated: String::new(),
+                    options_unvalidated: Vec::new(),
                 }
-            } else if bytes[1] != b';' {
+            } else if data[1] != b';' {
                 return None;
             } else {
                 SemanticPrompt {
                     action: $action,
-                    options_unvalidated: data[2..].to_string(),
+                    options_unvalidated: data[2..].to_vec(),
                 }
             }
         }};
     }
 
-    let cmd = match bytes[0] {
+    let cmd = match data[0] {
         b'A' => with_options!(SemanticPromptAction::FreshLineNewPrompt),
         b'B' => with_options!(SemanticPromptAction::EndPromptStartInput),
         b'I' => with_options!(SemanticPromptAction::EndPromptStartInputTerminateEol),
@@ -225,7 +235,7 @@ pub fn parse(rest: &str) -> Option<Command> {
             }
             SemanticPrompt {
                 action: SemanticPromptAction::FreshLine,
-                options_unvalidated: String::new(),
+                options_unvalidated: Vec::new(),
             }
         }
         b'N' => with_options!(SemanticPromptAction::NewCommand),
@@ -240,6 +250,7 @@ pub fn parse(rest: &str) -> Option<Command> {
 mod tests {
     use super::*;
     use crate::osc;
+    use crate::osc::support::read_semicolon_field;
 
     fn run(body: &str) -> Option<Command> {
         run_bytes(body.as_bytes())
@@ -300,7 +311,7 @@ mod tests {
     #[test]
     fn end_input_start_output_with_options() {
         let p = prompt("133;C;aid=foo");
-        assert_eq!(p.aid(), Some("foo"));
+        assert_eq!(p.aid(), Some(b"foo".as_slice()));
     }
 
     // Zig: "OSC 133: end_input_start_output with cmdline".
@@ -471,14 +482,14 @@ mod tests {
     #[test]
     fn fresh_line_new_prompt_with_aid() {
         let p = prompt("133;A;aid=14");
-        assert_eq!(p.aid(), Some("14"));
+        assert_eq!(p.aid(), Some(b"14".as_slice()));
     }
 
     // Zig: "OSC 133: fresh_line_new_prompt with '=' in aid".
     #[test]
     fn fresh_line_new_prompt_with_equals_in_aid() {
         let p = prompt("133;A;aid=a=b");
-        assert_eq!(p.aid(), Some("a=b"));
+        assert_eq!(p.aid(), Some(b"a=b".as_slice()));
     }
 
     // Zig: "OSC 133: fresh_line_new_prompt with cl=line".
@@ -521,7 +532,7 @@ mod tests {
     #[test]
     fn fresh_line_new_prompt_with_multiple_options() {
         let p = prompt("133;A;aid=foo;cl=line");
-        assert_eq!(p.aid(), Some("foo"));
+        assert_eq!(p.aid(), Some(b"foo".as_slice()));
         assert_eq!(p.cl(), Some(Click::Line));
     }
 
@@ -619,7 +630,7 @@ mod tests {
     // Zig: "OSC 133: new_command with aid".
     #[test]
     fn new_command_with_aid() {
-        assert_eq!(prompt("133;N;aid=foo").aid(), Some("foo"));
+        assert_eq!(prompt("133;N;aid=foo").aid(), Some(b"foo".as_slice()));
     }
 
     // Zig: "OSC 133: new_command with cl=line".
@@ -632,7 +643,7 @@ mod tests {
     #[test]
     fn new_command_with_multiple_options() {
         let p = prompt("133;N;aid=foo;cl=line");
-        assert_eq!(p.aid(), Some("foo"));
+        assert_eq!(p.aid(), Some(b"foo".as_slice()));
         assert_eq!(p.cl(), Some(Click::Line));
     }
 
@@ -662,7 +673,7 @@ mod tests {
     // Zig: "OSC 133: end_prompt_start_input with options".
     #[test]
     fn end_prompt_start_input_with_options() {
-        assert_eq!(prompt("133;B;aid=foo").aid(), Some("foo"));
+        assert_eq!(prompt("133;B;aid=foo").aid(), Some(b"foo".as_slice()));
     }
 
     // --- I: end_prompt_start_input_terminate_eol ---
@@ -685,7 +696,7 @@ mod tests {
     // Zig: "OSC 133: end_prompt_start_input_terminate_eol with options".
     #[test]
     fn end_prompt_start_input_terminate_eol_with_options() {
-        assert_eq!(prompt("133;I;aid=foo").aid(), Some("foo"));
+        assert_eq!(prompt("133;I;aid=foo").aid(), Some(b"foo".as_slice()));
     }
 
     // --- D: end_command ---
@@ -716,7 +727,7 @@ mod tests {
     #[test]
     fn end_command_with_exit_code_and_aid() {
         let p = prompt("133;D;12;aid=foo");
-        assert_eq!(p.aid(), Some("foo"));
+        assert_eq!(p.aid(), Some(b"foo".as_slice()));
         assert_eq!(p.exit_code(), Some(12));
     }
 
@@ -765,7 +776,10 @@ mod tests {
     // Zig: "Option.read err".
     #[test]
     fn option_read_err() {
-        assert_eq!(prompt("133;C;err=some_error").err(), Some("some_error"));
+        assert_eq!(
+            prompt("133;C;err=some_error").err(),
+            Some(b"some_error".as_slice())
+        );
         assert_eq!(read_semicolon_field("aid=foo", "err"), None);
     }
 
@@ -811,5 +825,45 @@ mod tests {
         assert_eq!(prompt("133;D;-1").exit_code(), Some(-1));
         assert_eq!(prompt("133;D;abc").exit_code(), None);
         assert_eq!(prompt("133;D;127;aid=foo").exit_code(), Some(127));
+    }
+
+    // Zig: semantic_prompt.zig "OSC 133: exit codes reject digit separators".
+    #[test]
+    fn exit_codes_reject_digit_separators() {
+        let mut p = crate::osc::Parser::new();
+        p.next_slice(b"133;D;-4_2;aid=foo");
+        match p.end(None) {
+            Some(Command::SemanticPrompt(cmd)) => assert_eq!(cmd.exit_code(), None),
+            other => panic!("expected SemanticPrompt, got {other:?}"),
+        }
+    }
+
+    // Not in Zig: percent-encoded bytes that aren't UTF-8 are kept.
+    #[test]
+    fn command_line_bytes_keep_invalid_utf8() {
+        let mut p = crate::osc::Parser::new();
+        p.next_slice(b"133;C;cmdline_url=a%ffb");
+        match p.end(None) {
+            Some(Command::SemanticPrompt(cmd)) => {
+                let mut out = Vec::new();
+                cmd.write_command_line_bytes(&mut out).unwrap();
+                assert_eq!(out, b"a\xffb");
+            }
+            other => panic!("expected SemanticPrompt, got {other:?}"),
+        }
+    }
+
+    // Zig has no test for this.
+    #[test]
+    fn values_keep_invalid_utf8() {
+        let mut p = osc::Parser::new();
+        p.next_slice(b"133;C;err=\xff;cmdline=ls \xfe%");
+        let Some(Command::SemanticPrompt(cmd)) = p.end(None) else {
+            panic!("expected a semantic prompt");
+        };
+        assert_eq!(cmd.err(), Some(b"\xff".as_slice()));
+        let mut out = Vec::new();
+        cmd.write_command_line_bytes(&mut out).unwrap();
+        assert_eq!(out, b"ls \xfe%");
     }
 }

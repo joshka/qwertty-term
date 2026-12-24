@@ -39,6 +39,47 @@ pub fn decode_escaped_stream(text: &str) -> Vec<u8> {
     out
 }
 
+/// Encode bytes in the `.esc` text form. Valid UTF-8 text is kept readable; everything else is
+/// escaped, so decoding gives the same bytes back.
+pub fn encode_escaped_stream(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            match ch {
+                '\x1b' => out.push_str("\\e"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                '\\' => out.push_str("\\\\"),
+                ch if ch.is_control() => {
+                    let mut buf = [0; 4];
+                    for b in ch.encode_utf8(&mut buf).bytes() {
+                        out.push_str(&format!("\\x{b:02x}"));
+                    }
+                }
+                ch => out.push(ch),
+            }
+        }
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out
+}
+
+/// Text that keeps every byte: like [`encode_escaped_stream`], but only backslashes and bytes that
+/// are not UTF-8 are escaped.
+pub(crate) fn escape_invalid_utf8(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(&chunk.valid().replace('\\', "\\\\"));
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out
+}
+
 fn push_utf8(out: &mut Vec<u8>, ch: char) {
     let mut buf = [0; 4];
     out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
@@ -68,6 +109,12 @@ mod tests {
     fn keeps_unknown_escapes_literal() {
         assert_eq!(decode_escaped_stream("\\z"), b"\\z");
         assert_eq!(decode_escaped_stream("tail\\"), b"tail\\");
+    }
+
+    #[test]
+    fn encoding_round_trips() {
+        let bytes: Vec<u8> = (0..=255).chain("中\\e".bytes()).collect();
+        assert_eq!(decode_escaped_stream(&encode_escaped_stream(&bytes)), bytes);
     }
 
     #[test]

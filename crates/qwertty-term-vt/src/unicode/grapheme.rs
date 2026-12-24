@@ -1,5 +1,5 @@
 //! Grapheme cluster segmentation and width (port of ghostty `src/unicode/grapheme.zig`
-//! and the rule kernel it precomputes, uucode `src/x/grapheme.zig`
+//! and the rule kernel it precomputes, uucode `src/grapheme.zig`
 //! `computeGraphemeBreakNoControl`).
 
 use super::properties;
@@ -14,10 +14,10 @@ use super::props::GraphemeBreakClass as G;
 pub enum BreakState {
     #[default]
     Default = 0,
-    RegionalIndicator = 1,
+    AfterLinker = 1,
     ExtendedPictographic = 2,
-    IndicConjunctBreakConsonant = 3,
-    IndicConjunctBreakLinker = 4,
+    ExtendedPictographicAfterLinker = 3,
+    RegionalIndicator = 4,
 }
 
 impl BreakState {
@@ -26,10 +26,10 @@ impl BreakState {
     const fn from_u8(value: u8) -> Self {
         match value {
             0 => Self::Default,
-            1 => Self::RegionalIndicator,
+            1 => Self::AfterLinker,
             2 => Self::ExtendedPictographic,
-            3 => Self::IndicConjunctBreakConsonant,
-            4 => Self::IndicConjunctBreakLinker,
+            3 => Self::ExtendedPictographicAfterLinker,
+            4 => Self::RegionalIndicator,
             _ => unreachable!(),
         }
     }
@@ -47,9 +47,17 @@ impl BreakState {
 /// plus one index into an 8 KiB transition table precomputed at compile time over
 /// every `(state, class1, class2)` triple.
 pub fn grapheme_break(cp1: u32, cp2: u32, state: &mut BreakState) -> bool {
-    let gb1 = properties(cp1).grapheme_break as usize;
-    let gb2 = properties(cp2).grapheme_break as usize;
-    let value = TRANSITIONS[*state as usize | (gb1 << 3) | (gb2 << 8)];
+    grapheme_break_class(
+        properties(cp1).grapheme_break,
+        properties(cp2).grapheme_break,
+        state,
+    )
+}
+
+/// [`grapheme_break`] for codepoints whose break classes are already known.
+#[inline]
+pub(crate) fn grapheme_break_class(gb1: G, gb2: G, state: &mut BreakState) -> bool {
+    let value = TRANSITIONS[*state as usize | ((gb1 as usize) << 3) | ((gb2 as usize) << 8)];
     *state = BreakState::from_u8(value >> 1);
     value & 1 != 0
 }
@@ -221,20 +229,40 @@ const fn class_from_index(index: usize) -> G {
         12 => G::EmojiModifierBase,
         13 => G::EmojiModifier,
         14 => G::IndicConjunctBreakExtend,
-        15 => G::IndicConjunctBreakLinker,
-        16 => G::IndicConjunctBreakConsonant,
+        15 => G::IndicConjunctBreakLinkerExtend,
+        16 => G::IndicConjunctBreakLinkerOther,
+        17 => G::IndicConjunctBreakConsonant,
         _ => unreachable!(),
     }
 }
 
 /// The tailored UAX #29 rule kernel, a direct port of uucode
-/// `src/x/grapheme.zig` `computeGraphemeBreakNoControl` (GB3/4/5 compiled out; see
+/// `src/grapheme.zig` `computeGraphemeBreakNoControl` (GB3/4/5 compiled out; see
 /// [`GraphemeBreakClass`](super::GraphemeBreakClass) for the tailorings). Total
 /// over all `(gb1, gb2, state)` triples: invalid in-flight states are reset to
 /// default before the rules run, which is what makes precomputation valid.
 const fn compute_break(gb1: G, gb2: G, state: BreakState) -> (bool, BreakState) {
-    let mut state = state;
+    // Unicode 18 GB9c tracks Linker Extend* independently of the emoji
+    // sequence. Like uucode BreakState, the low bit stores this flag.
+    let after_linker = matches!(
+        gb1,
+        G::IndicConjunctBreakLinkerExtend | G::IndicConjunctBreakLinkerOther
+    ) || (state as u8 & 1 != 0 && is_indic_extend(gb1));
+    let next_linker = after_linker && is_indic_extend(gb2);
+    let base = BreakState::from_u8(state as u8 & !1);
+    let (boundary, next_base) = compute_base(gb1, gb2, base, after_linker);
+    (
+        boundary,
+        BreakState::from_u8(next_base as u8 | next_linker as u8),
+    )
+}
 
+const fn compute_base(
+    gb1: G,
+    gb2: G,
+    mut state: BreakState,
+    after_linker: bool,
+) -> (bool, BreakState) {
     // Set state back to default when gb1 or gb2 is not expected in sequence.
     match state {
         BreakState::RegionalIndicator => {
@@ -247,11 +275,7 @@ const fn compute_break(gb1: G, gb2: G, state: BreakState) -> (bool, BreakState) 
                 state = BreakState::Default;
             }
         }
-        BreakState::IndicConjunctBreakConsonant | BreakState::IndicConjunctBreakLinker => {
-            if !is_indic_sequence_member(gb1) || !is_indic_sequence_member(gb2) {
-                state = BreakState::Default;
-            }
-        }
+        BreakState::AfterLinker | BreakState::ExtendedPictographicAfterLinker => unreachable!(),
         BreakState::Default => {}
     }
 
@@ -286,39 +310,9 @@ const fn compute_break(gb1: G, gb2: G, state: BreakState) -> (bool, BreakState) 
         return (false, state);
     }
 
-    // GB9c: Indic
-    if matches!(gb1, G::IndicConjunctBreakConsonant) {
-        // Start of sequence. (In normal operation state is default here, but the
-        // precomputation iterates all states.)
-        if is_indic_extend(gb2) {
-            return (false, BreakState::IndicConjunctBreakConsonant);
-        } else if matches!(gb2, G::IndicConjunctBreakLinker) {
-            // Jump straight to linker state.
-            return (false, BreakState::IndicConjunctBreakLinker);
-        }
-        // else, not an Indic sequence
-    } else if matches!(state, BreakState::IndicConjunctBreakConsonant) {
-        if matches!(gb2, G::IndicConjunctBreakLinker) {
-            // consonant -> linker transition
-            return (false, BreakState::IndicConjunctBreakLinker);
-        } else if is_indic_extend(gb2) {
-            // continue [extend]* sequence
-            return (false, state);
-        } else {
-            // Not a valid Indic sequence.
-            state = BreakState::Default;
-        }
-    } else if matches!(state, BreakState::IndicConjunctBreakLinker) {
-        if matches!(gb2, G::IndicConjunctBreakLinker) || is_indic_extend(gb2) {
-            // continue [extend linker]* sequence
-            return (false, state);
-        } else if matches!(gb2, G::IndicConjunctBreakConsonant) {
-            // linker -> end of sequence
-            return (false, BreakState::Default);
-        } else {
-            // Not a valid Indic sequence.
-            state = BreakState::Default;
-        }
+    // GB9c: InCB=Linker InCB=Extend* × InCB=Consonant
+    if after_linker && matches!(gb2, G::IndicConjunctBreakConsonant) {
+        return (false, BreakState::Default);
     }
 
     // GB11: Emoji ZWJ sequence and emoji modifier sequence.
@@ -368,11 +362,11 @@ const fn compute_break(gb1: G, gb2: G, state: BreakState) -> (bool, BreakState) 
 }
 
 /// The classic UAX #29 `Extend` class, minus `EmojiModifier` (UTS #51 tailoring —
-/// see the comment block in uucode `src/x/grapheme.zig:686-700`).
+/// see the comment block in uucode `src/grapheme.zig:686-700`).
 const fn is_extend(gb: G) -> bool {
     matches!(
         gb,
-        G::Zwnj | G::IndicConjunctBreakExtend | G::IndicConjunctBreakLinker
+        G::Zwnj | G::IndicConjunctBreakExtend | G::IndicConjunctBreakLinkerExtend
     )
 }
 
@@ -390,23 +384,12 @@ const fn is_ext_pict_sequence_member(gb: G) -> bool {
     matches!(
         gb,
         G::IndicConjunctBreakExtend
-            | G::IndicConjunctBreakLinker
+            | G::IndicConjunctBreakLinkerExtend
             | G::Zwnj
             | G::Zwj
             | G::ExtendedPictographic
             | G::EmojiModifierBase
             | G::EmojiModifier
-    )
-}
-
-/// Classes that keep an in-flight Indic conjunct state plausible.
-const fn is_indic_sequence_member(gb: G) -> bool {
-    matches!(
-        gb,
-        G::IndicConjunctBreakConsonant
-            | G::IndicConjunctBreakLinker
-            | G::IndicConjunctBreakExtend
-            | G::Zwj
     )
 }
 
@@ -502,6 +485,99 @@ mod tests {
             grapheme_width(&[0x1F44B, 0x1F3FF]),
             GraphemeWidth { len: 2, width: 2 }
         );
+    }
+
+    #[test]
+    fn grapheme_width_emoji_modifiers_widen_text_default_bases() {
+        for base in [
+            0x261D, 0x26F9, 0x270C, 0x270D, 0x1F3CB, 0x1F3CC, 0x1F574, 0x1F575, 0x1F590,
+        ] {
+            assert_eq!(grapheme_width(&[base]), GraphemeWidth { len: 1, width: 1 });
+            for modifier in 0x1F3FB..=0x1F3FF {
+                assert_eq!(
+                    grapheme_width_effect(base, modifier),
+                    GraphemeWidthEffect::Wide
+                );
+                assert_eq!(
+                    grapheme_width(&[base, modifier]),
+                    GraphemeWidth { len: 2, width: 2 }
+                );
+            }
+        }
+        assert_eq!(
+            grapheme_width(&[0x61, 0x1F3FB]),
+            GraphemeWidth { len: 1, width: 1 }
+        );
+        assert_eq!(
+            grapheme_width(&[0x1F3FB]),
+            GraphemeWidth { len: 1, width: 2 }
+        );
+        for cp in [0x61, 0x1F3FB] {
+            assert_eq!(
+                grapheme_width(&[0x0600, cp]),
+                GraphemeWidth { len: 2, width: 2 }
+            );
+        }
+    }
+
+    // uucode 1fb73433, src/grapheme.zig, Unicode 18 Indic linker boundaries.
+    #[test]
+    fn linker_and_emoji_boundaries() {
+        let cases: &[(&[u32], &[bool])] = &[
+            (&[0x094D, 0x0915], &[false]),
+            (&[0x0061, 0x094D, 0x0915], &[false, false]),
+            (&[0x094D, 0x0300, 0x200D, 0x0915], &[false, false, false]),
+            (&[0x094D, 0x094D, 0x0915], &[false, false]),
+            (&[0x0915, 0x0300, 0x0915], &[false, true]),
+            (&[0x094D, 0x0915, 0x0300, 0x0915], &[false, false, true]),
+            (&[0x094D, 0x200C, 0x0300, 0x0915], &[false, false, true]),
+            (&[0x094D, 0x0903, 0x0915], &[false, true]),
+            (&[0x094D, 0x1F3FB, 0x0915], &[true, true]),
+            (&[0x0061, 0x1CF5, 0x0300, 0x0915], &[true, false, false]),
+            (&[0x0061, 0x1CF6, 0x0915], &[true, false]),
+            (&[0x0061, 0x11A3A, 0x11A0B], &[true, false]),
+            (&[0x11A3A, 0x0061], &[true]),
+            (
+                &[0x1F600, 0x094D, 0x0300, 0x200D, 0x1F600],
+                &[false, false, false, false],
+            ),
+            (&[0x1F600, 0x094D, 0x0300, 0x0915], &[false, false, false]),
+            (
+                &[0x1F600, 0x094D, 0x200C, 0x200D, 0x1F600],
+                &[false, false, false, false],
+            ),
+            (&[0x1F600, 0x094D, 0x200C, 0x0915], &[false, false, true]),
+            (&[0x1F44D, 0x1F3FB, 0x094D, 0x0915], &[false, false, false]),
+            (&[0x1F600, 0x1CF5, 0x0915], &[true, false]),
+        ];
+        for &(cps, breaks) in cases {
+            let mut state = BreakState::Default;
+            assert_eq!(cps.len(), breaks.len() + 1);
+            for (pair, &expected) in cps.windows(2).zip(breaks) {
+                assert_eq!(
+                    grapheme_break(pair[0], pair[1], &mut state),
+                    expected,
+                    "{cps:x?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unicode_18_linker_context() {
+        // A linker need not follow a consonant or be a GCB Extend.
+        for linker in [0x1CF5, 0x1CF6, 0x11A3A, 0x094D] {
+            assert_eq!(
+                grapheme_width(&[0x61, linker]).len,
+                if linker == 0x094D { 2 } else { 1 }
+            );
+            assert_eq!(grapheme_width(&[linker, 0x0301, 0x200D, 0x0915]).len, 4);
+            assert_eq!(grapheme_width(&[linker, 0x200C, 0x0915]).len, 2);
+        }
+        // GB11 can overlap the GB9c prefix.
+        for end in [0x0915, 0x1F469] {
+            assert_eq!(grapheme_width(&[0x1F469, 0x094D, 0x200D, end]).len, 4);
+        }
     }
 
     #[test]

@@ -1,0 +1,52 @@
+[package]
+name = "qwertty-term-vt-compat"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.96"
+description = "Drop-in stand-in for the libghostty-vt Rust bindings, running on the qwertty-term engine"
+# Not published until the maintainer decides to.
+publish = false
+
+[lib]
+# The import path this crate stands in for.
+name = "libghostty_vt"
+# libghostty-rs's own tests need functions that are still missing here. Run them with
+# scripts/vt_compat_conformance.py, which knows which ones cannot pass yet.
+test = false
+doctest = false
+
+[[test]]
+name = "png_decoder_panic"
+test = false
+
+[[test]]
+name = "search_lifetimes"
+test = false
+
+[[test]]
+name = "sys_random"
+test = false
+
+[features]
+default = ["kitty-graphics"]
+allocator_api = ["dep:rustversion"]
+kitty-graphics = []
+png = ["dep:png"]
+log = ["dep:log"]
+tracing = ["dep:tracing"]
+# Accepted so a dependency can be renamed without editing its features. There is no C library to
+# link or vendor.
+link-dynamic = []
+vendored = []
+
+[dependencies]
+bitflags = "2.11.0"
+int-enum = "1.2.0"
+log = { version = "0.4.29", optional = true }
+png = { version = "0.18.1", optional = true }
+qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
+qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
+rustversion = { version = "1.0", optional = true }
+tracing = { version = "0.1.44", optional = true }

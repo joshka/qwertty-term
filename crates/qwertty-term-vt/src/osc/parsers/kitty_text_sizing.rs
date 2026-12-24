@@ -48,8 +48,9 @@ impl Default for KittyTextSizing {
 }
 
 impl KittyTextSizing {
-    fn update(&mut self, key: u8, value: &str) -> Result<(), ()> {
-        let v: u8 = value.parse().map_err(|_| ())?;
+    fn update(&mut self, key: u8, value: &[u8]) -> Result<(), ()> {
+        let value = std::str::from_utf8(value).map_err(|_| ())?;
+        let v: u8 = crate::parse_int::parse_unsigned(value).ok_or(())?;
         if v > 15 {
             return Err(());
         }
@@ -94,12 +95,13 @@ impl KittyTextSizing {
 }
 
 /// Parse OSC 66. Port of `kitty_text_sizing.zig` `parse`. Requires
-/// unbounded capture (checked by the caller).
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
+/// unbounded capture (checked by the caller). Only the text has to be UTF-8:
+/// a parameter that isn't is skipped like any other invalid one.
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
 
-    let payload_start = data.find(';')?;
-    let payload = &data[payload_start + 1..];
+    let payload_start = data.iter().position(|&b| b == b';')?;
+    let payload = std::str::from_utf8(&data[payload_start + 1..]).ok()?;
 
     if payload.len() > MAX_PAYLOAD_LENGTH {
         return None;
@@ -114,14 +116,14 @@ pub fn parse(rest: &str) -> Option<Command> {
     };
 
     if payload_start > 0 {
-        for kv in data[..payload_start].split(':') {
-            let mut it = kv.splitn(2, '=');
+        for kv in data[..payload_start].split(|&b| b == b':') {
+            let mut it = kv.splitn(2, |&b| b == b'=');
             let Some(k) = it.next() else { continue };
             if k.len() != 1 {
                 continue;
             }
             let Some(value) = it.next() else { continue };
-            let _ = cmd.update(k.as_bytes()[0], value);
+            let _ = cmd.update(k[0], value);
         }
     }
 
@@ -217,11 +219,45 @@ mod tests {
         assert_eq!(run("66;;\n"), None);
     }
 
+    // Not in Zig: bytes that aren't UTF-8 are skipped in the parameters, and
+    // rejected in the text.
+    #[test]
+    fn invalid_utf8_parameters_are_skipped() {
+        let mut p = osc::Parser::with_allocator();
+        p.next_slice(b"66;\xffa:s=\xff:w=2;hi");
+        assert_eq!(
+            p.end(None),
+            Some(Command::KittyTextSizing(KittyTextSizing {
+                width: 2,
+                text: "hi".to_string(),
+                ..KittyTextSizing::default()
+            }))
+        );
+        p.reset();
+        p.next_slice(b"66;;h\xff");
+        assert_eq!(p.end(None), None);
+    }
+
     // Zig: kitty_text_sizing.zig "OSC 66: overlong UTF-8".
     #[test]
     fn osc_66_overlong_utf8() {
         let long = "bobr".repeat(1025);
         let body = format!("66;;{long}");
         assert_eq!(run(&body), None);
+    }
+
+    // Zig: kitty_text_sizing.zig "OSC 66: numeric fields reject digit
+    // separators".
+    #[test]
+    fn numeric_fields_reject_digit_separators() {
+        let mut p = osc::Parser::new();
+        p.next_slice(b"66;s=0_2;text");
+        assert_eq!(
+            p.end(None),
+            Some(Command::KittyTextSizing(KittyTextSizing {
+                text: "text".to_string(),
+                ..KittyTextSizing::default()
+            }))
+        );
     }
 }

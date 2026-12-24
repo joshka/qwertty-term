@@ -1,5 +1,5 @@
 //! Inline tests ported 1:1 from `src/terminal/search/sliding_window.zig` (commit
-//! `2da015cd6`). 24 tests, no consolidation.
+//! `2da015cd6`). No consolidation.
 //!
 //! Zig vt-stream setups that print `\r\n` map to `carriage_return()` + `linefeed()`; the
 //! soft-wrapped tests drive a `Terminal` the same way. Needle-swap tests use the
@@ -25,6 +25,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         rows,
         max_scrollback: 0,
         colors: Default::default(),
+        ..TermOptions::default()
     })
 }
 

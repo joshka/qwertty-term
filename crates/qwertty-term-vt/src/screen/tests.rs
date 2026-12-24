@@ -7,7 +7,7 @@
 
 use super::*;
 
-fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen {
+pub(super) fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen {
     Screen::init(Options {
         cols,
         rows,
@@ -16,11 +16,12 @@ fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen
 }
 
 /// A no-reflow resize with the default (no) prompt redraw.
-fn resize(s: &mut Screen, cols: CellCountInt, rows: CellCountInt, reflow: bool) {
+pub(super) fn resize(s: &mut Screen, cols: CellCountInt, rows: CellCountInt, reflow: bool) {
     s.resize(Resize {
         cols,
         rows,
         reflow,
+        pull_scrollback: true,
         prompt_redraw: Redraw::False,
     });
 }
@@ -779,6 +780,7 @@ fn resize_more_rows_with_populated_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '4' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 10, true);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '4' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
@@ -792,7 +794,9 @@ fn resize_more_cols_no_reflow() {
     s.test_write_string(str);
     let (cx, cy) = (s.cursor.x, s.cursor.y);
     resize(&mut s, 10, 3, true);
-    assert_eq!(s.cursor.x, cx);
+    // Pending wrap becomes the next insertion position.
+    assert!(!s.cursor.pending_wrap);
+    assert_eq!(s.cursor.x, cx + 1);
     assert_eq!(s.cursor.y, cy);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.dump_string(Tag::Screen, false), str);
@@ -872,6 +876,7 @@ fn resize_more_cols_with_reflow_that_fits_full_width() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '2' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 10, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.cursor.x, 5);
@@ -900,6 +905,7 @@ fn resize_more_cols_with_reflow_that_forces_more_wrapping() {
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '2' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 7, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD2E\nFGH\n3IJKL");
     assert_eq!(s.cursor.x, 5);
@@ -914,6 +920,7 @@ fn resize_more_cols_with_reflow_that_unwraps_multiple_times() {
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '3' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 15, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD2EFGH3IJKL");
     assert_eq!(s.cursor.x, 10);
@@ -928,6 +935,7 @@ fn resize_more_cols_with_populated_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '5' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 10, 3, true);
     assert_eq!(
         s.dump_string(Tag::Viewport, false),
@@ -944,6 +952,7 @@ fn resize_more_cols_with_reflow() {
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'E' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "BC\n4D\nEF");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 7, 3, true);
     assert_eq!(s.dump_string(Tag::Screen, false), "1ABC\n2DEF\n3ABC\n4DEF");
     assert_eq!(s.cursor.x, 2);
@@ -958,7 +967,9 @@ fn resize_more_rows_and_cols_with_wrapping() {
     s.test_write_string(str);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1A\n2B\n3C\n4D");
     resize(&mut s, 5, 10, true);
-    assert_eq!(s.cursor.x, 3);
+    // Reflow leaves room after the last printed cell.
+    assert!(!s.cursor.pending_wrap);
+    assert_eq!(s.cursor.x, 4);
     assert_eq!(s.cursor.y, 1);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.dump_string(Tag::Screen, false), str);
@@ -971,6 +982,7 @@ fn resize_less_rows_no_scrollback() {
     s.test_write_string("1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(0, 0);
     let (cx, cy) = (s.cursor.x, s.cursor.y);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 1, true);
     assert_eq!(s.cursor.x, cx);
     assert_eq!(s.cursor.y, cy);
@@ -985,6 +997,7 @@ fn resize_less_rows_moving_cursor() {
     s.test_write_string("1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(1, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'I' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 1, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL");
     assert_eq!(s.dump_string(Tag::Screen, false), "3IJKL");
@@ -1056,6 +1069,7 @@ fn resize_less_cols_with_reflow_but_row_space() {
     s.test_write_string("1ABCD");
     s.cursor_absolute(4, 0);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'D' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 3, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1AB\nCD");
     assert_eq!(s.dump_string(Tag::Screen, false), "1AB\nCD");
@@ -1117,6 +1131,7 @@ fn resize_less_cols_with_reflow_previously_wrapped_and_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(s.pages.cols() - 1, s.pages.rows() - 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'H' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 3, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "CD5\nEFG\nH");
     assert_eq!(
@@ -1324,6 +1339,7 @@ fn resize_more_cols_with_cursor_at_prompt() {
         cols: 20,
         rows: 3,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::True,
     });
     assert_eq!(s.cursor.x, 6);
@@ -1346,6 +1362,7 @@ fn resize_more_cols_with_cursor_not_at_prompt() {
         cols: 20,
         rows: 3,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::True,
     });
     assert_eq!(s.cursor.x, 6);
@@ -1368,6 +1385,7 @@ fn resize_with_prompt_redraw_last_clears_only_one_line() {
         cols: 20,
         rows: 4,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::Last,
     });
     assert_eq!(s.dump_string(Tag::Viewport, false), "ABCDE\n> hello");
@@ -1388,6 +1406,7 @@ fn resize_with_prompt_redraw_last_multiline_prompt_clears_only_last_line() {
         cols: 30,
         rows: 5,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::Last,
     });
     assert_eq!(s.dump_string(Tag::Viewport, false), "line1\nline2");
@@ -1427,7 +1446,7 @@ const WORD_BOUNDARY: &[u32] = &[
     '$' as u32,
 ];
 
-fn sel_pin(s: &Screen, pt: Point) -> Pin {
+pub(super) fn sel_pin(s: &Screen, pt: Point) -> Pin {
     s.pages.pin(pt).unwrap()
 }
 
@@ -1438,7 +1457,7 @@ fn sel_screen_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
 }
 
 /// The active (x, y) of a pin.
-fn sel_active_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
+pub(super) fn sel_active_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
     let c = s.pages.point_from_pin(Tag::Active, p).unwrap().coord;
     (c.x, c.y)
 }
@@ -2596,7 +2615,7 @@ fn line_iterator_soft_wrap() {
 /// Set the cursor to bold via the same primitives `Terminal::set_attribute`
 /// uses, without going through `Terminal` (these tests operate on a bare
 /// `Screen`, matching upstream `s.setAttribute(.{ .bold = {} })`).
-fn set_cursor_bold(s: &mut Screen) {
+pub(super) fn set_cursor_bold(s: &mut Screen) {
     s.cursor.style.flags.bold = true;
     s.manual_style_update().unwrap();
 }
@@ -2871,4 +2890,139 @@ fn cursor_copy_hyperlink_copy_disabled() {
         assert_eq!((*page).hyperlink_set_mut().count(), 0);
     }
     assert_eq!(s2.cursor.hyperlink_id, 0);
+}
+
+// ---- added in libghostty-vt 1.1.0 ----
+
+/// Select the word at an active point, and return its ends and its text.
+fn word_at(
+    s: &Screen,
+    x: usize,
+    y: usize,
+    boundary: &[u32],
+) -> ((CellCountInt, u32), (CellCountInt, u32), String) {
+    let pin = sel_pin(s, Point::active(x as CellCountInt, y as u32));
+    let sel = s.select_word(pin, boundary).unwrap();
+    (
+        sel_screen_pt(s, sel.start()),
+        sel_screen_pt(s, sel.end()),
+        s.selection_string(&sel, true),
+    )
+}
+
+// Zig: "Screen: selectWord at hard line breaks".
+#[test]
+fn select_word_at_hard_line_breaks() {
+    for (cols, text) in [
+        (5, "abcde\nfghij"),
+        (5, "     \n     "),
+        (1, "a\nb"),
+        (1, " \n "),
+    ] {
+        let mut s = init(cols, 2, 0);
+        s.test_write_string(text);
+        for y in 0..2 {
+            for x in 0..cols {
+                let (start, end, _) = word_at(&s, x as usize, y, &[0, ' ' as u32]);
+                assert_eq!((start, end), ((0, y as u32), (cols - 1, y as u32)));
+            }
+        }
+    }
+}
+
+// Zig: "Screen: selectWord across soft-wrap at right edge".
+#[test]
+fn select_word_across_soft_wrap_at_right_edge() {
+    let mut s = init(5, 3, 0);
+    s.test_write_string("abcdefghij\nklmno");
+    for y in 0..2 {
+        for x in 0..5 {
+            let (start, end, _) = word_at(&s, x, y, &[0, ' ' as u32]);
+            assert_eq!((start, end), ((0, 0), (4, 1)));
+        }
+    }
+}
+
+// Not a Zig test: inputs that once gave another word than 1.1.0, through both
+// functions that find words.
+#[test]
+fn select_word_at_line_end_and_on_wide_characters() {
+    for (text, x, end) in [("ABCDE\nFGH", 4, 4), ("あい x", 0, 3), ("あ", 1, 1)] {
+        let mut s = init(5, 3, 0);
+        s.test_write_string(text);
+        let boundary = [0, ' ' as u32];
+        let (first, last, _) = word_at(&s, x, 0, &boundary);
+        assert_eq!((first, last), ((0, 0), (end, 0)), "{text:?}");
+
+        let pin = sel_pin(&s, Point::active(x as CellCountInt, 0));
+        let between = s.select_word_between(pin, pin, &boundary).unwrap();
+        assert_eq!(sel_screen_pt(&s, between.start()), first, "{text:?}");
+        assert_eq!(sel_screen_pt(&s, between.end()), last, "{text:?}");
+    }
+}
+
+// Zig: "Screen: selectWord wide characters".
+#[test]
+fn select_word_wide_characters() {
+    // Text, columns, extra boundary, first and last cell, and the word.
+    for (text, cols, boundary, start, end, expected) in [
+        ("日本語", 10, '\0', 0, 5, "日本語"),
+        ("a日b語c", 10, '\0', 0, 6, "a日b語c"),
+        (" 日本語 ", 10, '\0', 1, 6, "日本語"),
+        ("日本語", 4, '\0', 0, 5, "日本語"),
+        ("日本語", 5, '\0', 0, 6, "日本語"),
+        ("日本\n語文", 4, '\0', 0, 3, "日本"),
+        ("日本\n語文", 4, '\0', 4, 7, "語文"),
+        ("a語b", 10, '語', 0, 0, "a"),
+        ("a語b", 10, '語', 1, 2, "語"),
+        ("a語b", 10, '語', 3, 3, "b"),
+        ("abcd語ef", 5, '語', 0, 3, "abcd"),
+        ("abcd語ef", 5, '語', 4, 6, "語"),
+        ("abcd語ef", 5, '語', 7, 8, "ef"),
+    ] {
+        let mut s = init(cols, 4, 0);
+        s.test_write_string(text);
+        let cols = cols as usize;
+        let point = |offset: usize| ((offset % cols) as CellCountInt, (offset / cols) as u32);
+
+        // Any cell of the word selects all of it.
+        for offset in start..=end {
+            let found = word_at(
+                &s,
+                offset % cols,
+                offset / cols,
+                &[0, ' ' as u32, boundary as u32],
+            );
+            let want = (point(start), point(end), expected.to_string());
+            assert_eq!(found, want, "{text:?} at {offset}");
+        }
+    }
+}
+
+// Zig: "Screen: selectLine semantic boundary around unwritten cells".
+#[test]
+fn select_line_semantic_boundary_around_unwritten_cells() {
+    let mut s = init(5, 1, 0);
+    s.cursor_set_semantic_content(SemanticContentSet::Prompt(PromptKind::Initial));
+    s.test_write_string("x");
+    s.cursor_right(2);
+    s.test_write_string("m");
+    for x in 1..3 {
+        let pin = sel_pin(&s, Point::active(x, 0));
+        assert!(s.select_line(SelectLine::new(pin)).is_none());
+    }
+}
+
+// Zig: "Screen: implicit hyperlink ID wraps".
+#[test]
+fn implicit_hyperlink_id_wraps() {
+    let mut s = init(5, 5, 0);
+    s.cursor.hyperlink_implicit_id = crate::page::size::OffsetInt::MAX;
+    s.start_hyperlink(b"http://example.com", None).unwrap();
+    assert_eq!(s.cursor.hyperlink_implicit_id, 0);
+    let link = s.cursor.hyperlink.as_ref().unwrap();
+    assert!(matches!(
+        link.id,
+        HyperlinkId::Implicit(crate::page::size::OffsetInt::MAX)
+    ));
 }

@@ -68,18 +68,17 @@ impl SepList {
     /// The empty separator list (all semicolons).
     pub const EMPTY: SepList = SepList(0);
 
-    /// Mark the separator after param `index` as a colon. `pub(crate)`
-    /// because sibling modules (e.g. `sgr`) construct `SepList`s directly in
-    /// their own tests to mirror the Zig `sgr.zig` tests, which build
-    /// `Action.CSI.SepList` values by hand the same way.
-    pub(crate) fn set(&mut self, index: usize) {
+    /// Mark the separator after param `index` as a colon. Callers that
+    /// parse parameters without a [`Parser`] build the list this way.
+    pub fn set(&mut self, index: usize) {
         debug_assert!(index < MAX_PARAMS);
         self.0 |= 1 << index;
     }
 
-    /// Whether the separator after param `index` was a colon.
+    /// Whether the separator after param `index` was a colon. Params past [`MAX_PARAMS`] have no
+    /// recorded separator, so they read as semicolons.
     pub const fn is_set(self, index: usize) -> bool {
-        self.0 & (1 << index) != 0
+        index < MAX_PARAMS && self.0 & (1 << index) != 0
     }
 
     /// The separator after param `index`.
@@ -468,7 +467,7 @@ impl Parser {
         debug_assert_eq!(self.state, State::CsiParam);
 
         // Accumulate param state in locals for the hot loop, matching upstream.
-        let mut acc = self.param_acc;
+        let mut acc = u32::from(self.param_acc);
         let mut acc_idx = self.param_acc_idx;
         let mut idx = self.params_idx;
 
@@ -478,23 +477,15 @@ impl Parser {
             match c {
                 // A parameter digit.
                 b'0'..=b'9' => {
-                    if (idx as usize) < MAX_PARAMS {
-                        acc = acc.saturating_mul(10).saturating_add((c - b'0') as u16);
-                        // acc_idx marks "digits pending"; keep the wrapping-add
-                        // semantics of the scalar path but only its nonzero-ness
-                        // is consulted at finalize, so an OR of 1 suffices and
-                        // avoids a spurious 256-digit wrap here (the scalar path
-                        // preserves the exact wrap; this bulk path is only taken
-                        // for well-formed param runs where the distinction never
-                        // affects the finalized value).
-                        acc_idx |= 1;
-                    }
+                    // A widened digit step needs only one clamp (stream.zig:1259).
+                    acc = (acc * 10 + u32::from(c - b'0')).min(u32::from(u16::MAX));
+                    acc_idx |= 1;
                     offset += 1;
                 }
                 // A parameter separator.
                 b':' | b';' => {
                     if (idx as usize) < MAX_PARAMS {
-                        self.params[idx as usize] = acc;
+                        self.params[idx as usize] = acc as u16;
                         if c == b':' {
                             self.params_sep.set(idx as usize);
                         }
@@ -506,7 +497,7 @@ impl Parser {
                 }
                 // A final byte: finalize and dispatch the CSI.
                 0x40..=0x7E => {
-                    self.param_acc = acc;
+                    self.param_acc = acc as u16;
                     self.param_acc_idx = acc_idx;
                     self.params_idx = idx;
                     // Finalize + drop rules (port of do_action CsiDispatch).
@@ -534,7 +525,7 @@ impl Parser {
             }
         }
 
-        self.param_acc = acc;
+        self.param_acc = acc as u16;
         self.param_acc_idx = acc_idx;
         self.params_idx = idx;
         (offset, None)
@@ -1193,6 +1184,33 @@ mod tests {
         let a = p.next(b'p');
         assert!(a.iter().all(Option::is_none));
         assert_eq!(p.state(), State::DcsPassthrough);
+    }
+
+    #[test]
+    fn dcs_high_bytes_and_exits() {
+        for (prefix, state) in [(b'p', State::DcsPassthrough), (b':', State::DcsIgnore)] {
+            for exit in [0x18, 0x1a, 0x1b] {
+                let mut parser = Parser::new();
+                for c in [0x1b, b'P', prefix] {
+                    parser.next(c);
+                }
+                for high in 0x80..=0xff {
+                    let put = (state == State::DcsPassthrough).then_some(Action::DcsPut(high));
+                    assert_eq!(parser.next(high), [None, put, None]);
+                    assert_eq!(parser.state(), state);
+                }
+                let unhook = (state == State::DcsPassthrough).then_some(Action::DcsUnhook);
+                assert_eq!(parser.next(exit)[0], unhook);
+                assert_eq!(
+                    parser.state(),
+                    if exit == 0x1b {
+                        State::Escape
+                    } else {
+                        State::Ground
+                    }
+                );
+            }
+        }
     }
 
     // Regression: a DCS passthrough body carrying raw UTF-8 / 8-bit bytes must

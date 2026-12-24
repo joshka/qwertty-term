@@ -1,0 +1,1 @@
+one two three four five six\e[1;5H\{resize 8x5}A\{resize 30x5}B

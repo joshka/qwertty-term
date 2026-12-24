@@ -1,0 +1,51 @@
+status	sha	date	churn	also	subject	evidence
+todo	0d015b2fc	2026-07-09	179		terminal: preserve compressed pages during search	
+todo	627518447	2026-07-09	95		terminal/search: reset cached results after resize	
+todo	5bc6588e4	2026-07-09	33		terminal/search: ignore empty search needles	
+todo	d239f9805	2026-07-10	39		terminal/search: drop pruned selections	
+todo	5d8eb78b7	2026-07-10	31		terminal/search: reset pins while feeding	
+todo	86e1f7b8b	2026-07-10	87	memory	terminal/search: reject replaced result pages	
+todo	73ac36fa5	2026-07-10	130		terminal/search: discard destroyed screen state	
+todo	83aada205	2026-07-10	11		terminal/search: preserve serial order in reverse matches	
+todo	c243d89bd	2026-07-10	73		terminal/search: include generations in viewport fingerprints	
+todo	c9ad708ef	2026-07-10	125		terminal: validate flattened highlight generations	
+todo	a89c6133c	2026-07-10	48		terminal/search: validate history before reload	
+todo	89eca063e	2026-07-10	84		terminal/search: avoid pruning history on reload	
+todo	9659167ec	2026-07-12	165		terminal/search: reuse viewport fingerprint storage	
+todo	bc8bb6c0f	2026-07-12	18		terminal/search: don't clear storage when updating fingerprint	
+todo	659a60ae5	2026-07-26	11		terminal/search: fix tests	
+todo	f024d21fc	2026-08-01	3		Fix superfluous newline in html formatting	
+todo	75302feda	2026-08-02	37		Add test for superfluous newline in html formatting	
+todo	79aa256fa	2026-08-03	563		terminal: speed up formatter mostly by avoiding std.fmt	
+todo	2ed67cadd	2026-08-03	735	memory,app,stream,core	terminal: redesign pin map for formatter	
+todo	7a9c369cf	2026-08-05	67		terminal: preserve cursor when formatting tabstops	
+todo	e523cf810	2026-08-12	13		terminal: move cursor home after formatting tabstops	
+todo	51a4311ef	2026-08-14	59	core	terminal: clean up overzealous inlining	
+todo	997a2aff2	2026-08-17	111		terminal: preserve pending wrap in VT formatter	
+todo	149c9f562	2026-08-31	1213		terminal: extract whole-terminal search orchestration from the search thread	
+todo	06178eeaa	2026-09-02	309		terminal/search: resume a complete search when history is prepended	
+todo	ca4f719f7	2026-09-25	871	app	terminal: add overscan support to RenderState for smooth scrolling	
+todo	23c7a3e5a	2026-10-07	100		formatter: write the cursor position relative to the margins in origin mode	
+todo	8d8b1ce00	2026-10-11	121		terminal: include wide char wrapped onto next page when copying selection	
+todo	4af7e19c7	2026-10-11	123		terminal: match wide char selection rendering to copying	
+todo	bae1c01fc	2026-10-13	144		formatter: restore a pending wrap over a blank cell	
+todo	510b253db	2026-10-15	449		formatter: emit the hyperlinks of cells in VT output	
+todo	152bdbc68	2026-10-15	377		formatter: restore blank cells and erased backgrounds in VT output	
+todo	bd1c9cc8c	2026-10-16	234	api	formatter: keep trailing blank rows in VT output without trimming	
+todo	17bc3e94a	2026-10-20	2860	api,graphics,app	resolve Kitty graphics placeholders in the render state	
+todo	4501fe72e	2026-10-20	149	api,app	terminal: add a fixed Kitty placement kind to the render state	
+todo	b1260a050	2026-10-20	1417	app,api	terminal: report fixed Kitty placements from the render state	
+todo	59a68e166	2026-10-20	503	app	terminal: tell render state consumers when the image list changed	
+todo	606012ecb	2026-10-20	2		terminal: fix render state compile on 32-bit targets	
+todo	f761046d6	2026-10-29	70		formatter: restore a pending wrap at the right margin	
+todo	72bc97a9e	2026-11-02	28		terminal: simplify fillStyles to one vector store	
+todo	fad113361	2026-11-03	13		terminal: pass the style to fillStyles as a vector	
+todo	4a2d77ebb	2026-11-03	10		terminal: reserve style runs once per row in RowBuilder.scan	
+todo	020a0a099	2026-11-06	341	memory	terminal: find style runs with one scan in RowBuilder.scan	
+todo	d1ce0c465	2026-11-06	124	memory	terminal: fix performance regression, apply some fixes	
+todo	b543fbed1	2026-11-06	27		terminal: add render OOM regression test	
+todo	3e29fcd62	2026-11-06	16		terminal: retry dirty rows after failed render updates	
+todo	96d379822	2026-11-09	7		terminal: look up a row's styles once per segment in endUpdate	
+todo	15a443234	2026-11-09	17		terminal: walk pending style runs as a shrinking slice in endUpdate	
+todo	f7d91fa45	2026-11-11	11		terminal: search thread test no longer crashes on timeout	
+todo	b445ef196	2026-11-24	176		terminal: HTML formatter only links allowlist of OSC 8 URI schemes	

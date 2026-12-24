@@ -1,0 +1,99 @@
+status	sha	date	churn	also	subject	evidence
+todo	0aaedf436	2026-07-09	22		terminal: saturate origin cursor offsets	
+todo	0cb004734	2026-07-09	14		terminal: ignore empty cell clears	
+todo	8f1c2fe95	2026-07-09	41		terminal: handle backwards selection timestamps	
+todo	3d08161b5	2026-07-09	17		terminal: handle empty tabstop ranges	
+todo	fa8cae88b	2026-07-09	33		terminal: use destination width for line selection	
+todo	a9f5b7eba	2026-07-09	52		terminal: clamp selection rows to page width	
+todo	a55850c98	2026-07-09	23		terminal: use previous page width for cursor cells	
+todo	08e376f23	2026-07-10	78		terminal: bound selection drag geometry	
+todo	607160657	2026-07-10	69		terminal: clamp cloned selections to page width	
+todo	b6f34be44	2026-07-10	34		terminal: clamp mirrored selection corners	
+todo	e727a3658	2026-07-10	36		terminal: clear rows using stored page width	
+todo	b287f6d1a	2026-07-10	31		terminal: handle stored grapheme boundaries	
+todo	04810273a	2026-07-10	41		terminal: wrap implicit hyperlink identifiers	
+todo	1d5b6f90e	2026-07-10	27		terminal: reserve pwd terminator atomically	
+todo	fdd255c78	2026-07-10	27		terminal: reserve title terminator atomically	
+todo	91f0cf67d	2026-07-10	20		terminal: preserve tabstops on resize failure	
+todo	0c299000f	2026-07-10	41		terminal: preserve aliased selection pins	
+todo	a14a619ce	2026-07-10	15		terminal: handle aliased pwd updates	
+todo	dace6d1c6	2026-07-10	15		terminal: handle aliased title updates	
+todo	cfce1cd56	2026-07-10	22		terminal: duplicate hyperlinks before replacement	
+todo	0bad91adb	2026-07-10	100	memory	terminal: renew generations for direct row shifts	
+todo	dde3d4d6b	2026-07-17	491		terminal: screen resize failures are now safe	
+todo	a3c1caba5	2026-07-17	336	stream	terminal: resize failures are now almost fully safe	
+todo	c594031d5	2026-07-17	268	app,stream,api	terminal: move cursor defaults into terminal state	
+todo	043326249	2026-07-20	260		terminal: handle page capacity errors in cursorScrollAbove	
+todo	ee9d5b352	2026-07-20	749	memory	terminal: handle page capacity errors in eraseRow	
+todo	f2a7652ab	2026-07-21	304	app,stream,memory,api	mitchell's touchups	
+todo	5caf20e3e	2026-07-26	11		terminal: avoid reallocating tabstop storage	
+todo	cb2fef390	2026-07-26	25		terminal: preserve underline style in DECRQSS	
+todo	86f81fb5b	2026-07-26	672	output,stream,app,api	terminal: expose scrollback line limit	
+todo	10bc43420	2026-07-26	28		terminal: make scrollback byte limit optional	
+todo	ac4dc1205	2026-08-04	42		terminal: size dynamic tabstops by bits	
+todo	5b70f208b	2026-08-05	16		terminal: print repeated characters through printSlice	
+todo	33d34cf5c	2026-08-05	98		terminal: avoid VS15 cursor underflow	
+todo	bfd40c84b	2026-08-05	40		terminal: reset wrap state for CSI 2 K	
+todo	e20564791	2026-08-05	2		libghostty-vt: spacer-tail handling needs to respect slow runtime safety	
+todo	f973bd53b	2026-08-05	43	stream,protocols	terminal: report overline in DECRQSS SGR response	
+todo	bed20eb36	2026-08-18	12		terminal: clear tabstop bit on unset instead of toggling	
+todo	f1948d505	2026-08-19	114	stream,app	terminal: transfer selection text into string maps	
+todo	d30a9c424	2026-08-20	24		terminal: clear cursor pin garbage flag on screen reset	
+todo	bcbc93a6b	2026-08-21	34		terminal/kitty: preserve image limits across full reset	
+todo	4be9d782e	2026-08-21	2		terminal: avoid Kitty image reset test if no kitty images	
+todo	33cda4dc5	2026-08-22	143		terminal: reload cell pointers when print grows a page	
+todo	9313d580c	2026-08-24	214		terminal: fix stale cursor style/hyperlink state after scroll clear	
+todo	b31fbc846	2026-08-25	663	memory,snapshot	terminal: fully reset row metadata when recycling row storage	
+todo	eb722cb26	2026-08-28	44		terminal: mark the previous row dirty when clearing its spacer head	
+todo	c55f213aa	2026-09-18	321	memory,api	terminal: add option to disable scrollback pull on resize	
+todo	c4f15c884	2026-09-22	83		terminal: stop word selection at hard line breaks	
+todo	a4f0d9f4a	2026-09-22	151		terminal: batch special graphics character writes	
+todo	d4f45bee3	2026-09-25	33		terminal: fix reverse wrap cursor jump	
+todo	a3e80a685	2026-09-25	95		terminal: fix word selection across wide characters	
+todo	a573781c6	2026-09-29	57	memory	terminal: clear the kitty placeholder flag on full-row clears	
+todo	f9ab34f10	2026-09-29	70		terminal: repair live pending wrap after resize	
+todo	bb20f8e45	2026-09-30	5		terminal: reset the palette on RIS	
+todo	2b1edded2	2026-09-30	17		terminal: cosmetic changes in `fullReset`	
+todo	e6db5b633	2026-10-04	19	memory	terminal: fix crash after shrinking columns splits a wide char	
+todo	13b5ab204	2026-10-06	22		terminal: stop line selection at prompt boundaries across blank cells	
+todo	6220a3617	2026-10-06	30		terminal: print codepoints above 0xFF unmapped in a charset, as xterm	
+todo	c706451fe	2026-10-07	103		terminal: apply a single shift to exactly one printed character	
+todo	f473f3109	2026-10-08	238	stream,app	terminal: support DECSTR	
+todo	b10ba7ea2	2026-10-09	138		terminal: preserve grapheme data when widening wraps	
+todo	6dae79db9	2026-10-09	97		terminal: re-attach wrapped grapheme data in one allocation	
+todo	0df8c4868	2026-10-11	20		terminal: DECSTR turns off ISO character protection	
+todo	42a65647b	2026-10-12	35		terminal: clear pending wrap when printing with DECAWM off	
+todo	ff779564c	2026-10-12	36		terminal: ED2 at a prompt skips blank rows when finding the prompt	
+todo	65ff54c67	2026-10-13	95		terminal: fix use-after-free when scrollback prunes the cursor page	
+todo	53fb05c6e	2026-10-18	64		terminal: stop CUB and BS at the left margin	
+todo	82df0be2c	2026-10-18	141	stream,app	terminal: keep CHA, VPA, HPR and VPR origin-relative	
+todo	331308587	2026-10-20	10	stream	terminal: FailingAllocator behavioral changes	
+todo	e257bb45e	2026-10-26	153		terminal: keep cursor style and hyperlink valid after scrollClear prunes	
+todo	44a4911e9	2026-10-27	443	stream,app	terminal: implement DECIC, DECDC, DECBI, and DECFI	
+todo	54d162da5	2026-11-01	426	app,stream	terminal: apply every attribute of an SGR sequence at once	
+todo	881fc6890	2026-11-01	188	memory	terminal: skip clearing rows that are already blank	
+todo	73a2a1d06	2026-11-02	195	memory	terminal: move SGR attribute handling to Style	
+todo	68750a1be	2026-11-02	1011	app,stream	terminal: support mixed narrow/wide in print fast path	
+todo	faa346b06	2026-11-02	141		terminal: print uses the right margin after wrapping	
+todo	22b845144	2026-11-02	125		terminal: re-read the style per row in the mixed-width print fast path	
+todo	4c92f8095	2026-11-02	407	memory	terminal: print fast stays active while a hyperlink is open	
+todo	25de649dd	2026-11-02	20		terminal: write the blank row once when scrolling a region up	
+todo	5ce2325ec	2026-11-05	22		terminal: clear cursor pin garbage flag after resize	
+todo	de202be94	2026-11-06	30		terminal: keep triple-click selection over blank lines	
+todo	321a32a42	2026-11-08	42	memory	terminal: fix scrollback not pulled down when growing rows and shrinking cols	
+todo	0ae4cb559	2026-11-09	12		terminal: halve the op counts of the printSlice differential tests	
+todo	8434d0900	2026-11-13	4		terminal: avoid the pin lookup on a carriage return	
+todo	a09d94003	2026-11-13	303	memory,snapshot	terminal: unify Page and Screen clearCells	
+todo	f4830b2f1	2026-11-14	44	memory	terminal: don't check PageList integrity mid-way through growing rows	
+todo	d7c36d2e8	2026-11-21	120		terminal: keep soft wraps when shifting rows with IL/DL	
+todo	df293fe86	2026-11-23	260		terminal: clear wrap continuation on rows orphaned by IL/DL	
+todo	41b725446	2026-11-23	218	memory	terminal: keep semantic prompt marks across partial row moves	
+todo	a0e3e2592	2026-11-24	148	stream,api	unicode: a skin tone modifier widens its grapheme cluster	
+todo	b3210e27a	2026-12-04	67	app	terminal: keep clear and Cmd+K from scrolling the screen into scrollback	
+todo	1cc29db48	2026-12-04	142		terminal: count a wide character once when clicking to move at a prompt	
+todo	38cc65712	2026-12-04	22		terminal: rename isPromptClickMoveCell to ignoreCellForPromptClick	
+todo	55ddc3b6c	2026-12-08	64	api	terminal: triple-click selects the whole line, whitespace included	
+todo	ee9525019	2026-12-10	89	memory	terminal: clear every row of a wrapped line for redraw=last	
+todo	89b48bebd	2026-12-10	22		terminal: test a prompt ending a soft wrap without redraw	
+todo	f042126a6	2026-12-10	57		terminal: only unwrap above a prompt on 133;A	
+todo	983d59618	2026-12-10	904	memory	terminal: fix crash when cloneRow is used without managed mem space	

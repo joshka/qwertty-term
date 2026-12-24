@@ -8,8 +8,26 @@
 //! The reference side requires the `reference` cargo feature and the
 //! Zig-built static library; see the crate README.
 
+#[cfg(feature = "reference")]
+pub mod encoders;
 mod esc;
-pub use esc::decode_escaped_stream;
+mod format;
+mod input;
+pub use esc::{decode_escaped_stream, encode_escaped_stream};
+
+mod case;
+#[cfg(feature = "reference")]
+pub use case::compare;
+pub use case::{Case, Difference, Engine, Step, WriteStop, run_rust, shrink};
+
+mod setting;
+pub use setting::{Key, Setting};
+mod state;
+pub use state::{Aspect, State};
+
+pub mod generate;
+pub mod ratchet;
+pub mod suites;
 
 mod oracle;
 pub use oracle::{CursorPos, Oracle, ScreenDump, TermState, normalize_screen_text};
@@ -20,7 +38,10 @@ pub use rust_engine::RustTerminal;
 #[cfg(feature = "reference")]
 pub mod ffi;
 
+mod hidden;
 #[cfg(feature = "reference")]
 mod reference;
+mod render;
+mod view;
 #[cfg(feature = "reference")]
 pub use reference::ReferenceTerminal;

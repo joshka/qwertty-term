@@ -18,6 +18,7 @@ fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
         rows,
         max_scrollback: 0,
         colors: Colors::default(),
+        ..Options::default()
     })
 }
 
@@ -450,9 +451,8 @@ fn print_charset_outside_ascii() {
     t.configure_charset(Slots::G0, Charset::DecSpecial);
     t.print('`' as u32);
     t.print(0x1F600);
-    // The dec-special maps '`' to a diamond; the wide emoji falls outside the
-    // charset table so it maps to space + spacer tail.
-    assert_eq!(t.plain_string(), "\u{25C6} ");
+    // The emoji is outside the charset table, so it prints as it is.
+    assert_eq!(t.plain_string(), "\u{25C6}\u{1F600}");
 }
 
 // Zig: "Terminal: print invoke charset".
@@ -513,7 +513,7 @@ impl Terminal {
 }
 
 /// The (content_tag, rgb) at an active-area cell.
-fn bg_rgb_at(t: &Terminal, x: u16, y: u32) -> (ContentTag, (u8, u8, u8)) {
+pub(super) fn bg_rgb_at(t: &Terminal, x: u16, y: u32) -> (ContentTag, (u8, u8, u8)) {
     let lc = t.screen().pages.get_cell(Point::active(x, y)).unwrap();
     unsafe { ((*lc.cell).content_tag(), (*lc.cell).color_rgb()) }
 }
@@ -2035,6 +2035,7 @@ fn print_writes_to_bottom_if_scrolled() {
         rows: 2,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("hello");
     t.set_cursor_pos(1, 1);
@@ -2062,7 +2063,7 @@ fn soft_wrap_with_semantic_prompt() {
     let mut t = term(3, 80);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     // Should not make anything dirty on its own.
     assert!(!t.is_dirty(Point::screen(0, 0)));
@@ -2331,6 +2332,25 @@ fn unique_hyperlinks_grow_capacity_without_hanging() {
     unsafe {
         let page = t.screen().cursor_page();
         assert_eq!((*page).hyperlink_set_mut().count(), 3);
+    }
+}
+
+#[test]
+fn hyperlink_cell_map_grows_independently_of_unique_links() {
+    let mut t = term(80, 24);
+    for i in 0..20 {
+        let uri = format!("https://example.org/{i}");
+        t.screen_mut()
+            .start_hyperlink(uri.as_bytes(), None)
+            .unwrap();
+        t.print_string("0123456789");
+        t.screen_mut().end_hyperlink();
+    }
+    for i in 0..200 {
+        assert!(
+            hyperlink_id_at(&t, (i % 80) as u16, i / 80).is_some(),
+            "cell {i}"
+        );
     }
 }
 
@@ -3115,6 +3135,7 @@ fn insert_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         rows: 5,
         max_scrollback: 1024,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     let first_page_rows = unsafe {
@@ -3344,6 +3365,7 @@ fn scroll_up_simple_full() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("ABC");
     t.carriage_return();
@@ -3602,6 +3624,7 @@ fn scroll_up_creates_scrollback_in_primary_screen() {
         rows: 5,
         max_scrollback: 10,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     t.print_string("AAAAA");
@@ -3721,6 +3744,7 @@ fn scroll_up_with_max_scrollback_zero_and_left_right_margin() {
         rows: 5,
         max_scrollback: 0,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.print_string("AAAAABBBBB");
     t.carriage_return();
@@ -4370,6 +4394,7 @@ fn index_bottom_of_primary_screen_background_sgr() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_cursor_pos(5, 1);
     t.print('A' as u32);
@@ -4565,6 +4590,7 @@ fn index_bottom_of_scroll_region_creates_scrollback() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
@@ -4610,6 +4636,7 @@ fn index_bottom_of_scroll_region_blank_line_preserves_sgr() {
         rows: 5,
         max_scrollback: 10_000,
         colors: Colors::default(),
+        ..Options::default()
     });
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
@@ -5012,6 +5039,7 @@ fn delete_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         rows: 5,
         max_scrollback: 1024,
         colors: Colors::default(),
+        ..Options::default()
     });
 
     let first_page_rows = unsafe {
@@ -5301,7 +5329,7 @@ fn delete_lines_wide_character_spacer_head() {
     t.delete_lines(1);
 
     assert_eq!(t.plain_string(), "BBBB\n\u{1f600}CCC");
-    assert_eq!(t.plain_string_unwrapped(), "BBBB\n\u{1f600}CCC");
+    assert_eq!(t.plain_string_unwrapped(), "BBBB\u{1f600}CCC");
 }
 
 // ---- M1 backfill batch 8: deleteLines spacer-head edge cases / style GC / DECALN / insertBlanks (L9868-10570) ----
@@ -6971,14 +6999,14 @@ fn print_slice_pending_wrap_state() {
 }
 
 /// Small, deterministic, dependency-free splitmix64 PRNG used only by
-/// [`print_slice_differential_fuzz_vs_print`] below. Not intended to match
+/// the `print_slice` fuzz tests. Not intended to match
 /// Zig's `std.Random` bit-for-bit -- this is a self-consistency differential
 /// test (print vs print_slice must agree with EACH OTHER on the same random
 /// op stream), not a golden-value test, so any decent PRNG suffices.
-struct SplitMix64(u64);
+pub(super) struct SplitMix64(u64);
 
 impl SplitMix64 {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -6991,232 +7019,19 @@ impl SplitMix64 {
     }
 
     /// Inclusive-inclusive range, matching the Zig helper's usage pattern.
-    fn range_inclusive(&mut self, lo: usize, hi: usize) -> usize {
+    pub(super) fn range_inclusive(&mut self, lo: usize, hi: usize) -> usize {
         debug_assert!(lo <= hi);
         let span = (hi - lo) as u64 + 1;
         lo + (self.next_u64() % span) as usize
     }
 
-    fn bool(&mut self) -> bool {
+    pub(super) fn bool(&mut self) -> bool {
         self.next_u64() & 1 == 0
     }
 
-    fn byte(&mut self) -> u8 {
+    pub(super) fn byte(&mut self) -> u8 {
         (self.next_u64() & 0xFF) as u8
     }
-}
-
-/// Differential testing helper: applies the same logical print operations to
-/// two terminals, one using per-codepoint [`Terminal::print`] and the other
-/// using [`Terminal::print_slice`] with random chunking, verifying that the
-/// results are identical. Port of `testPrintSliceDifferential`.
-fn print_slice_differential(
-    rng: &mut SplitMix64,
-    ops: usize,
-    cols: CellCountInt,
-    rows: CellCountInt,
-) {
-    let mut t1 = term(cols, rows);
-    let mut t2 = term(cols, rows);
-
-    // Alphabet of interesting codepoints: ascii, latin-1, combining marks,
-    // CJK (wide), emoji (wide), ZWJ, variation selectors.
-    let alphabet: [u32; 40] = [
-        'a' as u32,
-        'b' as u32,
-        'Z' as u32,
-        '0' as u32,
-        ' ' as u32,
-        0x10,
-        0x1F,
-        0x7F,
-        'é' as u32,
-        0xFF,
-        0x301,
-        0x4E00,
-        0x4E01,
-        0x1F600,
-        0x200D,
-        0xFE0F,
-        'x' as u32,
-        'y' as u32,
-        0x1F9D1,
-        0x0308,
-        0xAD,
-        0x3042,
-        0xAC00,
-        'q' as u32,
-        'r' as u32,
-        's' as u32,
-        't' as u32,
-        'u' as u32,
-        'v' as u32,
-        'w' as u32,
-        '1' as u32,
-        '2' as u32,
-        0x1F1E6,
-        0x1F1E7,
-        0x1100,
-        0x1161,
-        0x11A8,
-        0x200C,
-        0x0430,
-        0x03B1,
-    ];
-
-    let mut cps_buf = [0u32; 64];
-
-    for _ in 0..ops {
-        match rng.range_inclusive(0, 20) {
-            // Print a run of codepoints (most common op).
-            0..=9 => {
-                let n = rng.range_inclusive(1, cps_buf.len());
-                for slot in cps_buf.iter_mut().take(n) {
-                    *slot = alphabet[rng.range_inclusive(0, alphabet.len() - 1)];
-                }
-
-                // t1: per-codepoint print.
-                for &cp in &cps_buf[0..n] {
-                    t1.print(cp);
-                }
-
-                // t2: print_slice with random chunking.
-                let mut i = 0;
-                while i < n {
-                    let chunk = rng.range_inclusive(1, n - i);
-                    t2.print_slice(&cps_buf[i..i + chunk]);
-                    i += chunk;
-                }
-            }
-            10 => {
-                t1.carriage_return();
-                t2.carriage_return();
-                t1.linefeed();
-                t2.linefeed();
-            }
-            11 => {
-                let row = rng.range_inclusive(1, rows as usize);
-                let col = rng.range_inclusive(1, cols as usize);
-                t1.set_cursor_pos(row, col);
-                t2.set_cursor_pos(row, col);
-            }
-            12 => {
-                let attr = match rng.range_inclusive(0, 3) {
-                    0 => Attribute::Unset,
-                    1 => Attribute::Bold,
-                    2 => Attribute::DirectColorFg(crate::color::Rgb::new(
-                        rng.byte(),
-                        rng.byte(),
-                        rng.byte(),
-                    )),
-                    3 => Attribute::Fg8(crate::color::Name::Red),
-                    _ => unreachable!(),
-                };
-                t1.set_attribute(attr);
-                t2.set_attribute(attr);
-            }
-            13 => {
-                let v = rng.bool();
-                t1.modes.set(Mode::Insert, v);
-                t2.modes.set(Mode::Insert, v);
-            }
-            14 => {
-                let v = rng.bool();
-                t1.modes.set(Mode::Wraparound, v);
-                t2.modes.set(Mode::Wraparound, v);
-            }
-            15 => {
-                // Toggle mode 2027 live, without erasing first: grapheme
-                // clusters created while the mode was off used to trip a debug
-                // assert in print()'s cluster walk when the mode was toggled on;
-                // that's fixed now (b287f6d1a — the walk resets at stored
-                // breaks instead of asserting none), so this exercises the live
-                // mode change directly.
-                let v = rng.bool();
-                t1.modes.set(Mode::GraphemeCluster, v);
-                t2.modes.set(Mode::GraphemeCluster, v);
-            }
-            16 => {
-                // Margins.
-                t1.modes.set(Mode::EnableLeftAndRightMargin, true);
-                t2.modes.set(Mode::EnableLeftAndRightMargin, true);
-                let left = rng.range_inclusive(1, (cols / 2) as usize);
-                let right = rng.range_inclusive((cols / 2) as usize, cols as usize);
-                t1.set_left_and_right_margin(left, right);
-                t2.set_left_and_right_margin(left, right);
-            }
-            17 => {
-                t1.set_left_and_right_margin(0, 0);
-                t2.set_left_and_right_margin(0, 0);
-            }
-            18 => {
-                let _ = t1.screen_mut().start_hyperlink(b"http://example.com", None);
-                let _ = t2.screen_mut().start_hyperlink(b"http://example.com", None);
-            }
-            19 => {
-                t1.screen_mut().end_hyperlink();
-                t2.screen_mut().end_hyperlink();
-            }
-            20 => {
-                let set = if rng.bool() {
-                    Charset::DecSpecial
-                } else {
-                    Charset::Utf8
-                };
-                t1.configure_charset(crate::charsets::Slots::G0, set);
-                t2.configure_charset(crate::charsets::Slots::G0, set);
-            }
-            _ => unreachable!(),
-        }
-
-        // Cursor state must match exactly after every op.
-        assert_eq!(t1.screen().cursor.x, t2.screen().cursor.x);
-        assert_eq!(t1.screen().cursor.y, t2.screen().cursor.y);
-        assert_eq!(
-            t1.screen().cursor.pending_wrap,
-            t2.screen().cursor.pending_wrap
-        );
-
-        // Full screen contents must match after every op.
-        let str1 = t1.screen().dump_string(crate::point::Tag::Screen, false);
-        let str2 = t2.screen().dump_string(crate::point::Tag::Screen, false);
-        assert_eq!(str1, str2, "last print cps: {:?}", cps_buf);
-    }
-
-    // Page integrity (styles refcounts, grapheme maps, etc.) must hold.
-    unsafe {
-        (*t1.screen().cursor_page())
-            .verify_integrity()
-            .expect("t1 integrity");
-        (*t2.screen().cursor_page())
-            .verify_integrity()
-            .expect("t2 integrity");
-    }
-}
-
-// Zig: "Terminal: printSlice differential fuzz vs print". NOTE: this uses a
-// local dependency-free PRNG rather than Zig's `std.Random` -- see
-// `SplitMix64`'s doc comment for why bit-exact parity isn't needed here.
-#[test]
-fn print_slice_differential_fuzz_vs_print() {
-    // Multiple seeds and terminal sizes for coverage, including a tiny
-    // terminal to stress wrap/scroll edge cases. Fixed sizes (not randomized)
-    // to match upstream's `testPrintSliceDifferential` call sites exactly --
-    // margin-setting ops below assume `cols >= 2` (`cols / 2` is used as a
-    // margin bound), so degenerate 1-column terminals are out of scope here,
-    // same as upstream.
-    //
-    // Op counts match upstream's `testPrintSliceDifferential` call sites:
-    // (500, 80, 24), (500, 10, 4), (500, 5, 2), (200, 2, 2). They were
-    // temporarily held down while `RefCountedSet::add`'s float rehash
-    // threshold made `Screen::start_hyperlink` retry `SetNeedsRehash`
-    // forever on a fully-living hyperlink set (see
-    // `unique_hyperlinks_grow_capacity_without_hanging`).
-    let mut rng = SplitMix64::new(0xC0FFEE);
-    print_slice_differential(&mut rng, 500, 80, 24);
-    print_slice_differential(&mut rng, 500, 10, 4);
-    print_slice_differential(&mut rng, 500, 5, 2);
-    print_slice_differential(&mut rng, 200, 2, 2);
 }
 
 // Zig: "Terminal: printAttributes".
@@ -7246,6 +7061,7 @@ fn print_attributes() {
         t.set_attribute(Attribute::Inverse);
         t.set_attribute(Attribute::Invisible);
         t.set_attribute(Attribute::Strikethrough);
+        t.set_attribute(Attribute::Overline);
         t.set_attribute(Attribute::DirectColorFg(crate::color::Rgb::new(
             100, 200, 255,
         )));
@@ -7254,16 +7070,22 @@ fn print_attributes() {
         )));
         assert_eq!(
             t.print_attributes(),
-            "0;1;2;3;4;5;7;8;9;38:2::100:200:255;48:2::101:102:103"
+            "0;1;2;3;4;53;5;7;8;9;38:2::100:200:255;48:2::101:102:103"
         );
         t.set_attribute(Attribute::Unset);
     }
 
-    {
-        t.set_attribute(Attribute::Underline(crate::sgr::Underline::Single));
-        assert_eq!(t.print_attributes(), "0;4");
-        t.set_attribute(Attribute::Unset);
+    for (underline, expected) in [
+        (crate::sgr::Underline::Single, "0;4"),
+        (crate::sgr::Underline::Double, "0;4:2"),
+        (crate::sgr::Underline::Curly, "0;4:3"),
+        (crate::sgr::Underline::Dotted, "0;4:4"),
+        (crate::sgr::Underline::Dashed, "0;4:5"),
+    ] {
+        t.set_attribute(Attribute::Underline(underline));
+        assert_eq!(t.print_attributes(), expected);
     }
+    t.set_attribute(Attribute::Unset);
 
     {
         assert_eq!(t.print_attributes(), "0");
@@ -7657,7 +7479,7 @@ fn semantic_prompt_basic() {
     // Prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
     assert_eq!(t.screen().cursor.y, 0);
@@ -7679,7 +7501,7 @@ fn semantic_prompt_basic() {
     // Start input but end it on EOL.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInputTerminateEol,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.carriage_return();
     t.linefeed();
@@ -7714,7 +7536,7 @@ fn semantic_prompt_continuations() {
     // Prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
     assert_eq!(t.screen().cursor.y, 0);
@@ -7741,7 +7563,7 @@ fn semantic_prompt_continuations() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: "k=c".to_string(),
+        options_unvalidated: b"k=c".to_vec(),
     });
 
     // Write some output.
@@ -7782,7 +7604,7 @@ fn index_in_prompt_mode_marks_new_row_as_prompt_continuation() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
 
@@ -7824,12 +7646,12 @@ fn index_in_input_mode_does_not_mark_new_row_as_prompt() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("echo \\");
 
@@ -7864,17 +7686,17 @@ fn index_in_output_mode_does_not_mark_new_row_as_prompt() {
     // Complete prompt cycle: prompt -> input -> output.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("ls");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     t.carriage_return();
@@ -7901,7 +7723,7 @@ fn osc133c_at_x0_on_prompt_row_clears_prompt_mark() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ echo \\");
 
@@ -7924,7 +7746,7 @@ fn osc133c_at_x0_on_prompt_row_clears_prompt_mark() {
     assert_eq!(t.screen().cursor.x, 0);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     {
@@ -7946,7 +7768,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
 
@@ -7954,7 +7776,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: "k=c".to_string(),
+        options_unvalidated: b"k=c".to_vec(),
     });
     t.print_string("> ");
 
@@ -7971,7 +7793,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
     assert!(t.screen().cursor.x > 0);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     {
@@ -7995,7 +7817,7 @@ fn multiple_newlines_in_prompt_mode_marks_all_rows() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("line1");
 
@@ -8043,7 +7865,7 @@ fn osc133a_click_events_1_sets_click_to_click_events() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=1".to_string(),
+        options_unvalidated: b"click_events=1".to_vec(),
     });
 
     assert_eq!(
@@ -8064,7 +7886,7 @@ fn osc133a_click_events_2_sets_click_to_click_events_relative() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=2".to_string(),
+        options_unvalidated: b"click_events=2".to_vec(),
     });
 
     assert_eq!(
@@ -8083,7 +7905,7 @@ fn osc133a_click_events_0_does_not_set_click_events() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=0".to_string(),
+        options_unvalidated: b"click_events=0".to_vec(),
     });
 
     assert_eq!(t.screen().semantic_prompt.click, SemanticClick::None);
@@ -8099,7 +7921,7 @@ fn osc133a_cl_option_sets_click_to_cl_value() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "cl=m".to_string(),
+        options_unvalidated: b"cl=m".to_vec(),
     });
 
     assert_eq!(
@@ -8118,7 +7940,7 @@ fn osc133a_cl_line_sets_click_to_line() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "cl=line".to_string(),
+        options_unvalidated: b"cl=line".to_vec(),
     });
 
     assert_eq!(
@@ -8137,7 +7959,7 @@ fn osc133a_click_events_1_takes_priority_over_cl() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=1;cl=m".to_string(),
+        options_unvalidated: b"click_events=1;cl=m".to_vec(),
     });
 
     assert_eq!(
@@ -8156,7 +7978,7 @@ fn osc133a_click_events_0_falls_back_to_cl() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=0;cl=v".to_string(),
+        options_unvalidated: b"click_events=0;cl=v".to_vec(),
     });
 
     assert_eq!(
@@ -8175,7 +7997,7 @@ fn osc133a_no_click_options_leaves_click_as_none() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "aid=123".to_string(),
+        options_unvalidated: b"aid=123".to_vec(),
     });
 
     assert_eq!(t.screen().semantic_prompt.click, SemanticClick::None);
@@ -8191,7 +8013,7 @@ fn cursor_is_at_prompt() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
     t.print_string("$ ");
@@ -8199,7 +8021,7 @@ fn cursor_is_at_prompt() {
     // Input is also a prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
     t.print_string("ls");
@@ -8208,7 +8030,7 @@ fn cursor_is_at_prompt() {
     // not at x=0, so the Fish heuristic doesn't trigger).
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     // Still a prompt because this line has a prompt.
     assert!(t.cursor_is_at_prompt());
@@ -8219,7 +8041,7 @@ fn cursor_is_at_prompt() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
 }
@@ -8234,7 +8056,7 @@ fn cursor_is_at_prompt_alternate_screen() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
 
@@ -8243,7 +8065,7 @@ fn cursor_is_at_prompt_alternate_screen() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(!t.cursor_is_at_prompt());
 }

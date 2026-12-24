@@ -1,6 +1,6 @@
 //! Exhaustive cross-checks of the ported unicode tables/FSM against the Rust
 //! ecosystem oracles `unicode-width` and `unicode-segmentation` (dev-dependencies
-//! only; both implement Unicode 17.0.0, the same UCD version as our generated
+//! only; both implement Unicode 18.0.0, the same UCD version as our generated
 //! tables, so every divergence below is semantic, not version skew).
 //!
 //! Ghostty's semantics intentionally diverge from general-text semantics in
@@ -15,9 +15,9 @@ use unicode_width::UnicodeWidthChar;
 
 #[test]
 fn oracle_unicode_versions_match_tables() {
-    assert_eq!(unicode::UNICODE_VERSION, "17.0.0");
-    assert_eq!(unicode_width::UNICODE_VERSION, (17, 0, 0));
-    assert_eq!(unicode_segmentation::UNICODE_VERSION, (17, 0, 0));
+    assert_eq!(unicode::UNICODE_VERSION, "18.0.0");
+    assert_eq!(unicode_width::UNICODE_VERSION, (18, 0, 0));
+    assert_eq!(unicode_segmentation::UNICODE_VERSION, (18, 0, 0));
 }
 
 /// Classifies an intentional width divergence from `unicode-width`. Returns the
@@ -60,7 +60,7 @@ fn width_divergence_reason(cp: u32, ours: u8, oracle: Option<usize>) -> Option<&
             if matches!(
                 gb,
                 GraphemeBreakClass::IndicConjunctBreakExtend
-                    | GraphemeBreakClass::IndicConjunctBreakLinker
+                    | GraphemeBreakClass::IndicConjunctBreakLinkerExtend
             ) =>
         {
             Some("spacing mark classified Extend/Linker: ghostty keeps its advance width")
@@ -124,15 +124,15 @@ fn width_matches_unicode_width_exhaustive() {
         }
     }
 
-    // Pin the divergence volume so silent drift is caught: 188 known divergences
-    // as of UCD 17.0.0 / unicode-width 0.2.2 (see width_divergence_reason).
+    // Pin the divergence volume so silent drift is caught: 192 known divergences
+    // as of UCD 18.0.0 / unicode-width 0.2.3 (see width_divergence_reason).
     assert!(
         unexpected.is_empty(),
         "unexpected width divergences ({} of {checked} checked, {diverged} total diverged):\n{}",
         unexpected.len(),
         unexpected[..unexpected.len().min(40)].join("\n"),
     );
-    assert_eq!(diverged, 188, "width divergence count drifted");
+    assert_eq!(diverged, 192, "width divergence count drifted");
 }
 
 /// UAX #29 `Grapheme_Cluster_Break ∈ {Control, CR, LF}` membership. Our runtime
@@ -170,7 +170,7 @@ fn breaks_match_unicode_segmentation_exhaustive() {
         let gb1 = properties(cp1).grapheme_break;
         let gb2 = properties(cp2).grapheme_break;
 
-        // UTS #51 emoji-modifier tailoring (uucode src/x/grapheme.zig `isExtend`
+        // UTS #51 emoji-modifier tailoring (uucode src/grapheme.zig `isExtend`
         // comment): stock UAX #29 treats Emoji_Modifier as Extend, gluing it to
         // anything; ghostty only lets it continue a cluster after an emoji
         // modifier base (or within an emoji sequence). "a" + skin tone breaks.

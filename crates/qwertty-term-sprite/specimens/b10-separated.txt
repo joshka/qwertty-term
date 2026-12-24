@@ -1,0 +1,23 @@
+Separated Block Quadrants  U+1CC21–U+1CC2F
+
+      0 1 2 3 4 5 6 7 8 9 A B C D E F
+1CC20   𜰡 𜰢 𜰣 𜰤 𜰥 𜰦 𜰧 𜰨 𜰩 𜰪 𜰫 𜰬 𜰭 𜰮 𜰯
+
+Separated Block Sextants  U+1CE51–U+1CE8F
+
+      0 1 2 3 4 5 6 7 8 9 A B C D E F
+1CE50   𜹑 𜹒 𜹓 𜹔 𜹕 𜹖 𜹗 𜹘 𜹙 𜹚 𜹛 𜹜 𜹝 𜹞 𜹟
+1CE60 𜹠 𜹡 𜹢 𜹣 𜹤 𜹥 𜹦 𜹧 𜹨 𜹩 𜹪 𜹫 𜹬 𜹭 𜹮 𜹯
+1CE70 𜹰 𜹱 𜹲 𜹳 𜹴 𜹵 𜹶 𜹷 𜹸 𜹹 𜹺 𜹻 𜹼 𜹽 𜹾 𜹿
+1CE80 𜺀 𜺁 𜺂 𜺃 𜺄 𜺅 𜺆 𜺇 𜺈 𜺉 𜺊 𜺋 𜺌 𜺍 𜺎 𜺏
+
+Tiles from neighbouring characters line up as one grid (sextants left, quadrants right):
+
+   𜹰𜺀𜺀𜺈𜺌𜺀𜺀𜺀𜹠𜹰𜺀𜺀𜺀𜺌𜺄𜺀𜺀𜹠              𜰨𜰬𜰯𜰯𜰬𜰤
+ 𜹰𜺎𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺍𜹠         𜰬𜰬𜰯𜰯𜰯𜰧𜰫𜰯𜰯𜰯𜰬𜰬
+ 𜹚𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜹕      𜰬𜰮𜰯𜰯𜰯𜰧𜰣    𜰣𜰫𜰯𜰯𜰯𜰭𜰬
+  𜹒𜹟𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜹟𜹑       𜰣𜰫𜰯𜰯𜰯𜰭𜰬    𜰬𜰮𜰯𜰯𜰯𜰧𜰣
+     𜹓𜹛𜹟𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜹟𜹗𜹓             𜰣𜰣𜰯𜰯𜰯𜰭𜰮𜰯𜰯𜰯𜰣𜰣
+         𜹒𜹓𜹛𜹗𜹓𜹑                    𜰢𜰣𜰯𜰯𜰣𜰡
+
+A full-tile row, for checking the seams: 𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏𜺏  𜰯𜰯𜰯𜰯𜰯𜰯𜰯𜰯𜰯𜰯𜰯𜰯

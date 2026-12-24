@@ -4,10 +4,10 @@
 use crate::osc::Command;
 
 /// Parse OSC 7. Port of `report_pwd.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let value = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let value = rest.strip_prefix(b";")?;
     Some(Command::ReportPwd {
-        value: value.to_string(),
+        value: value.to_vec(),
     })
 }
 
@@ -26,7 +26,7 @@ mod tests {
         assert_eq!(
             p.end(None),
             Some(Command::ReportPwd {
-                value: "file:///tmp/example".to_string()
+                value: b"file:///tmp/example".to_vec()
             })
         );
     }
@@ -38,11 +38,6 @@ mod tests {
         for c in "7;".bytes() {
             p.next(c);
         }
-        assert_eq!(
-            p.end(None),
-            Some(Command::ReportPwd {
-                value: String::new()
-            })
-        );
+        assert_eq!(p.end(None), Some(Command::ReportPwd { value: Vec::new() }));
     }
 }

@@ -1,0 +1,48 @@
+Symbols for Legacy Computing Supplement  U+1CC00–U+1CEBF (remaining cell-filling pieces)
+
+      0 1 2 3 4 5 6 7 8 9 A B C D E F
+1CC00           𜰅 𜰆 𜰇   𜰉 𜰊 𜰋 𜰌 𜰍
+1CC10       𜰓 𜰔             𜰛 𜰜 𜰝 𜰞 𜰟
+1CC20 𜰠
+1CC30 𜰰 𜰱 𜰲 𜰳 𜰴 𜰵 𜰶 𜰷 𜰸 𜰹 𜰺 𜰻 𜰼 𜰽 𜰾 𜰿
+1CC40 𜱀 𜱁 𜱂 𜱃 𜱄 𜱅 𜱆 𜱇
+1CC80         𜲄 𜲅
+1CC90 𜲐 𜲑
+1CE00 𜸀 𜸁               𜸉 𜸊 𜸋 𜸌 𜸍 𜸎 𜸏
+1CE10 𜸐 𜸑 𜸒 𜸓 𜸔 𜸕 𜸖 𜸗 𜸘 𜸙
+1CE90 𜺐 𜺑 𜺒 𜺓 𜺔 𜺕 𜺖 𜺗 𜺘 𜺙 𜺚 𜺛 𜺜 𜺝 𜺞 𜺟
+1CEA0 𜺠 𜺡 𜺢 𜺣 𜺤 𜺥 𜺦 𜺧 𜺨 𜺩 𜺪 𜺫 𜺬 𜺭 𜺮 𜺯
+1CEB0 𜺰
+
+In use. Large type on a 4x4 sub-cell grid: octant stems, quarter-block arm ends (𜺩 𜺢):
+
+  ▌   𜵊🮂𜺩 𜵊🮂𜺩 𜵋𜴇▖ 𜵊🮂𜺩 ▌ ▌
+  ▌   𜵏𜴆  ▌𜴘▖ 𜵦𜴧▌ ▌   𜴬𜵡𜴍
+  𜷀▂𜺢 𜷀▂𜺢 𜷀▂▌ ▌ ▌ 𜷀▂𜺢  ▌
+
+Scatter plot: one sixteenth dot per cell, framed in quarter blocks with sixteenth-block corners:
+
+ ms 𜺟▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂▂𜺜
+ 40 🮇                           𜺔𜺟𜺛𜺗𜺚𜺞 𜺔 ▎
+    🮇              𜺝𜺝𜺚𜺜 𜺞 𜺞𜺕 𜺜𜺚𜺗      𜺓 𜺓▎
+    🮇    𜺝 𜺝𜺜  𜺗𜺙𜺞𜺒    𜺕 𜺓  𜺑            ▎
+  0 🮇𜺒𜺘𜺔𜺔 𜺐  𜺑𜺐                          ▎
+    𜺓🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂🮂𜺐
+     0             requests/s          200
+
+Dial (twelfth circles round quarter circles; cells are about 1:2, so the ring is tall),
+a hanging sign on 𜸁 chain links, pill tags, a card with 𜸖 corners, and tri-state edges:
+
+     0          𜸁       𜸁                     𜸖          𜸘
+   𜰰𜰱𜰲𜰳         𜸁       𜸁     𜸋bug𜸌 𜸋ui𜸌      │ build ok │
+   𜰴𜰵𜰶𜰷       ┌─┴───────┴─┐                   𜸗          𜸙
+75 𜰸𜰹𜰺𜰻 25    │  CLOSED   │   ─𜸀𜸀𜸀𜸀𜸀─
+   𜰼𜰽𜰾𜰿       └───────────┘             OE  ───𜰛𜰝 driven 1
+    50                                  Q   ───𜰜𜰞 driven 0
+
+Circuit (resistor 𜰉, inductor 𜰋𜰌𜰍, capacitor 𜰔 on light lines), ruler, tick scales, fills:
+
+  ┌─𜰉𜰉─𜰋𜰌𜰍─┐       𜰆  𜸕 𜲐  𜲄  𜸉   𜱀𜱀 𜱁𜱁 𜱂𜱂 𜱃𜱃 𜱄𜱄 𜱅𜱅 𜱆𜱆 𜱇𜱇
+  │        𜰔       𜰆  𜸔 𜲐  𜲄 𜰟 𜰠  𜱀𜱀 𜱁𜱁 𜱂𜱂 𜱃𜱃 𜱄𜱄 𜱅𜱅 𜱆𜱆 𜱇𜱇
+  └──𜺰𜺰𜺰───┘  𜰅𜰅𜰅𜰅𜰅𜰇  𜸓 𜲐  𜲄𜰟   𜰠 𜱀𜱀 𜱁𜱁 𜱂𜱂 𜱃𜱃 𜱄𜱄 𜱅𜱅 𜱆𜱆 𜱇𜱇
+  ─𜲑𜲑𜲑─ ─𜸐𜸑𜸐𜸑─ ─𜸒𜸒─ ─𜸏𜸏─ ─𜸍𜸎𜸍𜸎─ ─𜲅𜲅𜲅─ ─𜰓─ 𜸊𜸊𜸊 𜸉𜸉𜸉

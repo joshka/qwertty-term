@@ -29,6 +29,40 @@
 
 pub mod x11_color;
 
+/// Parse a decimal in [0, 1] for terminal protocols. Port of
+/// `fraction.zig` at `58deb5fb9`. Validate all digits, but accumulate only
+/// 15 fractional places so both operands of the division are exact in f64.
+pub(crate) fn parse_fraction(value: &str) -> Option<f64> {
+    let (negative, unsigned) = match value.as_bytes().first() {
+        Some(b'-') => (true, &value[1..]),
+        Some(b'+') => (false, &value[1..]),
+        _ => (false, value),
+    };
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    if whole.is_empty() && fraction.is_empty() {
+        return None;
+    }
+    let integer = match whole.trim_start_matches('0') {
+        "" => 0.0,
+        "1" => 1.0,
+        _ => return None,
+    };
+    let mut digits = 0u64;
+    let mut scale = 1u64;
+    for byte in fraction.bytes() {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        if scale < 1_000_000_000_000_000 {
+            digits = digits * 10 + u64::from(byte - b'0');
+            scale *= 10;
+        }
+    }
+    let magnitude = integer + digits as f64 / scale as f64;
+    let result = if negative { -magnitude } else { magnitude };
+    (0.0..=1.0).contains(&result).then_some(result)
+}
+
 /// A 24-bit RGB color. Port of `color.zig` `RGB` (a `packed struct(u24)`).
 ///
 /// Stored `#[repr(C)]` with three `u8`s so it byte-copies into page memory and
@@ -122,10 +156,7 @@ impl Rgb {
     /// Parse a color from a floating point intensity value in `[0.0, 1.0]`.
     /// Port of `color.zig` `RGB.fromIntensity`.
     fn from_intensity(value: &str) -> Result<u8, ParseColorError> {
-        let i: f64 = value.parse().map_err(|_| ParseColorError::InvalidFormat)?;
-        if !(0.0..=1.0).contains(&i) {
-            return Err(ParseColorError::InvalidFormat);
-        }
+        let i = parse_fraction(value).ok_or(ParseColorError::InvalidFormat)?;
         Ok((i * f64::from(u8::MAX)) as u8)
     }
 
@@ -133,7 +164,7 @@ impl Rgb {
     /// representing the color value scaled in 4, 8, 12, or 16 bits
     /// respectively. Port of `color.zig` `RGB.fromHex`.
     fn from_hex(value: &str) -> Result<u8, ParseColorError> {
-        if value.is_empty() || value.len() > 4 {
+        if value.is_empty() || value.len() > 4 || value.starts_with('+') {
             return Err(ParseColorError::InvalidFormat);
         }
         let color = u32::from_str_radix(value, 16).map_err(|_| ParseColorError::InvalidFormat)?;
@@ -535,29 +566,45 @@ impl PaletteMask {
     }
 }
 
+/// The default colors used when resetting palette entries. Only a custom
+/// default needs storage. The built-in palette is shared across terminals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OriginalPalette(Option<Box<Palette>>);
+
+impl std::ops::Deref for OriginalPalette {
+    type Target = Palette;
+
+    fn deref(&self) -> &Palette {
+        static BUILT_IN: Palette = DEFAULT;
+        self.0.as_deref().unwrap_or(&BUILT_IN)
+    }
+}
+
 /// A palette that can have its colors changed and reset. Purposely built for
 /// terminal color operations. Port of `color.zig` `DynamicPalette`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DynamicPalette {
     /// The current palette including any user modifications.
     pub current: Palette,
     /// The original/default palette values.
-    pub original: Palette,
+    pub original: OriginalPalette,
     /// Which palette indexes have been modified from their default value.
     pub mask: PaletteMask,
 }
 
 impl DynamicPalette {
-    /// The default dynamic palette, seeded from [`DEFAULT`]. Port of
-    /// `color.zig` `DynamicPalette.default`.
-    pub const DEFAULT: DynamicPalette = DynamicPalette::new(DEFAULT);
+    /// The default dynamic palette, seeded from [`DEFAULT`].
+    pub const DEFAULT: DynamicPalette = DynamicPalette {
+        current: DEFAULT,
+        original: OriginalPalette(None),
+        mask: PaletteMask::EMPTY,
+    };
 
-    /// Initialize a dynamic palette with a default palette. Port of
-    /// `color.zig` `DynamicPalette.init`.
-    pub const fn new(def: Palette) -> Self {
+    /// Initialize a dynamic palette with a default palette.
+    pub fn new(def: Palette) -> Self {
         Self {
             current: def,
-            original: def,
+            original: OriginalPalette((def != DEFAULT).then(|| Box::new(def))),
             mask: PaletteMask::EMPTY,
         }
     }
@@ -579,22 +626,22 @@ impl DynamicPalette {
     /// Reset all colors to their original values. Port of
     /// `DynamicPalette.resetAll`.
     pub fn reset_all(&mut self) {
-        *self = Self::new(self.original);
+        self.current = *self.original;
+        self.mask = PaletteMask::EMPTY;
     }
 
     /// Change the default palette, but preserve the changed values. Port of
     /// `DynamicPalette.changeDefault`.
     pub fn change_default(&mut self, def: Palette) {
-        self.original = def;
-
-        // Fast path, the palette is usually not changed.
-        if self.mask.count() == 0 {
-            self.current = self.original;
-            return;
+        if def == DEFAULT {
+            self.original.0 = None;
+        } else if let Some(original) = self.original.0.as_deref_mut() {
+            *original = def;
+        } else {
+            self.original.0 = Some(Box::new(def));
         }
 
-        // There are usually less set than unset, so iterate over the
-        // changed values and override them.
+        // Reapply only the entries the program explicitly changed.
         let mut current = def;
         for idx in self.mask.iter_set() {
             current[idx] = self.current[idx];
@@ -640,7 +687,7 @@ impl DynamicRgb {
 
     /// Port of `DynamicRGB.reset`.
     pub fn reset(&mut self) {
-        self.override_ = self.default;
+        self.override_ = None;
     }
 }
 
@@ -1115,12 +1162,116 @@ mod tests {
         assert!(Rgb::parse("café").is_err()); // valid-looking name with accent
     }
 
+    #[test]
+    fn parse_fraction() {
+        for (input, expected) in [
+            ("0", 0.0),
+            ("1", 1.0),
+            ("0.5", 0.5),
+            ("0.25", 0.25),
+            ("1.0", 1.0),
+            ("1.000000", 1.0),
+            ("0.0", 0.0),
+            (".5", 0.5),
+            ("1.", 1.0),
+            ("00.00", 0.0),
+            ("+0.5", 0.5),
+            ("-0", -0.0),
+            ("-0.000", -0.0),
+            ("0.3", 0.3),
+            ("0.123456789012345", 0.123456789012345),
+        ] {
+            assert_eq!(super::parse_fraction(input), Some(expected), "{input}");
+        }
+        let long = format!("0.{}", "3".repeat(398));
+        assert_eq!(super::parse_fraction(&long), Some(0.333333333333333));
+        assert_eq!(super::parse_fraction(&format!("{long}x")), None);
+        assert_eq!(super::parse_fraction(&"1".repeat(400)), None);
+        for input in [
+            "-0.5",
+            "-1",
+            "1.0000001",
+            "2",
+            "255",
+            "",
+            ".",
+            "+",
+            "-",
+            "+.",
+            "abc",
+            "0.5x",
+            "0x0.8",
+            "0..5",
+            "0.5.5",
+            " 0.5",
+            "0.5 ",
+            "1e-1",
+            "nan",
+            "inf",
+        ] {
+            assert_eq!(super::parse_fraction(input), None, "{input}");
+        }
+        assert_eq!(Rgb::parse("rgbi:+.5/1./-0"), Ok(Rgb::new(127, 255, 0)));
+        assert_eq!(
+            Rgb::parse("rgbi:1e-1/0/0"),
+            Err(ParseColorError::InvalidFormat)
+        );
+    }
+
+    #[test]
+    fn rgb_parse_rejects_digit_separators() {
+        for input in ["rgb:f_f/0/0", "#f_f000000", "rgb:+f/0/0", "#+f0000"] {
+            assert_eq!(Rgb::parse(input), Err(ParseColorError::InvalidFormat));
+        }
+    }
+
+    #[test]
+    fn rgb_encode() {
+        let color = Rgb::new(1, 0x23, 0xff);
+        assert_eq!(color.encode_rgb8(), "rgb:01/23/ff");
+        assert_eq!(color.encode_rgb16(), "rgb:0101/2323/ffff");
+    }
+
+    #[test]
+    fn dynamic_rgb_reset_clears_override() {
+        let mut color = DynamicRgb::new(DEFAULT[0]);
+        color.set(DEFAULT[1]);
+        color.reset();
+        assert_eq!(color.override_, None);
+        color.default = Some(DEFAULT[2]);
+        assert_eq!(color.get(), Some(DEFAULT[2]));
+    }
+
+    #[test]
+    fn dynamic_palette_change_default_shares_the_built_in_default() {
+        let builtin = DynamicPalette::DEFAULT;
+        let mut p = DynamicPalette::new(DEFAULT);
+        assert!(std::ptr::eq(&*p.original, &*builtin.original));
+
+        let mut custom = DEFAULT;
+        custom[0] = DEFAULT[1];
+        p.change_default(custom);
+        assert!(!std::ptr::eq(&*p.original, &*builtin.original));
+        let owned = std::ptr::from_ref(&*p.original);
+        custom[0] = DEFAULT[2];
+        p.change_default(custom);
+        assert_eq!(owned, std::ptr::from_ref(&*p.original));
+        assert_eq!(*p.original, custom);
+
+        p.set(5, DEFAULT[1]);
+        p.change_default(DEFAULT);
+        assert!(std::ptr::eq(&*p.original, &*builtin.original));
+        assert_eq!(p.current[5], DEFAULT[1]);
+        p.reset_all();
+        assert_eq!(p.current, DEFAULT);
+    }
+
     // Port of "DynamicPalette: init".
     #[test]
     fn dynamic_palette_init() {
         let p = DynamicPalette::new(DEFAULT);
         assert_eq!(p.current, DEFAULT);
-        assert_eq!(p.original, DEFAULT);
+        assert_eq!(*p.original, DEFAULT);
         assert_eq!(p.mask.count(), 0);
     }
 
@@ -1166,7 +1317,7 @@ mod tests {
 
         p.reset_all();
         assert_eq!(p.current, DEFAULT);
-        assert_eq!(p.original, DEFAULT);
+        assert_eq!(*p.original, DEFAULT);
         assert_eq!(p.mask.count(), 0);
     }
 
@@ -1178,7 +1329,7 @@ mod tests {
         new_palette[0] = Rgb::new(100, 100, 100);
 
         p.change_default(new_palette);
-        assert_eq!(p.original, new_palette);
+        assert_eq!(*p.original, new_palette);
         assert_eq!(p.current, new_palette);
         assert_eq!(p.mask.count(), 0);
     }
@@ -1198,7 +1349,7 @@ mod tests {
 
         p.change_default(new_palette);
 
-        assert_eq!(p.original, new_palette);
+        assert_eq!(*p.original, new_palette);
         assert_eq!(p.current[0], new_palette[0]);
         assert_eq!(p.current[5], custom_color);
         assert!(p.mask.is_set(5));

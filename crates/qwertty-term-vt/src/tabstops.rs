@@ -1,54 +1,43 @@
-//! Tabstop tracking as a bitset. Port of `src/terminal/Tabstops.zig`
-//! (271 lines, 5 inline tests).
+//! Tabstop tracking as a bitset. Port of `src/terminal/Tabstops.zig`.
 //!
-//! Ghostty's `Tabstops` splits storage into a fixed-size, non-allocating
-//! "preallocated" segment (512 columns, i.e. 99.9% of real terminals) and a
-//! dynamically-grown segment used only when resized past that. This port
-//! keeps the same two-segment shape but replaces the manual bit-twiddling
-//! (`Unit = u8`, hand-rolled `masks` table, `entry`/`index` helpers) with a
-//! plain `Vec<bool>` per segment — the perf-motivated bitset packing isn't
-//! load bearing for correctness and there's no allocator-failure path to
-//! preserve in safe Rust (Zig's `resize` can return `error.OutOfMemory` and
-//! must leave `self.cols` unchanged on failure; `Vec::resize` aborts the
-//! process on allocation failure instead, so that specific failure-path test
-//! has no Rust equivalent — see `tests` below for the disposition).
+//! A preallocated segment covers almost every real terminal width, and a
+//! dynamically allocated one is used only for screens wider than that.
+//!
+//! Zig's `resize` can fail and must then leave `cols` unchanged. A failed
+//! allocation aborts the process here, so that path has no equivalent.
 
-/// The number of columns we preallocate for without a dynamic allocation.
-/// Port of `Tabstops.zig` `prealloc_columns`.
+/// The type that holds one unit of tab stops. Port of `Unit`.
+type Unit = u8;
+const UNIT_BITS: usize = Unit::BITS as usize;
+
+/// The number of columns that need no dynamic allocation. Port of
+/// `prealloc_columns`.
 const PREALLOC_COLUMNS: usize = 512;
+const PREALLOC_COUNT: usize = PREALLOC_COLUMNS / UNIT_BITS;
 
-/// Keeps track of the location of tabstops. Port of `Tabstops.zig`'s
-/// top-level `Tabstops` struct.
-///
-/// Implemented as two bit-vector-like segments: a fixed-size preallocated
-/// segment (covers `0..PREALLOC_COLUMNS`) and a dynamically-grown segment for
-/// anything beyond it. Unlike the Zig source, both segments here are plain
-/// `Vec<bool>` rather than packed bitsets — see module docs for why that's
-/// an acceptable divergence for this port.
+/// The locations of tabstops. Port of `Tabstops`. Columns are 0-indexed.
 #[derive(Debug, Clone)]
 pub struct Tabstops {
-    /// The number of columns this tabstop is set to manage. Use
-    /// [`Tabstops::resize`] to change this number.
+    /// The number of columns this manages. Changed by [`Tabstops::resize`].
     cols: usize,
-    /// Preallocated tab stops, one bool per column up to `PREALLOC_COLUMNS`.
-    prealloc_stops: Box<[bool; PREALLOC_COLUMNS]>,
-    /// Dynamically expanded stops above `PREALLOC_COLUMNS`.
-    dynamic_stops: Vec<bool>,
+    prealloc_stops: [Unit; PREALLOC_COUNT],
+    /// Stops from `PREALLOC_COLUMNS` on.
+    dynamic_stops: Vec<Unit>,
 }
 
 impl Default for Tabstops {
     fn default() -> Self {
         Self {
             cols: 0,
-            prealloc_stops: Box::new([false; PREALLOC_COLUMNS]),
+            prealloc_stops: [0; PREALLOC_COUNT],
             dynamic_stops: Vec::new(),
         }
     }
 }
 
 impl Tabstops {
-    /// Initialize tabstops for `cols` columns with tabstops every `interval`
-    /// columns. Port of `Tabstops.zig` `init`.
+    /// Tabstops for `cols` columns, one every `interval` columns. Port of
+    /// `init`.
     pub fn new(cols: usize, interval: usize) -> Self {
         let mut res = Self::default();
         res.resize(cols);
@@ -56,91 +45,65 @@ impl Tabstops {
         res
     }
 
-    /// Set the tabstop at a certain column. The columns are 0-indexed. Port
-    /// of `Tabstops.zig` `set`.
+    /// The unit that holds `col`.
+    fn unit_mut(&mut self, col: usize) -> &mut Unit {
+        let i = col / UNIT_BITS;
+        if i < PREALLOC_COUNT {
+            &mut self.prealloc_stops[i]
+        } else {
+            &mut self.dynamic_stops[i - PREALLOC_COUNT]
+        }
+    }
+
+    /// Set the tabstop at a column. Port of `set`.
     pub fn set(&mut self, col: usize) {
-        if col < PREALLOC_COLUMNS {
-            self.prealloc_stops[col] = true;
-            return;
-        }
-        let dynamic_i = col - PREALLOC_COLUMNS;
-        assert!(dynamic_i < self.dynamic_stops.len());
-        self.dynamic_stops[dynamic_i] = true;
+        *self.unit_mut(col) |= 1 << (col % UNIT_BITS);
     }
 
-    /// Unset the tabstop at a certain column. The columns are 0-indexed.
-    /// Port of `Tabstops.zig` `unset`.
-    ///
-    /// NOTE: upstream implements this as `stops ^= mask` — an XOR *toggle*, not
-    /// a clear. So unsetting a column that has no tabstop *creates* one. This is
-    /// observable (e.g. `CSI 0 g` — TBC "clear at cursor" — at a non-tabstop
-    /// column then makes a later HT stop there), so we replicate the XOR exactly
-    /// rather than doing a plain clear.
+    /// Unset the tabstop at a column, if there is one. Port of `unset`.
     pub fn unset(&mut self, col: usize) {
-        if col < PREALLOC_COLUMNS {
-            self.prealloc_stops[col] ^= true;
-            return;
-        }
-        let dynamic_i = col - PREALLOC_COLUMNS;
-        assert!(dynamic_i < self.dynamic_stops.len());
-        self.dynamic_stops[dynamic_i] ^= true;
+        *self.unit_mut(col) &= !(1 << (col % UNIT_BITS));
     }
 
-    /// Get the value of a tabstop at a specific column. The columns are
-    /// 0-indexed. Port of `Tabstops.zig` `get`.
+    /// Whether there is a tabstop at a column. Port of `get`.
     pub fn get(&self, col: usize) -> bool {
-        if col < PREALLOC_COLUMNS {
-            return self.prealloc_stops[col];
-        }
-        let dynamic_i = col - PREALLOC_COLUMNS;
-        assert!(dynamic_i < self.dynamic_stops.len());
-        self.dynamic_stops[dynamic_i]
+        let i = col / UNIT_BITS;
+        let unit = if i < PREALLOC_COUNT {
+            self.prealloc_stops[i]
+        } else {
+            self.dynamic_stops[i - PREALLOC_COUNT]
+        };
+        unit & (1 << (col % UNIT_BITS)) != 0
     }
 
-    /// Resize this to support up to `cols` columns. Port of `Tabstops.zig`
-    /// `resize`.
+    /// Resize this to support up to `cols` columns. Port of `resize`.
     ///
-    /// Note: like the Zig original, this does not set any new tabstops for
-    /// the grown region (see the Zig `TODO: needs interval to set new
-    /// tabstops`); callers that need tabstops re-applied after a resize call
-    /// [`Tabstops::reset`] themselves.
+    /// This sets no tabstops in the new columns. A caller that wants them calls
+    /// [`Tabstops::reset`].
     pub fn resize(&mut self, cols: usize) {
-        // Do nothing if it fits.
-        if cols <= PREALLOC_COLUMNS {
-            self.cols = cols;
-            return;
+        let count = cols.saturating_sub(PREALLOC_COLUMNS).div_ceil(UNIT_BITS);
+        if count > self.dynamic_stops.len() {
+            self.dynamic_stops.resize(count, 0);
         }
-
-        // What we need in the dynamic size.
-        let size = cols - PREALLOC_COLUMNS;
-        if size < self.dynamic_stops.len() {
-            self.cols = cols;
-            return;
-        }
-
-        self.dynamic_stops.resize(size, false);
         self.cols = cols;
     }
 
-    /// Return the maximum number of columns this can support currently.
-    /// Port of `Tabstops.zig` `capacity`.
+    /// The most columns this can support without another allocation. Port of
+    /// `capacity`.
     pub fn capacity(&self) -> usize {
-        PREALLOC_COLUMNS + self.dynamic_stops.len()
+        (PREALLOC_COUNT + self.dynamic_stops.len()) * UNIT_BITS
     }
 
-    /// Unset all tabstops and then reset the initial tabstops to the given
-    /// interval. An interval of 0 sets no tabstops. Port of `Tabstops.zig`
-    /// `reset`.
+    /// Unset all tabstops, then set one at each multiple of `interval`. An
+    /// interval of 0 sets none. Port of `reset`.
     pub fn reset(&mut self, interval: usize) {
-        self.prealloc_stops.fill(false);
-        self.dynamic_stops.fill(false);
-
-        if interval > 0 {
-            let mut i = interval;
-            while i < self.cols.saturating_sub(1) {
-                self.set(i);
-                i += interval;
-            }
+        self.prealloc_stops.fill(0);
+        self.dynamic_stops.fill(0);
+        if interval == 0 || self.cols <= 1 {
+            return;
+        }
+        for i in (interval..self.cols - 1).step_by(interval) {
+            self.set(i);
         }
     }
 }
@@ -149,11 +112,7 @@ impl Tabstops {
 mod tests {
     use super::*;
 
-    // Port of Tabstops.zig "Tabstops: basic". The Zig test also exercises
-    // `entry`/`index`/`masks`, the internal bit-packing helpers of the
-    // hand-rolled bitset; this port has no equivalent internals (see module
-    // docs), so only the externally observable set/get/reset behavior is
-    // ported.
+    // Port of Tabstops.zig "Tabstops: basic".
     #[test]
     fn basic() {
         let mut t = Tabstops::default();
@@ -170,26 +129,10 @@ mod tests {
         assert!(t.get(4));
         t.unset(4);
         assert!(!t.get(4));
-    }
 
-    // `unset` is an XOR *toggle* in upstream, not a clear: unsetting a column
-    // that has no tabstop CREATES one. This is observable via `CSI 0 g` (TBC
-    // "clear at cursor") at a non-tabstop column, so it must be replicated.
-    #[test]
-    fn unset_toggles_a_missing_stop_on() {
-        let mut t = Tabstops::default();
-        assert!(!t.get(1)); // no default stop at col 1
-        t.unset(1);
-        assert!(t.get(1), "unset on an empty column must toggle it ON (XOR)");
-        t.unset(1);
-        assert!(!t.get(1), "a second unset toggles it back OFF");
-
-        // Same in the dynamically-allocated region (beyond prealloc).
-        let far = PREALLOC_COLUMNS + 3;
-        t.resize(far + 1);
-        assert!(!t.get(far));
-        t.unset(far);
-        assert!(t.get(far));
+        // Unsetting a column with no tabstop does nothing.
+        t.unset(4);
+        assert!(!t.get(4));
     }
 
     // Port of Tabstops.zig "Tabstops: dynamic allocations".
@@ -197,16 +140,26 @@ mod tests {
     fn dynamic_allocations() {
         let mut t = Tabstops::default();
 
-        // Grow the capacity by 2.
+        // Growing by less than one unit rounds up.
         let cap = t.capacity();
-        t.resize(cap * 2);
+        t.resize(cap + 5);
+        assert_eq!(cap + UNIT_BITS, t.capacity());
 
         // Set something that was out of range of the first.
-        t.set(cap + 5);
-        assert!(t.get(cap + 5));
-        assert!(!t.get(cap + 4));
+        t.set(cap + 4);
+        assert!(t.get(cap + 4));
+        assert!(!t.get(cap + 3));
 
-        // Prealloc still works.
+        // Unsetting a column with no tabstop does nothing.
+        t.unset(cap + 3);
+        assert!(!t.get(cap + 3));
+
+        // Growing again keeps the stops and clears the new unit.
+        t.resize(cap + UNIT_BITS + 1);
+        assert!(t.get(cap + 4));
+        assert!(!t.get(cap + UNIT_BITS));
+
+        // The preallocated part still works.
         assert!(!t.get(5));
     }
 
@@ -230,15 +183,15 @@ mod tests {
         assert_eq!(count, 9);
     }
 
-    // Zig "Tabstops: resize alloc failure preserves state" exercises a
-    // tripwire-injected allocator failure mid-resize and asserts `cols` is
-    // left unchanged. This port's `resize` uses `Vec::resize`, which aborts
-    // the process on allocation failure rather than returning a recoverable
-    // error (no `Allocator.Error` equivalent in safe Rust for `Vec`), so
-    // there's no failure path to preserve state around. Ported instead as a
-    // no-op-resize invariant: resizing to a size that doesn't require
-    // dynamic growth must never touch `cols` incorrectly, and resizing
-    // within the already-allocated dynamic region is a cheap no-alloc path.
+    // Port of Tabstops.zig "Tabstops: interval with zero columns".
+    #[test]
+    fn interval_with_zero_columns() {
+        assert_eq!(Tabstops::new(0, 8).cols, 0);
+    }
+
+    // "Tabstops: resize alloc failure preserves state" has no equivalent (see
+    // the module docs). This checks that a resize within the capacity keeps
+    // the stops.
     #[test]
     fn resize_within_capacity_preserves_cols_and_stops() {
         let mut t = Tabstops::new(80, 8);

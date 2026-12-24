@@ -1,34 +1,87 @@
-//! Renderer-facing placement resolution: turn the stored, pin-anchored kitty
-//! [`ImageStorage`] placements into flat, `Pin`-free, viewport-relative draw
-//! data a GPU renderer can consume directly.
-//!
-//! Port of the *placement-build* half of Ghostty's `src/renderer/image.zig`
-//! (`prepKittyPlacement` + `prepKittyVirtualPlacement`, commit `2da015cd6`).
-//! Upstream does this build inside the renderer, which there has direct access
-//! to the terminal under the draw mutex. This port splits the renderer onto its
-//! own thread behind a captured snapshot, so the resolution — which must
-//! dereference tracked `*mut Pin`s and walk the [`PageList`] — lives here in
-//! `qwertty-term-vt`, where the page chain is owned and the deref is sound. The
-//! result ([`RenderImagePlacement`]) carries no `Pin`, so it can safely cross
-//! the crate/thread boundary into the renderer.
-//!
-//! Scope note (R6 slices 1–2): resolves both pin-anchored and virtual (`U=1`)
-//! placements to window-relative grid coordinates, positioned in absolute
-//! [`Tag::Screen`] rows against the window `scrollback_offset` rows up from the
-//! bottom (slice 2: images track scrollback, partially-scrolled images get a
-//! negative `grid_row` and are clipped by the GPU rasterizer, fully-off ones are
-//! culled). The three z-order buckets remain R6 slice 4.
+//! Resolve Kitty images to viewport-relative draw data while the page list
+//! and its tracked pins are borrowed. The resulting rectangles can cross
+//! threads without carrying a pin. Mirrors the Kitty path in
+//! `src/terminal/render.zig` at vt-1.1.0.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::kitty::TerminalGeometry;
-use crate::kitty::command::Format;
-use crate::kitty::image::Image;
-use crate::kitty::storage::{ImageStorage, Location};
-use crate::kitty::unicode;
-use crate::pagelist::PageList;
+use super::image::Image;
+use super::storage::{
+    ImageStorage, Location, PARENT_CHAIN_LIMIT, PinIndex, Placement, PlacementKey, PlacementTag,
+    Relative,
+};
+use super::{TerminalGeometry, unicode};
+use crate::pagelist::{PageList, Pin};
 use crate::point::Tag;
+
+/// The first non-relative placement and total offset from its origin, in cells.
+#[derive(Debug)]
+pub struct ResolvedChain<'a> {
+    pub root_key: PlacementKey,
+    pub root: &'a Placement,
+    pub horizontal_offset: i32,
+    pub vertical_offset: i32,
+}
+
+impl ImageStorage {
+    /// A replacement can deepen a previously valid chain. Skip it if the
+    /// root is now out of reach or if an ancestor is missing.
+    pub fn resolve_chain(&self, rel: Relative) -> Option<ResolvedChain<'_>> {
+        let mut key = rel.parent;
+        let mut dx = rel.horizontal_offset;
+        let mut dy = rel.vertical_offset;
+        for _ in 0..PARENT_CHAIN_LIMIT {
+            let root = self.placements.get(&key)?;
+            let Location::Relative(parent) = root.location else {
+                return Some(ResolvedChain {
+                    root_key: key,
+                    root,
+                    horizontal_offset: dx,
+                    vertical_offset: dy,
+                });
+            };
+            key = parent.parent;
+            dx = dx.saturating_add(parent.horizontal_offset);
+            dy = dy.saturating_add(parent.vertical_offset);
+        }
+        None
+    }
+
+    /// A placeholder can only show a virtual placement. An omitted ID
+    /// selects the preferred virtual placement of this image deterministically.
+    pub fn placeholder_target(
+        &self,
+        image_id: u32,
+        placement_id: u32,
+    ) -> Option<(PlacementKey, &Placement)> {
+        if placement_id != 0 {
+            let key = PlacementKey::external(image_id, placement_id);
+            let p = self.placements.get(&key)?;
+            return matches!(p.location, Location::Virtual).then_some((key, p));
+        }
+        self.placements
+            .iter()
+            .filter(|(key, p)| key.image_id == image_id && matches!(p.location, Location::Virtual))
+            .map(|(&key, p)| (key, p))
+            .reduce(|best, next| {
+                if next.0.placement_id.preferred_over(best.0.placement_id) {
+                    next
+                } else {
+                    best
+                }
+            })
+    }
+}
+
+/// How a rectangle was positioned in the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PlacementKind {
+    Fixed,
+    Relative,
+    Virtual,
+}
 
 /// One resolved kitty placement, ready to draw: viewport-relative grid
 /// position, per-cell pixel offset, source rectangle within the image, and
@@ -39,18 +92,20 @@ use crate::point::Tag;
 /// (`grid_col`, `grid_row`), offset by (`cell_offset_x`, `cell_offset_y`)
 /// pixels, sampling the source rectangle and scaling it to
 /// (`dest_width`, `dest_height`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RenderImagePlacement {
     /// The image this placement draws (key into [`ImageStorage::image_by_id`]).
     pub image_id: u32,
-    /// Z-index: `< 0` draws below text, `>= 0` above (bucketing is R6 slice 4).
+    /// The client-supplied placement ID, or zero for an implicit ID.
+    pub placement_id: u32,
+    pub kind: PlacementKind,
+    /// Changes when the displayed pixels change.
+    pub image_generation: u64,
     pub z: i32,
-    /// Viewport-relative top-left grid cell. `grid_row` is **signed**: a
-    /// placement whose top has scrolled above the visible window has a negative
-    /// row (its top quad edge is off-screen and the GPU rasterizer clips it),
-    /// while `grid_col` is scroll-invariant. Fully-off placements are culled by
-    /// the resolver, so a resolved placement always overlaps the window.
-    pub grid_col: u32,
+    /// The unclipped rectangle in cells. Either coordinate can be negative.
+    pub cols: u32,
+    pub rows: u32,
+    pub grid_col: i32,
     pub grid_row: i32,
     /// Pixel offset from the top-left of the grid cell.
     pub cell_offset_x: u32,
@@ -67,57 +122,83 @@ pub struct RenderImagePlacement {
     pub dest_height: u32,
 }
 
-/// The visible window in absolute [`Tag::Screen`] row coordinates: rows
-/// `[top_y, top_y + rows - 1]`, `rows` rows ending `scrollback_offset` rows up
-/// from the bottom — exactly the window [`Screen::snapshot_window`] renders. All
-/// placement positions are expressed relative to `top_y`, so a placement scrolled
-/// above the window gets a negative `grid_row` and one scrolled below is culled.
-struct Window {
-    /// Absolute screen row of the top visible row (`window_top`).
-    top_y: u32,
-    /// Absolute screen row of the bottom visible row.
-    bot_y: u32,
+/// Captured rows, including any overscan. Positions are relative to the
+/// viewport, so `start` is non-positive and `end` is exclusive.
+struct Window<'a> {
+    pages: &'a PageList,
+    top: Pin,
+    bottom: Pin,
+    start: i64,
+    end: i64,
 }
 
-impl Window {
-    fn compute(pages: &PageList, geo: &TerminalGeometry, scrollback_offset: usize) -> Window {
-        let rows = usize::from(geo.rows);
-        let total_rows = pages.total_rows();
-        let scrollback_len = total_rows.saturating_sub(rows);
-        let offset = scrollback_offset.min(scrollback_len);
-        // Mirrors `Screen::snapshot_window`'s `window_top`.
-        let top_y = total_rows.saturating_sub(offset + rows) as u32;
-        let bot_y = top_y + (rows.saturating_sub(1)) as u32;
-        Window { top_y, bot_y }
+impl<'a> Window<'a> {
+    fn new(
+        pages: &'a PageList,
+        rows: usize,
+        offset: usize,
+        above: usize,
+        below: usize,
+    ) -> Option<Self> {
+        let history = pages.total_rows().checked_sub(rows)?;
+        let offset = offset.min(history);
+        let above = above.min(history - offset);
+        let below = below.min(offset);
+        let last = pages.get_bottom_right(Tag::Screen)?;
+        // SAFETY: both walks stay in the borrowed list and are limited to
+        // the number of rows between the viewport and each end.
+        let bottom = unsafe { last.up(offset - below) }?;
+        let top = unsafe { bottom.up(rows + above + below - 1) }?;
+        Some(Self {
+            pages,
+            top,
+            bottom,
+            start: -(above as i64),
+            end: (rows + below) as i64,
+        })
     }
 
-    /// Map an image occupying `grid_rows` cells starting at absolute screen row
-    /// `img_top_y` to a window-relative signed row, or `None` if it's entirely
-    /// outside the visible window.
-    fn place_row(&self, img_top_y: u32, grid_rows: u32) -> Option<i32> {
-        if grid_rows == 0 {
+    /// Search outwards from the first captured page, visiting only pages
+    /// whose pins could place at least one row in this window. Counting from
+    /// the start of history instead would scale with scrollback per image.
+    fn row(&self, pin: Pin, rows: u32, dy: i32) -> Option<i64> {
+        if pin.garbage {
             return None;
         }
-        let img_bot_y = img_top_y + (grid_rows - 1);
-        // Cull entirely-below (top past window bottom) or entirely-above
-        // (bottom before window top).
-        if img_top_y > self.bot_y || img_bot_y < self.top_y {
-            return None;
+        let top = self.top.node;
+        let base = self.start - i64::from(self.top.y());
+        let y = i64::from(pin.y());
+        if pin.node == top {
+            return Some(base + y);
         }
-        Some(i64::from(img_top_y) as i32 - i64::from(self.top_y) as i32)
+
+        // SAFETY: top is a live node in self.pages. Follow only non-null
+        // links from it, without dereferencing the caller's pin node.
+        unsafe {
+            let mut node = (*top).prev;
+            let mut end = base;
+            while !node.is_null() && end + i64::from(dy) + i64::from(rows) - 1 > self.start {
+                end -= i64::from((*node).data.size.rows);
+                if node == pin.node {
+                    return Some(end + y);
+                }
+                node = (*node).prev;
+            }
+            let mut start = base + i64::from((*top).data.size.rows);
+            node = (*top).next;
+            while !node.is_null() && start + i64::from(dy) < self.end {
+                if node == pin.node {
+                    return Some(start + y);
+                }
+                start += i64::from((*node).data.size.rows);
+                node = (*node).next;
+            }
+        }
+        None
     }
 }
 
-/// Resolve every visible placement in `storage` to a [`RenderImagePlacement`],
-/// positioned relative to the window `scrollback_offset` rows up from the bottom
-/// (`0` = the live active area — see [`Window`]). `pages` maps pins to absolute
-/// screen rows, `geo` gives cell geometry. Returns placements in arbitrary order
-/// (the renderer sorts by z when the buckets land in R6 slice 4).
-///
-/// Placements scrolled fully out of the window are culled; ones partially above
-/// it get a negative `grid_row` and are clipped by the GPU rasterizer. Virtual
-/// (`U=1`) placements walk the same window's placeholder cells (port of
-/// `prepKittyVirtualPlacement`).
+/// Resolve the visible window, with zero offset meaning the live active area.
 #[must_use]
 pub fn resolve_placements(
     storage: &ImageStorage,
@@ -125,67 +206,139 @@ pub fn resolve_placements(
     geo: &TerminalGeometry,
     scrollback_offset: usize,
 ) -> Vec<RenderImagePlacement> {
-    let win = Window::compute(pages, geo, scrollback_offset);
-    let mut out = Vec::new();
-    let mut has_virtual = false;
+    resolve_captured(storage, pages, geo, scrollback_offset, 0, 0)
+}
 
-    for (key, placement) in &storage.placements {
-        let pin = match placement.location {
-            // SAFETY: the pin is tracked by `pages` (untracked only on the
-            // placement's `deinit`), so its node and page chain are live for
-            // the duration of this borrow.
-            Location::Pin(p) => unsafe { *p },
-            Location::Virtual => {
-                has_virtual = true;
-                continue;
+/// Resolve placeholder runs in row order followed by fixed and relative
+/// placements. Retain the full geometry of partially visible images, including
+/// those extending into the captured overscan above and below the viewport.
+#[must_use]
+pub fn resolve_captured(
+    storage: &ImageStorage,
+    pages: &PageList,
+    geo: &TerminalGeometry,
+    scrollback_offset: usize,
+    overscan_above: usize,
+    overscan_below: usize,
+) -> Vec<RenderImagePlacement> {
+    let mut out = Vec::new();
+    if storage.placements.is_empty()
+        || geo.cols == 0
+        || geo.rows == 0
+        || geo.width_px < u32::from(geo.cols)
+        || geo.height_px < u32::from(geo.rows)
+    {
+        return out;
+    }
+    let Some(win) = Window::new(
+        pages,
+        usize::from(geo.rows),
+        scrollback_offset,
+        overscan_above,
+        overscan_below,
+    ) else {
+        return out;
+    };
+    let mut anchors = HashMap::new();
+    if storage
+        .placements
+        .values()
+        .any(|p| matches!(p.location, Location::Virtual))
+    {
+        resolve_virtual(storage, geo, &win, &mut anchors, &mut out);
+    }
+
+    let runs = out.len();
+    let pins = PinIndex::new(win.pages, storage.placements.len());
+    for (&key, placement) in &storage.placements {
+        let chain = match placement.location {
+            Location::Virtual => continue,
+            Location::Pin(_) => ResolvedChain {
+                root_key: key,
+                root: placement,
+                horizontal_offset: 0,
+                vertical_offset: 0,
+            },
+            Location::Relative(rel) => {
+                let Some(chain) = storage.resolve_chain(rel) else {
+                    continue;
+                };
+                chain
             }
         };
-
-        let image_id = key.image_id;
-        let Some(image) = storage.image_by_id(image_id) else {
+        let Some(image) = storage.image_by_id(key.image_id) else {
             continue;
         };
-
-        // Absolute screen position of the placement's top-left cell (works for
-        // pins scrolled anywhere in history, unlike the viewport frame).
-        let Some(point) = pages.point_from_pin(Tag::Screen, pin) else {
-            continue;
-        };
-
-        let (dest_width, dest_height) = placement.pixel_size(image, geo);
-        if dest_width == 0 || dest_height == 0 {
+        if image.render_data().is_none() {
             continue;
         }
-        let (_, grid_rows) = placement.grid_size(image, geo);
-        let Some(grid_row) = win.place_row(point.coord.y, grid_rows) else {
+        let (cols, rows) = placement.grid_size(image, geo);
+        let (dest_width, dest_height) = placement.pixel_size(image, geo);
+        if cols == 0 || rows == 0 || dest_width == 0 || dest_height == 0 {
+            continue;
+        }
+        let (x, y) = match chain.root.location {
+            Location::Pin(_) => {
+                let Some(pin) = pins.get(chain.root) else {
+                    continue;
+                };
+                let Some(y) = win.row(pin, rows, chain.vertical_offset) else {
+                    continue;
+                };
+                (i64::from(pin.x()), y)
+            }
+            Location::Virtual => {
+                let Some(&origin) = anchors.get(&chain.root_key) else {
+                    continue;
+                };
+                origin
+            }
+            Location::Relative(_) => unreachable!("resolve_chain returns a non-relative root"),
+        };
+        let x = x + i64::from(chain.horizontal_offset);
+        let y = y + i64::from(chain.vertical_offset);
+        if x + i64::from(cols) <= 0
+            || x >= i64::from(geo.cols)
+            || y + i64::from(rows) <= win.start
+            || y >= win.end
+        {
+            continue;
+        }
+        let (Ok(grid_col), Ok(grid_row)) = (i32::try_from(x), i32::try_from(y)) else {
             continue;
         };
-
-        let (source_x, source_width) =
-            clamp_source(placement.source_x, placement.source_width, image.width);
-        let (source_y, source_height) =
-            clamp_source(placement.source_y, placement.source_height, image.height);
-
+        let source = placement.source_rect(image);
+        let (cell_offset_x, cell_offset_y) = placement.cell_offset(geo);
         out.push(RenderImagePlacement {
-            image_id,
+            image_id: key.image_id,
+            image_generation: image.generation,
+            placement_id: match key.placement_id.tag {
+                PlacementTag::External => key.placement_id.id,
+                PlacementTag::Internal => 0,
+            },
+            kind: if matches!(placement.location, Location::Pin(_)) {
+                PlacementKind::Fixed
+            } else {
+                PlacementKind::Relative
+            },
             z: placement.z,
-            grid_col: u32::from(point.coord.x),
+            cols,
+            rows,
+            grid_col,
             grid_row,
-            cell_offset_x: placement.x_offset,
-            cell_offset_y: placement.y_offset,
-            source_x,
-            source_y,
-            source_width,
-            source_height,
+            cell_offset_x,
+            cell_offset_y,
+            source_x: source.x,
+            source_y: source.y,
+            source_width: source.width,
+            source_height: source.height,
             dest_width,
             dest_height,
         });
     }
-
-    if has_virtual {
-        resolve_virtual(storage, pages, geo, &win, scrollback_offset, &mut out);
-    }
-
+    // Preserve placeholder scan order. A new map seed or rehash must
+    // not change the order of an otherwise identical placement list.
+    out[runs..].sort_unstable();
     out
 }
 
@@ -207,13 +360,8 @@ pub struct SnapshotKittyImage {
     pub rgba: Arc<[u8]>,
 }
 
-/// Resolve everything a renderer needs to draw kitty images for the window
-/// `scrollback_offset` rows up from the bottom: the visible placements
-/// ([`resolve_placements`]), the decoded RGBA of every image the terminal holds,
-/// and the live-image-id set for GPU texture eviction (R6 slices 1–3, threaded
-/// through the snapshot in slice 5). Returns empty vecs when kitty storage is
-/// disabled. Images are keyed by id; only images with a resolved placement need
-/// drawing, but all live images are returned so their textures aren't evicted.
+/// Return visible placements and their decoded RGBA images, plus the full
+/// list of live image IDs so offscreen textures stay cached.
 #[must_use]
 pub fn resolve_window(
     storage: &ImageStorage,
@@ -240,139 +388,69 @@ pub fn resolve_window(
                 generation: img.generation,
                 width: img.width,
                 height: img.height,
-                rgba: Arc::from(image_rgba(img).into_owned()),
+                rgba: Arc::from(image_rgba(img)),
             });
         }
     }
     (placements, images, live_ids)
 }
 
-/// The image's pixels as tightly-packed RGBA (`width * height * 4` bytes),
-/// converting from the stored pixel format if necessary. Port of the swizzle
-/// step in upstream `renderer.image.Image.convert` (`image.zig:853-872`): the
-/// GPU image texture is always RGBA, so gray/gray-alpha/rgb sources are
-/// expanded. An already-`Rgba` image borrows its data with no copy.
-///
-/// A post-`complete` [`Image`] is never `Png` (decode replaces it with `Rgba`);
-/// the `Png` arm is defensive and treated as already-RGBA.
+/// Return the displayed frame as tightly packed RGBA, borrowing an
+/// already-RGBA image. Pending frames have no pixels.
 #[must_use]
 pub fn image_rgba(image: &Image) -> Cow<'_, [u8]> {
-    match image.format {
-        Format::Rgba | Format::Png => Cow::Borrowed(&image.data),
-        Format::Rgb => Cow::Owned(expand(&image.data, 3, |px, out| {
-            out.extend_from_slice(px);
-            out.push(255);
-        })),
-        Format::Gray => Cow::Owned(expand(&image.data, 1, |px, out| {
-            out.extend_from_slice(&[px[0], px[0], px[0], 255]);
-        })),
-        Format::GrayAlpha => Cow::Owned(expand(&image.data, 2, |px, out| {
-            out.extend_from_slice(&[px[0], px[0], px[0], px[1]]);
-        })),
-    }
+    super::pixel::rgba(image.format, image.render_data().unwrap_or_default())
 }
 
-/// Expand `data` from `src_bpp`-byte pixels to RGBA via `write`, ignoring any
-/// trailing partial pixel (a malformed transfer would have been rejected on
-/// `complete`, but truncating defends against a bad slice length here).
-fn expand(data: &[u8], src_bpp: usize, write: impl Fn(&[u8], &mut Vec<u8>)) -> Vec<u8> {
-    let pixels = data.len() / src_bpp;
-    let mut out = Vec::with_capacity(pixels * 4);
-    for i in 0..pixels {
-        write(&data[i * src_bpp..i * src_bpp + src_bpp], &mut out);
-    }
-    out
-}
-
-/// Clamp a source-rect origin+extent against the image extent along one axis,
-/// resolving a `0` extent to "the rest of the image". Port of the source-rect
-/// clamping in upstream `prepKittyPlacement` (`image.zig:432-441`).
-fn clamp_source(origin: u32, extent: u32, image_extent: u32) -> (u32, u32) {
-    let origin = origin.min(image_extent);
-    let remaining = image_extent - origin;
-    let extent = if extent == 0 {
-        remaining
-    } else {
-        extent.min(remaining)
-    };
-    (origin, extent)
-}
-
-/// Resolve virtual (`U=1`) placements by walking the visible window's
-/// placeholder cells. Port of `prepKittyVirtualPlacement` (`image.zig:465-521`):
-/// each run of placeholder cells resolves against its stored placement to a
-/// [`unicode::RenderPlacement`], mapped to window-relative grid coordinates. The
-/// walked pin range is the same window [`Screen::snapshot_window`] renders, so
-/// virtual placements track scrollback the same way the pin-anchored path does.
 fn resolve_virtual(
     storage: &ImageStorage,
-    pages: &PageList,
     geo: &TerminalGeometry,
-    win: &Window,
-    scrollback_offset: usize,
+    win: &Window<'_>,
+    anchors: &mut HashMap<PlacementKey, (i64, i64)>,
     out: &mut Vec<RenderImagePlacement>,
 ) {
-    // Guard the divisors first (a live `Terminal` never has zero cols/rows —
-    // construction underflows `cols - 1` before that — but `geo` is a plain
-    // param, so guard explicitly rather than relying on the caller). Then guard
-    // the quotient: a sub-cell-sized viewport yields a zero cell and nothing to
-    // place.
-    if geo.cols == 0 || geo.rows == 0 {
-        return;
-    }
     let cell_width = geo.width_px / u32::from(geo.cols);
     let cell_height = geo.height_px / u32::from(geo.rows);
-    if cell_width == 0 || cell_height == 0 {
-        return;
-    }
-
-    // Window pin range (same construction as `Screen::snapshot_window`): the
-    // bottom is the screen's bottom-right pinned `offset` rows up; the top is
-    // that pinned another `rows - 1` up.
-    let rows = usize::from(geo.rows);
-    let total_rows = pages.total_rows();
-    let offset = scrollback_offset.min(total_rows.saturating_sub(rows));
-    let Some(bottom_right) = pages.get_bottom_right(Tag::Screen) else {
-        return;
-    };
-    // SAFETY: `bottom_right` addresses a live page; `up` only walks `prev`
-    // pointers within the same live page list.
-    let Some(win_bottom) = (unsafe { bottom_right.up(offset) }) else {
-        return;
-    };
-    // SAFETY: as above — `win_bottom` is a live pin derived by walking `prev`.
-    let Some(win_top) = (unsafe { win_bottom.up(rows.saturating_sub(1)) }) else {
-        return;
-    };
-
-    // SAFETY: `win_top`/`win_bottom` are live pins into `pages`; the iterator
-    // only reads cells within the owned page chain for the lifetime of this call.
-    let mut iter = unsafe { unicode::placement_iterator(win_top, Some(win_bottom)) };
-    // SAFETY (each `next`): the pins the iterator walks stay live for this call.
-    while let Some(placement) = unsafe { iter.next() } {
-        let Some(image) = storage.image_by_id(placement.image_id) else {
+    // SAFETY: both pins delimit live rows in win.pages for this iteration.
+    let mut iter = unsafe { unicode::placement_iterator(win.top, Some(win.bottom)) };
+    // SAFETY: the page list remains immutably borrowed throughout the walk.
+    while let Some(run) = unsafe { iter.next() } {
+        let Some((key, target)) = storage.placeholder_target(run.image_id, run.placement_id) else {
             continue;
         };
-        let Ok(rp) = placement.render_placement(storage, image, cell_width, cell_height) else {
+        let x = i64::from(run.pin.x());
+        let Some(y) = win.row(run.pin, 1, 0) else {
+            continue;
+        };
+        // The two minima can come from different runs. Even a pending
+        // image or a run entirely in the letterbox can anchor children.
+        let origin = anchors.entry(key).or_insert((x, y));
+        origin.0 = origin.0.min(x);
+        origin.1 = origin.1.min(y);
+        let Some(image) = storage.image_by_id(run.image_id) else {
+            continue;
+        };
+        if image.render_data().is_none() {
+            continue;
+        }
+        let Ok(rp) = run.render_target(target, image, cell_width, cell_height) else {
             continue;
         };
         if rp.dest_width == 0 || rp.dest_height == 0 {
             continue;
         }
-        let Some(point) = pages.point_from_pin(Tag::Screen, rp.top_left) else {
+        let Ok(grid_row) = i32::try_from(y) else {
             continue;
         };
-        // The run's top-left is inside the walked window by construction, so
-        // `place_row` (with the single anchoring cell) always resolves.
-        let Some(grid_row) = win.place_row(point.coord.y, 1) else {
-            continue;
-        };
-
         out.push(RenderImagePlacement {
-            image_id: placement.image_id,
-            // Upstream draws virtual placements below text (z = -1).
+            image_id: run.image_id,
+            image_generation: image.generation,
+            placement_id: run.placement_id,
+            kind: PlacementKind::Virtual,
             z: -1,
-            grid_col: u32::from(point.coord.x),
+            cols: run.width,
+            rows: 1,
+            grid_col: i32::from(run.pin.x()),
             grid_row,
             cell_offset_x: rp.offset_x,
             cell_offset_y: rp.offset_y,
@@ -411,6 +489,249 @@ mod tests {
         let s = format!("a=T,f=32,t=d,i={id},s={w},v={h}{extra};{payload}");
         let cmd = command::Parser::parse_string(s.as_bytes()).expect("parse");
         execute(t, &cmd).expect("display response");
+    }
+
+    fn terminal() -> Terminal {
+        let mut t = Terminal::new(Options {
+            cols: 10,
+            rows: 5,
+            ..Default::default()
+        });
+        t.width_px = 100;
+        t.height_px = 50;
+        t
+    }
+
+    #[test]
+    fn captured_fixed_placements_have_stable_order() {
+        let mut t = terminal();
+        for id in (1..=40).rev() {
+            transmit_and_display(&mut t, id, 1, 1, ",C=1");
+        }
+        let s = t.screen();
+        let placements = resolve_captured(&s.kitty_images, &s.pages, &geo_of(&t), 0, 0, 0);
+        assert!(placements.iter().map(|p| p.image_id).eq(1..=40));
+    }
+
+    fn key(id: u32) -> PlacementKey {
+        PlacementKey::external(1, id)
+    }
+
+    fn relative(parent: u32, horizontal_offset: i32, vertical_offset: i32) -> Relative {
+        Relative {
+            parent: key(parent),
+            horizontal_offset,
+            vertical_offset,
+        }
+    }
+
+    fn place(t: &mut Terminal, id: u32, placement: Placement) {
+        let screen = t.screen_mut();
+        screen
+            .kitty_images
+            .add_placement(&mut screen.pages, 1, id, placement)
+            .unwrap();
+    }
+
+    #[test]
+    fn resolve_chain_accumulates_offsets_to_pin_root() {
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, ",p=1");
+        place(
+            &mut t,
+            2,
+            Placement::new(Location::Relative(relative(1, 2, 1))),
+        );
+        let storage = &t.screen().kitty_images;
+        let chain = storage.resolve_chain(relative(2, -1, 4)).unwrap();
+        assert_eq!(chain.root_key, key(1));
+        assert!(matches!(chain.root.location, Location::Pin(_)));
+        assert_eq!((chain.horizontal_offset, chain.vertical_offset), (1, 5));
+        assert_eq!(
+            storage
+                .resolve_chain(relative(2, i32::MAX, 0))
+                .unwrap()
+                .horizontal_offset,
+            i32::MAX
+        );
+        assert!(storage.resolve_chain(relative(7, 0, 0)).is_none());
+    }
+
+    #[test]
+    fn resolve_chain_finds_virtual_root() {
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, ",p=1,U=1,c=1,r=1");
+        let storage = &t.screen().kitty_images;
+        let chain = storage.resolve_chain(relative(1, 1, 0)).unwrap();
+        assert_eq!(chain.root_key, key(1));
+        assert!(matches!(chain.root.location, Location::Virtual));
+        assert_eq!((chain.horizontal_offset, chain.vertical_offset), (1, 0));
+    }
+
+    #[test]
+    fn placeholder_target_lookup() {
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, ",p=7");
+        place(&mut t, 5, Placement::new(Location::Virtual));
+        let storage = &t.screen().kitty_images;
+        assert_eq!(storage.placeholder_target(1, 5).unwrap().0, key(5));
+        assert_eq!(storage.placeholder_target(1, 0).unwrap().0, key(5));
+        assert!(storage.placeholder_target(1, 9).is_none());
+        assert!(storage.placeholder_target(2, 0).is_none());
+        assert!(storage.placeholder_target(1, 7).is_none());
+        place(&mut t, 0, Placement::new(Location::Virtual));
+        place(&mut t, 3, Placement::new(Location::Virtual));
+        assert_eq!(
+            t.screen().kitty_images.placeholder_target(1, 0).unwrap().0,
+            key(3)
+        );
+    }
+
+    #[test]
+    fn virtual_anchor_uses_minimum_column_and_row_of_captured_runs() {
+        let mut t = terminal();
+        t.modes.set(crate::modes::Mode::GraphemeCluster, true);
+        transmit_and_display(&mut t, 1, 10, 10, ",p=1,U=1,c=2,r=2");
+        t.set_attribute(crate::sgr::Attribute::Fg256(1));
+        t.set_attribute(crate::sgr::Attribute::UnderlineColor256(1));
+        t.screen_mut().cursor_absolute(3, 1);
+        t.print_string("\u{10EEEE}\u{0305}\u{0305}");
+        t.screen_mut().cursor_absolute(1, 2);
+        t.print_string("\u{10EEEE}\u{030D}\u{0305}");
+
+        place(
+            &mut t,
+            2,
+            Placement {
+                columns: 1,
+                rows: 1,
+                z: 5,
+                ..Placement::new(Location::Relative(relative(1, 1, 2)))
+            },
+        );
+        let screen = t.screen();
+        let placements = resolve_placements(&screen.kitty_images, &screen.pages, &geo_of(&t), 0);
+        assert_eq!(placements.len(), 3);
+        assert_eq!(placements[0].kind, PlacementKind::Virtual);
+        assert_eq!(placements[1].kind, PlacementKind::Virtual);
+        let p = placements[2];
+        assert_eq!(p.kind, PlacementKind::Relative);
+        assert_eq!((p.placement_id, p.z), (2, 5));
+        assert_eq!((p.grid_col, p.grid_row), (2, 3));
+        assert_eq!((p.cols, p.rows), (1, 1));
+    }
+
+    #[test]
+    fn virtual_anchor_in_overscan() {
+        let mut t = terminal();
+        t.modes.set(crate::modes::Mode::GraphemeCluster, true);
+        transmit_and_display(&mut t, 1, 10, 10, ",p=1,U=1,c=1,r=1");
+        place(
+            &mut t,
+            2,
+            Placement::new(Location::Relative(relative(1, 1, 2))),
+        );
+        t.set_attribute(crate::sgr::Attribute::Fg256(1));
+        t.screen_mut().cursor_absolute(3, 0);
+        t.print_string("\u{10EEEE}\u{0305}\u{0305}");
+        t.set_cursor_pos(5, 1);
+        t.index();
+        let screen = t.screen();
+        let storage = &screen.kitty_images;
+        assert!(resolve_placements(storage, &screen.pages, &geo_of(&t), 0).is_empty());
+        let visible = resolve_captured(storage, &screen.pages, &geo_of(&t), 0, 1, 0);
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].kind, PlacementKind::Virtual);
+        assert_eq!(visible[0].placement_id, 0);
+        assert_eq!(visible[0].grid_row, -1);
+        assert_eq!(visible[1].kind, PlacementKind::Relative);
+        assert_eq!((visible[1].grid_col, visible[1].grid_row), (4, 1));
+    }
+
+    #[test]
+    fn snapshot_uses_current_animation_frame_and_omits_pending_pixels() {
+        use crate::kitty::animation::{Animation, Frame};
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, "");
+        let geo = geo_of(&t);
+        let screen = t.screen_mut();
+        let storage = &mut screen.kitty_images;
+        storage.images.get_mut(&1).unwrap().animation = Some(Box::new(Animation {
+            frames: vec![Frame {
+                data: vec![20, 30, 40, 255],
+                ..Default::default()
+            }],
+            current_index: 1,
+            ..Default::default()
+        }));
+        let (placements, images, _) = resolve_window(storage, &screen.pages, &geo, 0);
+        assert_eq!(&*images[0].rgba, &[20, 30, 40, 255]);
+        assert_eq!(placements[0].image_generation, images[0].generation);
+        let anim = storage
+            .images
+            .get_mut(&1)
+            .unwrap()
+            .animation
+            .as_mut()
+            .unwrap();
+        anim.frames[0] = Frame {
+            pending_len: 4,
+            ..Default::default()
+        };
+        let (placements, images, live) = resolve_window(storage, &screen.pages, &geo, 0);
+        assert!(placements.is_empty());
+        assert!(images.is_empty());
+        assert_eq!(live, [1]);
+    }
+
+    #[test]
+    fn relative_placement_partly_left_of_viewport_keeps_full_size() {
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, ",p=1");
+        for (id, dx) in [(2, -1), (3, -2), (4, i32::MAX)] {
+            place(
+                &mut t,
+                id,
+                Placement {
+                    columns: 2,
+                    rows: 1,
+                    ..Placement::new(Location::Relative(relative(1, dx, 0)))
+                },
+            );
+        }
+        let screen = t.screen();
+        let placements = resolve_placements(&screen.kitty_images, &screen.pages, &geo_of(&t), 0);
+        assert_eq!(placements.len(), 2);
+        let p = placements.iter().find(|p| p.placement_id == 2).unwrap();
+        assert_eq!((p.grid_col, p.grid_row, p.dest_width), (-1, 0, 20));
+    }
+
+    #[test]
+    fn pending_parent_still_anchors_visible_child() {
+        let mut t = terminal();
+        transmit_and_display(&mut t, 1, 1, 1, ",p=1");
+        transmit_and_display(&mut t, 2, 1, 1, ",p=2");
+        let screen = t.screen_mut();
+        let storage = &mut screen.kitty_images;
+        let image = storage.images.get_mut(&1).unwrap();
+        image.pending_len = Some(image.data.len());
+        image.data.clear();
+        storage
+            .add_placement(
+                &mut screen.pages,
+                2,
+                2,
+                Placement::new(Location::Relative(relative(1, 1, 1))),
+            )
+            .unwrap();
+        let screen = t.screen();
+        let (placements, images, live) =
+            resolve_window(&screen.kitty_images, &screen.pages, &geo_of(&t), 0);
+        assert_eq!(live.len(), 2);
+        assert_eq!(images.len(), 1);
+        assert_eq!(images[0].id, 2);
+        assert_eq!(placements.len(), 1);
+        assert_eq!((placements[0].grid_col, placements[0].grid_row), (1, 1));
     }
 
     #[test]
@@ -461,6 +782,30 @@ mod tests {
         assert_eq!(
             (placements[0].dest_width, placements[0].dest_height),
             (32, 24)
+        );
+    }
+
+    #[test]
+    fn relative_offsets_reach_across_page_boundaries() {
+        let mut pages = PageList::init(80, 5, None);
+        // Put exactly one viewport on the second page.
+        while !pages.grow() {}
+        pages.grow_rows(4);
+        let offset = pages.total_rows() - 5;
+        let top = pages.get_top_left(Tag::Screen);
+        let bottom = pages.get_bottom_right(Tag::Screen).unwrap();
+        assert_ne!(top.node, bottom.node);
+
+        let live = Window::new(&pages, 5, 0, 0, 0).unwrap();
+        assert_eq!(live.row(top, 1, 0), None);
+        assert_eq!(live.row(top, 1, offset as i32), Some(-(offset as i64)));
+        assert_eq!(live.row(top, offset as u32 + 1, 0), Some(-(offset as i64)));
+
+        let history = Window::new(&pages, 5, offset, 0, 0).unwrap();
+        assert_eq!(history.row(bottom, 1, 0), None);
+        assert_eq!(
+            history.row(bottom, 1, -(offset as i32)),
+            Some(offset as i64 + 4)
         );
     }
 
@@ -517,6 +862,19 @@ mod tests {
         let mid = res(scrollback_len - 1);
         assert_eq!(mid.len(), 1);
         assert_eq!(mid[0].grid_row, -1);
+
+        // Overscan includes the last row of the image, still measured from
+        // the viewport rather than from the first captured row.
+        let overscan = resolve_captured(
+            &screen.kitty_images,
+            &screen.pages,
+            &geo,
+            scrollback_len - 3,
+            1,
+            0,
+        );
+        assert_eq!(overscan.len(), 1);
+        assert_eq!(overscan[0].grid_row, -3);
 
         // Three rows down: the whole image (rows 0..=2) is above the window → culled.
         assert!(

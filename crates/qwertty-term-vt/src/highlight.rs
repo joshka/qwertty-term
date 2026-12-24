@@ -192,6 +192,37 @@ impl Flattened {
         Pin::with(last.node, last.end - 1, self.bot_x)
     }
 
+    /// Whether every highlight still names cells of pages that are in `pages` and kept their rows.
+    /// Not upstream. Highlights whose pages were freed are fine: those are never followed.
+    pub(crate) fn all_live<'a>(
+        pages: &PageList,
+        highlights: impl IntoIterator<Item = &'a Flattened>,
+    ) -> bool {
+        let mut highlights = highlights.into_iter().peekable();
+        if highlights.peek().is_none() {
+            return true;
+        }
+        let mut live = std::collections::HashMap::new();
+        let mut node = pages.first_node();
+        while !node.is_null() {
+            // SAFETY: the list's nodes are live.
+            unsafe {
+                live.insert(node, ((*node).serial, (*node).data.size));
+                node = (*node).next;
+            }
+        }
+        highlights.all(|h| {
+            h.chunks.iter().all(|chunk| {
+                live.get(&chunk.node).is_some_and(|(serial, size)| {
+                    *serial == chunk.serial
+                        && chunk.end <= size.rows
+                        && h.top_x < size.cols
+                        && h.bot_x < size.cols
+                })
+            })
+        })
+    }
+
     /// Collapse to an [`Untracked`] highlight. Port of `Flattened.untracked`.
     pub fn untracked(&self) -> Untracked {
         Untracked {

@@ -1,0 +1,451 @@
+status	kind	file	test	evidence
+todo	new	terminal/Screen.zig	Screen forwards optional scrollback limits	
+todo	new	terminal/Screen.zig	Screen reset cursor pin is not garbage	
+todo	new	terminal/Screen.zig	Screen resize erasing the cursor row leaves its pin not garbage	
+todo	new	terminal/Screen.zig	Screen write regrows compacted page capacity	
+todo	new	terminal/Screen.zig	Screen scrollClear across pages migrates cursor style and hyperlink	
+todo	new	terminal/Screen.zig	Screen setAttributes applies several attributes with one style	
+todo	new	terminal/Screen.zig	Screen setAttributes failure restores the previous style	
+todo	new	terminal/Screen.zig	Screen clearCells empty range	
+todo	new	terminal/Screen.zig	Screen clearRows uses stored page width	
+todo	new	terminal/Screen.zig	Screen: cursorCellEndOfPrev across mixed-width pages	
+todo	changed	terminal/Screen.zig	Screen: cursorAbsolute to page with insufficient capacity	
+todo	new	terminal/Screen.zig	Screen: cursorScrollRegionUp renews page generation	
+todo	changed	terminal/Screen.zig	Screen: scroll above same page	
+todo	changed	terminal/Screen.zig	Screen: scroll above same page but cursor on previous page	
+todo	changed	terminal/Screen.zig	Screen: scroll above creates new page	
+todo	new	terminal/Screen.zig	Screen: scroll above hyperlink-dense row to fresh page	
+todo	new	terminal/Screen.zig	Screen: scroll above hyperlink-dense row to existing page	
+todo	new	terminal/Screen.zig	Screen: clone copies semantic prompt state	
+todo	new	terminal/Screen.zig	Screen: clone clamps clipped selections to mixed-width pages	
+todo	new	terminal/Screen.zig	Screen: resize (no reflow) more rows no scrollback pull	
+todo	new	terminal/Screen.zig	Screen: resize more cols no scrollback pull	
+todo	new	terminal/Screen.zig	Screen: resize more cols no scrollback pull wrap straddles scrollback	
+todo	new	terminal/Screen.zig	Screen: resize more cols and rows no scrollback pull	
+todo	new	terminal/Screen.zig	Screen: resize less cols no scrollback pull	
+todo	changed	terminal/Screen.zig	Screen: resize more rows with populated scrollback	
+todo	changed	terminal/Screen.zig	Screen: resize more cols no reflow	
+todo	changed	terminal/Screen.zig	Screen: resize more cols with reflow that fits full width	
+todo	changed	terminal/Screen.zig	Screen: resize more cols with reflow that forces more wrapping	
+todo	changed	terminal/Screen.zig	Screen: resize more cols with reflow that unwraps multiple times	
+todo	changed	terminal/Screen.zig	Screen: resize more cols with populated scrollback	
+todo	changed	terminal/Screen.zig	Screen: resize more cols bounded scrollback keeps viewport valid	
+todo	changed	terminal/Screen.zig	Screen: resize more cols with reflow	
+todo	new	terminal/Screen.zig	Screen: resize errors preserve state	
+todo	new	terminal/Screen.zig	Screen: resize cursor references when node survives	
+todo	new	terminal/Screen.zig	Screen: resize cursor references when node is replaced	
+todo	changed	terminal/Screen.zig	Screen: resize more rows and cols with wrapping	
+todo	changed	terminal/Screen.zig	Screen: resize less rows no scrollback	
+todo	changed	terminal/Screen.zig	Screen: resize less rows moving cursor	
+todo	changed	terminal/Screen.zig	Screen: resize less cols with reflow but row space	
+todo	changed	terminal/Screen.zig	Screen: resize less cols with reflow previously wrapped and scrollback	
+todo	new	terminal/Screen.zig	Screen: resize more rows, less cols pulls scrollback like separate resizes	
+todo	new	terminal/Screen.zig	Screen: reselecting tracked selection preserves its pins	
+todo	new	terminal/Screen.zig	Screen: selectLine semantic boundary around unwritten cells	
+todo	new	terminal/Screen.zig	Screen: selectLine semantic boundary across mixed-width pages	
+todo	new	terminal/Screen.zig	Screen: selectWord at hard line breaks	
+todo	new	terminal/Screen.zig	Screen: selectWord across soft-wrap at right edge	
+todo	new	terminal/Screen.zig	Screen: selectWord wide characters	
+todo	new	terminal/Screen.zig	Screen: hyperlink accepts its current values	
+todo	new	terminal/Screen.zig	Screen: implicit hyperlink ID wraps	
+todo	changed	terminal/Screen.zig	Screen: cursorSetHyperlink OOM + URI too large for string alloc	
+todo	new	terminal/Screen.zig	Screen: startHyperlink URI larger than the string alloc	
+todo	changed	terminal/Screen.zig	Screen: increaseCapacity non-cursor page returns early	
+todo	changed	terminal/Screen.zig	Screen: cursorDown to page with insufficient capacity	
+todo	changed	terminal/Screen.zig	Screen setAttribute increases capacity when style map is full	
+todo	changed	terminal/Screen.zig	Screen setAttribute splits page on OutOfSpace at max styles	
+todo	new	terminal/Screen.zig	Screen clonePartialRowGrowCapacity into a page with a full style set	
+todo	new	terminal/Screen.zig	Screen: promptClickMove line left over wide character	
+todo	new	terminal/Screen.zig	Screen: promptClickMove line right over wide character	
+todo	new	terminal/Screen.zig	Screen: promptClickMove line over wide character wrapped by a spacer	
+todo	new	terminal/Screen.zig	Screen: cursorScrollRegionUp recycled row has default metadata	
+todo	new	terminal/Screen.zig	Screen: cursorScrollRegionUp cross-page recycled row has default metadata	
+todo	new	terminal/Screen.zig	Screen: cursorScrollAbove cross-page recycled row has default metadata	
+todo	new	terminal/Screen.zig	Screen: cursorDownScroll no scrollback recycled row has default metadata	
+todo	new	terminal/Screen.zig	Screen: cursorDownScroll single row no scrollback resets metadata	
+todo	new	terminal/Screen.zig	Screen: selectLine does not join lines across a recycled row	
+todo	new	terminal/Screen.zig	Screen: scrollClear cursor page pruned keeps per-page style id	
+todo	new	terminal/Screen.zig	Screen: scrollClear cursor page pruned keeps per-page hyperlink id	
+todo	new	terminal/Selection.zig	Selection: rectangle corners clamp across mixed-width pages	
+todo	new	terminal/Selection.zig	Selection: containedRow clamps mixed-width pages	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture press records initial click	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture press returns standard click selections	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture press behaviors choose press and drag behavior	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture output behavior selects and drags semantic output	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture drag returns selection and records autoscroll	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture drag clamps unrepresentable positions	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture drag saturates overflowing geometry	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture drag rejects empty geometry	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture release clears autoscroll and records drag	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture release with invalidated click records drag	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture same-cell threshold selection records drag	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture drag without press returns null	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture drag autoscroll edge boundaries	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture autoscroll tick scrolls and continues drag	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture autoscroll tick resolves drag pin after scrolling	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture autoscroll tick stops with invalidated click	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture deep press selects word and consumes drag	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture drag with invalidated click returns null	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture double-click drag selects by word	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture double-click drag selects by word backwards	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture double-click drag on empty cell selects nearest word	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture triple-click drag selects by line	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture triple-click drag selects by line backwards	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture triple-click keeps indentation	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture triple-click drag extends selection through blank line	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture repeat increments click count	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture repeat clamps at triple click	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture null initial time stays single click	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture null repeat time stays single click	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture distant press resets click count	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture expired repeat resets click count	
+todo	new	terminal/SelectionGesture.zig	SelectionGesture backwards repeat time resets click count	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture screen switch resets click count	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture removed screen resets without untracking stale pin	
+todo	changed	terminal/SelectionGesture.zig	SelectionGesture deinit untracks pin	
+todo	changed	terminal/Tabstops.zig	Tabstops: basic	
+todo	changed	terminal/Tabstops.zig	Tabstops: dynamic allocations	
+todo	new	terminal/Tabstops.zig	Tabstops: resize to existing capacity does not allocate	
+todo	new	terminal/Tabstops.zig	Tabstops: interval with zero columns	
+todo	new	terminal/Terminal.zig	Terminal forwards optional scrollback limits	
+todo	new	terminal/Terminal.zig	Terminal setScrollbackMaxBytes	
+todo	new	terminal/Terminal.zig	Terminal setScrollbackMaxLines	
+todo	new	terminal/Terminal.zig	Terminal: linefeed on single row screen prunes cursor page	
+todo	new	terminal/Terminal.zig	Terminal setScrollback only affects primary screen	
+todo	new	terminal/Terminal.zig	Terminal: resize resets synchronized output	
+todo	new	terminal/Terminal.zig	Terminal: resize rejects zero dimensions before mutation	
+todo	new	terminal/Terminal.zig	Terminal: init rejects zero dimensions	
+todo	new	terminal/Terminal.zig	Terminal: resize preserves pixel dimensions when omitted	
+todo	new	terminal/Terminal.zig	Terminal: resize updates pixels without changing cell dimensions	
+todo	new	terminal/Terminal.zig	Terminal: resize pixel dimensions saturate	
+todo	new	terminal/Terminal.zig	Terminal: resize preserves tabstops on allocation failure	
+todo	new	terminal/Terminal.zig	Terminal: resize failure paths preserve consistent state	
+todo	new	terminal/Terminal.zig	Terminal: alternate resize failure replaces active alternate screen	
+todo	new	terminal/Terminal.zig	Terminal: alternate resize replacement failure falls back to primary	
+todo	new	terminal/Terminal.zig	Terminal: setPwd preserves a sentinel on allocation failure	
+todo	new	terminal/Terminal.zig	Terminal: setPwd accepts its current value	
+todo	new	terminal/Terminal.zig	Terminal: setTitle preserves a sentinel on allocation failure	
+todo	new	terminal/Terminal.zig	Terminal: setTitle accepts its current value	
+todo	new	terminal/Terminal.zig	Terminal: setCursorPos saturates overflowing origin offsets	
+todo	new	terminal/Terminal.zig	Terminal: setCursorRow and setCursorCol in origin mode	
+todo	new	terminal/Terminal.zig	Terminal: cursorRowRelative and cursorColRelative in origin mode	
+todo	new	terminal/Terminal.zig	Terminal: cursorRowRelative and cursorColRelative stop at screen edge	
+todo	changed	terminal/Terminal.zig	Terminal: input with no control characters	
+todo	changed	terminal/Terminal.zig	Terminal: input with basic wraparound	
+todo	changed	terminal/Terminal.zig	Terminal: input with basic wraparound dirty	
+todo	changed	terminal/Terminal.zig	Terminal: input that forces scroll	
+todo	changed	terminal/Terminal.zig	Terminal: input unique style per cell	
+todo	changed	terminal/Terminal.zig	Terminal: input glitch text	
+todo	changed	terminal/Terminal.zig	Terminal: zero-width character at start	
+todo	changed	terminal/Terminal.zig	Terminal: zero-width character attaches to pending wrap cell	
+todo	new	terminal/Terminal.zig	Terminal: caps zero-width codepoints attached to one cell	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char at edge creates spacer head	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char with 1-column width	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char in single-width terminal	
+todo	changed	terminal/Terminal.zig	Terminal: print over wide char at 0,0	
+todo	changed	terminal/Terminal.zig	Terminal: print over wide char at col 0 corrupts previous row	
+todo	changed	terminal/Terminal.zig	Terminal: print over wide char with bold	
+todo	changed	terminal/Terminal.zig	Terminal: print over wide char with bg color	
+todo	changed	terminal/Terminal.zig	Terminal: print multicodepoint grapheme, disabled mode 2027	
+todo	new	terminal/Terminal.zig	Terminal: enabling grapheme mode handles stored breaks	
+todo	changed	terminal/Terminal.zig	Terminal: graphemeWidth parity	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS16 non-grapheme	
+todo	changed	terminal/Terminal.zig	Terminal: variation selectors apply to preceding codepoint	
+todo	changed	terminal/Terminal.zig	Terminal: print multicodepoint grapheme, mode 2027	
+todo	changed	terminal/Terminal.zig	Terminal: keypad sequence VS15	
+todo	changed	terminal/Terminal.zig	Terminal: keypad sequence VS16	
+todo	changed	terminal/Terminal.zig	Terminal: Fitzpatrick skin tone next valid base	
+todo	new	terminal/Terminal.zig	Terminal: Fitzpatrick skin tone widens a narrow base like VS16	
+todo	changed	terminal/Terminal.zig	Terminal: Fitzpatrick skin tone next to non-base	
+todo	changed	terminal/Terminal.zig	Terminal: multicodepoint grapheme marks dirty on every codepoint	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS15 following emoji is wide	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS15 in emoji ZWJ sequence	
+todo	new	terminal/Terminal.zig	Terminal: VS15 narrows wide cell under cursor with wraparound disabled	
+todo	new	terminal/Terminal.zig	Terminal: VS15 narrows wide cell under restored pending cursor	
+todo	new	terminal/Terminal.zig	Terminal: VS16 widening when the spacer tail grows the page	
+todo	new	terminal/Terminal.zig	Terminal: grapheme transfer when widening wraps to the next line	
+todo	new	terminal/Terminal.zig	Terminal: grapheme transfer when widening wraps below the scroll region	
+todo	new	terminal/Terminal.zig	Terminal: grapheme transfer when widening scrolls a single row	
+todo	new	terminal/Terminal.zig	Terminal: grapheme transfer when widening wraps to a page without grapheme capacity	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS16 grapheme	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS16 with second char	
+todo	changed	terminal/Terminal.zig	Terminal: print invalid VS16 with second char (combining)	
+todo	changed	terminal/Terminal.zig	Terminal: overwrite multicodepoint grapheme clears grapheme data	
+todo	changed	terminal/Terminal.zig	Terminal: overwrite multicodepoint grapheme tail clears grapheme data	
+todo	changed	terminal/Terminal.zig	Terminal: print writes to bottom if scrolled	
+todo	changed	terminal/Terminal.zig	Terminal: print charset	
+todo	changed	terminal/Terminal.zig	Terminal: print charset outside of ASCII	
+todo	new	terminal/Terminal.zig	Terminal: print wide codepoint in a charset prints it unmapped	
+todo	new	terminal/Terminal.zig	Terminal: print single shift is used up by a combining character	
+todo	new	terminal/Terminal.zig	Terminal: VS16 moving a character to the next line keeps it unmapped	
+todo	changed	terminal/Terminal.zig	Terminal: print invoke charset	
+todo	changed	terminal/Terminal.zig	Terminal: print invoke charset single	
+todo	changed	terminal/Terminal.zig	Terminal: print kitty unicode placeholder	
+todo	changed	terminal/Terminal.zig	Terminal: soft wrap	
+todo	changed	terminal/Terminal.zig	Terminal: soft wrap with semantic prompt	
+todo	new	terminal/Terminal.zig	Terminal: print with wraparound disabled clears pending wrap after CBT	
+todo	changed	terminal/Terminal.zig	Terminal: print right margin wrap	
+todo	changed	terminal/Terminal.zig	Terminal: print right margin wrap dirty tracking	
+todo	changed	terminal/Terminal.zig	Terminal: print right margin outside	
+todo	changed	terminal/Terminal.zig	Terminal: print right margin outside wrap	
+todo	new	terminal/Terminal.zig	Terminal: print wide after pending wrap from outside right margin	
+todo	new	terminal/Terminal.zig	Terminal: print narrow after pending wrap from outside right margin	
+todo	new	terminal/Terminal.zig	Terminal: print wide wrapping from outside right margin lands on margin	
+todo	new	terminal/Terminal.zig	Terminal: print grapheme widened at outside right margin wraps onto margin	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char at right margin does not create spacer head	
+todo	changed	terminal/Terminal.zig	Terminal: print with hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: print over cell with same hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: print and end hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: print and change hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: overwrite hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: print wide char at right edge with hyperlink	
+todo	new	terminal/Terminal.zig	Terminal: scrollClear across pages keeps cursor hyperlink refs page-local	
+todo	changed	terminal/Terminal.zig	Terminal: linefeed and carriage return	
+todo	changed	terminal/Terminal.zig	Terminal: linefeed unsets pending wrap	
+todo	changed	terminal/Terminal.zig	Terminal: linefeed mode automatic carriage return	
+todo	changed	terminal/Terminal.zig	Terminal: carriage return unsets pending wrap	
+todo	changed	terminal/Terminal.zig	Terminal: carriage return origin mode moves to left margin	
+todo	changed	terminal/Terminal.zig	Terminal: carriage return left of left margin moves to zero	
+todo	changed	terminal/Terminal.zig	Terminal: carriage return right of left margin moves to left margin	
+todo	changed	terminal/Terminal.zig	Terminal: backspace	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs starting on tabstop	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs with right margin	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs back	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs back starting on tabstop	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tabs with left margin in origin mode	
+todo	changed	terminal/Terminal.zig	Terminal: horizontal tab back with cursor before left margin	
+todo	changed	terminal/Terminal.zig	Terminal: setCursorPos (original test)	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines simple	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines handles style refs	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines across page boundary marks all shifted rows dirty	
+todo	new	terminal/Terminal.zig	Terminal: insertLines hyperlink-dense row crosses page boundary	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines (legacy test)	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines zero	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines with scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines more than remaining	
+todo	changed	terminal/Terminal.zig	Terminal: insertLines left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: scrollUp left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: scrollUp left/right scroll region hyperlink	
+todo	new	terminal/Terminal.zig	Terminal: scrollUp with max_scrollback_bytes zero	
+todo	new	terminal/Terminal.zig	Terminal: scrollUp with max_scrollback_bytes zero and top margin	
+todo	new	terminal/Terminal.zig	Terminal: scrollUp with max_scrollback_bytes zero and left/right margin	
+todo	changed	terminal/Terminal.zig	Terminal: scrollDown left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: scrollDown left/right scroll region hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: scrollDown outside of left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: scrollDown preserves pending wrap	
+todo	changed	terminal/Terminal.zig	Terminal: eraseChars preserves background sgr	
+todo	changed	terminal/Terminal.zig	Terminal: eraseChars handles refcounted styles	
+todo	new	terminal/Terminal.zig	Terminal: eraseChars clearing wrapped wide char marks spacer head row dirty	
+todo	changed	terminal/Terminal.zig	Terminal: reverseIndex	
+todo	changed	terminal/Terminal.zig	Terminal: reverseIndex from the top	
+todo	changed	terminal/Terminal.zig	Terminal: reverseIndex top of scrolling region	
+todo	changed	terminal/Terminal.zig	Terminal: index	
+todo	changed	terminal/Terminal.zig	Terminal: index from the bottom	
+todo	changed	terminal/Terminal.zig	Terminal: index scrolling with hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: index outside of scrolling region	
+todo	changed	terminal/Terminal.zig	Terminal: index from the bottom outside of scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: index outside left/right margin	
+todo	changed	terminal/Terminal.zig	Terminal: index inside left/right margin	
+todo	changed	terminal/Terminal.zig	Terminal: cursorLeft no wrap	
+todo	new	terminal/Terminal.zig	Terminal: cursorLeft stops at left margin	
+todo	new	terminal/Terminal.zig	Terminal: cursorLeft left of left margin	
+todo	new	terminal/Terminal.zig	Terminal: backspace at left margin	
+todo	new	terminal/Terminal.zig	Terminal: cursorLeft reverse wrap with pending wrap above top margin	
+todo	changed	terminal/Terminal.zig	Terminal: cursorLeft extended reverse wrap bottom wraparound	
+todo	changed	terminal/Terminal.zig	Terminal: cursorLeft extended reverse wrap is priority if both set	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines simple	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines across page boundary marks all shifted rows dirty	
+todo	new	terminal/Terminal.zig	Terminal: deleteLines hyperlink-dense row crosses page boundary	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines (legacy)	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines with scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines with scroll region, large count	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines with scroll region, cursor outside of region	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines left/right scroll region from top	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines left/right scroll region high count	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide character spacer head	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide character spacer head left scroll margin	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide character spacer head right scroll margin	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide character spacer head left and right scroll margin	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide character spacer head left (< 2) and right scroll margin	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide characters split by left/right scroll region boundaries	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines zero	
+todo	changed	terminal/Terminal.zig	Terminal: DECALN	
+todo	changed	terminal/Terminal.zig	Terminal: decaln reset margins	
+todo	changed	terminal/Terminal.zig	Terminal: decaln preserves color	
+todo	changed	terminal/Terminal.zig	Terminal: DECALN resets graphemes with protected mode	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks zero	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks pushes off end	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks more than size	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks no scroll region, fits	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks preserves background sgr	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks shift off screen	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks split multi-cell character	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks inside left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks outside left/right scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks left/right scroll region large count	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks split multi-cell character from tail	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks shifts hyperlinks	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks pushes hyperlink off end completely	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks wide char straddling right margin	
+todo	changed	terminal/Terminal.zig	Terminal: insertBlanks wide char spacer_tail orphaned beyond right margin	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode with space	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode doesn't wrap pushed characters	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode does nothing at the end of the line	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode with wide characters	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode with wide characters at end	
+todo	changed	terminal/Terminal.zig	Terminal: insert mode pushing off wide character	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars simple operation	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars preserves background sgr	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars outside scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars inside scroll region	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars split wide character from spacer tail	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars split wide character from wide	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars split wide character from end	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars with a spacer head at the end	
+todo	changed	terminal/Terminal.zig	Terminal: deleteChars wide char wrap boundary conditions	
+todo	new	terminal/Terminal.zig	Terminal: insertColumns	
+todo	new	terminal/Terminal.zig	Terminal: insertColumns with margins	
+todo	new	terminal/Terminal.zig	Terminal: insertColumns outside scrolling region	
+todo	new	terminal/Terminal.zig	Terminal: deleteColumns	
+todo	new	terminal/Terminal.zig	Terminal: deleteColumns with margins	
+todo	new	terminal/Terminal.zig	Terminal: backIndex moves cursor left	
+todo	new	terminal/Terminal.zig	Terminal: backIndex scrolls at left margin	
+todo	new	terminal/Terminal.zig	Terminal: forwardIndex moves cursor right	
+todo	new	terminal/Terminal.zig	Terminal: forwardIndex scrolls at right margin	
+todo	new	terminal/Terminal.zig	Terminal: forwardIndex scrolls whole screen at right edge	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor position	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor origin mode	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor resize	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor protected pen	
+todo	changed	terminal/Terminal.zig	Terminal: saveCursor doesn't modify hyperlink state	
+todo	changed	terminal/Terminal.zig	Terminal: restoreCursor uses default style on OutOfSpace	
+todo	changed	terminal/Terminal.zig	Terminal: setProtectedMode	
+todo	changed	terminal/Terminal.zig	Terminal: eraseLine right wide character	
+todo	changed	terminal/Terminal.zig	Terminal: eraseLine right protected requested	
+todo	changed	terminal/Terminal.zig	Terminal: eraseLine left wide character	
+todo	changed	terminal/Terminal.zig	Terminal: eraseLine left protected requested	
+todo	new	terminal/Terminal.zig	Terminal: eraseLine complete resets wrap	
+todo	new	terminal/Terminal.zig	Terminal: eraseLine complete clears kitty placeholder flag	
+todo	changed	terminal/Terminal.zig	Terminal: eraseLine complete protected requested	
+todo	changed	terminal/Terminal.zig	Terminal: tabClear single	
+todo	changed	terminal/Terminal.zig	Terminal: tabClear all	
+todo	changed	terminal/Terminal.zig	Terminal: printSlice simple ascii	
+todo	new	terminal/Terminal.zig	Terminal: printSliceAscii matches printSlice	
+todo	new	terminal/Terminal.zig	Terminal: printSlice charset batched fill	
+todo	new	terminal/Terminal.zig	Terminal: printSlice charset matches scalar printing	
+todo	new	terminal/Terminal.zig	Terminal: printSlice charset single shift and repeat	
+todo	changed	terminal/Terminal.zig	Terminal: printSlice wraps and scrolls	
+todo	changed	terminal/Terminal.zig	Terminal: printSlice pending wrap state	
+todo	new	terminal/Terminal.zig	Terminal: printSlice with hyperlink takes the fast path	
+todo	new	terminal/Terminal.zig	Terminal: printSlice with hyperlink matches print	
+todo	new	terminal/Terminal.zig	Terminal: printSlice with hyperlink map full mid-run	
+todo	new	terminal/Terminal.zig	Terminal: printSlice with hyperlink onto a new page mid-slice	
+todo	new	terminal/Terminal.zig	Terminal: printSlice over linked cells matches print	
+todo	changed	terminal/Terminal.zig	Terminal: printSlice differential fuzz vs print	
+todo	new	terminal/Terminal.zig	Terminal: printSlice differential fuzz vs print, CJK with spaces	
+todo	new	terminal/Terminal.zig	Terminal: printSlice wide, space, wide at the right edge	
+todo	new	terminal/Terminal.zig	Terminal: printSlice styled mixed width onto a new page mid-slice	
+todo	new	terminal/Terminal.zig	Terminal: printSlice width transition at a pending wrap	
+todo	new	terminal/Terminal.zig	Terminal: printSlice width transition without a grapheme break	
+todo	new	terminal/Terminal.zig	Terminal: printSlice grapheme cluster inside a run	
+todo	new	terminal/Terminal.zig	Terminal: printSlice run ending on a kitty placeholder	
+todo	changed	terminal/Terminal.zig	Terminal: printAttributes	
+todo	new	terminal/Terminal.zig	Terminal: modifyOtherKeysReport	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete then wide char at right edge	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete twice leaves blank rows undirtied	
+todo	new	terminal/Terminal.zig	Terminal: blank bit with colored blank cells	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay below skips blank rows	
+todo	new	terminal/Terminal.zig	Terminal: protected eraseDisplay leaves blank rows alone	
+todo	new	terminal/Terminal.zig	Terminal: blank bit moves with rows	
+todo	new	terminal/Terminal.zig	Terminal: eraseLine on a blank row keeps it blank	
+todo	new	terminal/Terminal.zig	Terminal: eraseChars on a blank row keeps it blank	
+todo	new	terminal/Terminal.zig	Terminal: protected erases on a blank row keep it blank	
+todo	changed	terminal/Terminal.zig	Terminal: eraseDisplay protected complete	
+todo	changed	terminal/Terminal.zig	Terminal: eraseDisplay protected below	
+todo	changed	terminal/Terminal.zig	Terminal: eraseDisplay scroll complete	
+todo	changed	terminal/Terminal.zig	Terminal: eraseDisplay protected above	
+todo	changed	terminal/Terminal.zig	Terminal: semantic prompt	
+todo	changed	terminal/Terminal.zig	Terminal: semantic prompt continuations	
+todo	changed	terminal/Terminal.zig	Terminal: index in prompt mode marks new row as prompt continuation	
+todo	changed	terminal/Terminal.zig	Terminal: index in input mode does not mark new row as prompt	
+todo	changed	terminal/Terminal.zig	Terminal: index in output mode does not mark new row as prompt	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133C at x=0 on prompt row clears prompt mark	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133C at x>0 on prompt row does not clear prompt mark	
+todo	changed	terminal/Terminal.zig	Terminal: multiple newlines in prompt mode marks all rows	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A click_events=1 sets click to click_events	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A click_events=2 sets click to click_events (relative)	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A click_events=0 does not set click_events	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A cl option sets click to cl value	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A cl=line sets click to line	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A click_events=1 takes priority over cl	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A click_events=0 falls back to cl	
+todo	changed	terminal/Terminal.zig	Terminal: OSC133A no click options leaves click as none	
+todo	changed	terminal/Terminal.zig	Terminal: cursorIsAtPrompt	
+todo	changed	terminal/Terminal.zig	Terminal: cursorIsAtPrompt alternate screen	
+todo	new	terminal/Terminal.zig	Terminal: cursor defaults update current default cursor	
+todo	new	terminal/Terminal.zig	Terminal: cursor defaults do not override explicit cursor	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset with a non-empty pen	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset hyperlink	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset with a non-empty saved cursor	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset origin mode	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset status display	
+todo	new	terminal/Terminal.zig	Terminal: fullReset preserves kitty graphics limits	
+todo	new	terminal/Terminal.zig	Terminal: kitty dirty changes on scrollback erase and limits	
+todo	new	terminal/Terminal.zig	Terminal: kitty dirty differs across screen switch	
+todo	new	terminal/Terminal.zig	Terminal: fullReset changes kitty dirty	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset clears alt screen kitty keyboard state	
+todo	changed	terminal/Terminal.zig	Terminal: fullReset tracked pins	
+todo	new	terminal/Terminal.zig	Terminal: default xt checksum survives resets	
+todo	new	terminal/Terminal.zig	Terminal: softReset modes	
+todo	new	terminal/Terminal.zig	Terminal: softReset margins	
+todo	new	terminal/Terminal.zig	Terminal: softReset keeps the cursor and screen	
+todo	new	terminal/Terminal.zig	Terminal: softReset saved cursor	
+todo	new	terminal/Terminal.zig	Terminal: softReset pen, protection, and charsets	
+todo	new	terminal/Terminal.zig	Terminal: softReset ends ISO protection for erase	
+todo	new	terminal/Terminal.zig	Terminal: softReset status display and checksum	
+todo	new	terminal/Terminal.zig	Terminal: softReset palette	
+todo	changed	terminal/Terminal.zig	Terminal: resize less cols with wide char then print	
+todo	new	terminal/Terminal.zig	Terminal: resize less cols without reflow cutting wide char tail	
+todo	changed	terminal/Terminal.zig	Terminal: resize with left and right margin set	
+todo	new	terminal/Terminal.zig	Terminal: resize without scrollback pull	
+todo	new	terminal/Terminal.zig	Terminal: resize prompt redraw clears prompts that reflow splits or joins	
+todo	new	terminal/Terminal.zig	Terminal: resize prompt redraw keeps the previous prompt when reflow joins rows	
+todo	new	terminal/Terminal.zig	Terminal: resize reflow doesn't join a prompt onto the row above	
+todo	new	terminal/Terminal.zig	Terminal: OSC133A at x=0 ends a wide char wrap above it	
+todo	new	terminal/Terminal.zig	Terminal: OSC133P at x=0 keeps a wrapped prompt's wrap	
+todo	new	terminal/Terminal.zig	Terminal: resize prompt redraw doesn't pile up prompts when zsh redraws	
+todo	changed	terminal/Terminal.zig	Terminal: resize with wraparound off	
+todo	changed	terminal/Terminal.zig	Terminal: resize with wraparound on	
+todo	changed	terminal/Terminal.zig	Terminal: resize with high unique style per cell	
+todo	changed	terminal/Terminal.zig	Terminal: resize with high unique style per cell with wrapping	
+todo	changed	terminal/Terminal.zig	Terminal: resize with reflow and saved cursor	
+todo	changed	terminal/Terminal.zig	Terminal: resize with reflow and saved cursor pending wrap	
+todo	new	terminal/Terminal.zig	Terminal: saved cursor survives repeated widening	
+todo	new	terminal/Terminal.zig	Terminal: resize pending wrap live and saved cursors	
+todo	changed	terminal/Terminal.zig	Terminal: deleteLines wide char at right margin with full clear	
+todo	changed	terminal/Terminal.zig	Terminal: glyph APC stores session glossary entries	
+todo	new	terminal/Terminal.zig	Terminal: scroll region linefeed recycled row has default metadata	
+todo	new	terminal/Terminal.zig	Terminal: alt screen scroll up recycled row has default metadata	
+todo	new	terminal/Terminal.zig	Terminal: insertLines count over region blanks row metadata	
+todo	new	terminal/Terminal.zig	Terminal: deleteLines count over region blanks row metadata	
+todo	new	terminal/Terminal.zig	Terminal: deleteLines blank row does not retain semantic prompt	
+todo	new	terminal/Terminal.zig	Terminal: insertLines and deleteLines in margins keep semantic prompt	
+todo	new	terminal/Terminal.zig	Terminal: insertLines in margins keeps kitty placeholder flag	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete ignores stale prompt on recycled row	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete at prompt not on last row scrolls	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete while a command runs does not scroll	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete at input-only prompt scrolls	
+todo	new	terminal/Terminal.zig	Terminal: eraseDisplay complete at input prompt copied from alt screen scrolls	
+todo	new	terminal/Terminal.zig	Terminal: resize grows rows while viewport is scrolled up	
+todo	new	terminal/Terminal.zig	Terminal: resize grows rows while viewport is scrolled up, cursor not at bottom	
+todo	new	terminal/Terminal.zig	Terminal: insertLines preserves wrap of rows shifted together	
+todo	new	terminal/Terminal.zig	Terminal: deleteLines preserves wrap of rows shifted together	
+todo	new	terminal/Terminal.zig	Terminal: insertLines and deleteLines soft wrap state	
+todo	new	terminal/Terminal.zig	Terminal: insertLines and deleteLines clear a spacer head with its wrap	
+todo	new	terminal/Terminal.zig	Terminal: insertLines and deleteLines keep soft wraps across a page boundary	
+todo	new	terminal/Terminal.zig	Terminal: row shift into a page with a full hyperlink set	

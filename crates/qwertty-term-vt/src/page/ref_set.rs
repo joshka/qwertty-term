@@ -7,7 +7,7 @@
 //!
 //! Used for styles and hyperlinks. ID 0 is reserved ("default"/empty); IDs
 //! start at 1. Items whose ref count drops to 0 are kept ("dead",
-//! resurrectable) until their bucket or ID is needed by another insert.
+//! reusable) until their bucket or ID is needed by another insert.
 //!
 //! Everything is offset-addressed so the backing block relocates freely. The
 //! [`SetContext`] supplies `hash`/`eql`/`deleted`; for hyperlinks the context
@@ -50,7 +50,7 @@ pub trait SetContext<T> {
 pub enum AddError {
     /// No room to add a new item; remove items or grow and reinitialize.
     OutOfMemory,
-    /// Many dead low IDs are inaccessible for reuse; caller should rehash.
+    /// Recovery path if the live count is inconsistent with the stored IDs.
     NeedsRehash,
 }
 
@@ -65,8 +65,7 @@ pub const LOAD_FACTOR: f64 = 0.8125;
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct Metadata<Id> {
-    /// The bucket in the table where this item is referenced. `Id::MAX` means
-    /// "not in the table" (the zero-value item's sentinel).
+    /// The bucket referencing this item. Check the reverse link for membership.
     bucket: Id,
     /// Probe-sequence length between the home bucket and `bucket`.
     psl: Id,
@@ -139,6 +138,8 @@ pub struct RefCountedSet<T, Id, C> {
     psl_stats: [Id; PSL_STATS_LEN],
     living: usize,
     next_id: Id,
+    /// Resume the search for a dead ID here once all IDs have been issued.
+    free_cursor: Id,
     layout: SetLayout,
     context: C,
 }
@@ -242,6 +243,25 @@ where
             }
         }
 
+        Self::from_parts(table, items, l, context)
+    }
+
+    /// Build a handle without touching zero-filled page memory.
+    ///
+    /// # Safety
+    ///
+    /// Same as [`Self::init`], with zeroed memory and valid all-zero
+    /// representations for `T` and `Id`. Unissued IDs are never probed.
+    pub unsafe fn init_assume_zeroed(base: OffsetBuf, l: SetLayout, context: C) -> Self {
+        Self::from_parts(
+            base.member(l.table_start),
+            base.member(l.items_start),
+            l,
+            context,
+        )
+    }
+
+    fn from_parts(table: Offset<Id>, items: Offset<Item<T, Id>>, l: SetLayout, context: C) -> Self {
         Self {
             table,
             items,
@@ -249,6 +269,7 @@ where
             psl_stats: [Id::ZERO; PSL_STATS_LEN],
             living: 0,
             next_id: Id::ONE,
+            free_cursor: Id::ONE,
             layout: l,
             context,
         }
@@ -264,6 +285,11 @@ where
     unsafe fn items_slice<'a>(&self, base: *mut u8) -> &'a mut [Item<T, Id>] {
         // SAFETY: items region valid per caller contract of the calling method.
         unsafe { std::slice::from_raw_parts_mut(self.items.ptr(base), self.layout.cap) }
+    }
+
+    /// Item slots, including the reserved zero ID on nonempty sets.
+    pub fn capacity(&self) -> usize {
+        self.layout.cap
     }
 
     /// Number of non-dead items. Port of `count`.
@@ -311,21 +337,22 @@ where
                 return Err(AddError::OutOfMemory);
             }
 
-            // Need a fresh ID. The threshold is truncated to an integer,
-            // matching upstream's `@intFromFloat` — this matters at small
-            // capacities: when every allocated ID is living, a rehash
-            // reclaims nothing, so we must report OutOfMemory (grow) instead
-            // of NeedsRehash or the caller's rehash-retry loop never
-            // terminates (e.g. cap 3 with 2 living: 2 < trunc(2.7) is false).
-            if self.next_id.to_usize() >= self.layout.cap {
-                let rehash_threshold = 0.9;
-                if self.living < (self.layout.cap as f64 * rehash_threshold) as usize {
-                    return Err(AddError::NeedsRehash);
+            // Match Zig's integer truncation even for tiny sets. When fewer
+            // than 10% of IDs are dead, grow rather than churn at capacity.
+            let candidate = if self.next_id.to_usize() >= self.layout.cap {
+                if self.living >= (self.layout.cap as f64 * 0.9) as usize {
+                    return Err(AddError::OutOfMemory);
                 }
-                return Err(AddError::OutOfMemory);
-            }
+                let Some(id) = self.reclaim_dead_id(base) else {
+                    debug_assert!(false, "live count does not match issued IDs");
+                    return Err(AddError::NeedsRehash);
+                };
+                id
+            } else {
+                self.next_id
+            };
 
-            let id = self.insert(base, value, self.next_id);
+            let id = self.insert(base, value, candidate);
             let idx = id.to_usize();
             self.items_slice(base)[idx].meta.ref_count =
                 Id::from_usize(self.items_slice(base)[idx].meta.ref_count.to_usize() + 1);
@@ -334,6 +361,9 @@ where
 
             if id == self.next_id {
                 self.next_id = Id::from_usize(self.next_id.to_usize() + 1);
+            } else if candidate != self.next_id && id != candidate {
+                // Insertion preferred a smaller dead ID in the probe chain.
+                self.free_cursor = candidate;
             }
             Ok(id)
         }
@@ -359,11 +389,18 @@ where
                 let idx = id.to_usize();
                 let ref0 = self.items_slice(base)[idx].meta.ref_count == Id::ZERO;
                 if ref0 {
+                    if let Some(existing) = self.lookup(base, &value) {
+                        if C::has_deleted() {
+                            self.context.deleted(base, &value);
+                        }
+                        self.use_id(base, existing);
+                        return Ok(Some(existing));
+                    }
                     if self.psl_stats[PSL_STATS_LEN - 1] > Id::ZERO {
                         return Err(AddError::OutOfMemory);
                     }
                     self.delete_item(base, id);
-                    let added_id = self.upsert(base, value, id);
+                    let added_id = self.insert(base, value, id);
                     let aidx = added_id.to_usize();
                     self.items_slice(base)[aidx].meta.ref_count =
                         Id::from_usize(self.items_slice(base)[aidx].meta.ref_count.to_usize() + 1);
@@ -466,9 +503,10 @@ where
     ///
     /// # Safety
     ///
-    /// `0 < id < layout.cap`; the item's ref count must be >= `n`.
+    /// `0 < id < layout.cap`; the item's ref count must be >= `n` > 0.
     pub unsafe fn release_multiple(&mut self, base: *mut u8, id: Id, n: Id) {
         debug_assert!(id > Id::ZERO && id.to_usize() < self.layout.cap);
+        assert!(n > Id::ZERO);
         // SAFETY: per caller contract.
         unsafe {
             let item = &mut self.items_slice(base)[id.to_usize()];
@@ -526,6 +564,42 @@ where
         }
     }
 
+    /// Visit live entries in ascending ID order.
+    ///
+    /// # Safety
+    ///
+    /// The set's backing memory must remain valid and unmodified until the
+    /// iterator is dropped.
+    pub unsafe fn iter(&self, base: *mut u8) -> impl Iterator<Item = (Id, T)> + '_ {
+        // SAFETY: only issued IDs are read, and the caller keeps them stable.
+        let items = unsafe { self.items.ptr(base) };
+        (1..self.next_id.to_usize()).filter_map(move |idx| {
+            let item = unsafe { &*items.add(idx) };
+            (item.meta.ref_count != Id::ZERO).then_some((Id::from_usize(idx), item.value))
+        })
+    }
+
+    /// Search once around the issued IDs, resuming after the last hit.
+    unsafe fn reclaim_dead_id(&mut self, base: *mut u8) -> Option<Id> {
+        let mut idx = self.free_cursor.to_usize();
+        for _ in 1..self.next_id.to_usize() {
+            if idx >= self.next_id.to_usize() {
+                idx = 1;
+            }
+            // SAFETY: idx is an issued ID and the set has exclusive access.
+            unsafe {
+                if self.items_slice(base)[idx].meta.ref_count == Id::ZERO {
+                    let id = Id::from_usize(idx);
+                    self.delete_item(base, id);
+                    self.free_cursor = Id::from_usize(idx + 1);
+                    return Some(id);
+                }
+            }
+            idx += 1;
+        }
+        None
+    }
+
     /// Delete an item, removing it from the table and freeing its ID via
     /// backward-shift deletion. Port of `deleteItem`.
     unsafe fn delete_item(&mut self, base: *mut u8, id: Id) {
@@ -535,10 +609,11 @@ where
             let items = self.items_slice(base);
 
             let item = items[id.to_usize()];
-            if item.meta.bucket.to_usize() > self.layout.table_cap {
+            // A reaped ID's default bucket (Id::MAX) can be a real bucket.
+            if table.get(item.meta.bucket.to_usize()) != Some(&id) {
+                debug_assert!(item.meta.bucket == Id::MAX);
                 return;
             }
-            debug_assert!(table[item.meta.bucket.to_usize()] == id);
 
             if C::has_deleted() {
                 self.context.deleted(base, &item.value);
@@ -578,20 +653,6 @@ where
             }
 
             table[p] = Id::ZERO;
-        }
-    }
-
-    /// Find `value` or insert it with `new_id` if absent. Port of `upsert`.
-    unsafe fn upsert(&mut self, base: *mut u8, value: T, new_id: Id) -> Id {
-        // SAFETY: per caller contract of the calling method.
-        unsafe {
-            if let Some(id) = self.lookup(base, &value) {
-                if C::has_deleted() {
-                    self.context.deleted(base, &value);
-                }
-                return id;
-            }
-            self.insert(base, value, new_id)
         }
     }
 
@@ -647,7 +708,15 @@ where
                     break;
                 }
 
-                if items[id.to_usize()].meta.ref_count == Id::ZERO {
+                // A shorter probe here would hide later members of the chain.
+                let held_psl = if held_is_new {
+                    new_item.meta.psl
+                } else {
+                    items[held_id.to_usize()].meta.psl
+                };
+                if items[id.to_usize()].meta.ref_count == Id::ZERO
+                    && items[id.to_usize()].meta.psl <= held_psl
+                {
                     // Reap the dead item, reuse its bucket for our held item.
                     if C::has_deleted() {
                         let dead_val = items[id.to_usize()].value;
@@ -687,11 +756,6 @@ where
 
                 // Robin Hood: swap if resident is "richer" (lower PSL, or equal
                 // PSL and lower ref count).
-                let held_psl = if held_is_new {
-                    new_item.meta.psl
-                } else {
-                    items[held_id.to_usize()].meta.psl
-                };
                 let held_ref = if held_is_new {
                     new_item.meta.ref_count
                 } else {
@@ -741,5 +805,182 @@ where
 
             chosen_id
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Identity;
+    impl SetContext<u32> for Identity {
+        fn hash(&self, _: *const u8, value: &u32) -> u64 {
+            u64::from(*value)
+        }
+        fn eql(&self, _: *const u8, a: &u32, b: &u32) -> bool {
+            a == b
+        }
+    }
+    type Set = RefCountedSet<u32, u16, Identity>;
+
+    fn with_set(cap: usize, f: impl FnOnce(&mut Set, *mut u8)) {
+        let layout = Set::layout(cap);
+        let mut backing = vec![0u32; layout.total_size.div_ceil(4)];
+        let base = backing.as_mut_ptr().cast();
+        // SAFETY: u32 alignment suffices for the u16 table and u32 items.
+        let mut set = unsafe { Set::init_assume_zeroed(OffsetBuf::new(base), layout, Identity) };
+        f(&mut set, base);
+    }
+
+    #[test]
+    fn zero_capacity_lookup_and_add() {
+        with_set(0, |set, base| unsafe {
+            assert_eq!(set.lookup(base, &1), None);
+            assert_eq!(set.add(base, 1), Err(AddError::OutOfMemory));
+            assert_eq!(set.iter(base).next(), None);
+        });
+    }
+
+    #[test]
+    fn add_with_dead_id_deduplicates_without_inflating_count() {
+        with_set(8, |set, base| unsafe {
+            let live = set.add(base, 11).unwrap();
+            let dead = set.add(base, 22).unwrap();
+            set.add(base, 33).unwrap();
+            set.release(base, dead);
+            assert_eq!(set.add_with_id(base, 11, dead), Ok(Some(live)));
+            assert_eq!(set.ref_count(base, live), 2);
+            assert_eq!(set.count(), 2);
+            assert_eq!(set.iter(base).count(), set.count());
+            assert_eq!(set.add_with_id(base, 44, dead), Ok(None));
+            assert_eq!(set.ref_count(base, dead), 1);
+            assert_eq!(set.count(), 3);
+        });
+    }
+
+    #[test]
+    fn iterator_visits_live_entries_in_id_order() {
+        with_set(8, |set, base| unsafe {
+            let first = set.add(base, 11).unwrap();
+            let dead = set.add(base, 22).unwrap();
+            let last = set.add(base, 33).unwrap();
+            set.add(base, 11).unwrap();
+            set.release(base, dead);
+            assert!(set.iter(base).eq([(first, 11), (last, 33)]));
+        });
+    }
+
+    #[test]
+    fn reclaims_dead_ids_in_place() {
+        for cap in [3, 5, 16] {
+            with_set(cap, |set, base| unsafe {
+                let n = set.capacity() - 1;
+                let ids: Vec<_> = (0..n)
+                    .map(|i| set.add(base, 1000 + i as u32).unwrap())
+                    .collect();
+                assert_eq!(set.add(base, 5000), Err(AddError::OutOfMemory));
+                let mut reused: Vec<_> = ids.iter().step_by(2).copied().collect();
+                let threshold = (set.capacity() as f64 * 0.9) as usize;
+                for round in 0..200 {
+                    for id in reused.drain(..) {
+                        set.release(base, id);
+                    }
+                    let start = 100_000 + round * 1000;
+                    for j in 0..threshold - n / 2 {
+                        reused.push(set.add(base, start + j as u32).unwrap());
+                    }
+                    assert_eq!(set.count(), threshold);
+                    assert_eq!(set.add(base, 9000), Err(AddError::OutOfMemory));
+                    assert_eq!(set.next_id as usize, set.capacity());
+                    for (j, &id) in reused.iter().enumerate() {
+                        assert_eq!(set.lookup(base, &(start + j as u32)), Some(id));
+                        assert_eq!(set.ref_count(base, id), 1);
+                        assert!(!reused[..j].contains(&id));
+                    }
+                }
+                for i in (1..n).step_by(2) {
+                    assert_eq!(set.lookup(base, &(1000 + i as u32)), Some(ids[i]));
+                    assert_eq!(set.ref_count(base, ids[i]), 1);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn reaping_preserves_longer_probe_chains() {
+        with_set(8, |set, base| unsafe {
+            let a = set.add(base, 8).unwrap();
+            let b = set.add(base, 16).unwrap();
+            let c = set.add(base, 24).unwrap();
+            set.release(base, b);
+            // Bucket 1 is dead but still part of c's probe sequence.
+            let d = set.add(base, 1).unwrap();
+            assert_eq!(set.lookup(base, &8), Some(a));
+            assert_eq!(set.lookup(base, &24), Some(c));
+            assert_eq!(set.lookup(base, &1), Some(d));
+            assert_eq!(set.add(base, 24), Ok(c));
+            assert_eq!(set.ref_count(base, c), 2);
+            assert_eq!(set.count(), 3);
+        });
+    }
+
+    #[test]
+    fn trimming_reaped_id_preserves_last_bucket() {
+        with_set(u16::MAX as usize, |set, base| unsafe {
+            let last = set.add(base, 65535).unwrap();
+            let a = set.add(base, 10).unwrap();
+            let b = set.add(base, 20).unwrap();
+            set.release(base, a);
+            set.release(base, b);
+            assert_eq!(set.add_with_id(base, 20 + 65536, a), Ok(None));
+            // b is out of the table, its default bucket belongs to last.
+            assert_eq!(set.add(base, 30), Ok(b));
+            assert_eq!(set.lookup(base, &65535), Some(last));
+            assert_eq!(set.lookup(base, &(20 + 65536)), Some(a));
+            assert_eq!(set.lookup(base, &30), Some(b));
+            assert_eq!(set.count(), 3);
+        });
+    }
+
+    #[test]
+    fn reclaiming_reaped_id_preserves_last_bucket() {
+        with_set(u16::MAX as usize, |set, base| unsafe {
+            let n = set.capacity() as u16 - 1;
+            let offset = u32::from(u16::MAX - n);
+            for id in 1..=n {
+                assert_eq!(set.add(base, u32::from(id) + offset), Ok(id));
+            }
+            for id in 1..=n / 8 {
+                set.release(base, id);
+            }
+            // Inserting into ID 2's bucket with ID 1 leaves ID 2 detached.
+            assert_eq!(set.add(base, offset + 2 + 65536), Ok(1));
+            assert_eq!(set.add(base, 5), Ok(2));
+            assert_eq!(set.lookup(base, &65535), Some(n));
+            assert_eq!(set.lookup(base, &(offset + 2 + 65536)), Some(1));
+            assert_eq!(set.lookup(base, &5), Some(2));
+            assert_eq!(set.count(), usize::from(n - n / 8 + 2));
+        });
+    }
+
+    #[test]
+    fn reclaim_prefers_id_passed_over_by_insert() {
+        with_set(16, |set, base| unsafe {
+            for id in 1..set.capacity() {
+                assert_eq!(set.add(base, id as u32), Ok(id as u16));
+            }
+            set.release(base, 9);
+            set.release(base, 10);
+            assert_eq!(set.add(base, 13), Ok(9));
+            set.release(base, 3);
+            assert_eq!(set.add(base, 3 + 16), Ok(3));
+            set.release(base, 5);
+            assert_eq!(set.add(base, 14), Ok(10));
+            assert_eq!(set.lookup(base, &13), Some(9));
+            assert_eq!(set.lookup(base, &19), Some(3));
+            assert_eq!(set.lookup(base, &14), Some(10));
+            assert_eq!(set.lookup(base, &5), None);
+            assert_eq!(set.count(), set.capacity() - 2);
+        });
     }
 }

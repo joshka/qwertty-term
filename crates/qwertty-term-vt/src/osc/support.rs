@@ -5,13 +5,6 @@
 //! around the value" loop (`docs/analysis/osc.md`, "Per-parser structure"
 //! intro) — this module factors the common shape out once.
 
-/// The longest numeric OSC prefix (plus its trailing `;`) recognized by
-/// [`super::parsers::dispatch`], e.g. `"5522;"`. Used only to bound
-/// [`super::Parser::next`]'s safety cap when capture is not unbounded; the
-/// real per-command `MAX_BUF` check happens in `dispatch` against the body
-/// *after* the prefix, matching Zig's capture-starts-after-prefix timing.
-pub const MAX_PREFIX_LEN: usize = "5522;".len();
-
 /// Scan `metadata` for `key=value` pairs separated by `sep`, returning the
 /// (whitespace-trimmed) value for the first pair whose key exactly matches
 /// `key`, or `None` if not found. Case-sensitive key comparison (kitty's
@@ -60,24 +53,13 @@ pub fn read_key_value<'a>(metadata: &'a str, sep: char, key: &str) -> Option<&'a
 /// `context_signal.zig` `Field.read` (`context_signal.zig:137-195`) and
 /// `semantic_prompt.zig` `Option.read` (`semantic_prompt.zig:147-232`).
 pub fn read_semicolon_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
-    let mut remaining = raw;
-    loop {
-        if remaining.is_empty() {
-            return None;
-        }
-        let len = remaining.find(';').unwrap_or(remaining.len());
-        let full = &remaining[..len];
-        if let Some(eq) = full.find('=')
-            && &full[..eq] == key
-        {
-            return Some(&full[eq + 1..]);
-        }
-        if len < remaining.len() {
-            remaining = &remaining[len + 1..];
-        } else {
-            return None;
-        }
-    }
+    std::str::from_utf8(read_semicolon_bytes(raw.as_bytes(), key)?).ok()
+}
+
+/// Like [`read_semicolon_field`], for values that need not be UTF-8.
+pub fn read_semicolon_bytes<'a>(raw: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    raw.split(|b| *b == b';')
+        .find_map(|field| field.strip_prefix(key.as_bytes())?.strip_prefix(b"="))
 }
 
 #[cfg(test)]

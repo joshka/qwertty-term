@@ -325,6 +325,12 @@ fn csi_w_tab_ops() {
     assert_eq!(spy(b"\x1B[?5W").tab_reset, 1);
 }
 
+#[test]
+fn tab_clear_no_param_clears_current_stop() {
+    assert_eq!(spy(b"\x1b[g").tab_clear, [TabClear::Current]);
+    assert_eq!(spy(b"\x1b[0g").tab_clear, [TabClear::Current]);
+}
+
 // Zig: "stream: tab clear with overflowing param" (invalid, ignored).
 #[test]
 fn tab_clear_overflow_param() {
@@ -383,6 +389,7 @@ fn term(cols: u16, rows: u16) -> Stream<TerminalHandler> {
         rows,
         max_scrollback: 0,
         colors: Default::default(),
+        ..Options::default()
     });
     Stream::new(TerminalHandler::new(t))
 }
@@ -452,11 +459,17 @@ fn osc10_fg() {
 #[test]
 fn osc11_bg() {
     let mut s = term(10, 10);
+    let default = Some(Rgb::new(1, 2, 3));
+    s.handler.terminal.colors.background.default = default;
     s.feed(b"\x1b]11;rgb:00/ff/00\x1b\\");
     let bg = s.handler.terminal.colors.background.get().unwrap();
     assert_eq!((bg.r, bg.g, bg.b), (0x00, 0xff, 0x00));
     s.feed(b"\x1b]111\x1b\\");
-    assert!(s.handler.terminal.colors.background.get().is_none());
+    let bg = &mut s.handler.terminal.colors.background;
+    assert_eq!(bg.get(), default);
+    assert_eq!(bg.override_, None);
+    bg.default = Some(Rgb::new(4, 5, 6));
+    assert_eq!(bg.get(), bg.default);
 }
 
 // Zig: "OSC 12 set and reset cursor color"
@@ -466,6 +479,38 @@ fn osc12_cursor() {
     s.feed(b"\x1b]12;rgb:00/00/ff\x1b\\");
     let cur = s.handler.terminal.colors.cursor.get().unwrap();
     assert_eq!((cur.r, cur.g, cur.b), (0x00, 0x00, 0xff));
+    s.feed(b"\x1b]112\x1b\\");
+    assert_eq!(s.handler.terminal.colors.cursor.get(), None);
+}
+
+#[test]
+fn osc_color_query_responses() {
+    let mut s = term(10, 10);
+    s.feed(b"\x1b]10;?\x1b\\\x1b]11;?\x1b\\");
+    assert!(s.handler.take_output().is_empty());
+    s.feed(b"\x1b]4;2;rgb:12/34/56;2;?\x1b\\");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1b]4;2;rgb:1212/3434/5656\x1b\\"
+    );
+    s.feed(b"\x1b]10;rgb:01/02/03\x1b\\\x1b]11;rgb:04/05/06\x1b\\\x1b]12;rgb:07/08/09\x1b\\");
+    s.feed(b"\x1b]10;?;?;?\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1b]10;rgb:0101/0202/0303\x1b\\\x1b]11;rgb:0404/0505/0606\x1b\\\x1b]12;rgb:0707/0808/0909\x1b\\");
+    s.feed(b"\x1b]112\x1b\\\x1b]12;?\x07");
+    assert_eq!(s.handler.take_output(), b"\x1b]12;rgb:0101/0202/0303\x07");
+}
+
+#[test]
+fn palette_dirty_flag_set_on_color_change() {
+    let mut s = term(10, 10);
+    s.handler.terminal.flags.dirty.palette = false;
+    s.feed(b"\x1b]104\x1b\\");
+    assert!(!s.handler.terminal.flags.dirty.palette);
+    s.feed(b"\x1b]4;0;rgb:ff/00/00\x1b\\");
+    assert!(s.handler.terminal.flags.dirty.palette);
+    s.handler.terminal.flags.dirty.palette = false;
+    s.feed(b"\x1b]104;0\x1b\\");
+    assert!(s.handler.terminal.flags.dirty.palette);
 }
 
 // OSC 4 palette query: reply in the 16-bit `rgb:RRRR/GGGG/BBBB` form (each
@@ -888,16 +933,17 @@ fn osc22_sets_mouse_shape() {
     s.feed(b"\x1b]22;definitely-not-a-shape\x1b\\");
     assert_eq!(s.handler.terminal.mouse_shape, MouseShape::NwResize);
 
-    // RIS resets the shape to the default.
+    // RIS leaves the shape alone.
     s.feed(b"\x1bc");
-    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Text);
+    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::NwResize);
 }
 
 // XTWINOPS CSI 21 t reports the window title as `OSC l <title> ST`, empty when
-// no title is set. Always answerable (no size seam needed).
+// no title is set. The embedder must opt in to title readback.
 #[test]
 fn xtwinops_21t_title_report() {
     let mut s = term(10, 4);
+    s.handler.set_title_reporting(true);
     // No title yet -> empty report.
     s.feed(b"\x1b[21t");
     assert_eq!(s.handler.take_output(), b"\x1b]l\x1b\\");
@@ -947,27 +993,16 @@ fn xtwinops_size_report_ignores_extra_params() {
     assert!(s.handler.take_output().is_empty());
     s.feed(b"\x1b[18;99t");
     assert!(s.handler.take_output().is_empty());
-    // 21 (title) is always answerable but likewise only with exactly one param.
+    // Even when enabled, title reporting accepts exactly one parameter.
+    s.handler.set_title_reporting(true);
     s.feed(b"\x1b[21;2t");
     assert!(s.handler.take_output().is_empty());
 }
 
-// `title-report` config seam: `CSI 21 t` answers by default (libghostty-vt
-// parity), but the app can disable it (upstream's default, gated at the Surface
-// to prevent title read-back injection). Only the 21 t title report is gated;
-// 14/16/18 t geometry reports are unaffected.
 #[test]
-fn title_report_can_be_disabled() {
+fn title_report_requires_opt_in() {
     let mut s = term(10, 4);
-    s.feed(b"\x1b]2;secret\x1b\\");
-
-    // Default (enabled) -> reports.
-    s.feed(b"\x1b[21t");
-    assert_eq!(s.handler.take_output(), b"\x1b]lsecret\x1b\\");
-
-    // Disabled -> silent.
-    s.handler.set_title_reporting(false);
-    s.feed(b"\x1b[21t");
+    s.feed(b"\x1b]2;secret\x1b\\\x1b[21t");
     assert!(s.handler.take_output().is_empty());
 
     // Geometry reports remain answerable when a cell size is present.
@@ -975,10 +1010,90 @@ fn title_report_can_be_disabled() {
     s.feed(b"\x1b[18t");
     assert_eq!(s.handler.take_output(), b"\x1b[8;4;10t");
 
-    // Re-enabled -> reports again.
     s.handler.set_title_reporting(true);
     s.feed(b"\x1b[21t");
     assert_eq!(s.handler.take_output(), b"\x1b]lsecret\x1b\\");
+    s.handler.set_title_reporting(false);
+    s.feed(b"\x1b[21t");
+    assert!(s.handler.take_output().is_empty());
+}
+
+#[test]
+fn decrqm_ansi_across_feed_boundaries() {
+    let mut s = term(80, 24);
+    for (number, mode) in [
+        (2, Mode::DisableKeyboard),
+        (4, Mode::Insert),
+        (12, Mode::SendReceiveMode),
+        (20, Mode::Linefeed),
+    ] {
+        let query = format!("\x1b[{number}$p");
+        for (set, state) in [('l', 2), ('h', 1), ('l', 2)] {
+            s.feed(format!("\x1b[{number}{set}").as_bytes());
+            let expected = format!("\x1b[{number};{state}$y");
+            for split in 0..=query.len() {
+                let (first, rest) = query.as_bytes().split_at(split);
+                s.feed(first);
+                if !rest.is_empty() {
+                    assert!(s.handler.output.is_empty());
+                }
+                s.feed(rest);
+                assert_eq!(s.handler.take_output(), expected.as_bytes());
+                assert_eq!(s.handler.terminal.modes.get(mode), set == 'h');
+            }
+        }
+    }
+}
+
+#[test]
+fn decrqm_ansi_and_dec_reports() {
+    let mut s = term(80, 24);
+    s.feed(b"\x1b[4h\x1b[?4l\x1b[4$p\x1b[?4$p");
+    assert_eq!(s.handler.take_output(), b"\x1b[4;1$y\x1b[?4;2$y");
+    s.feed(b"\x1b[?7$p\x1b[?7l\x1b[?7$p");
+    assert_eq!(s.handler.take_output(), b"\x1b[?7;1$y\x1b[?7;2$y");
+
+    // DECECM and these unsupported ANSI modes are permanently reset.
+    s.feed(b"\x1b[?117$p");
+    assert_eq!(s.handler.take_output(), b"\x1b[?117;4$y");
+    for number in [1, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19] {
+        assert_eq!(modes::mode_from_int(number, true), None);
+        s.feed(format!("\x1b[{number}$p").as_bytes());
+        assert_eq!(
+            s.handler.take_output(),
+            format!("\x1b[{number};4$y").as_bytes()
+        );
+    }
+
+    // A high bit in the raw parameter must not alias a known mode.
+    for id in ["9999", "?9999", "32772", "?32775", "65535", "?65535"] {
+        s.feed(format!("\x1b[{id}$p").as_bytes());
+        assert_eq!(s.handler.take_output(), format!("\x1b[{id};0$y").as_bytes());
+    }
+}
+
+#[test]
+fn decrqm_ignores_malformed_requests() {
+    let mut s = term(80, 24);
+    for request in [
+        "4p", "?4p", "4!p", "4 p", ">4$p", "?4!p", "$p", "?$p", "4;20$p", "?4;7$p", "4:20$p",
+    ] {
+        s.feed(format!("\x1b[{request}").as_bytes());
+        assert!(s.handler.output.is_empty(), "{request}");
+    }
+}
+
+#[test]
+fn xtqmodkeys_reports_modify_other_keys() {
+    let mut s = term(20, 4);
+    s.feed(b"\x1b[?4m");
+    assert_eq!(s.handler.take_output(), b"\x1b[>4;1m");
+    s.feed(b"\x1b[>4;2m\x1b[?4m");
+    assert_eq!(s.handler.take_output(), b"\x1b[>4;2m");
+    s.feed(b"\x1b[>4m\x1b[?4m");
+    assert_eq!(s.handler.take_output(), b"\x1b[>4;1m");
+    s.feed(b"\x1b[?0m\x1b[?1m\x1b[?2m\x1b[?4;2m");
+    assert!(s.handler.take_output().is_empty());
 }
 
 // XTMODKEYS `CSI > 4 ; 2 m` enables modify-other-keys mode 2; every other
@@ -1109,14 +1224,62 @@ fn osc52_write_keeps_only_the_latest() {
     );
 }
 
-// Zig: "kitty color protocol set palette" — OSC 21 is a seam in this chunk
-// (the kitty_color handler is a no-op); assert it doesn't corrupt state.
 #[test]
-fn kitty_color_set_palette_seam() {
+fn kitty_color_set_and_reset_palette() {
     let mut s = term(10, 10);
+    let original = s.handler.terminal.colors.palette.current[5];
+    s.handler.terminal.flags.dirty.palette = false;
     s.feed(b"\x1b]21;5=rgb:ff/00/ff\x1b\\");
-    s.feed(b"ok");
-    assert_eq!(s.handler.terminal.plain_string(), "ok");
+    assert_eq!(
+        s.handler.terminal.colors.palette.current[5],
+        Rgb::new(255, 0, 255)
+    );
+    assert!(s.handler.terminal.colors.palette.mask.is_set(5));
+    assert!(s.handler.terminal.flags.dirty.palette);
+    s.feed(b"\x1b]21;5=\x1b\\");
+    assert_eq!(s.handler.terminal.colors.palette.current[5], original);
+    assert!(!s.handler.terminal.colors.palette.mask.is_set(5));
+}
+
+#[test]
+fn kitty_color_set_and_reset_dynamic() {
+    let mut s = term(10, 10);
+    s.feed(b"\x1b]21;foreground=rgb:12/34/56;background=rgb:78/9a/bc;cursor=rgb:de/f0/12\x1b\\");
+    let colors = &s.handler.terminal.colors;
+    assert_eq!(colors.foreground.get(), Some(Rgb::new(0x12, 0x34, 0x56)));
+    assert_eq!(colors.background.get(), Some(Rgb::new(0x78, 0x9a, 0xbc)));
+    assert_eq!(colors.cursor.get(), Some(Rgb::new(0xde, 0xf0, 0x12)));
+    s.feed(b"\x1b]21;foreground=\x1b\\");
+    assert_eq!(s.handler.terminal.colors.foreground.get(), None);
+}
+
+#[test]
+fn kitty_color_query_responses() {
+    let mut s = term(10, 10);
+    s.feed(b"\x1b]21;background=?\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1b]21;background=\x1b\\");
+    s.feed(b"\x1b]21;foreground=rgb:12/34/56;2=rgb:aa/bb/cc\x1b\\");
+    s.feed(b"\x1b]21;foreground=?;background=?;2=?\x1b\\");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1b]21;foreground=rgb:12/34/56;background=;2=rgb:aa/bb/cc\x1b\\"
+    );
+}
+
+#[test]
+fn kitty_color_kind_and_index() {
+    use osc::{KittyColorKind as Kind, KittyColorSpecial as Special};
+    assert_eq!(Kind::parse("1_0"), None);
+    assert_eq!(Kind::parse("10"), Some(Kind::Palette(10)));
+    assert_eq!(
+        Kind::parse("selection_foreground"),
+        Some(Kind::Special(Special::SelectionForeground))
+    );
+    assert_eq!(Kind::Palette(42).to_string(), "42");
+    assert_eq!(Kind::Special(Special::Foreground).to_string(), "foreground");
+    assert!(Kind::Palette(42).has_terminal_query_color());
+    assert!(Kind::Special(Special::Foreground).has_terminal_query_color());
+    assert!(!Kind::Special(Special::SelectionBackground).has_terminal_query_color());
 }
 
 // OSC 2 window title.
@@ -1148,17 +1311,53 @@ fn cpr_reply() {
     assert_eq!(out, b"\x1B[3;5R");
 }
 
-// The private form `CSI ? 6 n` is NOT a CPR request — upstream's entry table
-// only accepts `CSI 6 n` (question=false). We must stay silent, not reply CPR.
 #[test]
-fn dsr_private_6_is_rejected() {
+fn decxcpr_extended_cursor_position() {
     let mut s = term(80, 24);
-    s.feed(b"\x1B[3;5H");
-    s.feed(b"\x1B[?6n");
-    assert!(
-        s.handler.take_output().is_empty(),
-        "CSI ? 6 n must not produce a CPR reply"
-    );
+    s.feed(b"\x1b[5;3H\x1b[?6n");
+    assert_eq!(s.handler.take_output(), b"\x1b[?5;3;1R");
+}
+
+#[test]
+fn cpr_and_decxcpr_relative_to_origin() {
+    let mut s = term(80, 24);
+    s.feed(b"\x1b[5;20r\x1b[?69h\x1b[4;60s\x1b[?6h\x1b[3;5H\x1b[6n\x1b[?6n");
+    assert_eq!(s.handler.take_output(), b"\x1b[3;5R\x1b[?3;5;1R");
+}
+
+#[test]
+fn decdsr_hardware_status() {
+    let mut s = term(80, 24);
+    for (request, reply) in [
+        ("5", "\x1b[0n"),
+        ("?15", "\x1b[?13n"),
+        ("?25", "\x1b[?21n"),
+        ("?26", "\x1b[?27;0n"),
+        ("?55", "\x1b[?50n"),
+        ("?56", "\x1b[?57;0n"),
+        ("?62", "\x1b[0*{"),
+        ("?63", "\x1bP0!~0000\x1b\\"),
+        ("?63;123", "\x1bP123!~0000\x1b\\"),
+        ("?63;65535", "\x1bP65535!~0000\x1b\\"),
+        ("?75", "\x1b[?70n"),
+        ("?85", "\x1b[?83n"),
+    ] {
+        s.feed(format!("\x1b[{request}n").as_bytes());
+        assert_eq!(s.handler.take_output(), reply.as_bytes(), "{request}");
+    }
+    // Only the private memory checksum request accepts a second parameter.
+    s.feed(b"\x1b[n\x1b[?26;1n\x1b[?63;1;2n\x1b[?64n\x1b[63n\x1b[6;2n");
+    assert!(s.handler.take_output().is_empty());
+}
+
+#[test]
+fn readonly_ignores_device_queries() {
+    let mut s = term(80, 24);
+    s.handler.set_write_pty_enabled(false);
+    s.feed(b"\x1b[5n\x1b[6n\x1b[?6n\x1b[?996n\x1b[?998n\x1b[?26n\x1b[?63;1n");
+    s.feed(b"\x1b[c\x1b[>c\x1b[=c\x1b[?7$p\x1b[4$pTest");
+    assert!(s.handler.take_output().is_empty());
+    assert_eq!(s.handler.terminal.plain_string(), "Test");
 }
 
 // `CSI ? 996 n` (DSR color-scheme) with no scheme set stays silent, mirroring
@@ -1198,6 +1397,53 @@ fn decrqss_sgr_reply() {
     s.feed(b"\x1B[1;31m");
     s.feed(b"\x1BP$qm\x1B\\");
     assert_eq!(s.handler.take_output(), b"\x1BP1$r0;1;31m\x1B\\");
+}
+
+#[test]
+fn decrqss_responses() {
+    let mut s = term(80, 24);
+    s.feed(b"\x1b[0;1;3;4:3;38;5;100;48;2;1;2;3m\x1bP$qm\x1b\\");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1bP1$r0;1;3;4:3;38:5:100;48:2::1:2:3m\x1b\\"
+    );
+
+    // An oversized request is discarded. The next request still succeeds.
+    s.feed(b"\x1b[0;53m\x1bP$qfoob\x1b\\\x1bP$qm\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1bP1$r0;53m\x1b\\");
+
+    s.feed(b"\x1b[5;20r\x1bP$qr\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1bP1$r5;20r\x1b\\");
+}
+
+#[test]
+fn decrqss_largest_response() {
+    let mut s = term(80, 24);
+    s.feed(b"\x1b[1;2;3;4:5;5;7;8;9;53m\x1b[38;2;255;255;255;48;2;255;255;255m\x1bP$qm\x1b\\");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1bP1$r0;1;2;3;4:5;53;5;7;8;9;38:2::255:255:255;48:2::255:255:255m\x1b\\"
+    );
+}
+
+#[test]
+fn decrqss_modify_other_keys() {
+    let mut s = term(20, 4);
+    s.feed(b"\x1bP$q>4m\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1bP1$r>4;1m\x1b\\");
+    s.feed(b"\x1b[>4;2m\x1bP$q>4m\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1bP1$r>4;2m\x1b\\");
+    s.feed(b"\x1bP$q>0m\x1b\\");
+    assert_eq!(s.handler.take_output(), b"\x1bP0$r\x1b\\");
+}
+
+#[test]
+fn dcs_queries_without_write_effect() {
+    let mut s = term(20, 4);
+    s.handler.set_terminfo_name(b"xterm-256color");
+    s.handler.set_write_pty_enabled(false);
+    s.feed(b"\x1bP$qm\x1b\\\x1bP+q544E;616D\x1b\\");
+    assert!(s.handler.take_output().is_empty());
 }
 
 // An unrecognized DECRQSS setting still gets a reply: the invalid form
@@ -1280,6 +1526,46 @@ fn xtgettcap_unknown_only_is_silent() {
     assert_eq!(s.handler.take_output(), b"");
 }
 
+#[test]
+fn xtgettcap_terminfo_name() {
+    let mut s = term(20, 4);
+    let query = b"\x1bP+q544e\x1b\\";
+    s.feed(query);
+    assert!(s.handler.take_output().is_empty());
+
+    s.handler.set_terminfo_name(b"xterm-256color");
+    s.feed(query);
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1bP1+r544E=787465726D2D323536636F6C6F72\x1b\\"
+    );
+
+    s.handler.set_terminfo_name(&[b'a'; 128]);
+    s.feed(query);
+    assert_eq!(
+        s.handler.take_output(),
+        format!("\x1bP1+r544E={}\x1b\\", "61".repeat(128)).as_bytes()
+    );
+
+    for name in [b"".as_slice(), &[b'a'; 129]] {
+        s.handler.set_terminfo_name(name);
+        s.feed(b"\x1bP+q544E;436F\x1b\\");
+        assert_eq!(s.handler.take_output(), b"\x1bP1+r436F=323536\x1b\\");
+    }
+}
+
+#[test]
+fn xtgettcap_responses() {
+    let mut s = term(20, 4);
+    // Boolean am, malformed keys, numeric Co, and overline on/off (Smol, Rmol).
+    s.feed(b"\x1bP+q616d;WHO;5;GG;436f;536d6f6c;526d6f6c\x1b\\");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1bP1+r616D\x1b\\\x1bP1+r436F=323536\x1b\\\
+          \x1bP1+r536D6F6C=1B5B35336D\x1b\\\x1bP1+r526D6F6C=1B5B35356D\x1b\\"
+    );
+}
+
 // VPR / CUP with a param past the grid (and past u16) must clamp to the last
 // row, not truncate to the top. `set_cursor_pos` clamps in `usize` before
 // narrowing; casting the request to CellCountInt first wrapped 65536 -> 0.
@@ -1332,6 +1618,83 @@ fn da_primary_reply() {
     let mut s = term(20, 4);
     s.feed(b"\x1B[c");
     assert_eq!(s.handler.take_output(), b"\x1b[?62;22c");
+}
+
+struct DeviceEffects(Attributes);
+
+impl Effects for DeviceEffects {
+    fn supports(&self, kind: EffectKind) -> bool {
+        matches!(kind, EffectKind::WritePty | EffectKind::DeviceAttributes)
+    }
+
+    fn write_pty(&mut self, ctx: &mut TerminalHandler, bytes: &[u8]) {
+        ctx.output.extend_from_slice(bytes);
+    }
+
+    fn device_attributes(&mut self, _: &mut TerminalHandler) -> Option<Attributes> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn device_attributes_reports() {
+    let mut s = term(20, 4);
+    s.handler
+        .set_effects(Box::new(DeviceEffects(Attributes::default())));
+    s.feed(b"\x1b[c\x1b[>c\x1b[=c");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1b[?62;22c\x1b[>1;0;0c\x1bP!|00000000\x1b\\"
+    );
+}
+
+#[test]
+fn device_attributes_custom_response() {
+    let mut s = term(20, 4);
+    s.handler.set_effects(Box::new(DeviceEffects(Attributes {
+        conformance_level: 64,
+        features: vec![22, 52],
+        device_type: 41,
+        firmware_version: 100,
+        rom_cartridge: 0,
+        unit_id: 0xabcd,
+    })));
+    s.feed(b"\x1b[c\x1b[>c\x1b[=c");
+    assert_eq!(
+        s.handler.take_output(),
+        b"\x1b[?64;22;52c\x1b[>41;100;0c\x1bP!|0000ABCD\x1b\\"
+    );
+}
+
+#[test]
+fn device_attributes_preserve_rust_feature_list() {
+    let mut s = term(20, 4);
+    s.handler.set_effects(Box::new(DeviceEffects(Attributes {
+        features: vec![22; 65],
+        ..Attributes::default()
+    })));
+    s.feed(b"\x1b[c");
+    assert_eq!(
+        s.handler.take_output(),
+        format!("\x1b[?62{}c", ";22".repeat(65)).as_bytes()
+    );
+}
+
+#[test]
+fn decdsr_keyboard_conformance() {
+    let mut s = term(20, 4);
+    for (conformance_level, reply) in [
+        (62, "\x1b[?27;0n"),
+        (63, "\x1b[?27;0;0n"),
+        (64, "\x1b[?27;0;0;0n"),
+    ] {
+        s.handler.set_effects(Box::new(DeviceEffects(Attributes {
+            conformance_level,
+            ..Attributes::default()
+        })));
+        s.feed(b"\x1b[?26n");
+        assert_eq!(s.handler.take_output(), reply.as_bytes());
+    }
 }
 
 // -------------------------------------------------------------------------
@@ -1539,6 +1902,28 @@ fn fastpath_malformed_utf8_defers_to_dfa() {
     let input: &[u8] = b"ok\xC0\xAF\xE0\x80\xAF\xF0\x80\x80\xAF\
 \xED\xA0\x80\xF4\x90\x80\x80mid\x80\x81\xFE\xFF\xC2tail\xE4\xB8\x80\x1bMz\xF0\x9F\x99\x82";
     assert_fastpath_equiv(16, 6, input);
+}
+
+/// ASCII runs around the length that decides whether they are decoded with the
+/// text next to them, before, between and after it, ended by a control, malformed
+/// UTF-8 or nothing.
+#[test]
+fn fastpath_ascii_runs_next_to_other_text() {
+    let ascii = b"0123456789abcdefghij\x7Fklmnopqrstuvwxyz";
+    let lens = [1, 7, 8, ASCII_RUN_MIN - 1, ASCII_RUN_MIN, 36];
+    for len in if cfg!(miri) { &lens[3..5] } else { &lens } {
+        for end in ["", "\r\n", "\x1b[1m", "\u{85}"].map(str::as_bytes) {
+            let run = &ascii[..*len];
+            for other in ["é".as_bytes(), "好".as_bytes(), b"\xE4\xB8", b"\xFF"] {
+                let input = [run, other, run, end, other, run, other, end, run].concat();
+                assert_fastpath_equiv(11, 5, &input);
+            }
+        }
+    }
+    // More codepoints than the decode buffer holds.
+    if !cfg!(miri) {
+        assert_fastpath_equiv(80, 24, "é0123456好 ".repeat(1500).as_bytes());
+    }
 }
 
 #[test]
@@ -1859,9 +2244,7 @@ fn csi_t_pop_title() {
     assert_eq!(spy(b"\x1b[23;0;5t").title_pop, Some(5));
 }
 
-// Zig: "stream: invalid CSI t" — an unimplemented op (19) routes nowhere. Also
-// covers the size-report ops (14/16/18/21) which are a documented seam here
-// (they need a pixel-geometry size effect this chunk's Terminal does not own).
+// Size and title queries must not mutate the title stack.
 #[test]
 fn csi_t_seam_ops_route_nowhere() {
     for input in [
@@ -2192,3 +2575,8 @@ fn suppress_print_drops_ground_text_but_keeps_control_sequences() {
     s.feed(b"after");
     assert_eq!(s.terminal().plain_string().trim_end(), "after");
 }
+
+mod basic;
+mod controls;
+mod dec;
+mod reports;

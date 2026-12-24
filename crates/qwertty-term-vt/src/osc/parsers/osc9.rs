@@ -3,27 +3,44 @@
 
 use crate::osc::{Command, ConemuChangeTabTitle, ProgressReport, ProgressState};
 
+use crate::parse_int::parse_unsigned;
+
 use super::semantic_prompt;
 
 /// Parse OSC 9. Port of `osc9.zig` `parse`. `rest` is the body after the
-/// `9` prefix, e.g. for `9;1;420` this is called with `";1;420"`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
-
-    if let Some(cmd) = try_conemu(data) {
-        return Some(cmd);
-    }
+/// `9` prefix, e.g. for `9;1;420` this is called with `";1;420"`. `full` is
+/// true if the body fills the whole capture.
+pub fn parse(rest: &[u8], full: bool) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
 
     // Not a recognized ConEmu shape: the entire body is an iTerm2-style
     // desktop notification with an empty title.
-    Some(Command::ShowDesktopNotification {
-        title: String::new(),
-        body: data.to_string(),
-    })
+    let cmd = try_conemu(data).unwrap_or_else(|| Command::ShowDesktopNotification {
+        title: Vec::new(),
+        body: data.to_vec(),
+    });
+
+    // Zig appends a NUL to the string payloads, which fails if the capture is
+    // full.
+    let has_string = matches!(
+        cmd,
+        Command::ConemuComment(_)
+            | Command::ConemuShowMessageBox(_)
+            | Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Value(_))
+            | Command::ConemuGuimacro(_)
+            | Command::ConemuRunProcess(_)
+            | Command::ConemuOutputEnvironmentVariable(_)
+            | Command::ReportPwd { .. }
+            | Command::ShowDesktopNotification { .. }
+    );
+    (!(full && has_string)).then_some(cmd)
 }
 
-fn try_conemu(data: &str) -> Option<Command> {
-    let bytes = data.as_bytes();
+fn try_conemu(bytes: &[u8]) -> Option<Command> {
+    // Only for the ConEmu strings, which nothing uses yet. The bytes before
+    // them are ASCII, so offsets are the same in both.
+    let text = String::from_utf8_lossy(bytes);
+    let data = text.as_ref();
     if bytes.is_empty() {
         return None;
     }
@@ -35,7 +52,7 @@ fn try_conemu(data: &str) -> Option<Command> {
             match bytes[1] {
                 // 9;1 sleep
                 b';' => {
-                    let duration_ms = data[2..].parse::<u16>().unwrap_or(100).min(10_000);
+                    let duration_ms = parse_unsigned::<u16>(&data[2..]).unwrap_or(100).min(10_000);
                     Some(Command::ConemuSleep { duration_ms })
                 }
                 // 9;10 xterm keyboard/output emulation
@@ -121,7 +138,7 @@ fn try_conemu(data: &str) -> Option<Command> {
                     if bytes.len() < 4 || bytes[3] != b';' {
                         None
                     } else {
-                        data[4..].parse::<u32>().ok().map(|v| v.clamp(0, 100) as u8)
+                        parse_unsigned::<u64>(&data[4..]).map(|v| v.min(100) as u8)
                     }
                 }
             };
@@ -161,7 +178,7 @@ fn try_conemu(data: &str) -> Option<Command> {
                 return None;
             }
             Some(Command::ReportPwd {
-                value: data[2..].to_string(),
+                value: bytes[2..].to_vec(),
             })
         }
         _ => None,
@@ -181,14 +198,31 @@ mod tests {
         p.end(Some(0x1b))
     }
 
+    // Zig has no test for this: a string body that leaves no room for the NUL
+    // is dropped, while commands without a string payload are not.
+    #[test]
+    fn full_capture_drops_string_payloads() {
+        let max = osc::MAX_BUF;
+        let body =
+            |prefix: &str, len: usize| format!("9;{prefix}{}", "a".repeat(len - prefix.len()));
+        for prefix in ["", "1;1;", "11;", "2;", "3;", "6;", "7;", "8;", "9;"] {
+            assert!(run(&body(prefix, max - 1)).is_some(), "{prefix:?}");
+            if prefix == "1;1;" {
+                assert!(run(&body(prefix, max)).is_some(), "{prefix:?}");
+            } else {
+                assert_eq!(run(&body(prefix, max)), None, "{prefix:?}");
+            }
+        }
+    }
+
     // Zig: "OSC 9: show desktop notification".
     #[test]
     fn show_desktop_notification() {
         assert_eq!(
             run("9;Hello world"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "Hello world".to_string()
+                title: Vec::new(),
+                body: b"Hello world".to_vec()
             })
         );
     }
@@ -199,8 +233,8 @@ mod tests {
         assert_eq!(
             run("9;H"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "H".to_string()
+                title: Vec::new(),
+                body: b"H".to_vec()
             })
         );
     }
@@ -244,8 +278,8 @@ mod tests {
         assert_eq!(
             run("9;1"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "1".to_string()
+                title: Vec::new(),
+                body: b"1".to_vec()
             })
         );
     }
@@ -256,8 +290,8 @@ mod tests {
         assert_eq!(
             run("9;1a"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "1a".to_string()
+                title: Vec::new(),
+                body: b"1a".to_vec()
             })
         );
     }
@@ -277,8 +311,8 @@ mod tests {
         assert_eq!(
             run("9;2"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "2".to_string()
+                title: Vec::new(),
+                body: b"2".to_vec()
             })
         );
     }
@@ -307,8 +341,8 @@ mod tests {
         assert_eq!(
             run("9;2"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "2".to_string()
+                title: Vec::new(),
+                body: b"2".to_vec()
             })
         );
     }
@@ -319,8 +353,8 @@ mod tests {
         assert_eq!(
             run("9;2a"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "2a".to_string()
+                title: Vec::new(),
+                body: b"2a".to_vec()
             })
         );
     }
@@ -362,8 +396,8 @@ mod tests {
         assert_eq!(
             run("9;3"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "3".to_string()
+                title: Vec::new(),
+                body: b"3".to_vec()
             })
         );
     }
@@ -374,8 +408,8 @@ mod tests {
         assert_eq!(
             run("9;3a"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "3a".to_string()
+                title: Vec::new(),
+                body: b"3a".to_vec()
             })
         );
     }
@@ -542,8 +576,8 @@ mod tests {
         assert_eq!(
             run("9;4"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "4".to_string()
+                title: Vec::new(),
+                body: b"4".to_vec()
             })
         );
     }
@@ -554,8 +588,8 @@ mod tests {
         assert_eq!(
             run("9;4;"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "4;".to_string()
+                title: Vec::new(),
+                body: b"4;".to_vec()
             })
         );
     }
@@ -566,8 +600,8 @@ mod tests {
         assert_eq!(
             run("9;4;5"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "4;5".to_string()
+                title: Vec::new(),
+                body: b"4;5".to_vec()
             })
         );
     }
@@ -578,8 +612,8 @@ mod tests {
         assert_eq!(
             run("9;4;5a"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "4;5a".to_string()
+                title: Vec::new(),
+                body: b"4;5a".to_vec()
             })
         );
     }
@@ -617,8 +651,8 @@ mod tests {
         assert_eq!(
             run("9;6"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "6".to_string()
+                title: Vec::new(),
+                body: b"6".to_vec()
             })
         );
     }
@@ -644,8 +678,8 @@ mod tests {
         assert_eq!(
             run("9;7"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "7".to_string()
+                title: Vec::new(),
+                body: b"7".to_vec()
             })
         );
     }
@@ -674,8 +708,8 @@ mod tests {
         assert_eq!(
             run("9;8"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "8".to_string()
+                title: Vec::new(),
+                body: b"8".to_vec()
             })
         );
     }
@@ -686,7 +720,7 @@ mod tests {
         assert_eq!(
             run("9;9;ab"),
             Some(Command::ReportPwd {
-                value: "ab".to_string()
+                value: b"ab".to_vec()
             })
         );
     }
@@ -697,8 +731,8 @@ mod tests {
         assert_eq!(
             run("9;9"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "9".to_string()
+                title: Vec::new(),
+                body: b"9".to_vec()
             })
         );
     }
@@ -769,8 +803,8 @@ mod tests {
         assert_eq!(
             run("9;10;4"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "10;4".to_string()
+                title: Vec::new(),
+                body: b"10;4".to_vec()
             })
         );
     }
@@ -781,8 +815,8 @@ mod tests {
         assert_eq!(
             run("9;10;"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "10;".to_string()
+                title: Vec::new(),
+                body: b"10;".to_vec()
             })
         );
     }
@@ -793,8 +827,8 @@ mod tests {
         assert_eq!(
             run("9;10;abc"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "10;abc".to_string()
+                title: Vec::new(),
+                body: b"10;abc".to_vec()
             })
         );
     }
@@ -814,8 +848,8 @@ mod tests {
         assert_eq!(
             run("9;11"),
             Some(Command::ShowDesktopNotification {
-                title: String::new(),
-                body: "11".to_string()
+                title: Vec::new(),
+                body: b"11".to_vec()
             })
         );
     }
@@ -830,5 +864,23 @@ mod tests {
     #[test]
     fn conemu_mark_prompt_start_2() {
         assert!(matches!(run("9;12;abc"), Some(Command::SemanticPrompt(_))));
+    }
+
+    // Zig: osc9.zig "OSC 9: numeric fields reject digit separators".
+    #[test]
+    fn numeric_fields_reject_digit_separators() {
+        assert_eq!(
+            parse(b";1;4_2", false),
+            Some(Command::ConemuSleep { duration_ms: 100 })
+        );
+        for (value, progress) in [("4_2", None), ("+42", None), ("99999999999", Some(100))] {
+            assert_eq!(
+                parse(format!(";4;1;{value}").as_bytes(), false),
+                Some(Command::ConemuProgressReport(ProgressReport {
+                    state: ProgressState::Set,
+                    progress,
+                }))
+            );
+        }
     }
 }

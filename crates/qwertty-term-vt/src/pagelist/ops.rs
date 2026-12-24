@@ -3,10 +3,10 @@
 
 use super::iter::Direction;
 use super::pin::{Overflow, Pin};
-use super::{Node, PageList, Viewport, initial_capacity, std_size};
+use super::{Node, PageList, Viewport, std_size};
 use crate::highlight::Untracked;
 use crate::page::size::CellCountInt;
-use crate::page::{Capacity, Page, SemanticContent};
+use crate::page::{Capacity, CloneFromError, Page, SemanticContent};
 use crate::point::{Point, Tag};
 
 /// Which capacity dimension to grow. Port of `IncreaseCapacity`.
@@ -15,7 +15,24 @@ pub enum IncreaseCapacity {
     Styles,
     GraphemeBytes,
     HyperlinkBytes,
+    HyperlinkCells,
     StringBytes,
+}
+
+impl IncreaseCapacity {
+    /// A rehash rebuilds the sets without growing a dimension.
+    pub(crate) fn for_clone_error(err: CloneFromError) -> Option<Self> {
+        match err {
+            CloneFromError::StyleSetNeedsRehash | CloneFromError::HyperlinkSetNeedsRehash => None,
+            CloneFromError::StyleSetOutOfMemory => Some(Self::Styles),
+            CloneFromError::StringAllocOutOfMemory => Some(Self::StringBytes),
+            CloneFromError::HyperlinkSetOutOfMemory => Some(Self::HyperlinkBytes),
+            CloneFromError::HyperlinkMapOutOfMemory => Some(Self::HyperlinkCells),
+            CloneFromError::GraphemeMapOutOfMemory | CloneFromError::GraphemeAllocOutOfMemory => {
+                Some(Self::GraphemeBytes)
+            }
+        }
+    }
 }
 
 /// Scrollbar state. Port of `PageList.Scrollbar`.
@@ -78,9 +95,8 @@ impl PageList {
     /// Create a new page node (not added to the list; updates byte accounting).
     /// Port of `createPage`.
     pub(crate) fn create_page(&mut self, cap: Capacity) -> *mut Node {
-        let page = Page::init(cap);
-        let byte_len = page.byte_len();
-        let node = self.pool.create_node(page, self.page_serial);
+        let node = self.pool.allocate_node(cap, self.page_serial);
+        let byte_len = unsafe { (*node).data.byte_len() };
         self.page_serial += 1;
         self.page_size += byte_len;
         // The freshly created page has 0 rows.
@@ -97,6 +113,63 @@ impl PageList {
         let byte_len = unsafe { (*node).data.byte_len() };
         self.page_size -= byte_len;
         unsafe { self.pool.destroy_node(node) };
+    }
+
+    /// Change the byte budget immediately. Zero disables scrolling into history.
+    pub fn set_max_bytes(&mut self, max: Option<usize>) {
+        self.explicit_max_size = max.unwrap_or(usize::MAX);
+        self.enforce_bytes();
+        if max == Some(0) {
+            self.viewport = Viewport::Active;
+        }
+        self.assert_integrity();
+    }
+
+    /// Change the physical history row limit independently of the byte budget.
+    pub fn set_max_lines(&mut self, max: Option<usize>) {
+        self.explicit_max_lines = max.unwrap_or(usize::MAX);
+        self.enforce_lines();
+        self.assert_integrity();
+    }
+
+    fn enforce_bytes(&mut self) {
+        let max = self.max_size();
+        if self.page_size > max {
+            self.prune_history(|list| list.page_size > max);
+        }
+    }
+
+    pub(super) fn enforce_lines(&mut self) {
+        let max = self.max_lines().saturating_add(self.rows as usize);
+        if self.total_rows > max {
+            self.prune_history(|list| list.total_rows > max);
+        }
+    }
+
+    /// Remove only complete historical pages. Reconcile cached offsets once
+    /// after all tracked pins have reached their final destination.
+    fn prune_history(&mut self, exceeded: impl Fn(&Self) -> bool) {
+        let mut removed = 0;
+        while self.total_rows > self.rows as usize && exceeded(self) {
+            let first = self.pages.first;
+            let rows = unsafe { (*first).data.size.rows as usize };
+            if rows > self.total_rows - self.rows as usize {
+                break;
+            }
+            for &p in &self.tracked_pins {
+                unsafe {
+                    if (*p).node == first {
+                        (*p).garbage = true;
+                    }
+                }
+            }
+            self.erase_page(first);
+            self.total_rows -= rows;
+            removed += rows;
+        }
+        if removed > 0 {
+            self.fixup_viewport(removed);
+        }
     }
 
     // ---- grow ----
@@ -117,19 +190,23 @@ impl PageList {
                 (*last).data.size.rows += 1;
                 (*last).data.assert_integrity();
                 self.total_rows += 1;
+                self.enforce_lines();
                 self.assert_integrity();
                 return None;
             }
         }
 
-        let cap = initial_capacity(self.cols);
+        let cap = self.grow_capacity();
 
         // Prune path.
         if !self.pages.first.is_null()
             && self.pages.first != self.pages.last
-            && self.page_size + std_size() > self.max_size()
+            && self.page_size + crate::page::layout_total_size(cap).max(std_size())
+                > self.max_size()
             && let Some(node) = self.grow_prune(cap, last)
         {
+            self.enforce_bytes();
+            self.enforce_lines();
             self.assert_integrity();
             return Some(node);
         }
@@ -142,12 +219,14 @@ impl PageList {
             (*next).data.assert_integrity();
         }
         self.total_rows += 1;
+        self.enforce_bytes();
+        self.enforce_lines();
         self.assert_integrity();
         Some(next)
     }
 
     /// The prune branch of grow; returns None (fell through) if pruning is impossible.
-    fn grow_prune(&mut self, _cap: Capacity, last: *mut Node) -> Option<*mut Node> {
+    fn grow_prune(&mut self, cap: Capacity, last: *mut Node) -> Option<*mut Node> {
         unsafe {
             let first = self.pages.pop_first();
             debug_assert!(first != last);
@@ -185,30 +264,20 @@ impl PageList {
             }
             (*self.viewport_pin).garbage = false;
 
-            // Non-standard pages can't be reused. Neither can a page whose
-            // capacity width no longer matches the active column count: `reinit`
-            // rebuilds the page from its own capacity, restoring `size.cols` to
-            // the stale `capacity.cols`, which would splice a wrong-width page
-            // into the active area (a later wide-char write then plants a
-            // spacer_head at a column valid for `self.cols` but past the page's
-            // real last column — InvalidSpacerHeadLocation). This happens after
-            // a non-reflow column shrink, which lowers `size.cols` but leaves
-            // `capacity.cols` untouched. Destroy it and let the caller allocate
-            // a page sized for `self.cols`.
-            if (*first).data.byte_len() > std_size() || (*first).data.capacity.cols != self.cols {
+            // Rebuild with the requested layout. After a non-reflow shrink the
+            // old capacity may be wider than the grid, even on a pooled page.
+            if (*first).data.byte_len() > std_size()
+                || crate::page::layout_total_size(cap) > (*first).data.byte_len()
+            {
                 self.destroy_node(first);
                 return None;
             }
-
-            // Reuse the page buffer as the new last page.
-            (*first).data.reinit();
+            (*first).data.reinit_with_capacity(cap);
             (*first).data.size.rows = 1;
             self.pages.insert_after(last, first);
             self.total_rows += 1;
 
-            self.page_serial_min = (*first).serial + 1;
-            (*first).serial = self.page_serial;
-            self.page_serial += 1;
+            self.invalidate_node_layout(first);
 
             (*first).data.assert_integrity();
             Some(first)
@@ -238,48 +307,25 @@ impl PageList {
         unsafe {
             let mut cap = (*node).data.capacity;
             if let Some(adj) = adjustment {
-                // A dimension can be zero for pages with exact capacities
-                // (see `compact` / `Page::exact_row_capacity`): a compacted
-                // plain-text page has zero styles/grapheme/string/hyperlink
-                // capacity. Growth from zero jumps to the standard default
-                // for the dimension rather than doubling — `0 * 2 == 0`
-                // "succeeds" without growing, breaking the guarantee that we
-                // increase by at least one unit and turning caller retry
-                // loops into infinite loops (single-retry callers silently
-                // drop data). The default is what every standard page starts
-                // with, so retrying callers get enough room. Port of
-                // upstream `8307349ec`.
-                let default = Capacity::new(0, 0);
-                let ok = match adj {
-                    IncreaseCapacity::Styles => grow_u16(&mut cap.styles, default.styles),
-                    IncreaseCapacity::HyperlinkBytes => {
-                        grow_u16(&mut cap.hyperlink_bytes, default.hyperlink_bytes)
-                    }
-                    IncreaseCapacity::GraphemeBytes => {
-                        grow_u32(&mut cap.grapheme_bytes, default.grapheme_bytes)
-                    }
-                    IncreaseCapacity::StringBytes => {
-                        grow_u32(&mut cap.string_bytes, default.string_bytes)
-                    }
-                };
-                if !ok {
-                    return Err(());
-                }
-                // If the resulting layout overflows max page size, OutOfSpace.
-                if crate::page::layout_total_size(cap) > crate::page::size::MAX_PAGE_SIZE {
-                    return Err(());
-                }
+                cap = Self::grown_capacity(&(*node).data, cap, adj)?;
             }
 
-            let new_node = self.create_page(cap);
-            let old_rows = (*node).data.size.rows;
-            let old_cols = (*node).data.size.cols;
-            (*new_node).data.size.rows = old_rows;
-            (*new_node).data.size.cols = old_cols;
-            (*new_node)
-                .data
-                .clone_from(&(*node).data, 0, old_rows as usize)
-                .expect("increase_capacity clone should not fail");
+            // Repacking bitmap allocations in row order can require more
+            // words than the original allocation order (PageList.zig:5023).
+            let new_node = loop {
+                let new_node = self.create_page(cap);
+                let page = &mut (*new_node).data;
+                page.size = (*node).data.size;
+                match page.clone_from(&(*node).data, 0, page.size.rows as usize) {
+                    Ok(()) => break new_node,
+                    Err(err) => {
+                        self.destroy_node(new_node);
+                        let dim = IncreaseCapacity::for_clone_error(err)
+                            .expect("a new page cannot require a rehash");
+                        cap = Self::grown_capacity(&(*node).data, cap, dim)?;
+                    }
+                }
+            };
             (*new_node).data.dirty = (*node).data.dirty;
 
             // Fix up tracked pins.
@@ -296,6 +342,92 @@ impl PageList {
             (*new_node).data.assert_integrity();
             Ok(new_node)
         }
+    }
+
+    /// Double the exhausted dimension, then project its observed use across
+    /// the full page with 25% headroom. A sparse first row must not cause
+    /// unbounded growth, and the minimum growth must still fit the page.
+    pub(crate) fn grown_capacity(
+        page: &Page,
+        mut cap: Capacity,
+        dim: IncreaseCapacity,
+    ) -> Result<Capacity, ()> {
+        use crate::page::layout_total_size;
+        use crate::page::size::MAX_PAGE_SIZE;
+
+        let default = Capacity::new(0, 0);
+        let old = cap;
+        let grew = match dim {
+            IncreaseCapacity::Styles => grow_u16(&mut cap.styles, default.styles),
+            IncreaseCapacity::HyperlinkBytes => {
+                grow_u16(&mut cap.hyperlink_bytes, default.hyperlink_bytes)
+            }
+            IncreaseCapacity::HyperlinkCells => {
+                grow_u16(&mut cap.hyperlink_cells, default.hyperlink_cells)
+            }
+            IncreaseCapacity::GraphemeBytes => {
+                grow_u32(&mut cap.grapheme_bytes, default.grapheme_bytes)
+            }
+            IncreaseCapacity::StringBytes => grow_u32(&mut cap.string_bytes, default.string_bytes),
+        };
+        if !grew || layout_total_size(cap) > MAX_PAGE_SIZE {
+            return Err(());
+        }
+        if page.size.rows == 0 {
+            return Ok(cap);
+        }
+
+        let usage = page.usage();
+        let std = Capacity::std();
+        let rows = cap.rows as usize;
+        let project = |used: usize, base: usize| {
+            let density = used as u64 * rows as u64 / u64::from(page.size.rows);
+            (density + density / 4).min(base as u64 * 32)
+        };
+        let mut projected = cap;
+        match dim {
+            IncreaseCapacity::Styles => {
+                let n = project(usage.styles.used, old.styles.max(std.styles) as usize);
+                projected.styles = cap.styles.max(u16::try_from(n).unwrap_or(u16::MAX));
+            }
+            IncreaseCapacity::GraphemeBytes => {
+                let n = project(
+                    usage.grapheme_bytes.used,
+                    old.grapheme_bytes.max(std.grapheme_bytes) as usize,
+                );
+                projected.grapheme_bytes =
+                    cap.grapheme_bytes.max(u32::try_from(n).unwrap_or(u32::MAX));
+            }
+            IncreaseCapacity::HyperlinkBytes => {
+                let n = project(
+                    Page::hyperlink_bytes_for_count(usage.hyperlink_set.used),
+                    (old.hyperlink_bytes as usize).max(Page::hyperlink_bytes_for_count(rows)),
+                );
+                projected.hyperlink_bytes = cap
+                    .hyperlink_bytes
+                    .max(u16::try_from(n).unwrap_or(u16::MAX));
+            }
+            IncreaseCapacity::HyperlinkCells => {
+                let n = project(
+                    usage.hyperlink_map.used,
+                    (old.hyperlink_cells as usize).max(rows),
+                );
+                projected.hyperlink_cells = cap
+                    .hyperlink_cells
+                    .max(u16::try_from(n).unwrap_or(u16::MAX));
+            }
+            IncreaseCapacity::StringBytes => {
+                let n = project(
+                    usage.string_bytes.used,
+                    (old.string_bytes as usize).max(rows * 64),
+                );
+                projected.string_bytes = cap.string_bytes.max(u32::try_from(n).unwrap_or(u32::MAX));
+            }
+        }
+        if projected != cap && layout_total_size(projected) <= MAX_PAGE_SIZE {
+            return Ok(projected);
+        }
+        Ok(cap)
     }
 
     // ---- scroll ----
@@ -508,7 +640,7 @@ impl PageList {
             Direction::LeftUp
         };
         let mut prompt_pin: Option<Pin> = None;
-        let mut it = PromptIterator::new(start_pin, dir);
+        let mut it = PromptIterator::new(start_pin, dir, None);
         while let Some(next) = unsafe { it.next() } {
             prompt_pin = Some(next);
             delta_rem -= 1;
@@ -541,12 +673,9 @@ impl PageList {
                     for i in 0..size_rows {
                         let rev_i = size_rows - i - 1;
                         let row = (*page).data.get_row(rev_i);
-                        let cells = (*page).data.get_cells(row);
-                        let cells_ref = std::slice::from_raw_parts(
-                            cells.cast::<crate::page::Cell>(),
-                            self.cols as usize,
-                        );
-                        if cells_ref.iter().any(|c| !c.is_empty()) {
+                        if !(*row).blank()
+                            && !crate::page::Cell::is_empty_all(&*(*page).data.get_cells(row))
+                        {
                             break 'outer self.rows as usize - n;
                         }
                         n += 1;
@@ -677,14 +806,8 @@ impl PageList {
         // ops aren't the fast path, so clarity wins.
 
         // Bound the zone: from `at` to just before the next prompt, else end of screen.
-        //
-        // NOTE: the ported `PromptIterator` (see below in this file) is the simplified variant
-        // used by `scrollPrompt` — it yields only rows whose semantic_prompt == Prompt (skipping
-        // continuations) and takes no limit. `highlightSemanticContent` only needs `next()`
-        // twice with a null limit (self, then the next distinct prompt), so it is behaviorally
-        // equivalent to Zig's `nextRightDown(.right_down, null)` here.
         let end: Pin = {
-            let mut it = PromptIterator::new(at, Direction::RightDown);
+            let mut it = PromptIterator::new(at, Direction::RightDown, None);
             // Safety assertion: our starting point is a prompt row, so the first returned
             // prompt is ourselves.
             let first = unsafe { it.next() };
@@ -801,54 +924,199 @@ impl PageList {
     }
 }
 
-/// Iterates prompt rows. Port of `PromptIterator`.
+/// Iterates the first row of each prompt. Port of `PromptIterator`.
 ///
-/// This is the simplified variant used by `scrollPrompt`/`highlightSemanticContent`/
-/// `selectOutput`: it yields only rows whose `semantic_prompt == Prompt` (skipping
-/// continuations) and takes no limit.
+/// A continuation row with no prompt before it counts as the start of a prompt,
+/// because the scrollback limit can remove the real start.
 pub(crate) struct PromptIterator {
+    /// Where to look next.
     current: Option<Pin>,
+    /// The last row to look at.
+    limit: Option<Pin>,
     direction: Direction,
 }
 
 impl PromptIterator {
-    pub(crate) fn new(start: Pin, direction: Direction) -> Self {
+    pub(crate) fn new(start: Pin, direction: Direction, limit: Option<Pin>) -> Self {
         PromptIterator {
             current: Some(start),
+            limit,
             direction,
         }
+    }
+
+    fn at_limit(&self, p: Pin) -> bool {
+        self.limit.is_some_and(|limit| limit.eql(p))
     }
 
     /// # Safety
     /// Node chain live.
     pub(crate) unsafe fn next(&mut self) -> Option<Pin> {
         unsafe {
-            loop {
-                let mut p = self.current?;
-                let sp = (*p.row_and_cell().0).semantic_prompt();
-                let is_prompt = matches!(
-                    sp,
-                    crate::page::SemanticPrompt::Prompt
-                        | crate::page::SemanticPrompt::PromptContinuation
-                );
-                // Advance current for next call.
-                let next = match self.direction {
-                    Direction::RightDown => p.down(1),
-                    Direction::LeftUp => p.up(1),
-                };
-                self.current = next;
-                if is_prompt && sp == crate::page::SemanticPrompt::Prompt {
-                    p.x = 0;
-                    return Some(p);
-                }
-                self.current?;
+            match self.direction {
+                Direction::LeftUp => self.next_left_up(),
+                Direction::RightDown => self.next_right_down(),
             }
         }
+    }
+
+    /// Port of `nextRightDown`.
+    unsafe fn next_right_down(&mut self) -> Option<Pin> {
+        use crate::page::SemanticPrompt::{None as NotPrompt, PromptContinuation};
+        let mut current = self.current.take();
+        while let Some(p) = current {
+            // SAFETY: live per the caller, as are the pins derived from `p`.
+            unsafe {
+                if (*p.row_and_cell().0).semantic_prompt() != NotPrompt {
+                    if self.at_limit(p) {
+                        return Some(p.left(p.x as usize));
+                    }
+                    // Skip the continuation rows of this prompt.
+                    let mut end = p;
+                    while let Some(next) = end.down(1) {
+                        if (*next.row_and_cell().0).semantic_prompt() != PromptContinuation {
+                            self.current = Some(next);
+                            break;
+                        }
+                        if self.at_limit(next) {
+                            break;
+                        }
+                        end = next;
+                    }
+                    return Some(p.left(p.x as usize));
+                }
+                if self.at_limit(p) {
+                    break;
+                }
+                current = p.down(1);
+            }
+        }
+        None
+    }
+
+    /// Port of `nextLeftUp`.
+    unsafe fn next_left_up(&mut self) -> Option<Pin> {
+        use crate::page::SemanticPrompt::{None as NotPrompt, Prompt, PromptContinuation};
+        let mut current = self.current.take();
+        while let Some(p) = current {
+            // SAFETY: live per the caller, as are the pins derived from `p`.
+            unsafe {
+                let at_limit = self.at_limit(p);
+                match (*p.row_and_cell().0).semantic_prompt() {
+                    NotPrompt if at_limit => break,
+                    NotPrompt => {}
+                    Prompt => {
+                        self.current = if at_limit { None } else { p.up(1) };
+                        return Some(p.left(p.x as usize));
+                    }
+                    PromptContinuation => {
+                        // Look for the start of the prompt, or a row that isn't
+                        // part of one.
+                        let mut end = p;
+                        while !at_limit && let Some(prior) = end.up(1) {
+                            if self.at_limit(prior) {
+                                break;
+                            }
+                            match (*prior.row_and_cell().0).semantic_prompt() {
+                                NotPrompt => {
+                                    self.current = Some(prior);
+                                    return Some(end.left(end.x as usize));
+                                }
+                                Prompt => {
+                                    self.current = prior.up(1);
+                                    return Some(prior.left(prior.x as usize));
+                                }
+                                PromptContinuation => end = prior,
+                            }
+                        }
+                        // No rows are left, probably because the scrollback was
+                        // trimmed.
+                        return Some(p.left(p.x as usize));
+                    }
+                }
+                current = p.up(1);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod prompt_iterator_tests {
+    use super::*;
+    use crate::page::SemanticPrompt::{Prompt, PromptContinuation};
+
+    /// The screen rows that iterating from `start` to `limit` returns.
+    fn rows(
+        marks: &[(usize, crate::page::SemanticPrompt)],
+        direction: Direction,
+        start: u32,
+        limit: u32,
+    ) -> Vec<u32> {
+        let list = PageList::init(2, 20, Some(0));
+        let pin = |y| list.pin(Point::screen(0, y)).unwrap();
+        // SAFETY: the pins are live for as long as the list.
+        unsafe {
+            for &(y, mark) in marks {
+                (*pin(y as u32).row_and_cell().0).set_semantic_prompt(mark);
+            }
+            let mut it = PromptIterator::new(pin(start), direction, Some(pin(limit)));
+            std::iter::from_fn(|| it.next())
+                .map(|p| list.point_from_pin(Tag::Screen, p).unwrap().coord.y)
+                .collect()
+        }
+    }
+
+    // The last row is a continuation with rows that aren't prompts before it.
+    const MARKS: [(usize, crate::page::SemanticPrompt); 5] = [
+        (3, Prompt),
+        (6, Prompt),
+        (7, PromptContinuation),
+        (8, PromptContinuation),
+        (12, PromptContinuation),
+    ];
+
+    // Port of "PageList promptIterator left_up" and "right_down".
+    #[test]
+    fn both_directions() {
+        assert_eq!(rows(&MARKS, Direction::LeftUp, 19, 0), [12, 6, 3]);
+        assert_eq!(rows(&MARKS, Direction::RightDown, 0, 19), [3, 6, 12]);
+    }
+
+    // Port of "PageList promptIterator right_down continuation at start".
+    #[test]
+    fn right_down_continuation_at_start() {
+        let marks = [
+            (0, PromptContinuation),
+            (1, PromptContinuation),
+            (5, Prompt),
+        ];
+        assert_eq!(rows(&marks, Direction::RightDown, 0, 19), [0, 5]);
+    }
+
+    // Port of "PageList promptIterator right_down with prompt before continuation".
+    #[test]
+    fn right_down_from_a_continuation() {
+        let marks = [
+            (2, Prompt),
+            (3, PromptContinuation),
+            (4, PromptContinuation),
+        ];
+        assert_eq!(rows(&marks, Direction::RightDown, 3, 19), [3]);
+    }
+
+    // Port of "PageList promptIterator right_down limit inclusive" and
+    // "left_up limit inclusive".
+    #[test]
+    fn limit_is_inclusive() {
+        let marks = [(5, Prompt), (10, Prompt)];
+        assert_eq!(rows(&marks, Direction::RightDown, 0, 5), [5]);
+        assert_eq!(rows(&marks, Direction::LeftUp, 15, 10), [10]);
     }
 }
 
 /// Grow a u16 capacity dimension: from zero, jump to `default` (doubling zero
-/// stays zero — see `8307349ec` note at the call site); otherwise double,
+/// stays zero, as in upstream `8307349ec`); otherwise double,
 /// clamping at max. Returns false only if already maxed. Port of the growth
 /// logic in `increaseCapacity`.
 fn grow_u16(field: &mut u16, default: u16) -> bool {

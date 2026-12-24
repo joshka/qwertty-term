@@ -3,7 +3,7 @@
 //! recognized keys (`Copy`, `CurrentDir`); the other 32 are recognized
 //! (case-insensitively) but produce no command.
 
-use crate::osc::Command;
+use crate::osc::{Command, Terminator};
 
 /// All keys iTerm2 defines; only `Copy`/`CurrentDir` do anything (matches
 /// `iterm2.zig` `Key`). Kept as a full enum (rather than just the two
@@ -103,8 +103,10 @@ impl Key {
 }
 
 /// Parse OSC 1337. Port of `iterm2.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let raw = rest.strip_prefix(b";")?;
+    let text = String::from_utf8_lossy(raw);
+    let data = text.as_ref();
     let (key_str, value) = match data.find('=') {
         Some(idx) => (&data[..idx], Some(&data[idx + 1..])),
         None => (data, None),
@@ -128,6 +130,7 @@ pub fn parse(rest: &str) -> Option<Command> {
             Some(Command::ClipboardContents {
                 kind: b'c',
                 data: value.to_string(),
+                terminator: Terminator::St,
             })
         }
         Key::CurrentDir => {
@@ -135,8 +138,11 @@ pub fn parse(rest: &str) -> Option<Command> {
             if value.is_empty() {
                 return None;
             }
+            // Keys are ASCII, so this is the same `=`. The value is kept as
+            // sent.
+            let raw_value = &raw[key_str.len() + 1..];
             Some(Command::ReportPwd {
-                value: value.to_string(),
+                value: raw_value.to_vec(),
             })
         }
         _ => None,
@@ -259,7 +265,8 @@ mod tests {
             run("1337;Copy=:YWJjMTIz"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: "YWJjMTIz".to_string()
+                data: "YWJjMTIz".to_string(),
+                terminator: Terminator::St,
             })
         );
     }
@@ -282,7 +289,7 @@ mod tests {
         assert_eq!(
             run("1337;CurrentDir=abc123"),
             Some(Command::ReportPwd {
-                value: "abc123".to_string()
+                value: b"abc123".to_vec()
             })
         );
     }

@@ -1,6 +1,6 @@
 //! Terminal modes: the enum of supported ANSI/DEC modes, packed state
 //! storage, save/restore semantics, and DECRPM report encoding. Port of
-//! `src/terminal/modes.zig` (386 lines, 12 inline tests).
+//! `src/terminal/modes.zig`.
 //!
 //! Ghostty generates `Mode` and its packed bool-storage struct at comptime
 //! from a single table of `(name, value, ansi, default)` entries, so the
@@ -66,19 +66,20 @@ macro_rules! define_modes {
         /// 8 bytes), which is why that Zig test is ported as a "budget"
         /// check (documenting a size divergence) rather than an assertion
         /// on `size_of::<ModeValues>()`.
-        #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub struct ModeValues {
             $(pub $field: bool),*
         }
 
-        impl ModeValues {
-            /// Build the default values, from each entry's `default`.
-            const fn defaults() -> Self {
+        impl Default for ModeValues {
+            fn default() -> Self {
                 Self {
                     $($field: $default),*
                 }
             }
+        }
 
+        impl ModeValues {
             fn get(&self, mode: Mode) -> bool {
                 match mode {
                     $(Mode::$variant => self.$field),*
@@ -95,13 +96,16 @@ macro_rules! define_modes {
         /// Look up a [`Mode`] by its `(value, ansi)` pair. Port of
         /// `modes.zig` `modeFromInt`.
         pub fn mode_from_int(value: u16, ansi: bool) -> Option<Mode> {
-            $(
-                if $value == value && $ansi == ansi {
-                    return Some(Mode::$variant);
-                }
-            )*
-            None
+            match (value, ansi) {
+                $(($value, $ansi) => Some(Mode::$variant),)*
+                _ => None,
+            }
         }
+
+        const _: () = {
+            $(assert!(!permanently_reset($value, $ansi),
+                concat!($name, " cannot be both settable and permanently reset"));)*
+        };
 
         /// The `(value, ansi)` pair for a mode. Used by [`ModeTag::from_mode`].
         fn mode_value_ansi(mode: Mode) -> (u16, bool) {
@@ -164,7 +168,45 @@ define_modes! {
     (SynchronizedOutput, synchronized_output, "synchronized_output", 2026, false, false),
     (GraphemeCluster, grapheme_cluster, "grapheme_cluster", 2027, false, false),
     (ReportColorScheme, report_color_scheme, "report_color_scheme", 2031, false, false),
+    (ReportVisibility, report_visibility, "report_visibility", 2033, false, false),
     (InBandSizeReports, in_band_size_reports, "in_band_size_reports", 2048, false, false),
+    (KittyPasteEvents, kitty_paste_events, "kitty_paste_events", 5522, false, false),
+    (Win32Input, win32_input, "win32_input", 9001, false, false),
+}
+
+/// Whether an embedder can set this bit as reset policy without triggering
+/// a transition or changing related terminal state.
+pub const fn default_configurable(mode: Mode) -> bool {
+    !matches!(
+        mode,
+        Mode::Column132
+            | Mode::Origin
+            | Mode::MouseEventX10
+            | Mode::CursorBlinking
+            | Mode::AltScreenLegacy
+            | Mode::EnableLeftAndRightMargin
+            | Mode::MouseEventNormal
+            | Mode::MouseEventButton
+            | Mode::MouseEventAny
+            | Mode::MouseFormatUtf8
+            | Mode::MouseFormatSgr
+            | Mode::MouseFormatUrxvt
+            | Mode::MouseFormatSgrPixels
+            | Mode::AltScreen
+            | Mode::SaveCursor
+            | Mode::AltScreenSaveCursorClearEnter
+            | Mode::SynchronizedOutput
+            | Mode::ReportVisibility
+    )
+}
+
+// Erasing uses the active background (DECECM reset). The ANSI modes below
+// have fixed reset behavior matching xterm. Neither set has mutable bits.
+const fn permanently_reset(value: u16, ansi: bool) -> bool {
+    matches!(
+        (value, ansi),
+        (117, false) | (1 | 5 | 7 | 10 | 11 | 13..=19, true)
+    )
 }
 
 /// The tag identifying a mode by its raw `(value, ansi)` pair, independent of
@@ -202,39 +244,30 @@ pub struct ModeState {
 }
 
 impl ModeState {
-    /// Construct with all modes at their documented defaults. There is no
-    /// direct Zig equivalent (Zig's `ModeState{}` already default-initializes
-    /// each packed field via `default_value_ptr`); this is the constructor
-    /// callers should use instead of `ModeState::default()`, whose `values`
-    /// would otherwise be all-false rather than the documented per-mode
-    /// defaults.
+    /// Construct with the documented per-mode defaults.
     pub fn new() -> Self {
-        let defaults = ModeValues::defaults();
-        Self {
-            values: defaults,
-            // Upstream inits `values`, `saved`, and `default` all to the same
-            // `ModePacked = .{}` (per-mode defaults) — NOT an all-false struct.
-            // So restoring a mode that was never saved yields its default, e.g.
-            // `CSI ? 25 r` leaves cursor_visible = true. Using the derived
-            // (all-false) `Default` here would wrongly restore such modes to
-            // false. (Found via the ghostty AFL corpus differential replay.)
-            saved: defaults,
-            default: defaults,
-        }
+        Self::default()
     }
 
     /// Reset the modes to their default values. This also clears the saved
     /// state. Port of `ModeState.reset`.
     pub fn reset(&mut self) {
         self.values = self.default;
-        // Match upstream `self.saved = .{}`: reset saved to the per-mode
-        // defaults, not an all-false struct (see `new`).
-        self.saved = self.default;
+        // XTRESTORE with no preceding save uses built-in defaults even
+        // when the embedder customized the reset policy.
+        self.saved = ModeValues::default();
     }
 
     /// Set a mode to a value. Port of `ModeState.set`.
     pub fn set(&mut self, mode: Mode, value: bool) {
         self.values.set(mode, value);
+    }
+
+    /// Update the current value and reset policy without overwriting a save.
+    /// Embedders should check [`default_configurable`] before calling this.
+    pub fn set_default(&mut self, mode: Mode, value: bool) {
+        self.values.set(mode, value);
+        self.default.set(mode, value);
     }
 
     /// Get the value of a mode. Port of `ModeState.get`.
@@ -264,24 +297,16 @@ impl ModeState {
         v
     }
 
-    /// Return a DECRPM report for the given mode tag. If the tag does not
-    /// correspond to a known mode, the report state is
-    /// [`ReportState::NotRecognized`]. Port of `ModeState.getReport`.
+    /// Return the DECRPM state, preserving the full query number even
+    /// for unrecognized or permanently reset modes.
     pub fn get_report(&self, tag: ModeTag) -> Report {
-        match mode_from_int(tag.value, tag.ansi) {
-            None => Report {
-                tag,
-                state: ReportState::NotRecognized,
-            },
-            Some(mode) => Report {
-                tag,
-                state: if self.get(mode) {
-                    ReportState::Set
-                } else {
-                    ReportState::Reset
-                },
-            },
-        }
+        let state = match mode_from_int(tag.value, tag.ansi) {
+            Some(mode) if self.get(mode) => ReportState::Set,
+            Some(_) => ReportState::Reset,
+            None if permanently_reset(tag.value, tag.ansi) => ReportState::PermanentlyReset,
+            None => ReportState::NotRecognized,
+        };
+        Report { tag, state }
     }
 }
 
@@ -305,6 +330,9 @@ pub enum ReportState {
 }
 
 impl Report {
+    /// Longest DECRPM response including the private marker and all five digits.
+    pub const MAX_SIZE: usize = b"\x1b[?65535;4$y".len();
+
     /// Encode the DECRPM report sequence: `ESC [ ? Ps ; Pm $ y` (ANSI modes
     /// omit the `?`). Port of `modes.zig` `Report.encode`.
     pub fn encode(&self, out: &mut String) {
@@ -327,12 +355,12 @@ mod tests {
     // `@sizeOf(ModePacked) == 8`. Our `ModeValues` uses one `bool` (1 byte,
     // not 1 bit) per mode, so the byte size necessarily differs from Zig's
     // tightly packed bitset; we assert the field count instead (mode table
-    // has 41 entries, matching `grep -c '.{ .name' modes.zig` exactly) so a
+    // has 44 entries, matching `grep -c '.{ .name' modes.zig` exactly) so a
     // future accidental extra/removed field is caught, documenting the size
     // divergence rather than pretending to match it.
     #[test]
     fn mode_packed_bit_budget() {
-        assert_eq!(Mode::ALL.len(), 41);
+        assert_eq!(Mode::ALL.len(), 44);
         assert_eq!(size_of::<ModeValues>(), Mode::ALL.len());
     }
 
@@ -342,6 +370,127 @@ mod tests {
         assert_eq!(mode_from_int(9, true), None);
         assert_eq!(mode_from_int(9, false), Some(Mode::MouseEventX10));
         assert_eq!(mode_from_int(14, true), None);
+        assert_eq!(mode_from_int(4 | 0x8000, false), None);
+        assert_eq!(mode_from_int(u16::MAX, true), None);
+        assert_eq!(mode_from_int(2033, false), Some(Mode::ReportVisibility));
+        assert_eq!(mode_from_int(5522, false), Some(Mode::KittyPasteEvents));
+        assert_eq!(mode_from_int(9001, false), Some(Mode::Win32Input));
+    }
+
+    #[test]
+    fn mode_from_int_matches_entries_exhaustively() {
+        for ansi in [false, true] {
+            for value in 0..=u16::MAX {
+                let expected = Mode::ALL
+                    .iter()
+                    .copied()
+                    .find(|&mode| mode_value_ansi(mode) == (value, ansi));
+                assert_eq!(mode_from_int(value, ansi), expected, "{value}, ansi={ansi}");
+            }
+        }
+    }
+
+    #[test]
+    fn set_default_updates_current_and_reset_value() {
+        let mut state = ModeState::default();
+        let mode = Mode::GraphemeCluster;
+        state.set_default(mode, true);
+        assert!(state.get(mode));
+        assert!(state.default_value(mode));
+        state.set(mode, false);
+        assert!(!state.get(mode));
+        assert!(state.default_value(mode));
+        state.set_default(mode, true);
+        assert!(state.get(mode));
+        state.save(mode);
+        state.set(mode, false);
+        state.reset();
+        assert!(state.get(mode));
+        assert!(!state.restore(mode));
+    }
+
+    #[test]
+    fn default_configurable_modes() {
+        assert!(default_configurable(Mode::GraphemeCluster));
+        assert!(default_configurable(Mode::Wraparound));
+        assert!(!default_configurable(Mode::AltScreen));
+        assert!(!default_configurable(Mode::CursorBlinking));
+        assert!(!default_configurable(Mode::ReportVisibility));
+    }
+
+    #[test]
+    fn get_report_dececm_permanently_reset() {
+        let state = ModeState::new();
+        let tag = ModeTag {
+            value: 117,
+            ansi: false,
+        };
+        assert_eq!(
+            state.get_report(tag),
+            Report {
+                tag,
+                state: ReportState::PermanentlyReset
+            }
+        );
+        assert_eq!(
+            state.get_report(ModeTag { ansi: true, ..tag }).state,
+            ReportState::NotRecognized
+        );
+    }
+
+    #[test]
+    fn get_report_unsupported_ansi_modes_permanently_reset() {
+        let state = ModeState::new();
+        for value in [1, 5, 7, 10, 11, 13, 14, 15, 16, 17, 18, 19] {
+            assert_eq!(mode_from_int(value, true), None);
+            let tag = ModeTag { value, ansi: true };
+            assert_eq!(
+                state.get_report(tag),
+                Report {
+                    tag,
+                    state: ReportState::PermanentlyReset
+                }
+            );
+        }
+        assert_eq!(
+            state
+                .get_report(ModeTag {
+                    value: 9,
+                    ansi: true
+                })
+                .state,
+            ReportState::NotRecognized
+        );
+    }
+
+    #[test]
+    fn get_report_large_unknown_modes() {
+        let state = ModeState::new();
+        for (value, ansi) in [(32772, true), (32885, false), (65535, false)] {
+            let tag = ModeTag { value, ansi };
+            assert_eq!(
+                state.get_report(tag),
+                Report {
+                    tag,
+                    state: ReportState::NotRecognized
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn report_encode_maximum_size() {
+        let mut buf = String::new();
+        Report {
+            tag: ModeTag {
+                value: u16::MAX,
+                ansi: false,
+            },
+            state: ReportState::PermanentlyReset,
+        }
+        .encode(&mut buf);
+        assert_eq!(buf, "\x1b[?65535;4$y");
+        assert_eq!(buf.len(), Report::MAX_SIZE);
     }
 
     #[test]

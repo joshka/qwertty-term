@@ -4,12 +4,12 @@
 //!
 //! Library search order:
 //! 1. `$GHOSTTY_VT_LIB_DIR` (a directory containing `libghostty-vt.a`)
-//! 2. `$HOME/local/ghostty/zig-out/lib` (the default install prefix of
-//!    `zig build -Demit-lib-vt=true` run in the ghostty checkout)
+//! 2. `$HOME/local/ghostty-vt-1.1.0/zig-out/lib` (a checkout of the `vt-1.1.0` tag,
+//!    `zig build -Demit-lib-vt=true -Doptimize=ReleaseFast` run in the ghostty checkout)
 //!
-//! Build the library with (Zig 0.15.2, e.g. via `mise exec zig@0.15.2`):
+//! Build the library with (Zig 0.17.1, e.g. via `mise exec zig@0.17.1`):
 //! ```sh
-//! cd ~/local/ghostty && zig build -Demit-lib-vt=true
+//! cd ~/local/ghostty-vt-1.1.0 && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
 //! ```
 
 use std::env;
@@ -29,7 +29,7 @@ fn main() {
             env::var_os("HOME").map(|home| {
                 PathBuf::from(home)
                     .join("local")
-                    .join("ghostty")
+                    .join("ghostty-vt-1.1.0")
                     .join("zig-out")
                     .join("lib")
             })
@@ -40,7 +40,7 @@ fn main() {
     assert!(
         lib.is_file(),
         "libghostty-vt.a not found at {}.\n\
-         Build it with `zig build -Demit-lib-vt=true` (Zig 0.15.2) in the \
+         Build it with `zig build -Demit-lib-vt=true -Doptimize=ReleaseFast` (Zig 0.17.1) in the \
          ghostty checkout, or point GHOSTTY_VT_LIB_DIR at a directory \
          containing libghostty-vt.a.",
         lib.display()

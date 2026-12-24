@@ -4,6 +4,7 @@
 use crate::color::{ParseColorError, Rgb};
 use crate::osc::rgb::{Dynamic, Special};
 use crate::osc::{Command, Terminator};
+use crate::parse_int::parse_unsigned;
 
 /// The OSC number a color request came in on. Port of `color.zig`
 /// `Operation`.
@@ -111,8 +112,8 @@ fn parse_color(op: Op, buf: &str) -> ColorList {
     match op {
         Op::Osc4 => parse_get_set_ansi_color(op, &mut it),
         Op::Osc5 => parse_get_set_ansi_color(op, &mut it),
-        Op::Osc104 => parse_reset_ansi_color(op, buf),
-        Op::Osc105 => parse_reset_ansi_color(op, buf),
+        Op::Osc104 => parse_reset_ansi_color(op, &mut it),
+        Op::Osc105 => parse_reset_ansi_color(op, &mut it),
         Op::Osc10 => parse_get_set_dynamic_color(Dynamic::Foreground, &mut it),
         Op::Osc11 => parse_get_set_dynamic_color(Dynamic::Background, &mut it),
         Op::Osc12 => parse_get_set_dynamic_color(Dynamic::Cursor, &mut it),
@@ -174,7 +175,7 @@ fn parse_get_set_ansi_color(op: Op, it: &mut dyn Iterator<Item = &str>) -> Color
             return result;
         };
 
-        let Ok(color) = color_str.parse::<u32>() else {
+        let Ok(color) = parse_unsigned::<u32>(color_str).ok_or(()) else {
             return result;
         };
         if color > 0x1FF {
@@ -198,66 +199,23 @@ fn parse_get_set_ansi_color(op: Op, it: &mut dyn Iterator<Item = &str>) -> Color
 
 /// OSC 104/105: reset ANSI colors. Port of `color.zig`
 /// `parseResetAnsiColor`.
-fn parse_reset_ansi_color(op: Op, buf: &str) -> ColorList {
-    let mut result = ColorList::new();
-    // Zig uses splitScalar (keeps empty tokens) here, not tokenizeScalar,
-    // and explicitly skips empty color strings as "not an error" rather
-    // than tokenizing them away -- same observable result, ported with
-    // splitScalar semantics to match the "trailing semicolon allowed"
-    // xterm-compat test.
-    if buf.is_empty() {
-        result.push(match op {
-            Op::Osc104 => ColorRequest::ResetPalette,
-            Op::Osc105 => ColorRequest::ResetSpecial,
-            _ => unreachable!(),
-        });
-        return result;
-    }
-    let mut any = false;
-    for color_str in buf.split(';') {
-        if color_str.is_empty() {
-            continue;
-        }
-        any = true;
-        let Ok(color) = color_str.parse::<u32>() else {
-            continue;
-        };
-        if color > 0x1FF {
-            continue;
-        }
-        let target = match op {
-            Op::Osc105 => {
-                let Ok(idx) = u8::try_from(color) else {
-                    continue;
-                };
-                let Some(special) = Special::from_u8(idx) else {
-                    continue;
-                };
-                ColorTarget::Special(special)
-            }
-            Op::Osc104 => {
-                if let Ok(idx) = u8::try_from(color) {
-                    ColorTarget::Palette(idx)
-                } else {
-                    let Ok(idx) = u8::try_from(color - 256) else {
-                        continue;
-                    };
-                    let Some(special) = Special::from_u8(idx) else {
-                        continue;
-                    };
-                    ColorTarget::Special(special)
-                }
-            }
-            _ => unreachable!(),
-        };
-        result.push(ColorRequest::Reset(target));
-    }
-    if !any && result.is_empty() {
-        result.push(match op {
-            Op::Osc104 => ColorRequest::ResetPalette,
-            Op::Osc105 => ColorRequest::ResetSpecial,
-            _ => unreachable!(),
-        });
+///
+/// Invalid indexes are skipped. If no valid one is left, everything is reset,
+/// even if parameters were given.
+fn parse_reset_ansi_color(op: Op, it: &mut dyn Iterator<Item = &str>) -> ColorList {
+    let (set_op, reset_all) = match op {
+        Op::Osc104 => (Op::Osc4, ColorRequest::ResetPalette),
+        Op::Osc105 => (Op::Osc5, ColorRequest::ResetSpecial),
+        _ => unreachable!(),
+    };
+    let mut result: ColorList = it
+        .filter_map(parse_unsigned::<u32>)
+        .filter(|color| *color <= 0x1FF)
+        .filter_map(|color| ansi_target(set_op, color).ok())
+        .map(ColorRequest::Reset)
+        .collect();
+    if result.is_empty() {
+        result.push(reset_all);
     }
     result
 }
@@ -314,6 +272,24 @@ mod tests {
         match p.end(Some(0x1b)) {
             Some(Command::ColorOperation { requests, .. }) => requests,
             other => panic!("expected ColorOperation, got {other:?}"),
+        }
+    }
+
+    // Zig has no test for this.
+    #[test]
+    fn reset_with_only_invalid_indexes_resets_everything() {
+        for (op, reset_all) in [
+            (Op::Osc104, ColorRequest::ResetPalette),
+            (Op::Osc105, ColorRequest::ResetSpecial),
+        ] {
+            for body in ["", ";", ";x", ";x;999", ";1_0"] {
+                let Some(Command::ColorOperation { requests, .. }) =
+                    parse(op, body, Terminator::St)
+                else {
+                    panic!("{body:?}");
+                };
+                assert_eq!(requests, vec![reset_all], "{body:?}");
+            }
         }
     }
 
@@ -560,6 +536,19 @@ mod tests {
             // xterm does NOT allow any whitespace.
             let list = run(op, " ");
             assert_eq!(list, vec![]);
+        }
+    }
+
+    // Zig: color.zig "OSC color indexes reject digit separators".
+    #[test]
+    fn indexes_reject_digit_separators() {
+        for op in [Op::Osc4, Op::Osc5] {
+            // Invalid indexes stop get/set requests at the valid prefix.
+            assert_eq!(parse_color(op, "1;red;0_3;blue;2;green").len(), 1);
+        }
+        for op in [Op::Osc104, Op::Osc105] {
+            // Invalid indexes are skipped in reset requests.
+            assert_eq!(parse_color(op, "1;0_3;2").len(), 2);
         }
     }
 }

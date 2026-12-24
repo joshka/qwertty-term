@@ -1,106 +1,118 @@
 # vt-diff
 
-Differential-testing harness for the Ghostty Rust rewrite. Feeds identical
-byte streams to the Zig-built `libghostty-vt` reference terminal and (from
-Phase 1) the pure-Rust `qwertty-term-vt` port, then diffs observable state via the
-`Oracle` trait (screen text + cursor position today; styles and modes later).
+Runs the same input through `qwertty-term-vt` and libghostty-vt 1.1.0, and compares the state they
+end up in. libghostty-vt is the reference: where they differ, the Rust engine is wrong unless an
+ADR says otherwise.
 
-## Layout
+## Use it
 
-- `src/oracle.rs` — `Oracle` trait, `CursorPos`, `ScreenDump`, and the
-  `normalize_screen_text` comparison convention.
-- `src/ffi.rs` — hand-written declarations for the slice of the libghostty-vt
-  C API the harness needs (`ghostty_terminal_*`, `ghostty_formatter_*`).
-- `src/reference.rs` — `ReferenceTerminal`, the safe wrapper implementing
-  `Oracle` over the C API.
-- `tests/smoke.rs` — hello-world smoke test plus replays of the fixtures in
-  `crates/spike/tests/fixtures/replay/`.
-
-API notes for the C surface live in `docs/analysis/libghostty-vt-c-api.md`.
-
-## The corpus
-
-`corpus/` is a tree of differential test cases swept by `tests/corpus.rs`
-(feature `reference`): one directory per case containing `input.esc` (escaped
-byte stream, same convention as `crates/spike/tests/fixtures/replay` — `\e`,
-`\n`, `\r`, `\t`, `\\`, `\xHH`; decoder in `src/esc.rs`) plus an optional
-`size.txt` (`"COLS ROWS"`, default 80x24).
-
-- Torture suites (hand-authored, vttest/esctest-inspired): `cursor_movement/`,
-  `scroll_regions/`, `wrap_semantics/`, `tab_torture/`, `erase_matrix/`,
-  `insert_delete/`, `alt_screen/`, `charset_linedrawing/`, `sgr_matrix/`,
-  `reset_behaviors/`, `kitty_keyboard_torture/` (push/pop/query/set on the
-  progressive-enhancement flag stack), `rep_torture/` (REP after wide chars,
-  combining marks, SGR-only sequences, cursor moves, wraps, erases),
-  `xtwinops_title/` (title push/pop, `CSI 22/23 t`), `decrqm_matrix/`
-  (DECRQM over every implemented ANSI/DEC mode plus unrecognized-mode and
-  ANSI-form-is-dead-code edge cases), `kitty_graphics_torture/` (APC
-  transmit/transmit-and-display/query/display/delete, chunked `m=1`
-  transfers, and error paths — direct medium, uncompressed RGB/RGBA only;
-  file/temp/shm media and PNG/zlib are seams in both engines, not exercised
-  here), `reply_diffing/` (DA1/DA2, DSR/CPR, kitty-keyboard query,
-  OSC 4/10/11/52 query no-reply agreement).
-- Real-app captures: `real_apps/` — vim edit/quit/`:terminal` sessions,
-  `less` paging and search, colored `git log`, a `tmux` session (new window,
-  split, kill), two `top` refresh cycles, an `nvim` edit session, and an
-  `fzf` filter session — captured once by `scripts/capture_real_apps.py`
-  (PTY at 80x24) and checked in; tests never respawn the apps. `htop` and a
-  kitty-graphics-emitting app (kitty/kitten, chafa, viu, icat, timg) were not
-  installed on the capturing machine and were skipped rather than
-  approximated.
-
-### Reply-byte diffing
-
-`ReferenceTerminal` registers `GHOSTTY_TERMINAL_OPT_WRITE_PTY` (see
-`src/reference.rs`) so bytes the reference engine writes back in response to
-queries (DECRQM, DSR/DA, kitty-keyboard query, DECRQSS, kitty graphics APC
-responses, ...) are captured in `ReferenceTerminal::output()` instead of
-being silently dropped (the library's documented default with no callback
-registered). `tests/corpus.rs` diffs this against
-`RustTerminal::output()` for every case, not just the `reply_diffing/`
-suite — a query sequence anywhere in the corpus is now checked byte-for-byte
-on both sides.
-
-OSC 52 (clipboard) and OSC 4/10/11 (color) queries currently produce no
-reply from *either* engine — both treat the response path as an
-embedder-specific seam rather than a terminal-core feature — so those cases
-in `reply_diffing/` currently document agreement-by-omission, not a tested
-reply format.
-
-A `SKIP` file in a case directory marks a known divergence: the sweep skips
-it and a dedicated `#[ignore]` test in `tests/corpus.rs` documents the exact
-disagreement (run those with `-- --ignored`).
-
-## The `reference` feature
-
-Everything that touches libghostty-vt is gated behind the off-by-default
-`reference` cargo feature so that `cargo check --workspace` stays green on
-machines without the Zig artifact. Without the feature the crate compiles to
-just the `Oracle` trait.
-
-### Building libghostty-vt
-
-Requires Zig 0.15.2 (`mise exec zig@0.15.2 -- ...` if your system zig
-differs):
+Count what differs, by area, in about ten seconds:
 
 ```sh
-cd ~/local/ghostty
-zig build -Demit-lib-vt=true
+cargo run -p vt-diff --release --features reference --example triage
 ```
 
-This installs `zig-out/lib/libghostty-vt.a` (plus dylibs) and the headers to
-`zig-out/include/ghostty/`.
-
-### Running the harness
-
-`build.rs` looks for `libghostty-vt.a` in `$GHOSTTY_VT_LIB_DIR`, falling back
-to `~/local/ghostty/zig-out/lib`:
+See what causes the differences in one lane or area, each shrunk to a short input:
 
 ```sh
-# with the default location:
-cargo test -p vt-diff --features reference
+cargo run -p vt-diff --release --features reference --example triage -- core
+```
 
-# or explicitly:
-GHOSTTY_VT_LIB_DIR=/path/to/ghostty/zig-out/lib \
-    cargo test -p vt-diff --features reference
+Check that nothing new differs. This is the test to run before landing:
+
+```sh
+cargo test -p vt-diff --release --features reference
+```
+
+After fixing something, lower the recorded differences in the same commit:
+
+```sh
+VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
+```
+
+## Known differences
+
+`baseline/` lists every case that differs today, one file per suite, with a fingerprint of what each
+engine produced. A test fails for a case that is not listed, or that now differs in another way.
+`VT_DIFF_UPDATE=1` only removes cases that were fixed. `VT_DIFF_UPDATE=accept-new` also adds and
+changes them. Use it when a suite gains cases or compares something new, and say why in the commit.
+
+If a baseline conflicts, take either side and run the update again.
+
+| Suite             | Cases                                       | Named by  |
+| ----------------- | ------------------------------------------- | --------- |
+| corpus            | `corpus/`, written by hand or captured      | path      |
+| fuzz              | Ghostty's hand-written fuzzer inputs        | file name |
+| fuzz-all          | also its 3,900 minimized ones               | file name |
+| generated-base    | 20,000 short streams on small grids         | number    |
+| generated-wide    | 10,000 longer ones with resizes and queries | number    |
+| generated-options | 5,000 with options changed as they run      | number    |
+
+The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
+
+`writes_can_be_split_or_joined` checks the Rust engine against itself: where a write ends must not
+change the result. A panic fails it.
+
+## What is compared
+
+`src/state.rs` lists the areas and the lane that owns each. Areas are compared separately, so a
+difference in how the formatter writes blanks does not hide one in which cells were erased. `cells`
+and `rows` come from the stored grid of the active screen, including scrollback, and not from a
+formatter.
+
+Seven areas go beyond what is on the screen:
+
+- `render` is everything the 1.1 render state has to draw at the end.
+- `dirty` is what each update of it said had changed. The state is updated after every step.
+- `view` is what there is to draw after scrolling back, selecting, resizing and returning to the
+  bottom, with extra rows captured above and below. It runs last, because it changes the terminal.
+- `row-ids` is which rows kept their identity in each update.
+- `image-storage` is all Kitty image state on both screens, including animation frames and images
+  still being sent.
+- `settings` and `screens` are state that a program cannot see directly, such as tab stops, margins,
+  the saved cursor and the screen that is not showing. These three come from the 1.1 binary snapshot.
+
+Five areas compare the formatter. `format-plain`, `format-vt` and `format-html` are the whole screen,
+trimmed. `format-options` is each of them untrimmed, unwrapped, and for three selections that depend
+on the cursor, one of them a block dragged backwards. `format-extras` is the escape sequences with
+every extra, which restore state such as modes, tab stops, margins and charsets.
+
+Text is compared byte for byte, and bytes that are not UTF-8 are shown as `\xff`. Title reports are
+turned on in both engines; they are off by default.
+
+The product name in the XTVERSION reply is left out, because it differs on purpose.
+
+`input` includes what a few keys and clicks are encoded as, with the options each engine takes from
+its own terminal. `tests/input_encoding.rs` compares the encoders themselves on 1.6 million random events.
+It has no baseline, because nothing differs.
+
+`tests/write_until.rs` compares where `feed_until` stops, and why, with the C API's
+`ghostty_terminal_vt_write_until`. Every input is run four ways: whole and in small pieces, and with
+all boundaries or one.
+
+## Check the checks
+
+`scripts/vt_diff_mutations.py` breaks the engine in 33 ways, one at a time, and fails if the suite
+does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
+missing.
+
+## Add a case
+
+Make a directory under `corpus/` with an `input.esc`. `\e`, `\n`, `\r`, `\t`, `\\` and `\xHH` are
+bytes, `\{resize 100x30}` resizes the grid, `\{set scrollback-lines 5}` changes one of the options in
+`src/setting.rs`, `\{write}` starts a new write, and anything else is text.
+An optional `size.txt` holds columns, rows and scrollback bytes, and defaults to `80 24 0`. Reports
+print cases in this form, so they can be copied.
+
+`corpus/real_apps/` was captured once by `scripts/capture_real_apps.py`. Tests never run the
+programs.
+
+## The reference library
+
+Everything that needs libghostty-vt is behind the `reference` feature, so the workspace builds
+without it. `build.rs` looks for `libghostty-vt.a` in `$GHOSTTY_VT_LIB_DIR`, then in
+`~/local/ghostty-vt-1.1.0/zig-out/lib`. To build it from a checkout of the `vt-1.1.0` tag:
+
+```sh
+mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
 ```

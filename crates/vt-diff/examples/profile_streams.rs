@@ -6,7 +6,7 @@
 //!   cargo build -p vt-diff --release --example profile_streams
 //!   samply record ./target/release/examples/profile_streams <stream> <iters>
 //!
-//! `<stream>` is one of: ascii sgr utf8 cursor dense erase redraw cjk scrolling scroll-region kitty all
+//! `<stream>` is one of: ascii sgr utf8 cjk cjk-mixed linked line-drawing clustered cursor dense erase redraw scrolling scroll-region kitty all
 //! `<iters>` repeats the payload feed that many times (default sized for ~seconds).
 
 use std::time::Instant;
@@ -60,6 +60,45 @@ fn utf8_stream() -> Vec<u8> {
 /// print_slice fill's (wide, spacer_tail) pair path.
 fn cjk_stream() -> Vec<u8> {
     let chunk = "你好世界这是宽字符吞吐测试文本一二三四五六七八九十百千万\r\n";
+    chunk
+        .bytes()
+        .cycle()
+        .take(STREAM_MIB * 1024 * 1024)
+        .collect()
+}
+
+/// Wide characters with a space, digit or punctuation every few codepoints, so
+/// that the width changes all the time.
+fn cjk_mixed_stream() -> Vec<u8> {
+    repeated("你好 世界,这是 2 个宽字符 吞吐 测试. 文本 一二 三四\r\n")
+}
+
+/// Unstyled text inside one OSC 8 link per line.
+fn linked_stream() -> Vec<u8> {
+    repeated(
+        "\x1b]8;;http://example.com\x1b\\The quick brown fox jumps over the lazy dog 0123456789\
+         \x1b]8;;\x1b\\\r\n",
+    )
+}
+
+/// Lines drawn with the DEC special character set.
+fn line_drawing_stream() -> Vec<u8> {
+    repeated(
+        "\x1b(0lqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqk\x1b(B\r\n\
+         \x1b(0mqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqj\x1b(B\r\n",
+    )
+}
+
+/// Non-ASCII text with grapheme clustering (mode 2027) on.
+fn clustered_stream() -> Vec<u8> {
+    let mut v = b"\x1b[?2027h".to_vec();
+    v.extend(repeated(
+        "Привет 你好 世界,这是 2 个宽字符 吞吐 测试. текст と 文本\r\n",
+    ));
+    v
+}
+
+fn repeated(chunk: &str) -> Vec<u8> {
     chunk
         .bytes()
         .cycle()
@@ -204,6 +243,7 @@ fn feed(stream: &[u8], iters: usize) {
             rows,
             max_scrollback: 0,
             colors: Default::default(),
+            ..Options::default()
         });
         let mut s = Stream::new(TerminalHandler::new(terminal));
         for chunk in stream.chunks(64 * 1024) {
@@ -276,6 +316,10 @@ fn main() {
         ("sgr", sgr_stream()),
         ("utf8", utf8_stream()),
         ("cjk", cjk_stream()),
+        ("cjk-mixed", cjk_mixed_stream()),
+        ("linked", linked_stream()),
+        ("line-drawing", line_drawing_stream()),
+        ("clustered", clustered_stream()),
         ("cursor", cursor_stream()),
         ("dense", dense_cells_stream()),
         ("erase", erase_stream()),

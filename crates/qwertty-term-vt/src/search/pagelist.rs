@@ -1,5 +1,5 @@
 //! [`PageListSearch`] — search the whole `PageList` in reverse (history). Port of
-//! `src/terminal/search/pagelist.zig` (ghostty commit `2da015cd6`).
+//! `src/terminal/search/pagelist.zig` (Ghostty 1.1.0).
 //!
 //! Searches in reverse order (most-recent first) from a starting node. Assumes nodes do not
 //! change contents; for the mutable active area, pair this with
@@ -9,9 +9,8 @@
 //! Each method documents whether it touches the `PageList`: `next` does not (safe without a
 //! lock), `feed` does (needs a lock).
 
-// `next()` named for parity with Zig; deliberately not an `Iterator` impl. `init`/`feed`/
-// `deinit` are Phase-2 public API (`ScreenSearch`); only tests reach them today.
-#![allow(clippy::should_implement_trait, dead_code)]
+// `next()` named for parity with Zig; deliberately not an `Iterator` impl.
+#![allow(clippy::should_implement_trait)]
 
 use crate::highlight::Flattened;
 use crate::pagelist::{Node, PageList, Pin};
@@ -26,6 +25,9 @@ pub struct PageListSearch {
 
     /// Tracked pin at our current position, so pruning can't invalidate our progress.
     pin: *mut Pin,
+
+    /// The list that owns `pin`.
+    list_id: u64,
 }
 
 impl PageListSearch {
@@ -51,7 +53,11 @@ impl PageListSearch {
         // our current node and `feed` work properly.
         window.append(start);
 
-        PageListSearch { window, pin }
+        PageListSearch {
+            window,
+            pin,
+            list_id: list.id(),
+        }
     }
 
     /// Initialize a whole-history search starting from the bottom-most node (the
@@ -66,10 +72,17 @@ impl PageListSearch {
         PageListSearch::init(needle, list, start)
     }
 
+    /// True if this search was made for `list`, so its pin is safe to follow.
+    pub(super) fn belongs_to(&self, list: &PageList) -> bool {
+        self.list_id == list.id()
+    }
+
     /// Untrack the pin. Modifies the `PageList`, so the caller must ensure that is safe. Port
-    /// of `PageListSearch.deinit`.
+    /// of `PageListSearch.deinit`. Does nothing for a list that the search wasn't made for.
     pub fn deinit(self, list: &mut PageList) {
-        list.untrack_pin(self.pin);
+        if self.belongs_to(list) {
+            list.untrack_pin(self.pin);
+        }
     }
 
     /// Return the next match in the loaded nodes, or `None` when the window needs more data
@@ -83,9 +96,12 @@ impl PageListSearch {
     /// if it exists. Does not perform the search. Accesses nodes, so the caller must hold
     /// necessary locks. Returns `false` when there is no more data to feed (the whole list
     /// has been searched). Port of `PageListSearch.feed`.
-    pub fn feed(&mut self) -> bool {
+    ///
+    /// `list` must be the list this search was made for; any other has nothing to feed.
+    pub fn feed(&mut self, list: &PageList) -> bool {
         // If our pin is garbage, wherever we were next was reused; treat as end of list.
-        if unsafe { (*self.pin).garbage } {
+        // SAFETY: a pin the list tracks is live.
+        if !self.belongs_to(list) || unsafe { (*self.pin).garbage } {
             return false;
         }
 
@@ -96,7 +112,7 @@ impl PageListSearch {
         let mut node = unsafe { (*(*self.pin).node).prev };
         while !node.is_null() {
             let added = self.window.append(node);
-            rem = rem.saturating_sub(added);
+            rem = rem.saturating_sub(added.content_len);
 
             // Move our tracked pin to the new node, resetting both coordinates
             // to that node's actual bottom-right cell. A preceding history page

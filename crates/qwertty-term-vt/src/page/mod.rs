@@ -22,9 +22,9 @@ pub mod style;
 mod page_impl;
 
 pub use page_impl::{
-    Capacity, Cell, CloneFromError, ContentTag, GraphemeError, HyperlinkInsertId,
-    InsertHyperlinkError, IntegrityError, OutOfMemory, Page, ReflowManagedError, Row,
-    SemanticContent, SemanticPrompt, Size, Wide,
+    Amount, Capacity, Cell, CloneFromError, ContentTag, GRAPHEME_MAX_LEN, GraphemeError,
+    HYPERLINK_CELL_MULTIPLIER, HyperlinkInsertId, InsertHyperlinkError, IntegrityError,
+    OutOfMemory, Page, ReflowManagedError, Row, SemanticContent, SemanticPrompt, Size, Usage, Wide,
 };
 
 /// The byte size of a standard-capacity page's layout. Used by PageList to size its

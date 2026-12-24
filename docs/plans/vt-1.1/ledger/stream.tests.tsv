@@ -1,0 +1,302 @@
+status	kind	file	test	evidence
+todo	new	simd/base64.zig	base64 empty input	
+todo	new	simd/base64.zig	base64 strict decode valid	
+todo	new	simd/base64.zig	base64 strict decode invalid	
+todo	new	simd/base64.zig	base64 streaming decode chunk boundaries	
+todo	new	simd/base64.zig	base64 streaming decode unpadded finish	
+todo	new	simd/base64.zig	base64 streaming decode invalid	
+todo	new	simd/utf8_count.zig	countUtf8 simd and scalar agree	
+todo	changed	simd/vt.zig	decode simd matches scalar	
+todo	changed	simd/vt.zig	decode no escape	
+todo	changed	simd/vt.zig	decode ASCII to escape	
+todo	new	simd/vt.zig	decode ASCII ends at ESC and non-ASCII	
+todo	changed	simd/vt.zig	decode immediate esc sequence	
+todo	changed	simd/vt.zig	decode incomplete UTF-8	
+todo	changed	simd/vt.zig	decode invalid UTF-8	
+todo	new	terminal/Parser.zig	osc: 105 empty	
+todo	changed	terminal/StringMap.zig	StringMap searchIterator	
+todo	changed	terminal/StringMap.zig	StringMap searchIterator URL detection	
+todo	changed	terminal/StringMap.zig	StringMap searchIterator URL with click position	
+todo	new	terminal/color.zig	RGB.parse rejects digit separators	
+todo	new	terminal/color.zig	RGB: encode	
+todo	changed	terminal/color.zig	DynamicPalette: init	
+todo	changed	terminal/color.zig	DynamicPalette: set	
+todo	changed	terminal/color.zig	DynamicPalette: reset	
+todo	changed	terminal/color.zig	DynamicPalette: resetAll	
+todo	changed	terminal/color.zig	DynamicPalette: changeDefault with no changes	
+todo	new	terminal/color.zig	DynamicPalette: changeDefault shares the built-in default	
+todo	changed	terminal/color.zig	DynamicPalette: changeDefault preserves changes	
+todo	changed	terminal/color.zig	DynamicPalette: changeDefault with multiple changes	
+todo	changed	terminal/color.zig	generate256Color: base16 preserved	
+todo	changed	terminal/color.zig	generate256Color: cube corners match base colors	
+todo	changed	terminal/color.zig	generate256Color: cube corners black/white with harmonious=false	
+todo	changed	terminal/color.zig	generate256Color: light theme cube corners with harmonious=true	
+todo	changed	terminal/color.zig	generate256Color: grayscale ramp monotonic luminance	
+todo	changed	terminal/color.zig	generate256Color: skip mask preserves original colors	
+todo	changed	terminal/color.zig	generate256Color: dark theme harmonious has no effect	
+todo	changed	terminal/color.zig	generate256Color: light theme harmonious skips inversion	
+todo	changed	terminal/color.zig	generate256Color: light theme harmonious grayscale ramp	
+todo	new	terminal/color.zig	paletteCvalSlice	
+todo	new	terminal/device_status.zig	encode visibility report	
+todo	new	terminal/device_status.zig	encode keyboard report follows conformance level	
+todo	new	terminal/device_status.zig	encode memory checksum report	
+todo	new	terminal/kitty/color.zig	OSC: kitty color indexes reject digit separators	
+todo	changed	terminal/kitty/color.zig	OSC: kitty color protocol kind string	
+todo	new	terminal/modes.zig	ghostty/vt.h Mode	
+todo	changed	terminal/modes.zig	modeFromInt	
+todo	new	terminal/modes.zig	modeFromInt matches entries exhaustively	
+todo	new	terminal/modes.zig	ModeState set default updates current and reset value	
+todo	new	terminal/modes.zig	default configurable modes	
+todo	new	terminal/modes.zig	getReport DECECM permanently reset	
+todo	new	terminal/modes.zig	getReport unsupported ANSI modes permanently reset	
+todo	new	terminal/modes.zig	getReport large unknown modes	
+todo	new	terminal/modes.zig	Report.encode maximum size	
+todo	new	terminal/parse_table.zig	dcs_passthrough: high bytes are payload data	
+todo	new	terminal/parse_table.zig	dcs_ignore: high bytes are ignored payload data	
+todo	new	terminal/parse_table.zig	dcs_passthrough: ESC, CAN, and SUB still exit	
+todo	changed	terminal/sgr.zig	sgr: unsupported with colon	
+todo	changed	terminal/sgr.zig	sgr: unsupported with multiple colon	
+todo	changed	terminal/sgr.zig	sgr: underline style with more	
+todo	changed	terminal/sgr.zig	sgr: underline style with too many colons	
+todo	changed	terminal/sgr.zig	sgr: direct fg colon with too many colons	
+todo	changed	terminal/sgr.zig	sgr: direct fg colon with colorspace and extra param	
+todo	changed	terminal/sgr.zig	sgr: direct fg colon no colorspace and extra param	
+todo	changed	terminal/sgr.zig	sgr: kakoune input	
+todo	changed	terminal/sgr.zig	sgr: kakoune input issue underline, fg, and bg	
+todo	changed	terminal/sgr.zig	sgr: underline colon with trailing separator and short slice	
+todo	new	terminal/size_report.zig	encode csi 19 t	
+todo	changed	terminal/size_report.zig	encode max values for all fields	
+todo	new	terminal/stream.zig	stream: ground state C0 controls are executed, not printed	
+todo	new	terminal/stream.zig	stream: ground state UTF-8-decoded C1 controls are ignored	
+todo	new	terminal/stream.zig	stream: XTQMODKEYS query modifyOtherKeys (CSI ? 4 m)	
+todo	new	terminal/stream.zig	stream: DECSTR dispatch	
+todo	new	terminal/stream.zig	stream: device status dispatch	
+todo	new	terminal/stream.zig	stream: DECRQCRA dispatch	
+todo	new	terminal/stream.zig	stream: XTCHECKSUM dispatch	
+todo	new	terminal/stream.zig	stream: DECRQM dispatch	
+todo	new	terminal/stream.zig	stream: osc 52 large payload in chunks	
+todo	new	terminal/stream.zig	stream: osc bulk path matches per-byte path	
+todo	new	terminal/stream.zig	stream: printable ASCII with C0 controls matches per-byte path	
+todo	new	terminal/stream.zig	stream: DECIC and DECDC	
+todo	new	terminal/stream.zig	stream: DECBI and DECFI	
+todo	changed	terminal/stream.zig	stream: send report with CSI t	
+todo	new	terminal/stream.zig	stream: CSI 8 t resize window	
+todo	changed	terminal/stream.zig	stream: SGR with 17+ parameters for underline color	
+todo	new	terminal/stream.zig	stream: tab clear with no param clears the current stop	
+todo	new	terminal/stream.zig	stream: apc bulk slice	
+todo	new	terminal/stream.zig	stream: apc bulk slice C1 ST	
+todo	new	terminal/stream.zig	stream: apc bulk slice split across inputs	
+todo	new	terminal/stream.zig	stream: apc bulk slice keeps C0 bytes as data	
+todo	new	terminal/stream.zig	stream: apc aborted by CAN	
+todo	new	terminal/stream.zig	stream: apc scalar path matches	
+todo	new	terminal/stream.zig	stream: apc vector boundaries match scalar path	
+todo	new	terminal/stream.zig	stream: nextSliceUntil ground stops at the earliest boundary	
+todo	new	terminal/stream.zig	stream: nextSliceUntil ground consumes all input without a boundary	
+todo	new	terminal/stream.zig	stream: nextSliceUntil ground handles UTF-8 boundaries	
+todo	new	terminal/stream.zig	stream: nextSliceUntil ground handles aborts and bulk strings	
+todo	new	terminal/stream.zig	stream: nextSliceUntil ground tracks only the consumed prefix	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every apc exit	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every apc exit through the scalar path	
+todo	new	terminal/stream.zig	stream: nextSliceUntil apc st_esc leaves the next byte for the next call	
+todo	new	terminal/stream.zig	stream: nextSliceUntil apc introducers	
+todo	new	terminal/stream.zig	stream: nextSliceUntil stops do not depend on the split	
+todo	new	terminal/stream.zig	stream: nextSliceUntil C1 introducer inside an apc is dropped	
+todo	new	terminal/stream.zig	stream: nextSliceUntil combined ground and apc end	
+todo	new	terminal/stream.zig	stream: nextSliceUntil apc start with ground requested	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every osc exit	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every osc exit through the scalar path	
+todo	new	terminal/stream.zig	stream: nextSliceUntil osc end without a dispatch	
+todo	new	terminal/stream.zig	stream: nextSliceUntil osc st_esc leaves the next byte for the next call	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every dcs exit	
+todo	new	terminal/stream.zig	stream: nextSliceUntil every dcs exit through the scalar path	
+todo	new	terminal/stream.zig	stream: nextSliceUntil dcs header restart is not a boundary	
+todo	new	terminal/stream.zig	stream: nextSliceUntil dcs and osc introducers	
+todo	new	terminal/stream.zig	stream: nextSliceUntil osc stops do not depend on the split	
+todo	new	terminal/stream.zig	stream: nextSliceUntil dcs stops do not depend on the split	
+todo	new	terminal/stream.zig	stream: nextSliceUntil string end that is also a string start	
+todo	new	terminal/stream.zig	stream: nextSliceUntil combined ground and osc end	
+todo	new	terminal/stream.zig	stream: nextSliceUntil differential on generated streams	
+todo	new	terminal/stream.zig	stream: nextSliceUntil differential on the fuzz corpus	
+todo	new	terminal/stream.zig	stream: continuation lifecycle	
+todo	new	terminal/stream.zig	stream: continuation suffixes are replay safe	
+todo	new	terminal/stream.zig	stream: continuation reconstructs every unfinished VT state	
+todo	new	terminal/stream.zig	stream: continuation is chunking-independent and idempotent	
+todo	new	terminal/stream.zig	stream: continuation rebuilds APC handler input	
+todo	new	terminal/stream.zig	stream: continuation cap and recovery	
+todo	new	terminal/stream.zig	stream: continuation spans multiple bulk feeds	
+todo	new	terminal/stream.zig	stream: continuation exact cap and large unfinished string	
+todo	new	terminal/stream.zig	stream: continuation allocation failure recovers	
+todo	new	terminal/stream.zig	stream: continuation every-byte cuts preserve future behavior	
+todo	new	terminal/stream_terminal.zig	render hold effect fires on synchronized output transitions only	
+todo	new	terminal/stream_terminal.zig	render hold effect can snapshot the frame when the hold begins	
+todo	new	terminal/stream_terminal.zig	resize clears synchronized output on unchanged cell dimensions	
+todo	new	terminal/stream_terminal.zig	unknown APC effect callback	
+todo	new	terminal/stream_terminal.zig	unknown OSC effect callback	
+todo	new	terminal/stream_terminal.zig	resize reports mode 2048 geometry	
+todo	new	terminal/stream_terminal.zig	resize suppresses mode 2048 reports	
+todo	new	terminal/stream_terminal.zig	resize failure preserves terminal state and does not write	
+todo	new	terminal/stream_terminal.zig	resize effects do not change canonical terminal state	
+todo	changed	terminal/stream_terminal.zig	basic print	
+todo	new	terminal/stream_terminal.zig	semantic failure is sticky while processing continues	
+todo	changed	terminal/stream_terminal.zig	cursor movement	
+todo	changed	terminal/stream_terminal.zig	erase operations	
+todo	changed	terminal/stream_terminal.zig	tabs	
+todo	changed	terminal/stream_terminal.zig	modes	
+todo	changed	terminal/stream_terminal.zig	scrolling regions	
+todo	changed	terminal/stream_terminal.zig	charsets	
+todo	changed	terminal/stream_terminal.zig	alt screen	
+todo	changed	terminal/stream_terminal.zig	cursor save and restore	
+todo	changed	terminal/stream_terminal.zig	attributes	
+todo	new	terminal/stream_terminal.zig	SGR with several attributes interns one style	
+todo	new	terminal/stream_terminal.zig	DECRQSS responses	
+todo	new	terminal/stream_terminal.zig	DECRQSS without write effect is ignored	
+todo	new	terminal/stream_terminal.zig	XTGETTCAP responses	
+todo	new	terminal/stream_terminal.zig	XTGETTCAP without write effect is ignored	
+todo	new	terminal/stream_terminal.zig	XTGETTCAP TN responses	
+todo	new	terminal/stream_terminal.zig	DCS command memory is released	
+todo	changed	terminal/stream_terminal.zig	DECALN screen alignment	
+todo	changed	terminal/stream_terminal.zig	full reset	
+todo	changed	terminal/stream_terminal.zig	glyph protocol APC with write_pty callback	
+todo	changed	terminal/stream_terminal.zig	ignores query actions	
+todo	changed	terminal/stream_terminal.zig	OSC 4 set and reset palette	
+todo	changed	terminal/stream_terminal.zig	OSC 104 reset all palette colors	
+todo	changed	terminal/stream_terminal.zig	OSC 10 set and reset foreground color	
+todo	changed	terminal/stream_terminal.zig	OSC 11 set and reset background color	
+todo	changed	terminal/stream_terminal.zig	OSC 12 set and reset cursor color	
+todo	new	terminal/stream_terminal.zig	OSC color query responses	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol set palette	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol reset palette	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol set foreground	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol set background	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol set cursor	
+todo	changed	terminal/stream_terminal.zig	kitty color protocol reset foreground	
+todo	new	terminal/stream_terminal.zig	kitty color protocol query responses	
+todo	changed	terminal/stream_terminal.zig	palette dirty flag set on color change	
+todo	changed	terminal/stream_terminal.zig	semantic prompt fresh line	
+todo	changed	terminal/stream_terminal.zig	semantic prompt fresh line new prompt	
+todo	changed	terminal/stream_terminal.zig	semantic prompt end of input, then start output	
+todo	changed	terminal/stream_terminal.zig	semantic prompt prompt_start	
+todo	changed	terminal/stream_terminal.zig	semantic prompt new_command	
+todo	changed	terminal/stream_terminal.zig	semantic prompt new_command at column zero	
+todo	changed	terminal/stream_terminal.zig	semantic prompt end_prompt_start_input_terminate_eol clears on linefeed	
+todo	changed	terminal/stream_terminal.zig	bell effect callback	
+todo	new	terminal/stream_terminal.zig	desktop_notification effect callback	
+todo	new	terminal/stream_terminal.zig	resize_window effect callback	
+todo	new	terminal/stream_terminal.zig	resize_window without effect	
+todo	new	terminal/stream_terminal.zig	progress_report effect callback	
+todo	new	terminal/stream_terminal.zig	program_status effect callback	
+todo	new	terminal/stream_terminal.zig	semantic_prompt effect callback	
+todo	new	terminal/stream_terminal.zig	reset effect callback	
+todo	new	terminal/stream_terminal.zig	clipboard_write effect callback	
+todo	new	terminal/stream_terminal.zig	clipboard_read effect callback	
+todo	new	terminal/stream_terminal.zig	clipboard_write allocation failure is ignored	
+todo	new	terminal/stream_terminal.zig	kitty clipboard write transaction round trip	
+todo	new	terminal/stream_terminal.zig	kitty clipboard write result maps to response status	
+todo	new	terminal/stream_terminal.zig	kitty clipboard write without clipboard effect responds ENOSYS	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read without effect is denied with EPERM	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read round trip	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read result maps to response status	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read caps requested types	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read password grants	
+todo	new	terminal/stream_terminal.zig	kitty clipboard read targets-only never consumes a one-time grant	
+todo	new	terminal/stream_terminal.zig	kitty clipboard write password grants	
+todo	new	terminal/stream_terminal.zig	kitty clipboard malformed packets are silently dropped	
+todo	new	terminal/stream_terminal.zig	kitty clipboard new write replaces in-flight transaction	
+todo	new	terminal/stream_terminal.zig	kitty clipboard invalid write packets abort with EINVAL	
+todo	new	terminal/stream_terminal.zig	kitty clipboard invalid read text does not abort a write	
+todo	new	terminal/stream_terminal.zig	kitty clipboard oversized text write aborts with EFBIG	
+todo	new	terminal/stream_terminal.zig	kitty clipboard invalid wdata chunk aborts with EINVAL	
+todo	new	terminal/stream_terminal.zig	kitty clipboard wdata chunks split one base64 stream	
+todo	new	terminal/stream_terminal.zig	kitty clipboard unpadded wdata stream aborts at commit	
+todo	new	terminal/stream_terminal.zig	kitty clipboard in-flight transaction is freed on deinit	
+todo	new	terminal/stream_terminal.zig	kitty clipboard allocation failure is ignored	
+todo	new	terminal/stream_terminal.zig	kitty clipboard without write_pty still commits writes	
+todo	changed	terminal/stream_terminal.zig	request mode DECRQM with write_pty callback	
+todo	new	terminal/stream_terminal.zig	request mode DECRQM ANSI responses	
+todo	changed	terminal/stream_terminal.zig	window_title effect is called	
+todo	changed	terminal/stream_terminal.zig	window_title effect not called without callback	
+todo	changed	terminal/stream_terminal.zig	window_title effect with empty title	
+todo	new	terminal/stream_terminal.zig	window_title not changed by cancelled OSC	
+todo	new	terminal/stream_terminal.zig	modifyOtherKeys query XTQMODKEYS	
+todo	changed	terminal/stream_terminal.zig	kitty_keyboard_query	
+todo	changed	terminal/stream_terminal.zig	xtversion default	
+todo	changed	terminal/stream_terminal.zig	xtversion with effect	
+todo	changed	terminal/stream_terminal.zig	xtversion with empty string effect	
+todo	changed	terminal/stream_terminal.zig	size report csi_14_t with effect	
+todo	new	terminal/stream_terminal.zig	mode 2048 enable reports current geometry and disable is silent	
+todo	new	terminal/stream_terminal.zig	mode 2048 enable tolerates missing effects	
+todo	changed	terminal/stream_terminal.zig	size report csi_16_t with effect	
+todo	changed	terminal/stream_terminal.zig	size report csi_18_t with effect	
+todo	new	terminal/stream_terminal.zig	size report csi_19_t with effect	
+todo	changed	terminal/stream_terminal.zig	size report no effect callback	
+todo	new	terminal/stream_terminal.zig	size report csi_21_t title disabled by default	
+todo	new	terminal/stream_terminal.zig	size report csi_21_t title enabled	
+todo	new	terminal/stream_terminal.zig	DECRQCRA disabled	
+todo	new	terminal/stream_terminal.zig	DECRQCRA enabled	
+todo	new	terminal/stream_terminal.zig	XTCHECKSUM ignored without xt checksum report	
+todo	changed	terminal/stream_terminal.zig	enquiry no effect	
+todo	changed	terminal/stream_terminal.zig	enquiry with effect	
+todo	changed	terminal/stream_terminal.zig	enquiry with empty response	
+todo	changed	terminal/stream_terminal.zig	device status: operating status	
+todo	changed	terminal/stream_terminal.zig	device status: cursor position	
+todo	changed	terminal/stream_terminal.zig	device status: cursor position with origin mode	
+todo	new	terminal/stream_terminal.zig	device status: extended cursor position	
+todo	new	terminal/stream_terminal.zig	device status: extended cursor position with origin mode	
+todo	new	terminal/stream_terminal.zig	device status: hardware Ghostty doesn't have	
+todo	new	terminal/stream_terminal.zig	device status: keyboard follows conformance level	
+todo	changed	terminal/stream_terminal.zig	device status: color scheme dark	
+todo	changed	terminal/stream_terminal.zig	device status: color scheme light	
+todo	changed	terminal/stream_terminal.zig	device status: color scheme without callback	
+todo	new	terminal/stream_terminal.zig	visibility reports	
+todo	changed	terminal/stream_terminal.zig	device status: readonly ignores all	
+todo	changed	terminal/stream_terminal.zig	device attributes: primary DA	
+todo	changed	terminal/stream_terminal.zig	device attributes: secondary DA	
+todo	changed	terminal/stream_terminal.zig	device attributes: tertiary DA	
+todo	changed	terminal/stream_terminal.zig	device attributes: readonly ignores	
+todo	changed	terminal/stream_terminal.zig	device attributes: custom response	
+todo	changed	terminal/stream_terminal.zig	kitty graphics APC response	
+todo	changed	terminal/stream_terminal.zig	kitty graphics via APC	
+todo	new	terminal/stream_terminal.zig	kitty graphics APC cancelled or aborted is discarded	
+todo	new	terminal/stream_terminal.zig	continuation reconstructs standard stream without duplicate effects	
+todo	new	terminal/stream_terminal.zig	kitty dnd: ignored without drop effect	
+todo	new	terminal/stream_terminal.zig	kitty dnd: query response	
+todo	new	terminal/stream_terminal.zig	kitty dnd: register, drop, and serve data from the effect	
+todo	new	terminal/stream_terminal.zig	kitty dnd: state updates work without write_pty effect	
+todo	new	terminal/stream_terminal.zig	kitty dnd: registration survives terminal reset	
+todo	new	terminal/stream_terminal.zig	kitty dnd: effect reports registration, acceptance, and conclusion	
+todo	new	terminal/stream_terminal.zig	kitty dnd: drag offers refused without drag effect	
+todo	new	terminal/stream_terminal.zig	kitty dnd: drops ignored without drop effect	
+todo	new	terminal/stream_terminal.zig	kitty dnd: effect reports drag start and data	
+todo	new	terminal/stream_terminal.zig	paste: no write_pty effect is an error	
+todo	new	terminal/stream_terminal.zig	paste: plain text converts newlines and strips unsafe bytes	
+todo	new	terminal/stream_terminal.zig	paste: unsafe text is refused unless allowed	
+todo	new	terminal/stream_terminal.zig	paste: bracketed paste frames the text	
+todo	new	terminal/stream_terminal.zig	paste: no text representation writes nothing	
+todo	new	terminal/stream_terminal.zig	paste: large text streams to the pty in chunks	
+todo	new	terminal/stream_terminal.zig	paste: reader contents are read on demand	
+todo	new	terminal/stream_terminal.zig	paste: reader failure writes nothing	
+todo	new	terminal/stream_terminal.zig	paste: mode 5522 sends an event the program can read with	
+todo	new	terminal/stream_terminal.zig	paste: mode 5522 reports the selection as primary	
+todo	new	terminal/stream_terminal.zig	paste: mode 5522 without clipboard_read pastes text	
+todo	new	terminal/stream_terminal.zig	paste: text source never becomes an event	
+todo	new	terminal/stream_terminal.zig	paste: mode 5522 without entropy fails and records no grant	
+todo	new	terminal/stream_terminal.zig	paste: mode 5522 DECRQM requires clipboard read effect	
+todo	new	terminal/stream_terminal.zig	full reset drops kitty clipboard grants	
+todo	new	terminal/sys.zig	randomSecure: override is preferred over the Io	
+todo	new	terminal/xt_checksum.zig	xt_checksum: encode	
+todo	new	terminal/xt_checksum.zig	xt_checksum: selection defaults and clamping	
+todo	new	terminal/xt_checksum.zig	xt_checksum: selection origin mode	
+todo	new	terminal/xt_checksum.zig	xt_checksum: DEC trims blanks and skips undrawn cells	
+todo	new	terminal/xt_checksum.zig	xt_checksum: DEC counts a leading space	
+todo	new	terminal/xt_checksum.zig	xt_checksum: empty rectangle	
+todo	new	terminal/xt_checksum.zig	xt_checksum: rectangle bounds	
+todo	new	terminal/xt_checksum.zig	xt_checksum: attributes	
+todo	new	terminal/xt_checksum.zig	xt_checksum: extended attributes keep a space	
+todo	new	terminal/xt_checksum.zig	xt_checksum: DEC 8-bit values	
+todo	new	terminal/xt_checksum.zig	xt_checksum: wide characters	
+todo	new	terminal/xt_checksum.zig	xt_checksum: combining marks	
+todo	changed	unicode/grapheme.zig	grapheme break: emoji modifier	
+todo	changed	unicode/grapheme.zig	long emoji zwj sequences	
+todo	new	unicode/grapheme.zig	grapheme width: emoji modifiers widen text-default bases	
+todo	changed	unicode/grapheme.zig	grapheme width: spacing marks can widen narrow clusters	
+todo	new	unicode/utf8.zig	utf8: codepoint length, count and index	

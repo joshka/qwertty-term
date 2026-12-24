@@ -36,6 +36,7 @@ fn std_page_cap_rows(s: &PageList) -> u16 {
 fn write_cp(s: &mut PageList, pt: Point, cp: u32) {
     let c = s.get_cell(pt).unwrap();
     unsafe {
+        (*c.row).mark_written();
         *c.cell = Cell::init(cp);
     }
 }
@@ -524,8 +525,8 @@ fn resize_no_reflow_less_cols_then_more_cols() {
 // `size.cols` to that stale width — splicing a wrong-width page into the active
 // area. A subsequent wide-char write then plants a spacer_head at a column valid
 // for the terminal width but past the page's real last column
-// (InvalidSpacerHeadLocation). The grow-prune reuse guard must reject
-// capacity-width mismatches so a fresh, correctly-sized page is allocated.
+// (InvalidSpacerHeadLocation). Reuse must install the new layout, including
+// the active column count.
 #[test]
 fn resize_no_reflow_shrink_then_grow_prunes_stale_width_page() {
     // Wide start so pages carry a wide capacity; tight max_size so row growth
@@ -629,9 +630,13 @@ fn split_single_row_page_returns_out_of_space() {
 }
 
 #[test]
-fn compact_std_size_page_returns_null() {
+fn compact_standard_page_then_compact_again() {
     let mut s = PageList::init(80, 24, None);
-    let node = s.first_node();
+    let old_size = s.page_size_bytes();
+    let node = s.compact(s.first_node()).unwrap();
+    assert!(s.page_size_bytes() < old_size);
+    assert_eq!(s.page_size_bytes(), unsafe { (*node).data.byte_len() });
+    assert_eq!(node, s.first_node());
     assert!(s.compact(node).is_none());
 }
 
@@ -1337,61 +1342,36 @@ fn resize_no_reflow_more_rows_and_less_cols() {
 
 #[test]
 fn resize_reflow_exceeds_grapheme_memory_forcing_capacity_increase() {
-    // Fill the last row of page 0 and first row of page 1 with graphemes that
-    // each use nearly all grapheme-alloc capacity, mark them wrapped, then grow
-    // cols so the unwrap forces a mid-reflow capacity increase.
-    let mut s = PageList::init(2, 10, Some(0));
-    assert_eq!(s.total_pages(), 1);
-
-    // Grow to two pages.
+    let mut s = PageList::init(4, 2, None);
+    s.split(s.pin(Point::screen(0, 1)).unwrap()).unwrap();
+    // Four maximum-length graphemes fill one 64-chunk bitmap word.
+    // Unwrapping the two rows requires both words in the same page.
+    let cps = [0x301; 64];
     unsafe {
-        let page = &mut (*s.first_node()).data;
-        page.pause_integrity_checks(true);
-        let cap_rows = page.capacity.rows;
-        let size_rows = page.size.rows;
-        for _ in size_rows..cap_rows {
-            s.grow();
+        for (node, first) in [(s.first_node(), true), (s.last_node(), false)] {
+            let page = &mut (*node).data;
+            let row = page.get_row(0);
+            (*row).set_wrap(first);
+            (*row).set_wrap_continuation(!first);
+            for x in 0..4 {
+                let (_, cell) = page.get_row_and_cell(x, 0);
+                *cell = Cell::init(65);
+                page.set_graphemes(row, cell, &cps).unwrap();
+            }
+            let bytes = page.usage().grapheme_bytes;
+            assert_eq!(bytes.used, bytes.capacity);
         }
-        (*s.first_node()).data.pause_integrity_checks(false);
+        s.resize(Resize {
+            cols: Some(5),
+            ..Default::default()
+        });
+        let page = &(*s.first_node()).data;
+        assert_eq!(page.grapheme_count(), 8);
+        for i in 0..8 {
+            let (_, cell) = page.get_row_and_cell(i % 5, i / 5);
+            assert_eq!(&*page.lookup_grapheme(cell).unwrap(), &cps);
+        }
     }
-    assert_eq!(s.total_pages(), 1);
-    s.grow_rows(1);
-    assert_eq!(s.total_pages(), 2);
-
-    // The number of codepoints to nearly exhaust the grapheme allocator.
-    let big = {
-        let gb = unsafe { (*s.first_node()).data.capacity.grapheme_bytes } as usize;
-        (gb - 1) / std::mem::size_of::<u32>()
-    };
-    let cps: Vec<u32> = std::iter::repeat_n('a' as u32, big).collect();
-
-    // Bottom-right of page 0, wrapped.
-    unsafe {
-        let page = &mut (*s.first_node()).data;
-        let cols = page.size.cols as usize;
-        let rows = page.size.rows as usize;
-        let (row, cell) = page.get_row_and_cell(cols - 1, rows - 1);
-        (*row).set_wrap(true);
-        *cell = Cell::init('X' as u32);
-        page.set_graphemes(row, cell, &cps).unwrap();
-    }
-    // Top-left of page 1, wrap continuation.
-    unsafe {
-        let page = &mut (*s.last_node()).data;
-        let (row, cell) = page.get_row_and_cell(0, 0);
-        (*row).set_wrap(true);
-        *cell = Cell::init('X' as u32);
-        page.set_graphemes(row, cell, &cps).unwrap();
-    }
-
-    // Resize wider by one, unwrapping — forces capacity increase during reflow.
-    let new_cols = s.cols() + 1;
-    s.resize(Resize {
-        cols: Some(new_cols),
-        reflow: true,
-        ..Default::default()
-    });
-    assert_eq!(s.cols(), new_cols);
 }
 
 // ---- split additional ----
@@ -1761,24 +1741,34 @@ fn get_bottom_right_screen() {
 
 #[test]
 fn resize_reflow_more_cols_creates_multiple_pages() {
-    let mut s = PageList::init(4, 24, None);
-    // Fill many rows so unwrap creates enough content to still fit.
-    for y in 0..24u16 {
-        for x in 0..4u16 {
-            write_cp(
-                &mut s,
-                Point::active(x, y as u32),
-                'A' as u32 + ((x + y) % 26) as u32,
-            );
+    let cap = crate::page::Capacity::std().adjust_cols(400).unwrap();
+    let wider = cap.adjust_cols(500).unwrap();
+    assert!(wider.rows < cap.rows);
+    let mut s = PageList::init(cap.cols, cap.rows, None);
+    assert_eq!(s.total_pages(), 1);
+    for y in 0..cap.rows as u32 {
+        write_cp(&mut s, Point::active(0, y), 65);
+        unsafe {
+            let row = &mut *s.pin(Point::active(0, y)).unwrap().row_and_cell().0;
+            row.set_wrap(y % 2 == 0);
+            row.set_wrap_continuation(y % 2 != 0);
+            row.set_blank(false);
         }
     }
     s.resize(Resize {
-        cols: Some(8),
-        reflow: true,
+        cols: Some(wider.cols),
         ..Default::default()
     });
-    assert_eq!(s.cols(), 8);
-    assert!(s.total_rows_slow() >= 24);
+    assert_eq!(s.total_rows_slow(), cap.rows as usize);
+    assert!(s.total_pages() > 1);
+    let mut node = s.first_node();
+    while !node.is_null() {
+        unsafe {
+            assert_eq!((*node).data.capacity.cols, wider.cols);
+            assert_eq!((*node).data.capacity.rows, wider.rows);
+            node = (*node).next;
+        }
+    }
 }
 
 // ---- clone partial ----
@@ -2248,4 +2238,353 @@ fn highlight_semantic_content_output_skips_empty_cells() {
         .unwrap();
     assert_eq!(hl_point(&s, hl.start), Point::screen(0, 7));
     assert_eq!(hl_point(&s, hl.end), Point::screen(4, 8));
+}
+
+#[test]
+fn runtime_byte_limit_prunes_whole_pages_and_can_be_raised() {
+    let mut s = PageList::init(80, 2, None);
+    let n = std_page_cap_rows(&s) as usize;
+    let pin = s.track_pin(Pin::at(s.first_node()));
+    s.grow_rows(4 * n);
+    s.scroll(Scroll::Row(n + 1));
+    s.set_max_bytes(Some(super::std_size()));
+    assert_eq!(s.total_pages(), 2);
+    assert_eq!(s.total_rows(), n + 2);
+    assert!(unsafe { (*pin).garbage });
+    assert_eq!(unsafe { (*pin).node }, s.first_node());
+    assert_eq!(s.scrollbar().offset, 0);
+    s.set_max_bytes(Some(8 * super::std_size()));
+    s.grow_rows(n);
+    assert_eq!(s.total_pages(), 3);
+    s.set_max_bytes(None);
+    assert_eq!(s.explicit_max_size(), usize::MAX);
+    s.untrack_pin(pin);
+}
+
+#[test]
+fn zero_bytes_preserves_the_active_boundary() {
+    let mut s = PageList::init(80, 1, None);
+    while s.page_size_bytes() <= s.min_max_size {
+        unsafe {
+            s.increase_capacity(s.first_node(), Some(super::IncreaseCapacity::GraphemeBytes))
+        }
+        .unwrap();
+    }
+    s.grow();
+    s.scroll(Scroll::Top);
+    s.set_max_bytes(Some(0));
+    assert!(s.page_size_bytes() > s.max_size());
+    assert_eq!(s.total_pages(), 1);
+    s.scroll(Scroll::Top);
+    assert_eq!(s.viewport_state(), Viewport::Active);
+    assert_eq!(
+        s.scrollbar(),
+        Scrollbar {
+            total: 1,
+            offset: 0,
+            len: 1
+        }
+    );
+}
+
+#[test]
+fn runtime_line_limit_is_independent_and_page_granular() {
+    let mut s = PageList::init(80, 2, None);
+    let n = std_page_cap_rows(&s) as usize;
+    s.set_max_bytes(Some(8 * super::std_size()));
+    s.grow_rows(n * 4);
+    let pin = s.track_pin(Pin::at(s.first_node()));
+    s.set_max_lines(Some(n / 2));
+    assert_eq!(s.max_lines(), n);
+    assert_eq!(s.total_rows(), n + 2);
+    assert!(unsafe { (*pin).garbage });
+    s.untrack_pin(pin);
+    let limit = n + n / 2;
+    s.set_max_lines(Some(limit));
+    s.grow_rows(limit - n);
+    assert_eq!(s.total_rows(), limit + 2);
+    s.grow();
+    assert_eq!(s.total_rows(), limit + 3 - n);
+    s.set_max_lines(Some(4 * n));
+    s.set_max_bytes(Some(super::std_size()));
+    s.grow_rows(3 * n);
+    assert_eq!(s.total_pages(), 2);
+    assert_eq!(s.explicit_max_lines(), 4 * n);
+    s.set_max_lines(None);
+    assert_eq!(s.explicit_max_lines(), usize::MAX);
+    assert_eq!(s.explicit_max_size(), super::std_size());
+}
+
+#[test]
+fn line_limit_survives_resize_and_clone() {
+    for reflow in [false, true] {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.set_max_lines(Some(1));
+        s.grow_rows(n);
+        write_cp(&mut s, Point::active(0, 1), 'A' as u32);
+        s.resize(Resize {
+            rows: Some(1),
+            reflow,
+            ..Default::default()
+        });
+        assert_eq!(s.total_rows(), 2);
+        s.resize(Resize {
+            cols: Some(81),
+            reflow,
+            ..Default::default()
+        });
+        let copy = s.clone(Point::screen(0, 0), None, None);
+        assert_eq!(copy.explicit_max_lines(), 1);
+        assert_eq!(copy.max_lines(), super::initial_capacity(81).rows as usize);
+    }
+}
+
+#[test]
+fn pruning_preserves_live_generations_after_layout_changes() {
+    for operation in 0..4 {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.grow_rows(3 * n);
+        let first = s.first_node();
+        let second = unsafe { (*first).next };
+        let original = unsafe { (*first).serial() };
+        match operation {
+            0 => s.erase_history(Some(Point::history(0, 1))),
+            1 => s.split(Pin::with(first, 2, 0)).unwrap(),
+            2 | 3 => {
+                let node = if operation == 2 { first } else { second };
+                unsafe { s.increase_capacity(node, Some(super::IncreaseCapacity::Styles)) }
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        if operation != 3 {
+            assert!(!s.node_is_valid(first, original));
+        }
+        s.set_max_lines(Some(n));
+        for _ in 0..4 {
+            s.grow_rows(n);
+            let mut node = s.first_node();
+            while !node.is_null() {
+                assert!(s.node_is_valid(node, unsafe { (*node).serial() }));
+                node = unsafe { (*node).next };
+            }
+        }
+        let old = s.first_node();
+        let serial = unsafe { (*old).serial() };
+        s.reset();
+        assert!(!s.node_is_valid(old, serial));
+    }
+}
+
+#[test]
+fn scroll_clear_stops_at_spacer_above_empty_rows() {
+    let mut s = PageList::init(10, 6, Some(0));
+    write_cp(&mut s, Point::active(0, 0), 'A' as u32);
+    unsafe {
+        let page = &mut (*s.first_node()).data;
+        let (row, cell) = page.get_row_and_cell(9, 1);
+        (*cell).set_wide(Wide::SpacerHead);
+        (*row).set_wrap(true);
+        let (row, cell) = page.get_row_and_cell(3, 2);
+        let base = page.memory_mut();
+        let mut style = crate::page::style::Style::default();
+        style.flags.bold = true;
+        (*cell).set_style_id(page.styles().add(base, style).unwrap());
+        (*row).set_styled(true);
+        (*page.get_row(4)).mark_cleared();
+        (*page.get_row(5)).mark_cleared();
+    }
+    s.scroll_clear();
+    assert_eq!(s.total_rows(), 8);
+}
+
+#[test]
+fn bounded_growth_keeps_oversized_active_page_until_fully_historical() {
+    let mut s = PageList::init(80, 24, Some(0));
+    while s.page_size_bytes() <= s.max_size() {
+        unsafe {
+            s.increase_capacity(s.first_node(), Some(super::IncreaseCapacity::GraphemeBytes))
+        }
+        .unwrap();
+    }
+    let current = s.first_node();
+    let n = std_page_cap_rows(&s) as usize;
+    s.grow_rows(n - 23);
+    assert_eq!(s.total_pages(), 2);
+    assert_eq!(s.first_node(), current);
+    assert!(s.page_size_bytes() > s.max_size());
+    s.grow_rows(n);
+    assert_ne!(s.first_node(), current);
+    assert!(s.page_size_bytes() <= s.max_size());
+    assert_eq!(s.total_rows(), s.total_rows_slow());
+}
+
+#[test]
+fn growth_carries_unique_links_and_cell_map_independently() {
+    use super::IncreaseCapacity;
+    use crate::page::{HyperlinkInsertId, InsertHyperlinkError};
+    let mut s = PageList::init(120, 80, None);
+    let standard = super::initial_capacity(120);
+    let mut i = 0;
+    while s.total_pages() < 4 {
+        let uri = format!("http://example.com/{i}");
+        loop {
+            let node = s.last_node();
+            let page = unsafe { &mut (*node).data };
+            let adjustment =
+                match page.insert_hyperlink(uri.as_bytes(), HyperlinkInsertId::Implicit(i)) {
+                    Ok(id) => {
+                        let base = page.memory_mut();
+                        let (row, first) = page.get_row_and_cell(0, page.size.rows as usize - 1);
+                        if page.hyperlink_cells_free() >= 4 {
+                            unsafe {
+                                for x in 0..4 {
+                                    let cell = first.add(x);
+                                    *cell = Cell::init(65);
+                                    if x != 0 {
+                                        page.hyperlink_set_mut().use_id(base, id);
+                                    }
+                                    page.set_hyperlink(row, cell, id).unwrap();
+                                }
+                            }
+                            break;
+                        }
+                        unsafe { page.hyperlink_set_mut().release(base, id) };
+                        IncreaseCapacity::HyperlinkCells
+                    }
+                    Err(InsertHyperlinkError::StringsOutOfMemory) => IncreaseCapacity::StringBytes,
+                    Err(InsertHyperlinkError::SetOutOfMemory) => IncreaseCapacity::HyperlinkBytes,
+                    Err(InsertHyperlinkError::SetNeedsRehash) => panic!("unexpected rehash"),
+                };
+            unsafe { s.increase_capacity(node, Some(adjustment)) }.unwrap();
+        }
+        if s.grow() {
+            let page = unsafe { &(*s.last_node()).data };
+            assert_eq!(page.byte_len(), super::std_size());
+            assert!(
+                page.capacity.hyperlink_bytes
+                    >= crate::page::Page::hyperlink_bytes_for_count(32) as u16
+            );
+            assert!(page.capacity.hyperlink_cells > standard.hyperlink_cells);
+            assert!(page.capacity.rows * 5 >= standard.rows * 4);
+        }
+        i += 1;
+    }
+}
+
+#[test]
+fn split_keeps_the_page_dirty_flag() {
+    for dirty in [false, true] {
+        let mut s = PageList::init(10, 10, Some(0));
+        unsafe { (*s.first_node()).data.dirty = dirty };
+        s.split(s.pin(Point::active(0, 5)).unwrap()).unwrap();
+        unsafe {
+            assert_eq!((*s.first_node()).data.dirty, dirty);
+            assert_eq!((*s.last_node()).data.dirty, dirty);
+        }
+    }
+}
+
+#[test]
+fn growth_cannot_prune_an_oversized_page_spanning_the_active_boundary() {
+    let n = super::initial_capacity(80).rows;
+    let mut s = PageList::init(80, n + 2, Some(super::std_size()));
+    while s.page_size_bytes() + super::std_size() <= s.max_size()
+        || unsafe { (*s.first_node()).data.byte_len() } <= super::std_size()
+    {
+        unsafe {
+            s.increase_capacity(s.first_node(), Some(super::IncreaseCapacity::GraphemeBytes))
+        }
+        .unwrap();
+    }
+    s.grow_rows(usize::from(n - 2));
+    assert_eq!(s.total_pages(), 2);
+    assert!(s.total_rows() - usize::from(n) + 1 < usize::from(s.rows));
+    let first = s.first_node();
+    assert!(s.grow());
+    assert_eq!(s.first_node(), first);
+    assert_eq!(s.total_rows(), 2 * usize::from(n) + 1);
+    assert_eq!(s.total_rows(), s.total_rows_slow());
+}
+
+#[test]
+fn blank_scans_stop_at_written_rows_and_preserve_tracked_blank_rows() {
+    let mut s = PageList::init(8, 6, None);
+    unsafe {
+        let page = &mut (*s.first_node()).data;
+        for y in 0..6 {
+            page.reset_row(page.get_row(y));
+        }
+    }
+    write_cp(&mut s, Point::active(3, 1), 65);
+    assert_eq!(s.trailing_blank_lines(6), 4);
+    let pin = s.track_pin(s.pin(Point::active(2, 3)).unwrap());
+    s.resize(Resize {
+        rows: Some(2),
+        ..Default::default()
+    });
+    assert_eq!(s.total_rows(), 4);
+    assert_eq!(
+        unsafe { s.point_from_pin(Tag::Screen, *pin) },
+        Some(Point::screen(2, 3))
+    );
+    assert_eq!(read_cp(&s, Point::screen(3, 1)), 65);
+    s.untrack_pin(pin);
+}
+
+#[test]
+fn removed_history_invalidates_external_pins_but_keeps_the_viewport_live() {
+    for erase in [false, true] {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.grow_rows(3 * n);
+        let anchor = s.pin(Point::history(0, 1)).unwrap();
+        let discarded = s.track_pin(anchor);
+        s.scroll(Scroll::Pin(anchor));
+        assert_eq!(s.viewport_offset_cache_copy(), None);
+        if erase {
+            s.erase_history(Some(Point::history(0, 2)));
+        } else {
+            s.set_max_lines(Some(n));
+        }
+        assert_eq!(s.viewport_state(), Viewport::Pin);
+        unsafe {
+            assert!((*discarded).garbage);
+            assert!(!(*s.viewport_pin).garbage);
+            assert_eq!((*s.viewport_pin).node, s.first_node());
+        }
+        assert_eq!(s.scrollbar().offset, 0);
+        s.untrack_pin(discarded);
+    }
+}
+
+#[test]
+fn surviving_history_pin_and_cached_offset_follow_both_limits() {
+    for bytes in [false, true] {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.grow_rows(3 * n);
+        let anchor = s.pin(Point::history(4, (2 * n + 1) as u32)).unwrap();
+        let retained = s.track_pin(anchor);
+        s.scroll(Scroll::Pin(anchor));
+        assert_eq!(s.scrollbar().offset, 2 * n + 1);
+        if bytes {
+            s.set_max_bytes(Some(2 * super::std_size()));
+        } else {
+            s.set_max_lines(Some(n + n / 2));
+        }
+        assert_eq!(s.viewport_offset_cache_copy(), Some(1));
+        assert_eq!(s.scrollbar().offset, 1);
+        unsafe {
+            assert!(!(*retained).garbage);
+            assert!((*retained).eql(anchor));
+            assert_eq!(
+                s.point_from_pin(Tag::History, *retained),
+                Some(Point::history(4, 1))
+            );
+        }
+        s.untrack_pin(retained);
+    }
 }

@@ -1,13 +1,12 @@
 //! [`ActiveSearch`] — search within the mutable active area. Port of
-//! `src/terminal/search/active.zig` (ghostty commit `2da015cd6`).
+//! `src/terminal/search/active.zig` (Ghostty 1.1.0).
 //!
 //! The active area is the only mutable part of a `PageList`, so it must be repeatedly
 //! re-searched as its contents change. This specializes in that: copying the active-area
 //! text into a forward sliding window on each `update`, then iterating matches with `next`.
 
-// `next()` named for parity with Zig; deliberately not an `Iterator` impl. `update` is
-// public API consumed by the Phase-2 `ScreenSearch`; only tests reach it today.
-#![allow(clippy::should_implement_trait, dead_code)]
+// `next()` named for parity with Zig; deliberately not an `Iterator` impl.
+#![allow(clippy::should_implement_trait)]
 
 use crate::highlight::Flattened;
 use crate::pagelist::{Node, PageList};
@@ -36,8 +35,8 @@ impl ActiveSearch {
     /// it does not perform the search itself.
     ///
     /// Returns the first (reverse-order) node covered, so a history search can overlap and
-    /// continue from there. There CAN be duplicates and this node CAN be mutable, so the
-    /// history search should prune anything in the active area. `None` means the active area
+    /// continue from there. This node CAN be mutable, so the history search should prune the
+    /// matches that start in it. `None` means the active area
     /// covers the entire PageList.
     ///
     /// # Safety
@@ -51,42 +50,36 @@ impl ActiveSearch {
             return None;
         }
 
-        // Add enough pages to cover the active area, walking from the last page backward.
+        // Find the pages that cover the active area, walking from the last page backward.
         let mut rem: usize = list.rows() as usize;
         let mut node = list.last_node();
-        let mut last_node: Option<*mut Node> = None;
-        let mut carry_prev: *mut Node = std::ptr::null_mut();
+        let mut nodes = Vec::with_capacity(2);
         while !node.is_null() {
-            self.window.append(node);
-            last_node = Some(node);
+            nodes.push(node);
 
-            let node_rows = unsafe { (*node).data.size.rows } as usize;
-            if rem <= node_rows {
-                // This is the last page containing the active area; step once more to the
-                // previous page (the first page of the required overlap).
-                carry_prev = unsafe { (*node).prev };
+            // SAFETY: the caller lets us read the list, so its pages are live.
+            let page_rows = unsafe { (*node).data.size.rows } as usize;
+            if rem <= page_rows {
                 break;
             }
-            rem -= node_rows;
+            rem -= page_rows;
             node = unsafe { (*node).prev };
         }
 
-        // Add enough soft-wrapped overlap to cover needle.len - 1 bytes.
-        let mut ov = carry_prev;
-        while !ov.is_null() {
-            let page = unsafe { &(*ov).data };
-            let last_row = page.get_row(page.size.rows as usize - 1);
-            if !unsafe { (*last_row).wrap() } {
-                break;
-            }
-            let added = self.window.append(ov);
-            if added >= self.window.needle().len() - 1 {
-                break;
-            }
-            ov = unsafe { (*ov).prev };
+        // Not upstream, which adds these newest first and then the page above for overlap. The
+        // window reads forward, so that joins the pages in the wrong order, and it finds every
+        // match in the overlap a second time in the history. The history search already finds the
+        // matches that start above these pages.
+        for &node in nodes.iter().rev() {
+            self.window.append(node);
         }
 
-        last_node
+        nodes.last().copied()
+    }
+
+    /// The needle this search is using.
+    pub fn needle(&self) -> &[u8] {
+        self.window.needle()
     }
 
     /// Find the next match in the active area, or `None` when exhausted. Port of

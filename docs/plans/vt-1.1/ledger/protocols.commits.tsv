@@ -1,0 +1,60 @@
+status	sha	date	churn	also	subject	evidence
+todo	628adaf30	2026-07-27	40	api	terminal: share progress state enum	
+todo	b53728241	2026-08-08	424	stream,app,api	terminal/apc: support reporting unknown APC sequences	
+todo	433b16bcb	2026-08-15	106		terminal/apc: limit glyf decode allocations	
+todo	5984d6f73	2026-08-21	25		terminal: add isTextMime helper for plain text MIME type names	
+todo	25b1170d4	2026-08-21	441		terminal: add kitty clipboard protocol (OSC 5522) command parsing	
+todo	e28acd928	2026-08-21	392		terminal: add kitty clipboard protocol (OSC 5522) response encoding	
+todo	7a940ec02	2026-08-21	456		terminal: add kitty clipboard protocol (OSC 5522) write transactions	
+todo	6f007e767	2026-08-21	189		terminal: add kitty clipboard protocol (OSC 5522) session password grants	
+todo	f2d4b32be	2026-08-21	7	stream	terminal: expose kitty clipboard protocol (OSC 5522) for stream dispatch	
+todo	c67a1db99	2026-08-21	1318	stream	osc: parse the Kitty desktop notification protocol (OSC 99)	
+todo	93bf7d810	2026-08-21	119		osc: address review comments on OSC 99 (Kitty desktop notifications)	
+todo	202e639d9	2026-08-21	8		osc: clean up comments in OSC 99	
+todo	301b69df4	2026-08-21	7		osc: save terminator from OSC 99 in case we need to send a response	
+todo	9a8e7ae18	2026-08-21	4		core: add alias for Kitty desktop notification OSC struct	
+todo	aa4ec3508	2026-08-21	55		osc 99: address review feedback	
+todo	07f33ad91	2026-08-21	164		osc 99 & 5522: share metadata parsing code	
+todo	073bffcff	2026-08-21	4		osc 99: eliminate unnecessary inline switch branches	
+todo	ca9e5b130	2026-08-21	287	api	terminal/osc: kitty notification parsing feedback	
+todo	7c845e8af	2026-08-22	509	stream	terminal/kitty: drag and drop command decoding	
+todo	38746b8c1	2026-08-22	255		terminal/kitty: drag and drop response encoding	
+todo	50f69b883	2026-08-22	1691		terminal/kitty: drag and drop drop state machine	
+todo	db2f8be59	2026-08-22	23		terminal/kitty: dnd docs	
+todo	a5bb22e23	2026-08-22	491	input,api	terminal: add shared paste core with Kitty clipboard paste events	
+todo	5350d4a5f	2026-08-24	484	api,app,stream	terminal: make Kitty clipboard write limit configurable	
+todo	70f006575	2026-08-24	287	app,stream,api	terminal: reject oversized Kitty clipboard writes	
+todo	e8d8945b5	2026-08-24	351	stream,app	terminal: update Kitty clipboard text input validation to spec	
+todo	a41248013	2026-09-16	19		tmux: fix list-windows action use-after-free	
+todo	7e7968826	2026-09-16	267		tmux: unescape %output and handle window-close	
+todo	9a4ba7d54	2026-09-20	15		tmux: test list-windows action lifetime	
+todo	c2d93620e	2026-09-20	90		tmux: do not unescape %output in the parser	
+todo	73768913b	2026-09-26	171	stream,api	terminal: reject digit separators in OSC integers	
+todo	1ca2858d0	2026-09-26	24		tmux: map pane mouse flags to the selectors tmux reports	
+todo	3822aa01d	2026-09-27	14		terminal: test OSC 3008 numeric fields reject non-digits	
+todo	7b11f3dca	2026-09-29	1351	api,stream,app	libghostty: unknown sequence callback for OSC	
+todo	520d8f55a	2026-09-29	160	api,stream	terminal: CAN and SUB cancel an in-progress OSC	
+todo	36953bca8	2026-10-01	25	stream	terminal: route OSC 105 to the color parser	
+todo	e8b858cc6	2026-10-01	55		terminal/tmux: don't count unstored bytes against max_bytes	
+todo	bae2c3cdb	2026-10-06	1386	api,stream,app	libghostty-vt: program status protocol (OSC 7501)	
+todo	b7207b2ef	2026-10-10	156	api,stream	libghostty-vt: update program status protocol to revision 0.4	
+todo	9a9208188	2026-10-12	210	app	tmux: honor session id on active window changes	
+todo	46d6c3b50	2026-10-13	106		terminal: unescape metadata fields in context signal parser	
+todo	968b2bf19	2026-10-13	147		feat: restore the active screen from pane state	
+todo	7e4cc4fae	2026-10-13	169		tmux: reject oversized control ids without leaking	
+todo	8a7a91fbd	2026-10-14	77		terminal/tmux: preserve parser state across output notifications	
+todo	44c4c8f55	2026-10-13	64		terminal/kitty: bound memory retained by repeated walias updates	
+todo	1a93d5395	2026-10-13	67		terminal/tmux: ignore out of bounds scroll regions in pane state	
+todo	079f5d202	2026-10-14	1264	api,stream	osc: rename context signal to hierarchical context (HC)	
+todo	4f0d109f0	2026-10-20	311	api,memory,app,graphics,stream,snapshot,core,input	treewide: nuke all uses of `**`	
+todo	dcaf6984e	2026-10-20	31		terminal: reject OSC 7501 reports with malformed ids	
+todo	1851e121b	2026-10-26	306	core,snapshot	terminal/tmux: reject zero-sized and oversized panes in layouts	
+todo	2ddcda8e8	2026-10-29	28		tmux: test %exit with and without a reason	
+todo	cd00d09c6	2026-10-29	1		tmux: ignore active_window in raw startup tests	
+todo	51e7fe51d	2026-10-30	106		terminal/tmux: parse %output without a regex	
+todo	0c7d595bf	2026-11-06	1250	stream	terminal/kitty: read drag and drop drop data lazily	
+todo	13069b880	2026-11-06	1008	stream	terminal/kitty: split the drag and drop state from the drop target	
+todo	5b0690da0	2026-11-06	495	stream,api	terminal: protocol independent drag and drop drop effect	
+todo	c83edf15b	2026-11-28	2375	stream,api	terminal/kitty: drag and drop drag source	
+todo	f4150d54d	2026-11-28	61		terminal/kitty: limit buffered drag data across all MIME types	
+todo	2886e0281	2026-11-28	83	core,stream	terminal/kitty: let the embedder set the drag memory limits	

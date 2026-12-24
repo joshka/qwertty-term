@@ -1,0 +1,318 @@
+status	kind	file	test	evidence
+todo	changed	datastruct/blocking_queue.zig	basic push and pop	
+todo	new	datastruct/blocking_queue.zig	forever push succeeds with competing producers	
+todo	new	datastruct/blocking_queue.zig	drain wakes every producer waiting on a full queue	
+todo	new	datastruct/circ_buf.zig	CircBuf resize shrink partially full	
+todo	new	datastruct/circ_buf.zig	CircBuf resize shrink to length	
+todo	new	datastruct/circ_buf.zig	CircBuf resize empty to zero	
+todo	new	datastruct/circ_buf.zig	CircBuf clear zero capacity	
+todo	new	datastruct/circ_buf.zig	CircBuf ensureUnusedCapacity rejects overflow	
+todo	new	datastruct/circ_buf.zig	CircBuf storageOffset near usize maximum	
+todo	new	datastruct/circ_buf.zig	CircBuf getPtrSlice advances near usize maximum	
+todo	new	datastruct/circ_buf.zig	CircBuf deleteOldest near usize maximum	
+todo	new	datastruct/comptime_int_set.zig	ComptimeIntSet: empty	
+todo	new	datastruct/comptime_int_set.zig	ComptimeIntSet: single	
+todo	new	datastruct/comptime_int_set.zig	ComptimeIntSet: unsorted keys return original index	
+todo	new	datastruct/comptime_int_set.zig	ComptimeIntSet: exhaustive against linear scan	
+todo	new	datastruct/comptime_int_set.zig	ComptimeIntSet: signed	
+todo	new	datastruct/limited_allocator.zig	LimitedAllocator allows allocations through the limit	
+todo	new	datastruct/limited_allocator.zig	LimitedAllocator rejects allocations before the child	
+todo	new	datastruct/limited_allocator.zig	LimitedAllocator rejects oversized resize and remap	
+todo	changed	datastruct/message_data.zig	MessageData init alloc	
+todo	changed	datastruct/message_data.zig	MessageData small fits non-u8 sized data	
+todo	new	datastruct/segmented_list.zig	basic usage	
+todo	new	datastruct/segmented_list.zig	clearRetainingCapacity	
+todo	changed	datastruct/split_tree.zig	SplitTree: empty tree	
+todo	changed	datastruct/split_tree.zig	SplitTree: single node	
+todo	changed	datastruct/split_tree.zig	SplitTree: split horizontal	
+todo	changed	datastruct/split_tree.zig	SplitTree: split vertical	
+todo	changed	datastruct/split_tree.zig	SplitTree: split horizontal with zero ratio	
+todo	changed	datastruct/split_tree.zig	SplitTree: split vertical with zero ratio	
+todo	changed	datastruct/split_tree.zig	SplitTree: split horizontal with full width	
+todo	changed	datastruct/split_tree.zig	SplitTree: split vertical with full width	
+todo	changed	datastruct/split_tree.zig	SplitTree: remove leaf	
+todo	changed	datastruct/split_tree.zig	SplitTree: split twice, remove intermediary	
+todo	changed	datastruct/split_tree.zig	SplitTree: spatial goto	
+todo	changed	datastruct/split_tree.zig	SplitTree: resize	
+todo	changed	datastruct/split_tree.zig	SplitTree: resize nested split	
+todo	changed	datastruct/split_tree.zig	SplitTree: clone empty tree	
+todo	changed	datastruct/split_tree.zig	SplitTree: zoom	
+todo	changed	datastruct/split_tree.zig	SplitTree: split resets zoom	
+todo	changed	datastruct/split_tree.zig	SplitTree: remove and zoom	
+todo	new	datastruct/untouched_pool.zig	UntouchedPool: create, destroy, reuse	
+todo	new	datastruct/untouched_pool.zig	UntouchedPool: create and destroy never touch items	
+todo	new	datastruct/untouched_pool.zig	UntouchedPool: destroy never allocates from the general allocator	
+todo	new	datastruct/untouched_pool.zig	UntouchedPool: reset retains at most the limit	
+todo	new	datastruct/untouched_pool.zig	UntouchedPool: release frees immediately	
+todo	new	datastruct/wasm_page_pool.zig	WasmPagePool	
+todo	new	terminal/PageList.zig	PageList Builder transfers mixed-width pages	
+todo	new	terminal/PageList.zig	PageList Builder validates the finished list	
+todo	new	terminal/PageList.zig	PageList Builder finish is transactional on allocation failure	
+todo	new	terminal/PageList.zig	PageList PageAllocation finalizes pages and preserves live state	
+todo	new	terminal/PageList.zig	PageList PageAllocation compresses prepended pages unless visible	
+todo	new	terminal/PageList.zig	PageList PageAllocation stays detached until finalize	
+todo	new	terminal/PageList.zig	PageList PageAllocation rejects limits before modifying the destination	
+todo	new	terminal/PageList.zig	PageList PageAllocation allocation failure leaves list unchanged	
+todo	new	terminal/PageList.zig	PageList Pin row movement clamps across mixed-width pages	
+todo	new	terminal/PageList.zig	PageList Pin wrapping crosses mixed-width pages	
+todo	new	terminal/PageList.zig	PageList Pin rejects columns beyond mixed-width page bounds	
+todo	new	terminal/PageList.zig	PageList Pin rightWrap exact row multiple	
+todo	new	terminal/PageList.zig	PageList Pin leftWrap exact row multiple	
+todo	new	terminal/PageList.zig	PageList Pin rightWrap maximum distance	
+todo	new	terminal/PageList.zig	PageList Pin leftWrap maximum distance	
+todo	new	terminal/PageList.zig	PageList incremental compression skips visible history	
+todo	new	terminal/PageList.zig	PageList owns incremental compression state	
+todo	new	terminal/PageList.zig	PageList replacements preserve compression continuation and mark activity	
+todo	new	terminal/PageList.zig	PageList incremental compression bounds inspected pages	
+todo	new	terminal/PageList.zig	PageList incremental compression advances after failure	
+todo	new	terminal/PageList.zig	PageList incremental compression advances after allocation failure	
+todo	new	terminal/PageList.zig	PageList incremental compression advances after decommit failure	
+todo	new	terminal/PageList.zig	PageList incremental compression restarts after replacement	
+todo	new	terminal/PageList.zig	PageList incremental compression restarts after reset	
+todo	new	terminal/PageList.zig	PageList incremental compression restarts after active boundary resize	
+todo	new	terminal/PageList.zig	PageList incremental compression restarts after prune reuse	
+todo	new	terminal/PageList.zig	PageList bounded pruning after partial erase preserves live serials	
+todo	new	terminal/PageList.zig	PageList partial erase restarts compression before continuation	
+todo	new	terminal/PageList.zig	PageList bounded pruning after split invalidation preserves live serials	
+todo	new	terminal/PageList.zig	PageList repeated bounded pruning after split preserves live serials	
+todo	new	terminal/PageList.zig	PageList bounded pruning after front replacement preserves live serials	
+todo	new	terminal/PageList.zig	PageList bounded pruning after middle replacement preserves live serials	
+todo	new	terminal/PageList.zig	PageList incremental compression restarts after earlier replacement	
+todo	new	terminal/PageList.zig	PageList incremental compression keeps progress after tail growth	
+todo	new	terminal/PageList.zig	PageList memory usage	
+todo	new	terminal/PageList.zig	PageList memory stats do not restore compressed pages	
+todo	new	terminal/PageList.zig	PageList preserved page keeps compressed storage	
+todo	new	terminal/PageList.zig	PageList memory stats include unused pool backing	
+todo	new	terminal/PageList.zig	PageList does not compress the mixed history and active page	
+todo	new	terminal/PageList.zig	PageList compresses only complete cold history pages	
+todo	new	terminal/PageList.zig	PageList lazily restores compressed history made active by resize	
+todo	new	terminal/PageList.zig	PageList full and incremental compression skip a spanning viewport	
+todo	new	terminal/PageList.zig	PageList cold compression continues after an incompressible page	
+todo	new	terminal/PageList.zig	PageList compression restores through page access	
+todo	new	terminal/PageList.zig	PageList compression uses temporary scratch for oversized pages	
+todo	new	terminal/PageList.zig	PageList compression leaves incompressible pages resident	
+todo	new	terminal/PageList.zig	PageList reset discards malformed compressed data	
+todo	new	terminal/PageList.zig	PageList deinit discards malformed compressed data	
+todo	new	terminal/PageList.zig	PageList prune reuses malformed compressed page memory	
+todo	changed	terminal/PageList.zig	PageList init error	
+todo	changed	terminal/PageList.zig	PageList init rows across two pages	
+todo	changed	terminal/PageList.zig	PageList init more than max cols	
+todo	new	terminal/PageList.zig	PageList pointFromPin rejects overflowing screen coordinate	
+todo	changed	terminal/PageList.zig	PageList grow allows exceeding max size for active area	
+todo	changed	terminal/PageList.zig	PageList grow prune required with a single page	
+todo	new	terminal/PageList.zig	PageList scroll minimum row delta	
+todo	new	terminal/PageList.zig	PageList: jump minimum prompt delta	
+todo	new	terminal/PageList.zig	PageList Cell screenPoint supports long scrollback	
+todo	new	terminal/PageList.zig	PageList set max bytes prunes immediately and can be raised	
+todo	new	terminal/PageList.zig	PageList set max bytes zero preserves active boundary	
+todo	new	terminal/PageList.zig	PageList set max lines prunes immediately and can be raised	
+todo	new	terminal/PageList.zig	PageList set max limits remain independent	
+todo	new	terminal/PageList.zig	PageList max lines uses one-page minimum	
+todo	new	terminal/PageList.zig	PageList max lines does not round larger limits	
+todo	new	terminal/PageList.zig	PageList max lines and max size enforce the smaller limit	
+todo	new	terminal/PageList.zig	PageList max lines applies to resize and clone	
+todo	new	terminal/PageList.zig	PageList row erasure renews affected page generations	
+todo	new	terminal/PageList.zig	PageList trailing row truncation renews page generation	
+todo	new	terminal/PageList.zig	PageList increaseCapacity styles projects capacity from page density	
+todo	new	terminal/PageList.zig	PageList increaseCapacity graphemes projects capacity from page density	
+todo	new	terminal/PageList.zig	PageList increaseCapacity hyperlinks grows once for one link per row	
+todo	new	terminal/PageList.zig	PageList increaseCapacity hyperlink map grows hyperlink_cells only	
+todo	new	terminal/PageList.zig	PageList utilizationCapacity carries a minimum hyperlink set	
+todo	new	terminal/PageList.zig	PageList grow carries one link per row onto pooled pages	
+todo	changed	terminal/PageList.zig	PageList increaseCapacity multi-page	
+todo	changed	terminal/PageList.zig	PageList pageIterator two pages	
+todo	changed	terminal/PageList.zig	PageList pageIterator reverse two pages	
+todo	new	terminal/PageList.zig	PageList PageIterator reverse count includes row zero	
+todo	new	terminal/PageList.zig	PageList PageIterator count crosses page boundaries	
+todo	changed	terminal/PageList.zig	PageList erase row with tracked pin resets to top-left	
+todo	new	terminal/PageList.zig	PageList eraseHistory marks pins in erased rows as garbage	
+todo	changed	terminal/PageList.zig	PageList eraseRowBounded full rows two pages	
+todo	new	terminal/PageList.zig	PageList eraseRow hyperlink-dense row crosses page boundary	
+todo	new	terminal/PageList.zig	PageList eraseRowBounded hyperlink-dense row crosses page boundary	
+todo	new	terminal/PageList.zig	PageList clone less than active on a narrower page	
+todo	new	terminal/PageList.zig	PageList scrollClear skips blank rows and stops at a spacer	
+todo	changed	terminal/PageList.zig	PageList resize (no reflow) more cols forces less rows per page	
+todo	changed	terminal/PageList.zig	PageList resize less rows and cols cursor near top pushed to scrollback	
+todo	changed	terminal/PageList.zig	PageList resize (no reflow) more cols forces smaller cap	
+todo	new	terminal/PageList.zig	PageList resize reflow from max cols to narrow	
+todo	changed	terminal/PageList.zig	PageList resize reflow more cols creates multiple pages	
+todo	changed	terminal/PageList.zig	PageList resize reflow exceeds hyperlink memory forcing capacity increase	
+todo	new	terminal/PageList.zig	PageList resize reflow hyperlink dupe string alloc chunk rounding	
+todo	changed	terminal/PageList.zig	PageList resize reflow exceeds grapheme memory forcing capacity increase	
+todo	changed	terminal/PageList.zig	PageList resize reflow exceeds style memory forcing capacity increase	
+todo	changed	terminal/PageList.zig	PageList resize reflow less cols no reflow preserves semantic prompt	
+todo	new	terminal/PageList.zig	PageList resize reflow semantic prompt marks	
+todo	new	terminal/PageList.zig	PageList resize reflow pin in blank cells after line break	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols no scrollback pull blank active	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols wide char bulk run	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols wide char bulk run odd cols spacer head	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols wide char bulk run mixed narrow round trip	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols wide char bulk run styled	
+todo	new	terminal/PageList.zig	PageList resize reflow less cols wide char bulk run degenerate spacer tail style	
+todo	changed	terminal/PageList.zig	PageList reset invalidates stale untracked refs even if node memory is reused	
+todo	changed	terminal/PageList.zig	PageList reset across two pages	
+todo	new	terminal/PageList.zig	PageList resize reflow moves a joined row that outgrew its source page	
+todo	new	terminal/PageList.zig	PageList resize reflow grapheme cell whose hyperlink is out of space	
+todo	new	terminal/PageList.zig	PageList resize reflow moves a row that packs worse on its own	
+todo	changed	terminal/PageList.zig	PageList grow reuses non-standard page without leak	
+todo	changed	terminal/PageList.zig	PageList grow non-standard page prune protection	
+todo	new	terminal/PageList.zig	PageList grow carries used capacity to the next page	
+todo	new	terminal/PageList.zig	PageList grow keeps capacity through light pages that still use it	
+todo	new	terminal/PageList.zig	PageList grow carry-over respects byte limit	
+todo	new	terminal/PageList.zig	PageList grow trims rows only while 90% of rows per byte remain	
+todo	new	terminal/PageList.zig	PageList grow reuses a pruned page for a larger layout	
+todo	new	terminal/PageList.zig	PageList reset clears the grow hint	
+todo	new	terminal/PageList.zig	PageList grow keeps the grow hint when allocation fails	
+todo	new	terminal/PageList.zig	PageList grow returns to the byte limit after a styled burst	
+todo	new	terminal/PageList.zig	PageList grow trims rows on a narrow terminal	
+todo	changed	terminal/PageList.zig	PageList resize (no reflow) more cols remaps pins in backfill path	
+todo	new	terminal/PageList.zig	PageList resize (no reflow) more cols remaps viewport pin when backfill stops early	
+todo	new	terminal/PageList.zig	PageList compact pool page produces exact-size heap page	
+todo	new	terminal/PageList.zig	PageList compact then grow allocates new page	
+todo	new	terminal/PageList.zig	PageList compact then reset frees heap pages	
+todo	new	terminal/PageList.zig	PageList compact then clone	
+todo	changed	terminal/PageList.zig	PageList compact oversized page	
+todo	new	terminal/PageList.zig	PageList destroyed pool page reuse is zeroed	
+todo	new	terminal/PageList.zig	PageList increaseCapacity from zero-capacity dimensions	
+todo	new	terminal/PageList.zig	PageList compact after increaseCapacity	
+todo	new	terminal/PageList.zig	PageList split keeps the page dirty flag	
+todo	changed	terminal/PageList.zig	PageList split middle page preserves linked list order	
+todo	changed	terminal/PageList.zig	PageList split last page makes new page the last	
+todo	changed	terminal/PageList.zig	PageList split first page keeps original as first	
+todo	new	terminal/PageList.zig	PageList eraseRow recycled row has default metadata	
+todo	new	terminal/PageList.zig	PageList eraseRowBounded recycled row has default metadata	
+todo	new	terminal/PageList.zig	PageList eraseActive regrown rows have default metadata	
+todo	new	terminal/PageList.zig	PageList split retired rows have default state	
+todo	new	terminal/PageList.zig	PageList resize trimmed rows have default state	
+todo	new	terminal/PageList.zig	PageList memory pool never touches idle page memory	
+todo	new	terminal/PageList.zig	PageList memory pool fast path does not allocate	
+todo	new	terminal/PageList.zig	PageList scaleUsage	
+todo	new	terminal/PageList.zig	PageList grow measures trimmed pages per row	
+todo	new	terminal/PageList.zig	PageList grow requests trimmed page usage per row	
+todo	new	terminal/PageList.zig	PageList grow shrinks a mostly unused capacity to its headroom	
+todo	new	terminal/PageList.zig	PageList increaseCapacity when graphemes pack worse in row order	
+todo	new	terminal/PageList.zig	PageList resize (no reflow) more cols when graphemes pack worse in row order	
+todo	new	terminal/PageList.zig	PageList resize (no reflow) more cols when a later row fails to clone	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks single found	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks single not found	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks multiple found	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks exactly 64 chunks	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks larger than 64 chunks	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks larger than 64 chunks not at beginning	
+todo	changed	terminal/bitmap_allocator.zig	findFreeChunks larger than 64 chunks exact	
+todo	new	terminal/bitmap_allocator.zig	findFreeChunks larger than 64 chunks past the end	
+todo	new	terminal/bitmap_allocator.zig	BitmapAllocator layout chunks region matches bitmap addressable bytes	
+todo	new	terminal/bitmap_allocator.zig	BitmapAllocator layout small capacity cannot alloc out of bounds	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free one bitmap	
+todo	new	terminal/bitmap_allocator.zig	BitmapAllocator search hint skips full words	
+todo	new	terminal/bitmap_allocator.zig	BitmapAllocator search hint does not skip partial words	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free half bitmap	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free two half bitmaps	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free 1.5 bitmaps	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free two 1.5 bitmaps	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free 1.5 bitmaps offset by 0.75	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free three 0.75 bitmaps	
+todo	changed	terminal/bitmap_allocator.zig	BitmapAllocator alloc and free two 1.5 bitmaps offset 0.75	
+todo	new	terminal/compress/Page.zig	compressed Page retained mapping round trip	
+todo	new	terminal/compress/Page.zig	compressed Page requires the maximum useful scratch	
+todo	new	terminal/compress/Page.zig	compressed Page rejects a representation without savings	
+todo	new	terminal/compress/Page.zig	compressed Page can retry after malformed encoded data	
+todo	new	terminal/compress/lz4.zig	compressBound	
+todo	new	terminal/compress/lz4.zig	literal-only compatibility vectors	
+todo	new	terminal/compress/lz4.zig	overlapping match compatibility vector	
+todo	new	terminal/compress/lz4.zig	extended overlapping match compatibility vector	
+todo	new	terminal/compress/lz4.zig	short offset compatibility vectors	
+todo	new	terminal/compress/lz4.zig	bounded wild copies are overwritten by final literals	
+todo	new	terminal/compress/lz4.zig	maximum match offset compatibility vector	
+todo	new	terminal/compress/lz4.zig	round trips boundary-sized inputs	
+todo	new	terminal/compress/lz4.zig	round trips compressible page-sized inputs	
+todo	new	terminal/compress/lz4.zig	round trips deterministic random inputs	
+todo	new	terminal/compress/lz4.zig	compress reports short output	
+todo	new	terminal/compress/lz4.zig	decompress rejects malformed blocks	
+todo	new	terminal/compress/lz4_differential.zig	lz4 differential light	
+todo	new	terminal/compress/lz4_differential.zig	lz4 differential exhaustive	
+todo	new	terminal/fraction.zig	parse	
+todo	changed	terminal/hash_map.zig	HashMap basic usage	
+todo	changed	terminal/hash_map.zig	HashMap ensureTotalCapacity	
+todo	new	terminal/hash_map.zig	HashMap ensureUnusedCapacity with removals	
+todo	changed	terminal/hash_map.zig	HashMap clearRetainingCapacity	
+todo	changed	terminal/hash_map.zig	HashMap ensureTotalCapacity with existing elements	
+todo	changed	terminal/hash_map.zig	HashMap remove	
+todo	changed	terminal/hash_map.zig	HashMap reverse removes	
+todo	changed	terminal/hash_map.zig	HashMap multiple removes on same metadata	
+todo	changed	terminal/hash_map.zig	HashMap put and remove loop in random order	
+todo	changed	terminal/hash_map.zig	HashMap put	
+todo	changed	terminal/hash_map.zig	HashMap put full load	
+todo	changed	terminal/hash_map.zig	HashMap putAssumeCapacity	
+todo	changed	terminal/hash_map.zig	HashMap repeat putAssumeCapacity/remove	
+todo	new	terminal/hash_map.zig	HashMap no-clobber move after remove at max load	
+todo	new	terminal/hash_map.zig	HashMap removal keeps colliding clusters findable	
+todo	new	terminal/hash_map.zig	HashMap removal from a completely full table	
+todo	new	terminal/hash_map.zig	HashMap random operations against an oracle	
+todo	changed	terminal/hash_map.zig	HashMap getOrPut	
+todo	changed	terminal/hash_map.zig	HashMap basic hash map usage	
+todo	changed	terminal/hash_map.zig	HashMap ensureUnusedCapacity	
+todo	changed	terminal/hash_map.zig	HashMap removeByPtr	
+todo	changed	terminal/hash_map.zig	HashMap removeByPtr 0 sized key	
+todo	changed	terminal/hash_map.zig	HashMap repeat fetchRemove	
+todo	changed	terminal/hash_map.zig	OffsetHashMap basic usage	
+todo	changed	terminal/hash_map.zig	OffsetHashMap remake map	
+todo	new	terminal/hash_map.zig	OffsetHashMap maximum load leaves probe headroom	
+todo	changed	terminal/hash_map.zig	layoutForCapacity no overflow for large capacity	
+todo	new	terminal/mem.zig	decommit with zero fallback clears the dirty prefix	
+todo	new	terminal/mem.zig	strict decommit retains the mapping for recommit	
+todo	new	terminal/mem.zig	FreeBSD decommit releases pages and reads back zeros	
+todo	new	terminal/mem.zig	test builds can reclaim retained mappings	
+todo	changed	terminal/page.zig	Mask	
+todo	new	terminal/page.zig	Mask nested field path	
+todo	changed	terminal/page.zig	Page.layout can take a maxed capacity	
+todo	new	terminal/page.zig	Cell hasTextAny and isEmptyAll match the per-cell checks	
+todo	new	terminal/page.zig	Capacity adjust clamps rows to CellCountInt	
+todo	new	terminal/page.zig	Capacity fitRows	
+todo	new	terminal/page.zig	Page usage	
+todo	new	terminal/page.zig	Page appendGrapheme caps codepoints per cell	
+todo	new	terminal/page.zig	Page setGraphemes caps codepoints per cell	
+todo	new	terminal/page.zig	Page clearCells full row clears kitty placeholder flag	
+todo	new	terminal/page.zig	Page insertHyperlink reclaims dead IDs once IDs run out	
+todo	new	terminal/page.zig	Page cloneRowFrom frees the link strings when the hyperlink set is full	
+todo	new	terminal/page.zig	Page clonePartialRowFromLossy drops only what doesn't fit	
+todo	new	terminal/page.zig	Page moveCells styled	
+todo	new	terminal/page.zig	Page moveCells kitty placeholder	
+todo	new	terminal/page.zig	Page verifyIntegrity blank row with content	
+todo	new	terminal/page.zig	Page resetRow marks the row blank	
+todo	new	terminal/page.zig	Page moveCells clears blank on the destination row	
+todo	new	terminal/page.zig	Page cloneRowFrom partial keeps blank only if both parts are blank	
+todo	new	terminal/page.zig	Page cloneRowFrom partial keeps kitty placeholder flag	
+todo	new	terminal/page.zig	Page cloneRowFrom partial combines semantic prompt	
+todo	new	terminal/page.zig	Page moveCells combines semantic prompt	
+todo	changed	terminal/page.zig	Page exactRowCapacity styles max single row	
+todo	changed	terminal/page.zig	Page exactRowCapacity hyperlink map capacity for many cells	
+todo	new	terminal/page.zig	Page layout avoids double rounding hyperlink map capacity	
+todo	new	terminal/page.zig	Page layout sizes hyperlink map and set independently	
+todo	new	terminal/ref_counted_set.zig	addWithId dead id resolving to an existing value	
+todo	new	terminal/ref_counted_set.zig	iterator visits live entries in ID order	
+todo	new	terminal/ref_counted_set.zig	add reclaims dead IDs in place instead of NeedsRehash	
+todo	new	terminal/ref_counted_set.zig	add does not hide live items behind a reaped dead item	
+todo	new	terminal/ref_counted_set.zig	deleting a reaped item when the default bucket is a real bucket	
+todo	new	terminal/ref_counted_set.zig	add reclaims a reaped item when the default bucket is a real bucket	
+todo	new	terminal/ref_counted_set.zig	add reclaims the dead ID that insert passed over	
+todo	new	terminal/style.zig	Style.Color constructors leave unused bits zero	
+todo	new	terminal/style.zig	Style.hash distinguishes the same value in different fields	
+todo	new	terminal/style.zig	Style.withAttribute reset_bold clears bold and faint only	
+todo	changed	terminal/style.zig	Style VT formatting fg palette	
+todo	changed	terminal/style.zig	Style VT formatting fg rgb	
+todo	changed	terminal/style.zig	Style VT formatting bg palette	
+todo	changed	terminal/style.zig	Style VT formatting bg rgb	
+todo	changed	terminal/style.zig	Style VT formatting underline_color palette	
+todo	changed	terminal/style.zig	Style VT formatting underline_color rgb	
+todo	changed	terminal/style.zig	Style VT formatting combined colors and flags	
+todo	changed	terminal/style.zig	Style VT formatting all colors rgb	
+todo	changed	terminal/style.zig	Style VT formatting all colors palette	
+todo	changed	terminal/style.zig	Style VT formatting palette with palette set emits rgb	
+todo	changed	terminal/style.zig	Style VT formatting all palette colors with palette set	
+todo	new	terminal/style.zig	Set zero capacity	
+todo	changed	terminal/style.zig	Style HTML formatting fg color rgb	
+todo	changed	terminal/style.zig	Style HTML formatting bg color palette	
+todo	changed	terminal/style.zig	Style HTML formatting combined colors and flags	
+todo	changed	terminal/style.zig	Style HTML formatting palette with palette set emits rgb	
+todo	changed	terminal/style.zig	Style HTML formatting all palette colors with palette set	

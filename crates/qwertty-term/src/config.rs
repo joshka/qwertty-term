@@ -372,9 +372,7 @@ pub struct Config {
     /// **false** — the reply can leak sensitive information and, with a
     /// maliciously crafted title, enable code execution, so upstream gates it
     /// off (upstream `title-report`, `Config.zig:2389`, applied in
-    /// `Surface.zig:983`). The engine defaults this on for libghostty-vt
-    /// parity, so the app must set it explicitly (see
-    /// [`crate::engine::Engine::set_title_reporting`]).
+    /// `Surface.zig:983`).
     #[serde(rename = "title-report")]
     pub title_report: bool,
     /// The answerback string sent when the terminal receives `ENQ` (`0x05`)

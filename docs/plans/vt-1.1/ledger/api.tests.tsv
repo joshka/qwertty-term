@@ -1,0 +1,425 @@
+status	kind	file	test	evidence
+todo	new	lib/allocator.zig	fromZig leaves reserved slots null	
+todo	new	lib/allocator.zig	null resize and remap fall back to alloc, copy, free	
+todo	new	lib/allocator/wasm.zig	Wasm allocation	
+todo	new	lib/allocator/wasm.zig	opaque slots are initialized and reusable	
+todo	new	lib/compat/file.zig	readToEndAlloc reads through EOF and permits exact limit	
+todo	new	lib/enum.zig	stable values when removing a key	
+todo	new	lib/enum.zig	zig backing integer includes trailing holes	
+todo	new	lib/enum.zig	zig values remain stable across multiple holes	
+todo	new	lib/packed.zig	Packed: reflected fields and nested tagged union	
+todo	new	lib/parse_int.zig	protocol integer parsing	
+todo	new	lib/struct.zig	sizedCheck boundaries	
+todo	new	lib/struct.zig	sizedField reads fields past the caller's size as zero	
+todo	new	lib/struct.zig	sizedWrite skips fields past the caller's size	
+todo	new	lib/tinyio/test.zig	read a file through File.Reader	
+todo	new	lib/tinyio/test.zig	seek	
+todo	new	lib/tinyio/test.zig	realPath and deleteFile	
+todo	new	lib/tinyio/test.zig	openFile of a directory returns IsDir	
+todo	new	lib/tinyio/test.zig	Io.Mutex through TinyIo	
+todo	new	lib/tinyio/test.zig	randomSecure fills with fresh entropy	
+todo	new	lib/tinyio/test.zig	unused operations fail gracefully	
+todo	new	lib/tinyio/test.zig	openFile edge cases	
+todo	new	lib/tinyio/test.zig	openFile symlink handling	
+todo	new	lib/tinyio/test.zig	positional reads at and beyond EOF return zero	
+todo	new	lib/tinyio/test.zig	vectored reads scatter across buffers	
+todo	new	lib/tinyio/test.zig	streaming reads: EndOfStream and scatter	
+todo	new	lib/tinyio/test.zig	pipes: streaming works; positional and seek are Unseekable or ignored	
+todo	new	lib/tinyio/test.zig	operate delegates non-read operations to failing stubs	
+todo	new	lib/tinyio/test.zig	dirRealPathFile edge cases	
+todo	new	lib/tinyio/test.zig	deleteFile edge cases	
+todo	new	lib/tinyio/test.zig	dirClose closes the descriptor	
+todo	new	lib/tinyio/test.zig	cancel protection operations are benign	
+todo	new	lib/tinyio/test.zig	async runs inline; concurrency is unavailable	
+todo	new	lib/tinyio/test.zig	futex timed waits return	
+todo	new	lib/tinyio/test.zig	Io.Mutex under real thread contention	
+todo	new	lib/tinyio/windows.zig	windows: path conversion	
+todo	new	lib/tinyio/windows.zig	windows: realPath resolves through symlinks	
+todo	new	lib/types.zig	String.init empty output	
+todo	changed	lib/union.zig	TaggedUnion: matching size	
+todo	changed	lib/union.zig	TaggedUnion: padded size	
+todo	changed	lib/union.zig	TaggedUnion: c conversion	
+todo	new	lib/union.zig	TaggedUnion: custom C value fields	
+todo	new	terminal/build_options.zig	parse	
+todo	new	terminal/c/abi/check.zig	compareManifests	
+todo	new	terminal/c/abi/check.zig	sized struct may append a field	
+todo	new	terminal/c/abi/check.zig	build fields are ignored	
+todo	new	terminal/c/abi/check.zig	findManifest	
+todo	new	terminal/c/abi/check.zig	sourceExports	
+todo	new	terminal/c/abi/check.zig	headerFunctions	
+todo	new	terminal/c/abi/check.zig	wasmExports	
+todo	new	terminal/c/abi/check.zig	machoExports skips the linker's own symbols	
+todo	new	terminal/c/abi/check.zig	checkSymbols	
+todo	new	terminal/c/abi/check.zig	checkSymbols allows the WebAssembly extras only on WebAssembly	
+todo	new	terminal/c/abi_test.zig	C headers match Zig ABI types	
+todo	new	terminal/c/abi_test.zig	C header types are all in the type registry	
+todo	changed	terminal/c/allocator.zig	alloc zero length	
+todo	new	terminal/c/build_info.zig	get feature keys	
+todo	changed	terminal/c/build_info.zig	get optimize	
+todo	new	terminal/c/build_info.zig	version	
+todo	changed	terminal/c/color.zig	color: palette_generate in-place	
+todo	changed	terminal/c/color.zig	color: luminance	
+todo	changed	terminal/c/color.zig	color: perceived_luminance	
+todo	changed	terminal/c/color.zig	color: contrast	
+todo	changed	terminal/c/formatter.zig	terminal_new/free	
+todo	changed	terminal/c/formatter.zig	terminal_new invalid_value on null terminal	
+todo	new	terminal/c/formatter.zig	format_alloc empty output	
+todo	changed	terminal/c/formatter.zig	format plain	
+todo	new	terminal/c/formatter.zig	format streams to writer	
+todo	new	terminal/c/formatter.zig	format writer errors	
+todo	changed	terminal/c/formatter.zig	format reflects terminal changes	
+todo	changed	terminal/c/formatter.zig	format null returns required size	
+todo	changed	terminal/c/formatter.zig	format buffer too small	
+todo	changed	terminal/c/formatter.zig	format vt	
+todo	changed	terminal/c/formatter.zig	format plain with selection	
+todo	changed	terminal/c/formatter.zig	format html	
+todo	new	terminal/c/formatter.zig	set and get each option	
+todo	new	terminal/c/formatter.zig	set null resets to defaults	
+todo	new	terminal/c/formatter.zig	set and get reject unknown and invalid options	
+todo	new	terminal/c/grid_ref.zig	grid_ref_graphemes buffer	
+todo	changed	terminal/c/grid_ref.zig	grid_ref_hyperlink_uri no hyperlink	
+todo	changed	terminal/c/grid_ref.zig	grid_ref_hyperlink_uri with hyperlink	
+todo	changed	terminal/c/grid_ref_tracked.zig	tracked_grid_ref snapshots after terminal scroll	
+todo	changed	terminal/c/grid_ref_tracked.zig	tracked_grid_ref reports no value after reset	
+todo	changed	terminal/c/grid_ref_tracked.zig	tracked_grid_ref reports no value after alternate screen reset	
+todo	changed	terminal/c/grid_ref_tracked.zig	tracked_grid_ref reports no value after terminal free	
+todo	new	terminal/c/io.zig	C reader and writer layouts keep callback first	
+todo	new	terminal/c/io.zig	ReaderAdapter supports short reads and permanent EOF	
+todo	new	terminal/c/io.zig	ReaderAdapter peek reads only the requested byte	
+todo	new	terminal/c/io.zig	ReaderAdapter distinguishes callback failure and invalid length	
+todo	new	terminal/c/io.zig	ReaderAdapter rejects a null callback	
+todo	new	terminal/c/io.zig	WriterAdapter writes vectors and splats	
+todo	new	terminal/c/io.zig	WriterAdapter buffered batches small writes	
+todo	new	terminal/c/io.zig	WriterAdapter buffered splats and large writes	
+todo	new	terminal/c/io.zig	WriterAdapter makes callback failure sticky	
+todo	new	terminal/c/io.zig	WriterAdapter rejects a null callback	
+todo	new	terminal/c/io.zig	ReaderAdapter streams into an unbuffered WriterAdapter	
+todo	new	terminal/c/key_encode.zig	set bool	
+todo	new	terminal/c/key_encode.zig	set kitty flags	
+todo	new	terminal/c/key_encode.zig	set macos option as alt	
+todo	new	terminal/c/key_encode.zig	set_from_terminal	
+todo	new	terminal/c/key_encode.zig	set_from_terminal null	
+todo	changed	terminal/c/key_encode.zig	encode: kitty ctrl release with ctrl mod set	
+todo	new	terminal/c/key_encode.zig	encode: win32 input ctrl+enter	
+todo	changed	terminal/c/key_event.zig	set	
+todo	changed	terminal/c/key_event.zig	get	
+todo	changed	terminal/c/key_event.zig	complete key event	
+todo	new	terminal/c/key_event.zig	null event	
+todo	new	terminal/c/key_event.zig	win32	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator new/free	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator next on empty storage	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator get before next returns invalid	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator with transmit and display	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator with multiple placements	
+todo	changed	terminal/c/kitty_graphics.zig	placement_iterator_set layer filter	
+todo	changed	terminal/c/kitty_graphics.zig	image_get_handle returns null for missing id	
+todo	changed	terminal/c/kitty_graphics.zig	image_get_handle and image_get with transmitted image	
+todo	new	terminal/c/kitty_graphics.zig	image_get exposes pending metadata without a data pointer	
+todo	changed	terminal/c/kitty_graphics.zig	placement_rect with transmit and display	
+todo	changed	terminal/c/kitty_graphics.zig	placement_pixel_size with transmit and display	
+todo	changed	terminal/c/kitty_graphics.zig	placement_grid_size with transmit and display	
+todo	changed	terminal/c/kitty_graphics.zig	placement_viewport_pos with transmit and display	
+todo	changed	terminal/c/kitty_graphics.zig	placement_viewport_pos fully off-screen above	
+todo	changed	terminal/c/kitty_graphics.zig	placement_viewport_pos top off-screen	
+todo	changed	terminal/c/kitty_graphics.zig	placement_viewport_pos bottom off-screen	
+todo	changed	terminal/c/kitty_graphics.zig	placement_viewport_pos top and bottom off-screen	
+todo	changed	terminal/c/kitty_graphics.zig	placement_source_rect defaults to full image	
+todo	changed	terminal/c/kitty_graphics.zig	placement_source_rect with explicit source rect	
+todo	changed	terminal/c/kitty_graphics.zig	placement_source_rect clamps to image bounds	
+todo	changed	terminal/c/kitty_graphics.zig	placement_render_info returns all fields	
+todo	new	terminal/c/kitty_graphics.zig	placement_render_info handles maximum grid dimensions	
+todo	changed	terminal/c/kitty_graphics.zig	placement_render_info off-screen sets viewport_visible false	
+todo	changed	terminal/c/kitty_graphics.zig	image_get_multi success	
+todo	changed	terminal/c/kitty_graphics.zig	placement_get_multi success	
+todo	changed	terminal/c/kitty_graphics.zig	storage generation via get	
+todo	changed	terminal/c/kitty_graphics.zig	image generation detects same-sized retransmission	
+todo	changed	terminal/c/kitty_graphics.zig	image generation via image_get_multi	
+todo	changed	terminal/c/kitty_graphics.zig	image compression and format always report decoded data	
+todo	changed	terminal/c/kitty_graphics.zig	generation never recurs across resets and screen switches	
+todo	new	terminal/c/kitty_graphics.zig	animation_tick advances a running animation	
+todo	new	terminal/c/kitty_graphics.zig	animation_tick without animations returns no value	
+todo	new	terminal/c/kitty_graphics.zig	animation_tick null out returns invalid_value	
+todo	new	terminal/c/main.zig	unknown keys return unsupported in every family	
+todo	new	terminal/c/main.zig	INVALID keys return invalid_value with a live handle	
+todo	new	terminal/c/main.zig	out-of-range enum values passed as data return invalid_value	
+todo	new	terminal/c/main.zig	null output pointers return invalid_value	
+todo	new	terminal/c/main.zig	compiled-out features return unsupported	
+todo	new	terminal/c/main.zig	null value resets encoder options to their defaults	
+todo	new	terminal/c/mouse_encode.zig	set	
+todo	new	terminal/c/mouse_encode.zig	set_from_terminal	
+todo	new	terminal/c/mouse_encode.zig	set_from_terminal null	
+todo	new	terminal/c/mouse_encode.zig	reset	
+todo	changed	terminal/c/mouse_encode.zig	encode: sgr press left	
+todo	changed	terminal/c/mouse_encode.zig	encode: motion dedupe and reset	
+todo	new	terminal/c/mouse_encode.zig	encode: motion dedupe survives unchanged syncs	
+todo	new	terminal/c/mouse_encode.zig	encode: motion reported after a mode, format or size change	
+todo	changed	terminal/c/mouse_encode.zig	encode: querying required size doesn't update dedupe state	
+todo	changed	terminal/c/mouse_event.zig	set/get	
+todo	new	terminal/c/mouse_event.zig	no button on a new event	
+todo	new	terminal/c/mouse_event.zig	null event	
+todo	new	terminal/c/osc.zig	command data null	
+todo	new	terminal/c/osc.zig	command data result codes	
+todo	changed	terminal/c/osc.zig	change window title	
+todo	new	terminal/c/osc.zig	unknown	
+todo	changed	terminal/c/paste.zig	encode with null buffer	
+todo	new	terminal/c/paste.zig	is_safe with carriage return	
+todo	new	terminal/c/paste.zig	terminal_paste null handling	
+todo	new	terminal/c/paste.zig	terminal_paste without write_pty is invalid	
+todo	new	terminal/c/paste.zig	terminal_paste text and unsafe	
+todo	new	terminal/c/paste.zig	terminal_paste refused write ignored by the reader	
+todo	new	terminal/c/paste.zig	terminal_paste event	
+todo	changed	terminal/c/render.zig	render: begin/end update	
+todo	changed	terminal/c/render.zig	render: get invalid value	
+todo	new	terminal/c/render.zig	render: aggregate get invalid value	
+todo	new	terminal/c/render.zig	render: clean	
+todo	changed	terminal/c/render.zig	render: row iterator new/free	
+todo	changed	terminal/c/render.zig	render: row get invalid data	
+todo	changed	terminal/c/render.zig	render: row set before iteration	
+todo	changed	terminal/c/render.zig	render: row get before iteration	
+todo	changed	terminal/c/render.zig	render: row get/set dirty	
+todo	changed	terminal/c/render.zig	render: row get selection	
+todo	new	terminal/c/render.zig	render: row get cells_raw	
+todo	changed	terminal/c/render.zig	render: row cells get selected	
+todo	changed	terminal/c/render.zig	render: row cells get has_styling	
+todo	changed	terminal/c/render.zig	render: row cells get graphemes utf8	
+todo	new	terminal/c/render.zig	render: row cells get graphemes buf	
+todo	changed	terminal/c/render.zig	render: row iterator next	
+todo	new	terminal/c/render.zig	render: row iterator next dirty	
+todo	changed	terminal/c/render.zig	render: update	
+todo	new	terminal/c/render.zig	render: colors data get	
+todo	new	terminal/c/render.zig	render: cursor data get matches scalar getters	
+todo	new	terminal/c/render.zig	render: cursor data get without viewport	
+todo	new	terminal/c/render.zig	render: cursor data get size rule	
+todo	new	terminal/c/render.zig	render: absent cursor values return no_value	
+todo	changed	terminal/c/render.zig	render: row cells bg_color no background	
+todo	changed	terminal/c/render.zig	render: row cells bg_color from style	
+todo	changed	terminal/c/render.zig	render: row cells bg_color from content tag	
+todo	changed	terminal/c/render.zig	render: row cells fg_color no foreground	
+todo	changed	terminal/c/render.zig	render: row cells fg_color from style	
+todo	new	terminal/c/render.zig	render: colors data get size rule	
+todo	changed	terminal/c/render.zig	render: get_multi success	
+todo	changed	terminal/c/render.zig	render: row_get_multi success	
+todo	changed	terminal/c/render.zig	render: row_cells_get_multi success	
+todo	new	terminal/c/render.zig	render: overscan request applies on the next update	
+todo	new	terminal/c/render.zig	render: overscan option roundtrip	
+todo	new	terminal/c/render.zig	render: overscan clamps to existing rows	
+todo	new	terminal/c/render.zig	render: row iterator unchanged without overscan	
+todo	new	terminal/c/render.zig	render: row iterator covers overscan	
+todo	new	terminal/c/render.zig	render: row iterator overscan at the bottom	
+todo	new	terminal/c/render.zig	render: row ids stable across scroll	
+todo	new	terminal/c/render.zig	render: row id without overscan	
+todo	new	terminal/c/render.zig	render: overscan invalid values	
+todo	new	terminal/c/render.zig	render: overscan get_multi and row_get_multi	
+todo	new	terminal/c/render.zig	render: image iterator new/free	
+todo	new	terminal/c/render.zig	render: image iterator kitty virtual placement	
+todo	new	terminal/c/render.zig	render: image iterator kitty fixed placement	
+todo	new	terminal/c/render.zig	render: image iterator fixed placement above the viewport	
+todo	new	terminal/c/render.zig	render: image placements generation	
+todo	new	terminal/c/search.zig	search lifecycle and run to complete	
+todo	new	terminal/c/search.zig	search tick reports feed required before first feed	
+todo	new	terminal/c/search.zig	search feed after write updates results	
+todo	new	terminal/c/search.zig	search alt screen flip and return retains results	
+todo	new	terminal/c/search.zig	search select wraps in both directions	
+todo	new	terminal/c/search.zig	search select with no matches returns no value	
+todo	new	terminal/c/search.zig	search former select option keys are unsupported	
+todo	new	terminal/c/search.zig	search select scroll option	
+todo	new	terminal/c/search.zig	search selection dropped when reset prunes results	
+todo	new	terminal/c/search.zig	search matches buffer semantics	
+todo	new	terminal/c/search.zig	search get_multi returns first failing index	
+todo	new	terminal/c/search.zig	search new validates options	
+todo	new	terminal/c/search.zig	search without a needle is idle	
+todo	new	terminal/c/search.zig	search needle change and clear	
+todo	new	terminal/c/search.zig	search free after terminal free	
+todo	new	terminal/c/search.zig	search tick after terminal free with history	
+todo	new	terminal/c/search.zig	search freed before terminal detaches from the registry	
+todo	new	terminal/c/search.zig	search free null	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture lifecycle and get	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture get_multi	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture get_multi returns first failing index	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event applies press	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event press requires ref	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event null output still reports no selection	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event applies release	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture release without ref marks dragged	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event applies drag	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture drag requires ref and geometry	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event applies autoscroll tick	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture autoscroll tick requires viewport and geometry	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture event applies deep press	
+todo	changed	terminal/c/selection_gesture.zig	selection gesture deep press without active anchor returns no value	
+todo	new	terminal/c/sgr.zig	attribute_tag	
+todo	changed	terminal/c/size_report.zig	encode mode 2048	
+todo	changed	terminal/c/size_report.zig	encode csi 14 t	
+todo	changed	terminal/c/size_report.zig	encode with insufficient buffer	
+todo	changed	terminal/c/size_report.zig	encode with null buffer	
+todo	new	terminal/c/size_report.zig	encode rejects a null size	
+todo	new	terminal/c/snapshot.zig	decoder option and empty source	
+todo	new	terminal/c/snapshot.zig	snapshot C API full round trip restores continuation	
+todo	new	terminal/c/snapshot.zig	snapshot decoder retains every supported continuation class	
+todo	new	terminal/c/snapshot.zig	snapshot encoding accepts an untracked ground terminal	
+todo	new	terminal/c/snapshot.zig	snapshot callbacks stop at FINISH and map I/O failures	
+todo	new	terminal/c/snapshot.zig	snapshot decoder compresses history when requested	
+todo	new	terminal/c/snapshot.zig	snapshot incremental decoder exposes READY and page progress	
+todo	new	terminal/c/snapshot.zig	snapshot decoder restores Kitty graphics images and reports their payloads	
+todo	changed	terminal/c/style.zig	default style	
+todo	new	terminal/c/style.zig	style write produces the frozen byte layout	
+todo	new	terminal/c/style.zig	style_is_default ignores reserved bits	
+todo	new	terminal/c/sys.zig	decode_png output is zeroed before the callback	
+todo	changed	terminal/c/sys.zig	logFn message exceeding chunk size is split	
+todo	changed	terminal/c/sys.zig	logFn message exactly at chunk boundary	
+todo	changed	terminal/c/sys.zig	logFn message exactly double chunk size	
+todo	changed	terminal/c/terminal.zig	new/free	
+todo	changed	terminal/c/terminal.zig	new invalid value	
+todo	new	terminal/c/terminal.zig	continuation option and data	
+todo	new	terminal/c/terminal.zig	continuation buffer and allocator export exact suffix	
+todo	new	terminal/c/terminal.zig	continuation export tracks split UTF-8	
+todo	new	terminal/c/terminal.zig	continuation callback writer reports success and failure	
+todo	new	terminal/c/terminal.zig	continuation runtime reconfiguration recovers safely	
+todo	new	terminal/c/terminal.zig	continuation internal allocation and restoration	
+todo	new	terminal/c/terminal.zig	set null restores the defaults new starts with	
+todo	new	terminal/c/terminal.zig	set scrollback limits	
+todo	changed	terminal/c/terminal.zig	scroll_viewport	
+todo	changed	terminal/c/terminal.zig	scroll_viewport row	
+todo	changed	terminal/c/terminal.zig	scroll_viewport row alt screen	
+todo	new	terminal/c/terminal.zig	scroll_viewport delta_prompt	
+todo	new	terminal/c/terminal.zig	scroll_viewport delta_prompt continuation	
+todo	new	terminal/c/terminal.zig	scroll_viewport delta_prompt final continuation snaps to active	
+todo	new	terminal/c/terminal.zig	scroll_viewport delta_prompt no markers and alternate screen	
+todo	new	terminal/c/terminal.zig	get memory_usage	
+todo	new	terminal/c/terminal.zig	get memory_usage size rule	
+todo	new	terminal/c/terminal.zig	scroll_viewport invalid arguments	
+todo	new	terminal/c/terminal.zig	compression invalid arguments	
+todo	new	terminal/c/terminal.zig	compression activity and incremental scheduling	
+todo	changed	terminal/c/terminal.zig	reset	
+todo	changed	terminal/c/terminal.zig	resize	
+todo	changed	terminal/c/terminal.zig	resize invalid value	
+todo	changed	terminal/c/terminal.zig	resize shrinks both axes with cursor at bottom	
+todo	new	terminal/c/terminal.zig	set and get mode	
+todo	new	terminal/c/terminal.zig	set mode default updates current and reset value	
+todo	new	terminal/c/terminal.zig	set mode default validates configuration	
+todo	new	terminal/c/terminal.zig	set and get mode null	
+todo	new	terminal/c/terminal.zig	set and get mode validate configuration	
+todo	changed	terminal/c/terminal.zig	vt_write	
+todo	new	terminal/c/terminal.zig	vt_write_until ground stops at the first ground byte	
+todo	new	terminal/c/terminal.zig	vt_write_until ground handles UTF-8 and abort boundaries	
+todo	new	terminal/c/terminal.zig	vt_write_until invokes effects only for consumed input	
+todo	new	terminal/c/terminal.zig	vt_write_until result contract	
+todo	new	terminal/c/terminal.zig	vt_write_until kitty apc start and end	
+todo	new	terminal/c/terminal.zig	vt_write_until split introducer	
+todo	new	terminal/c/terminal.zig	vt_write_until c1 introducer	
+todo	new	terminal/c/terminal.zig	vt_write_until string end that reaches ground	
+todo	new	terminal/c/terminal.zig	vt_write_until sos and pm report as apc	
+todo	new	terminal/c/terminal.zig	vt_write_until osc start and bel end	
+todo	new	terminal/c/terminal.zig	vt_write_until dcs start and end	
+todo	new	terminal/c/terminal.zig	vt_write_until string end that is also a string start	
+todo	changed	terminal/c/terminal.zig	vt_write split escape sequence	
+todo	changed	terminal/c/terminal.zig	vt_write split combining mark after base at right edge	
+todo	changed	terminal/c/terminal.zig	get cols and rows	
+todo	changed	terminal/c/terminal.zig	get cursor position	
+todo	new	terminal/c/terminal.zig	get vt_processing_error	
+todo	changed	terminal/c/terminal.zig	get cursor_visible	
+todo	new	terminal/c/terminal.zig	get cursor_at_prompt	
+todo	changed	terminal/c/terminal.zig	get active_screen	
+todo	changed	terminal/c/terminal.zig	get kitty_keyboard_flags	
+todo	new	terminal/c/terminal.zig	get modify_other_keys_state_2	
+todo	changed	terminal/c/terminal.zig	get mouse_tracking	
+todo	changed	terminal/c/terminal.zig	get total_rows	
+todo	changed	terminal/c/terminal.zig	get scrollback_rows	
+todo	new	terminal/c/terminal.zig	get configured scrollback limits	
+todo	changed	terminal/c/terminal.zig	get invalid	
+todo	changed	terminal/c/terminal.zig	set default cursor style and blink	
+todo	new	terminal/c/terminal.zig	set resize pull scrollback	
+todo	changed	terminal/c/terminal.zig	set and get selection	
+todo	changed	terminal/c/terminal.zig	selection derivation helpers	
+todo	changed	terminal/c/terminal.zig	selection_adjust mutates snapshot end	
+todo	changed	terminal/c/terminal.zig	selection_order and selection_ordered	
+todo	changed	terminal/c/terminal.zig	selection_contains	
+todo	changed	terminal/c/terminal.zig	selection_equal	
+todo	changed	terminal/c/terminal.zig	selection_order invalid values	
+todo	changed	terminal/c/terminal.zig	grid_ref	
+todo	changed	terminal/c/terminal.zig	point_from_grid_ref roundtrip active	
+todo	changed	terminal/c/terminal.zig	point_from_grid_ref roundtrip viewport	
+todo	changed	terminal/c/terminal.zig	point_from_grid_ref history ref to active returns no_value	
+todo	changed	terminal/c/terminal.zig	point_from_grid_ref null node	
+todo	new	terminal/c/terminal.zig	set write_pty callback DECRQM	
+todo	new	terminal/c/terminal.zig	write_pty receives DECRQSS response	
+todo	new	terminal/c/terminal.zig	write_pty receives OSC color query response	
+todo	changed	terminal/c/terminal.zig	set write_pty without callback ignores queries	
+todo	changed	terminal/c/terminal.zig	set write_pty null clears callback	
+todo	changed	terminal/c/terminal.zig	set bell callback	
+todo	changed	terminal/c/terminal.zig	bell without callback is silent	
+todo	changed	terminal/c/terminal.zig	set enquiry callback	
+todo	changed	terminal/c/terminal.zig	enquiry without callback is silent	
+todo	changed	terminal/c/terminal.zig	set xtversion callback	
+todo	changed	terminal/c/terminal.zig	xtversion without callback reports default	
+todo	new	terminal/c/terminal.zig	set terminfo_name option	
+todo	changed	terminal/c/terminal.zig	set title_changed callback	
+todo	new	terminal/c/terminal.zig	set render_hold callback	
+todo	changed	terminal/c/terminal.zig	title_changed without callback is silent	
+todo	new	terminal/c/terminal.zig	kitty_image_medium_temp_file empty output	
+todo	new	terminal/c/terminal.zig	set desktop_notification callback	
+todo	new	terminal/c/terminal.zig	set resize_window callback	
+todo	new	terminal/c/terminal.zig	set progress_report callback	
+todo	new	terminal/c/terminal.zig	set program_status callback	
+todo	new	terminal/c/terminal.zig	set semantic_prompt callback	
+todo	new	terminal/c/terminal.zig	set reset callback	
+todo	new	terminal/c/terminal.zig	set unknown_sequence callback	
+todo	changed	terminal/c/terminal.zig	set pwd_changed callback	
+todo	new	terminal/c/terminal.zig	set clipboard_write callback	
+todo	new	terminal/c/terminal.zig	clipboard_write without callback is unsupported and silent	
+todo	new	terminal/c/terminal.zig	kitty clipboard write via C effects	
+todo	new	terminal/c/terminal.zig	set clipboard write max bytes	
+todo	new	terminal/c/terminal.zig	set clipboard_read callback	
+todo	changed	terminal/c/terminal.zig	pwd_changed without callback is silent	
+todo	changed	terminal/c/terminal.zig	set size callback	
+todo	changed	terminal/c/terminal.zig	size without callback is silent	
+todo	new	terminal/c/terminal.zig	mode 2048 enable and disable use C callbacks	
+todo	new	terminal/c/terminal.zig	mode 2048 enable tolerates missing C callbacks	
+todo	changed	terminal/c/terminal.zig	set device_attributes callback primary	
+todo	changed	terminal/c/terminal.zig	set device_attributes callback secondary	
+todo	changed	terminal/c/terminal.zig	set device_attributes callback tertiary	
+todo	changed	terminal/c/terminal.zig	device_attributes without callback uses default	
+todo	changed	terminal/c/terminal.zig	device_attributes callback returns false uses default	
+todo	changed	terminal/c/terminal.zig	set and get title	
+todo	changed	terminal/c/terminal.zig	set and get pwd	
+todo	changed	terminal/c/terminal.zig	get title set via vt_write	
+todo	new	terminal/c/terminal.zig	title report requires explicit opt in	
+todo	new	terminal/c/terminal.zig	checksum report requires explicit opt in	
+todo	new	terminal/c/terminal.zig	checksum extension survives resets	
+todo	changed	terminal/c/terminal.zig	resize updates pixel dimensions	
+todo	changed	terminal/c/terminal.zig	resize pixel overflow saturates	
+todo	changed	terminal/c/terminal.zig	resize disables synchronized output	
+todo	changed	terminal/c/terminal.zig	resize sends in-band size report	
+todo	changed	terminal/c/terminal.zig	resize no size report without mode 2048	
+todo	changed	terminal/c/terminal.zig	resize in-band report without write_pty callback	
+todo	changed	terminal/c/terminal.zig	resize zero cols	
+todo	changed	terminal/c/terminal.zig	resize zero rows	
+todo	changed	terminal/c/terminal.zig	grid_ref out of bounds	
+todo	changed	terminal/c/terminal.zig	set and get color_foreground	
+todo	changed	terminal/c/terminal.zig	set and get color_background	
+todo	changed	terminal/c/terminal.zig	set and get color_cursor	
+todo	changed	terminal/c/terminal.zig	set and get color_palette	
+todo	changed	terminal/c/terminal.zig	get color default vs effective with override	
+todo	changed	terminal/c/terminal.zig	get color default returns no_value when unset	
+todo	changed	terminal/c/terminal.zig	get color_palette_default vs current	
+todo	changed	terminal/c/terminal.zig	set color sets dirty flag	
+todo	changed	terminal/c/terminal.zig	set glyph protocol disables APC handling and clears glossary	
+todo	changed	terminal/c/terminal.zig	get_multi success	
+todo	changed	terminal/c/terminal.zig	get_multi error sets out_written	
+todo	new	terminal/c/terminal.zig	get mouse_shape	
+todo	new	terminal/c/terminal.zig	get mouse_shift_capture	
+todo	new	terminal/c/types.zig	sized_init	
+todo	new	terminal/c/types.zig	manifest parses and is versioned	
+todo	new	terminal/c/types.zig	manifest describes enums, arrays, and tagged unions	
+todo	new	terminal/c/types.zig	manifest describes the frozen style layout	
+todo	new	terminal/c/types.zig	manifest describes render state overscan types	
+todo	new	terminal/c/types.zig	manifest describes the complete packed cell layout	
+todo	new	terminal/c/types.zig	manifest packed cell layouts decode real values	
+todo	new	terminal/c/types.zig	manifest uses public enum names	
+todo	new	terminal/c/types.zig	manifest named references resolve	
+todo	new	terminal/c/types.zig	manifest types the value of every key	
+todo	new	terminal/c/types.zig	manifest describes callback signatures	
+todo	new	terminal/c/version_test.zig	version.h matches lib_version	
+todo	new	terminal/c/version_test.zig	ghostty-vt.map has a node for lib_version and each earlier minor	
+todo	new	terminal/c/version_test.zig	nix package version matches lib_version	
+todo	new	terminal/lib.zig	enumFromC matches std.enums.fromInt	

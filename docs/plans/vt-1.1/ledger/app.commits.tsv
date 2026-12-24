@@ -1,0 +1,530 @@
+status	sha	date	churn	also	subject	evidence
+todo	488b7109b	2026-06-28	16		gtk: forward middle click to TUIs with mouse reporting	
+todo	0274e7ad8	2026-06-29	79		macos: fix quick terminal restoring stale size after display reconnect	
+todo	6e267d336	2026-07-06	20		macOS: use the  `getOpinionatedStringContents` same as paste	
+todo	bed47168c	2026-07-07	16		termio: bound POSIX read-ahead on non-Darwin	
+todo	751a60df6	2026-07-07	9		macos: route IME preedit commits through key events	
+todo	bb0ac4c72	2026-07-07	117		termio: don't bridge pty reads while the parser is idle	
+todo	60121a039	2026-07-08	16		Revert "termio: bound POSIX read-ahead on non-Darwin"	
+todo	9c9cf3e82	2026-07-09	96		renderer: avoid allocating when there are no active links	
+todo	461562ca4	2026-07-09	252		terminal: enable idle scrollback compression	
+todo	181254d36	2026-07-09	387	memory,core,api	terminal: debounce compression by page activity	
+todo	0fb89f4ff	2026-07-09	53		terminal: configure scrollback compression	
+todo	6d5dda40d	2026-07-09	241		inspector: clarify page compression memory	
+todo	25e624569	2026-07-09	9		renderer: avoid starving scrollback compression	
+todo	d34b54e9b	2026-07-09	88		renderer: hand off state mutex to avoid starving frames	
+todo	4f53b846b	2026-07-09	4		renderer: move State declaration to top of file	
+todo	f6f79acce	2026-07-09	663	stream,protocols,graphics	terminal: dispatch APC string bytes in bulk slices	
+todo	7fa43764b	2026-07-12	4		add nushell complete attribute	
+todo	71522c311	2026-07-12	2		remove unneeded comments	
+todo	42b4c5972	2026-07-15	1		cleanup: remove dead code line	
+todo	2da02f4d2	2026-07-20	28		config: update `background-blur` to reflect growing adoption	
+todo	2104e0749	2026-07-20	12		macOS: hide visible NSScrollPocket for hidden title bar	
+todo	e8525c0fd	2026-07-21	12568	core,memory,api,graphics,output,stream,protocols,sprite,input	Update to Zig 0.16.0	
+todo	048619a6b	2026-07-21	20		global: take minimal instead of juicy main	
+todo	7121ab6c3	2026-07-21	2		global: state should default to null	
+todo	a77c706a1	2026-07-22	62		fix process and global error handling	
+todo	e663d5405	2026-07-23	89		os/hostname: switch to std.Io.net.HostName.validate	
+todo	fa3802a70	2026-07-23	12		macOS: change split drag's point style to match HIG	
+todo	f8e13f31e	2026-07-23	57		Fix desktop detection tests when running from Gnome	
+todo	88bd4fdce	2026-07-26	677		feat: implement vicinae-hotkey-v1	
+todo	35790a7e5	2026-07-26	11		Revert "macOS: fix undo new tab will cause a crash (#9512)"	
+todo	a6edca2d7	2026-07-26	7		macOS: free surface synchronously in deinit on main thread	
+todo	3024c5d19	2026-07-26	6		refactor: address nits	
+todo	0075c75b6	2026-07-26	4		refactor: remove unneeded appendAssumeCapacity	
+todo	7ee3ac9ec	2026-07-26	18		refactor: use arena allocator	
+todo	65c48213b	2026-07-26	83		config: expose scrollback line limit	
+todo	1092204df	2026-07-26	187		config: support unlimited scrollback limits	
+todo	4a22eed6d	2026-07-27	8		renderer/metal: fix 2x sizeof over-allocation in Buffer.sync	
+todo	d71695550	2026-07-28	48		config: update info about global keybinds on Linux	
+todo	d320cd7df	2026-07-28	14		cli: fix list-themes preview lifecycle	
+todo	2f3814ca5	2026-07-28	38		gtk: honor suspended window state	
+todo	1cc5e7bec	2026-07-28	3		update zig-gobject to 0.3.2	
+todo	9fc2a3085	2026-07-29	16		url: exclude trailing spaces from path matches	
+todo	c3b5cab94	2026-07-29	115		wayland/Hotkeys: polish & simplify	
+todo	ad96613a8	2026-07-30	258		inspector: add copy and export for terminal IO events	
+todo	2c0d2588a	2026-07-31	7		inspector: make `FileChooser` cast type-safe	
+todo	8fca64957	2026-07-31	133		cli: report ssh terminfo cache failures	
+todo	ca3dc9eea	2026-07-31	56		cli: classify ssh cache errors in DiskCache	
+todo	dc52c248e	2026-07-31	360		benchmark: terminal-resize	
+todo	30e5eabe9	2026-08-01	1		Add 'da' to `CODEOWNERS` and `src/os/i18n_locales.zig`	
+todo	cc1d26210	2026-08-01	6		macOS: fix update error pill is not showing properly	
+todo	7a512c312	2026-08-01	4		gtk: fix capitalization of banner title	
+todo	90da3aba5	2026-08-01	196		gtk: fix split sizing to eliminate flickering	
+todo	f5911d696	2026-08-02	10		comment: fix grammar and acronym casing in message.zig doc comments	
+todo	a7cfa6fc2	2026-08-02	6		config: update scrollbar doc per current implementation	
+todo	7031c892b	2026-08-02	60		synthetic: line length options for the ascii generator	
+todo	3a606c6c4	2026-08-02	42		macOS: install update with same code path	
+todo	0b5e12453	2026-08-02	310		benchmark: add terminal-snapshot benchmark	
+todo	15c50c1db	2026-08-02	259		crash: do not use global state	
+todo	957ed21d5	2026-08-03	21		core: free allocated writes in read-only mode	
+todo	c11fe5486	2026-08-03	12		core: avoid copying OSC 52 clipboard responses	
+todo	2f7fbadb0	2026-08-03	26		termio: free resources for discarded messages	
+todo	ca8868a29	2026-08-03	88		font/shaper: eliminate grapheme candidate allocations	
+todo	9e6e2ea96	2026-08-03	1		renderer: reset terminal state cleanup counter	
+todo	04f1bc096	2026-08-04	6		winproto/wayland: disable custom blur on GTK >=4.23.3	
+todo	3263fc6c4	2026-08-04	55		gtk: use native blur on GTK 4.23.3+	
+todo	b11d60818	2026-08-03	412		synthetic: styled output generator	
+todo	85b1dd0dd	2026-08-03	383		benchmark: formatter benchmark	
+todo	2b6a1e41f	2026-08-03	50		macos: avoid leaking ports while awaiting accessibility	
+todo	1125fa26d	2026-08-04	12		i18n: note about i18n.N_ usage and @inComptime() return msgid for i18n._	
+todo	f5419b9b1	2026-08-04	7		gtk: do not set bell ringing if already focused	
+todo	85083d23c	2026-08-04	8		config: clarify cursor-click-to-move's relation to shell-integration	
+todo	cfa0ca710	2026-08-04	25		macos: defer transparent titlebar KVO rebinding	
+todo	48d85eaeb	2026-08-04	4		core: fix mouse reporting mutex lock	
+todo	066a0b7c4	2026-08-04	3		macOS: show description when subtitle missing in CommandPalette	
+todo	63d08c034	2026-08-04	80		macOS: show cancel update option when its actually cancellable	
+todo	a86c49d7a	2026-08-04	10		macOS: rename UpdateState.isIdle to isHidden	
+todo	a00d155e9	2026-08-04	13		config: limit command translations to GTK	
+todo	f17b425aa	2026-08-05	12		surface: use id instead of intFromPtr	
+todo	1d053bd6e	2026-08-05	393	memory	gtk: implement drag-to-move for splits	
+todo	98fae16a0	2026-08-05	77		gtk: support cross-tree surface drag and drop	
+todo	261848c2f	2026-08-05	35		gtk: reformat blueprints	
+todo	c93752a00	2026-08-05	244		macOS: suppress restart tips for auto update	
+todo	d02ad967b	2026-08-05	195		macOS: update command options match order	
+todo	fb4c56159	2026-08-05	10		core: transfer long key encoding buffer	
+todo	f6fca9aab	2026-08-05	45		gtk: implement `move_tab_to_new_window`	
+todo	77537c806	2026-08-05	580		macos: handled untrusted OSC8 hyperlinks more carefully	
+todo	0060d89b5	2026-08-05	15		core: fix encoded key request cleanup	
+todo	8696bef64	2026-08-05	66		macos: guard fullscreen tab presentation	
+todo	c247e455c	2026-08-05	35		config: refill after ignored line boundaries	
+todo	7a047553c	2026-08-05	71		macos: avoid IOSurface leak on automated surface creation	
+todo	4b4a5b241	2026-08-05	4		renderer/metal: clear callback before layer release	
+todo	a177ba90a	2026-08-05	111		macos: tolerate display link creation failures	
+todo	d166c05ed	2026-08-05	3		font: handle missing CoreText display names	
+todo	74f01cf5d	2026-08-05	87		macos: prevent stale search selection crash	
+todo	2b32b5b75	2026-08-05	101		core: close retained temp directory handles	
+todo	d28bc121a	2026-08-05	17		macos: synchronize cached value access	
+todo	57c1baf43	2026-08-05	10		macos: defer overlapping clipboard completion	
+todo	bb1f5908f	2026-08-05	4		terminfo: advertise overline support	
+todo	f1d225020	2026-08-05	7		core: avoid allocating for small pwd change actions	
+todo	f0f3f4d8d	2026-08-05	89		GTK: move audio bell processing to the application	
+todo	301bd6f8b	2026-08-06	5		macOS: hide settings menu icon on macOS 27	
+todo	76907d8de	2026-08-06	30		macOS: remove flaky color match tests	
+todo	18f06ef03	2026-08-06	10		macOS: fix unsupported action falls through wrong handling	
+todo	e11bfb513	2026-08-06	2		macos: sync appearance when new windows are created (#13324)	
+todo	44a05a88a	2026-08-06	9		macos: discard debounced selection notification	
+todo	daeed25b3	2026-08-06	13		font/coretext: creation functions can return null, handle OOM	
+todo	987f44260	2026-08-06	8		cli: add g/G as vi-style aliases for Home/End in list-themes	
+todo	96826853b	2026-08-07	7		macOS: fix window sizing after dragging a split into a window	
+todo	fd9837021	2026-08-07	5		macOS: fix swiftlint	
+todo	e83cf0b06	2026-08-07	23		macOS: fix quit alert missing when hidden	
+todo	034506f14	2026-08-08	711		gtk: add +new-tab cli action	
+todo	a6fc3e0e2	2026-08-08	3		gtk/wayland: clean up blur regions	
+todo	c6e7e9e4e	2026-08-09	31		config: add `drag-handle`	
+todo	65a3e666e	2026-08-09	18		gtk: drag overlay toggle	
+todo	850ca8c7b	2026-08-09	23		gtk: rebind is-split after moving split cross-tree	
+todo	74f91d1b4	2026-08-09	47		macOS: support `drag-handle` config	
+todo	f36854345	2026-08-09	110	api	libghostty: skip stack traces in release panic handlers	
+todo	49e4df783	2026-08-09	97		macOS: rework for #12712 and #13645	
+todo	a82637b53	2026-08-09	105		crash: resolve sentry directories on the init thread	
+todo	3225e9ebb	2026-08-09	42		macos: cache unified logging loggers per scope	
+todo	afc79b8cc	2026-08-09	66		font: look up Apple Color Emoji by exact name on macOS	
+todo	c454a3bf4	2026-08-09	43		font: support warmup threads	
+todo	131b293db	2026-08-09	29		renderer/metal: warm up the Metal device machinery at app creation	
+todo	de1336fad	2026-08-09	29		renderer/metal: warm up command queue and shader pipelines	
+todo	db6d20dce	2026-08-09	37		apprt/embedded: initialize the TIS keymap lazily	
+todo	4b1e02c7c	2026-08-09	10		macos: do not load the config errors window when there are no errors	
+todo	da745630b	2026-08-09	11		macos: only check for auto-tabbing when tabbing preference is always	
+todo	931a538a3	2026-08-09	23		comments	
+todo	4b9d589bc	2026-08-10	17		macOS: disable text selection on macOS 15	
+todo	0c8ec225b	2026-08-10	13		macOS: remove unused menu validations	
+todo	fd47b15cd	2026-08-10	3		gtk: free hotkeys memory on app teardown	
+todo	1dbc8ca30	2026-08-10	25		apprt/gtk: add WeakRef.deinit and use it at teardown sites	
+todo	0a183c923	2026-08-10	389	input	core/gtk: allow editing Ghostty config in a Ghostty window	
+todo	8b7c57c75	2026-08-10	186	input	gtk: add window title renaming	
+todo	f0e3be3ee	2026-08-10	57		macOS: support decoding the surrogate pair with UnicodeHexInput	
+todo	b68eb67e9	2026-08-10	70		config/edit: better handling of existing paths	
+todo	d695ffff3	2026-08-11	527		macos: defer OSC52 clipboard read confirmations until focused	
+todo	90154e289	2026-08-11	138		macos: ignore -e arguments as open files	
+todo	8c9fd7aa7	2026-08-11	54		macos: normalize command paths as file URLs	
+todo	3901168b1	2026-08-12	408		macOS: remove iOS target	
+todo	400be4cc1	2026-08-12	4098		macOS: adjust file tree	
+todo	daab08ec0	2026-08-12	442		macOS: drop the cross-platform check and abstraction	
+todo	7a171895d	2026-08-12	2		build: stop building Ghostty.xcframework for iOS	
+todo	da8b17126	2026-08-12	15		macOS: fix Sendable warning for UnsafeMutablePointer	
+todo	97ae25749	2026-08-12	27		macOS: fix warnings in showUserNotification	
+todo	c78226bfa	2026-08-12	4		macOS:  fix Main actor-isolated static property 'find' warnings	
+todo	cb7eaa059	2026-08-12	6		macOS: silent weak ownership difference warnings	
+todo	c80c37362	2026-08-12	16		Remove internal surface prompt query	
+todo	3650bef4e	2026-08-13	129		Fix +new-window -e <command> inheriting forced shell integration from the running GTK application.	
+todo	98b828a02	2026-08-13	1		config: flush autogenerated config template	
+todo	6cadad06f	2026-08-14	45		termio: preserve UTF-8 in desktop notification truncation	
+todo	f2022fe88	2026-08-14	21		macOS: avoid holding SurfaceView when sending notifications	
+todo	ae6d97ea7	2026-08-14	59		termio: avoid rescanning UTF-8 prefixes	
+todo	cde7f9343	2026-08-14	196	memory	renderer: simplify cell row storage	
+todo	ecbeb60ca	2026-08-14	18		macos: send all insertText commits as key events	
+todo	53c6fdbe7	2026-08-15	212		apprt: own desktop notification truncation	
+todo	f748b17e2	2026-08-15	32		feat: expand tildes in config theme path to HOME	
+todo	fff9f62f3	2026-08-15	18		cli: always install embedded SSH terminfo	
+todo	69b9abf09	2026-08-15	83		cli: version SSH terminfo cache entries	
+todo	c12173429	2026-08-15	84		move shell expand of theme from theme.zig to config.zig	
+todo	37174c73b	2026-08-16	121		add helper and expand also if light/dark is specified	
+todo	68a2008b3	2026-08-16	4		fix: format	
+todo	29b82dd80	2026-08-16	24		config: preserve bytes in hex escapes	
+todo	f4309055f	2026-08-17	33	input	macos: don't put 0x7F as text in key event	
+todo	2349e974b	2026-08-17	89		inspector: remove obsolete detachable header helper	
+todo	d19f8f7f9	2026-08-17	14		macos: remove unused hosting window helper	
+todo	5c952ac97	2026-08-17	86		macos: simplify command palette sort keys	
+todo	569ff3307	2026-08-18	241		macos: translate physical menu shortcuts	
+todo	761696c34	2026-08-18	88		macos: simplify menu shortcut identity	
+todo	9886f4817	2026-08-18	50		macos: enforce keyboard layout actor isolation	
+todo	f6990690f	2026-08-19	5		Revert "macOS: hide settings menu icon on macOS 27 (#13664)"	
+todo	043abc7b6	2026-08-19	5		macOS: group settings menu in a separate group	
+todo	f5ad3a0a4	2026-08-19	44		macos: use AppKit for shortcut translation	
+todo	5a8921ecb	2026-08-19	13		surface: keep clipboard content list on stack	
+todo	a9f7f6d21	2026-08-19	8		surface: parse text bindings with stack fallback	
+todo	8e8d76b63	2026-08-19	4		shell-integration: avoid owning temporary commands	
+todo	a436a9edc	2026-08-19	17		macos: avoid temporary path component allocation	
+todo	fd17869d1	2026-08-20	166		macOS: rework for #10943	
+todo	6f02d9aad	2026-08-20	12		font: render glyf directly into output bitmap	
+todo	9566a1a87	2026-08-20	43		termio: release initial input resources	
+todo	1ffdd7415	2026-08-20	34		os: remove flaky TempDir handle checks	
+todo	9490f7134	2026-08-20	406		renderer: position relative kitty image placements	
+todo	10d732688	2026-08-21	1		macOS: clean up GlassViewModel	
+todo	aee7bf347	2026-08-21	381		renderer: drive kitty graphics animation	
+todo	ef01d5fda	2026-08-22	106		gtk: avoid physical fallback for XKB modifiers	
+todo	169213cd2	2026-08-24	95		renderer/image: Fuse copy to owned data and pixel format conversion in prepImage	
+todo	6cf7e0cc5	2026-08-24	4		macOS: fix swiftlint warnings	
+todo	1d24eecb2	2026-08-24	12		macOS: fix responsiveness for repeated new tab action	
+todo	b17abd96d	2026-08-24	27		refactor(image): Restrict prepForUpload to Image.Pending	
+todo	0ce9054bf	2026-08-24	486		macos: implement Kitty clipboard protocol reads (OSC 5522)	
+todo	8c7a34d4c	2026-08-24	529		macos: Kitty clipboard reads serve all clipboard content types	
+todo	af9470b19	2026-08-24	420		macos: Kitty clipboard reads support pw/name session grants	
+todo	c1f0ef73a	2026-08-24	37		macos: serve copied files as text/uri-list in Kitty clipboard reads	
+todo	df14efaf3	2026-08-24	37		macos: preview images in the clipboard read confirmation dialog	
+todo	88dc6f972	2026-08-24	33		docs: reformatting for help book support	
+todo	c2c0db68a	2026-08-24	158	stream	macOS: enable mode 5522 paste events	
+todo	25c61e852	2026-08-24	630		macos: implement Kitty clipboard protocol writes	
+todo	550151882	2026-08-24	10		macos: restore paste semantics for dropped text	
+todo	1334cc213	2026-08-24	35	stream	macos: answer ENOSYS for Kitty clipboard writes to primary	
+todo	a2212a5b1	2026-08-25	2		macos: replace legacy aspectRatio with scaledToFit in clipboard preview	
+todo	d7f5ba3b4	2026-08-25	300		macOS: add test cases for ScriptKeyEventCommand	
+todo	f1b9efed8	2026-08-25	28		macOS: update default behaviour of KeyboardLayout.character(for:modifiers:)	
+todo	d9857eaba	2026-08-25	195		cli: update list-themes preview sample to valid Zig 0.16 syntax	
+todo	6229d4eb6	2026-08-25	304		macOS: fix AppleScript send key for non-control keys	
+todo	c4e16970a	2026-08-25	155		renderer: release GPU resources for hidden surfaces (macOS)	
+todo	851751a11	2026-08-26	49		macOS: clean up deprecated toolbar button	
+todo	7a15898bc	2026-08-26	64		macOS: use same ResetZoomAccessoryView	
+todo	6688aa072	2026-08-26	24		renderer: park DisplayLink while idle	
+todo	b6ac6e1d4	2026-08-26	64		Revert "macOS: use same ResetZoomAccessoryView (#14028)"	
+todo	0a9f47cae	2026-08-26	2		macOS: update note about tab accessory view	
+todo	28b5bf905	2026-08-27	2		font: update embedded Noto emoji fonts	
+todo	572fd5837	2026-08-27	6		macOS: use the same default BellFeatures as config	
+todo	2de159611	2026-08-27	41		macos: normalize action working directory paths	
+todo	07abbd1e7	2026-08-27	6		Update macos/Sources/Helpers/Extensions/URL+Extension.swift	
+todo	1c3a4a831	2026-08-27	1		Update macos/Sources/Helpers/Extensions/URL+Extension.swift	
+todo	777929a8f	2026-08-28	84		macOS: review windows when closing multiple tabs	
+todo	7aa476714	2026-08-29	2		Add new translations to locales file	
+todo	6cd684d5d	2026-08-29	32		gtk: fix stale pointers to property bindings	
+todo	97f57edcc	2026-08-29	2		renderer: vsync unfocused surfaces while dirty	
+todo	caf48a41e	2026-08-29	2		main: fix inverted allow_stack_tracing condition	
+todo	166d2fe34	2026-08-29	4		build: update Sparkle to 2.9.4	
+todo	c18198325	2026-08-30	8		build: update Sparkle to 2.9.6 and pin SPM	
+todo	3e2c0fa2d	2026-08-30	9		gtk: do not warn when gtk-xft-dpi is -1	
+todo	860cfb1d7	2026-08-30	7		Address review feedback	
+todo	dfccdb2d4	2026-08-31	143		Implement needed modifications for issue #12600	
+todo	e80ce2ed4	2026-08-31	4		Fix build error	
+todo	d4a5ff58b	2026-09-01	7		macOS: fix window cascading	
+todo	451e224c6	2026-09-01	1		macOS: clean up for #14106	
+todo	310797df1	2026-09-02	23		macOS: fix cascading without affecting other new-window behaviours	
+todo	a8b0855b6	2026-09-02	19		macOS: fix cascading for HiddenTitlebarTerminalWindow	
+todo	5d6615fc4	2026-09-02	360		bash: upgrade to bash-preexec 0.7.0	
+todo	aafacb1cb	2026-09-02	9		macOS: fix flickering when creating new tab with glass style	
+todo	3b8141fbd	2026-09-02	8		os/open: consume the newline when draining opener stderr	
+todo	5dfb67298	2026-09-02	4		surface: restore mouse_shape when modifier overrides end	
+todo	6674aa3ba	2026-09-02	12		surface: update keyToMouseShape tests to expect mouse_shape	
+todo	3a766ccf5	2026-09-02	5		surface: show .text (i-beam) while shift is held without mouse tracking	
+todo	0fb6d2940	2026-09-02	74		SurfaceMouse: simplify keyToMouseShape	
+todo	e347482fb	2026-09-03	2		macOS: fix find previous action when search is focused	
+todo	e8936b896	2026-09-03	8		macOS: follow up cascading fix for #14118	
+todo	5909690de	2026-09-07	32		config: rebuild RepeatableCommand's C mirror on clone	
+todo	72cf50855	2026-09-07	47		renderer: never stop the display link while holding the draw mutex	
+todo	2f0b65346	2026-09-09	1524		gtk,opengl: free us from the clutches of GtkGLArea	
+todo	a5f604da7	2026-09-09	6		renderer: make LatestFrame methods no-ops when ExportedFrame is void	
+todo	4c8983586	2026-09-09	66		gtk: initialize core surface on first resize	
+todo	adf161473	2026-09-09	66		pkg/opengl: polish API	
+todo	45aa963d6	2026-09-09	2		opengl: delay opengl flush	
+todo	ce5d51f46	2026-09-09	9		gtk/render_surface: report dmabuf build errors	
+todo	202fa8e39	2026-09-09	50		gtk: do not disable OpenGL ES and Vulkan	
+todo	f07f402c4	2026-09-10	56		config: add window-close-tab-focus option	
+todo	5db68afc1	2026-09-10	36		gtk: honor window-close-tab-focus when closing a tab	
+todo	16885fc37	2026-09-10	16		macos: read window-close-tab-focus config	
+todo	139cdace5	2026-09-10	11		macos: honor window-close-tab-focus when closing a tab	
+todo	d00a49827	2026-09-12	17		opengl: flip Y axis during framebuffer blit	
+todo	1a8f331f1	2026-09-12	31	input	macOS: implement move_tab_to_new_window	
+todo	74e47a706	2026-09-13	109		macOS: fix title bar clipping custom font	
+todo	ef7edc4a2	2026-09-12	142		gtk/build: speed up repeated builds by letting the Zig build cache work	
+todo	5beb94c16	2026-09-14	6		renderer: apply font-thicken to IME preedit text	
+todo	6ab34cad2	2026-09-14	1		gtk: remove unused blueprint using statement	
+todo	fe9cf6a26	2026-09-15	26		build: fully transition away from cImport/addTranslateC	
+todo	4dfa44ecd	2026-09-15	2		bash: use passed exit status in precmd	
+todo	ed7f046ee	2026-09-15	2		bash: recognize attributed prompt command arrays	
+todo	591ccacbd	2026-09-15	21		bash: preserve exit status across prompt commands	
+todo	a4031c8e3	2026-09-16	2		bash: detect hooks in prompt command arrays	
+todo	a1bf5b5e1	2026-09-16	44		embedded: route split and close C APIs through performBindingAction	
+todo	ab34b8b13	2026-09-18	5		opengl: explicitly set EGL_SURFACE_TYPE	
+todo	c15e2f799	2026-09-18	2		opengl: EGLattrib arrays need no explicit sentinel	
+todo	851cd4dc1	2026-09-18	29		gtk: disable Vulkan again, remove old version gates	
+todo	0fca3d34a	2026-09-18	3		gtk/imgui_widget: remove direct call to glClearColor	
+todo	f5c056d30	2026-09-17	2		font: import Constraint from Glyph.zig in nerd-font codegen	
+todo	f3276131f	2026-09-18	65		font: store glyph cache keys as packed u64	
+todo	b15fe2eea	2026-09-18	36		font: store CodepointKey as a packed u64	
+todo	a925a97e3	2026-09-19	15		renderer/opengl: fix missing gl.finish() between present request and sharing presented frame	
+todo	cc140d478	2026-09-20	6		opengl: explicitly initialize surfaceless display	
+todo	8619becb2	2026-09-20	1		opengl: validate exported DMA-BUF planes	
+todo	9fc8d9ebd	2026-09-21	329		gtk: streamline surface overrides	
+todo	a93a8b03b	2026-09-22	17		gtk,imgui: Fix broken widget by allowing a GLES context to be used	
+todo	146cb7363	2026-09-23	2		config: mark window-close-tab-focus as available since 1.4.0	
+todo	714fe9b90	2026-09-23	202	stream	terminal,macos: support resizing the window with CSI 8 t	
+todo	219cca932	2026-09-23	99		gtk: support resizing the window with CSI 8 t	
+todo	45013faf8	2026-09-23	198		gtk: support fractional surface scaling	
+todo	1964ed123	2026-09-23	17		gtk: harden fractional scale notify and DPI rounding	
+todo	df2186dce	2026-09-23	18		gtk: drop 4.12 version checks	
+todo	08931f405	2026-09-23	43		gtk: added logs to debug scaling values	
+todo	9dc7408be	2026-09-23	40		gtk: snap fractional texture origin to device pixels	
+todo	0070f9d0a	2026-09-23	110		gtk: snap fractional texture origin GdkSurface	
+todo	70a75ceb5	2026-09-23	73		gtk: Layout unifies scale, origin, snapped size	
+todo	d1da18350	2026-09-23	58		gtk: remove widgetDeviceSize, snapshotOrigin wrappers	
+todo	e1916c1ab	2026-09-23	2		gtk: demote log from info to debug	
+todo	2a987d59d	2026-09-24	34		config: move vt-window-resize-allowed next to vt-kam-allowed	
+todo	4eb308831	2026-09-25	22		gtk: don't tell systemd we're ready before we can handle SIGUSR2	
+todo	47693cc4b	2026-09-26	90		gtk,renderer: don't export DMABUFs when apprts can't accept them	
+todo	b9e07f98f	2026-09-26	22		gtk,opengl: flip CPU rendered textures correctly	
+todo	dc6ab39fb	2026-09-25	5		termio: handle tmux active_window action	
+todo	b60eed139	2026-09-25	20		font: append BMP codepoints as one UTF-16 unit	
+todo	e8fe0a5e6	2026-09-26	62		macOS: fix duplicate new windows triggered by Shortcuts.app	
+todo	b94b3a056	2026-09-26	27		macOS: reduce the tab bar background opacity on macOS 27	
+todo	5170b06f6	2026-09-26	57		terminal: fix relative prompt click coordinates	
+todo	a3f3331d4	2026-09-26	5417		font: store nerd-font constraints in a 3-level table	
+todo	05392dcc9	2026-09-29	12		renderer: nuke stub WebGL renderer	
+todo	40d5b860d	2026-09-29	492		renderer: share render device state across renderers	
+todo	0d82239b5	2026-09-28	23		fix(gtk): warn once about missing/invalid DPI values	
+todo	80456f057	2026-09-30	67		renderer: fix custom shader selection color uniform layout	
+todo	e2721d093	2026-09-29	26		macos: don't show Kitty clipboard program name in prompts	
+todo	6fbb560cd	2026-09-30	202		cli: include the port in the ssh-terminfo cache key	
+todo	be595d8f0	2026-09-30	10		macOS: remove compiler check for Shortcut and Tab bar fix	
+todo	78a89cebe	2026-09-30	40		gtk: connect tab split tree signals to the window the tab is in	
+todo	960314398	2026-09-30	44		gtk: fix focus and drop result when moving a split between split trees	
+todo	2e36658c6	2026-09-30	33		opengl: explain why the surfaceless display can't be created	
+todo	00a19db51	2026-10-01	92	core	config: add vt-xt-checksum-extension	
+todo	136029788	2026-10-01	4		macos: honor window-save-state=never for restorable windows	
+todo	934ef8140	2026-10-02	119		macos: update window restoration on config reload	
+todo	0e75d015f	2026-10-02	106		macos: simplify window restoration setup	
+todo	dfd7bafcd	2026-10-03	47		cli: address review feedback on the ssh-cache port	
+todo	140feb86a	2026-10-04	10		renderer: always release shaders when the render thread exits	
+todo	edfd83ad0	2026-10-06	6		gtk: fix mouse cursor shape when selecting text	
+todo	54ba7b1dd	2026-10-08	2		cli/list-themes: fix keypad page down binding	
+todo	7f1219fd7	2026-10-08	8		cli/list-themes: add ctrl-d/u paging	
+todo	b804cb8fd	2026-10-09	193		benchmark: measure the terminal formatter with every extra	
+todo	1de05f1a7	2026-10-09	194	graphics,api	core: use std.Io.Dir.max_path_bytes	
+todo	10f6eb460	2026-10-09	33		cli/list-themes: don't crash when no themes match the search	
+todo	2485de98f	2026-10-10	9		termio: nushell integration documentation clarification	
+todo	44bdcc623	2026-10-12	11		macos: add "Close Split" to right-click context menu	
+todo	8b7a2d6fb	2026-10-12	363		gtk: clear surface notifications on focus and close	
+todo	44ebe02ed	2026-10-12	518		gtk: clean up notification tracking	
+todo	051e4bacf	2026-10-12	771		gtk: move notification handling out of surface.zig	
+todo	1da6610eb	2026-10-12	288		gtk: clear surface notifications on focus and close	
+todo	ec353ec7f	2026-10-12	15		gtk: send notifications even when tracking fails	
+todo	dfac44398	2026-10-12	269		gtk: simplify desktop notification tracking	
+todo	b9bc79de2	2026-10-12	14		Add config option to move the close button position	
+todo	ce638447a	2026-10-12	13		gtk: simplify notification hashing and cleanup	
+todo	5415ed541	2026-10-12	6		gtk: fix desktop notification test expectations	
+todo	0900c8ee9	2026-10-12	5		apprt/gtk: fix command palette colors when `window-theme=ghostty`	
+todo	2d2ceb0f8	2026-10-13	108		gtk,opengl: reuse GTK's EGL display when possible	
+todo	b327d8d8e	2026-10-13	36		feedback, move to window, add to overview	
+todo	1eccd66c3	2026-10-13	17		formatting...	
+todo	5580df602	2026-10-13	63		macos: apply paste protection to dragged text	
+todo	f9e8ef02d	2026-10-13	92		macos: treat links from unknown sources as untrusted	
+todo	0c234a04d	2026-10-13	127		macos: refuse to execute files with control characters in the path	
+todo	f781b42db	2026-10-13	7		improve doc comment and add availbility	
+todo	ffaaf5d7a	2026-10-13	386		renderer: only start and stop the CVDisplayLink on the main thread	
+todo	3474a576f	2026-10-14	17		zig fmt	
+todo	9ba928a3d	2026-10-14	10		trailing comma	
+todo	f2571a3ec	2026-10-14	8		termio: synchronize pty and terminal resizing	
+todo	049014df1	2026-10-14	2		gtkNg → gtk: eliminate the last vestiges of the great rewrite	
+todo	9573ecd03	2026-10-14	2		gtk: bump the required blueprint compiler version to 0.20	
+todo	97fb36402	2026-10-14	44		gtk: enforce minimum versions of gtk and libadwaita. gobject bindings are required.	
+todo	9ae5fb04e	2026-10-14	565		gtk: drop the pre-1.5 Adwaita dialog fallbacks	
+todo	9b7a4d540	2026-10-14	158		gtk: finish removing the pre-1.7 Adwaita branches	
+todo	f6b89be89	2026-10-14	221		gtk: remove anything that was conditional on no-longer-supported versions	
+todo	1ae5da994	2026-10-14	2364		gtk: file each blueprint under the libadwaita it actually needs	
+todo	128d4b3e1	2026-10-14	16		gtk: sort list of blueprints	
+todo	9689532cf	2026-10-14	4		core: report the release of a tracked click on a prompt	
+todo	508cfade5	2026-10-15	8		benchmark: convert prints to log	
+todo	72e543435	2026-10-16	48		gtk: keep IME cursor location updated during preedit	
+todo	6417d3023	2026-10-17	32		gtk: use imePointScaled to get widget coordinates	
+todo	23dd1b723	2026-10-17	2		gtk: stop progress bar pulse animation	
+todo	33111db31	2026-10-18	20	input	core: size click_state to hold every mouse button	
+todo	578d11956	2026-10-20	342	stream,protocols,output,core,api,memory,input,graphics,snapshot	treewide: `std.fmt.bufPrint{,Z,Sentinel}` -> `std.mem.print{,Sentinel}`	
+todo	42c92b620	2026-10-20	70	api,graphics,input	treewide: Debug -> debug, ReleaseFast -> fast, etc.	
+todo	95aad2286	2026-10-20	1009	api,input,protocols,memory,stream,sprite,output	treewide: migrate `@typeInfo` to Struct-Of-Arrays style	
+todo	4892f5013	2026-10-20	444	api,graphics,memory,input,stream,output,snapshot	treewide: builtin.{cpu,os,abi} -> builtin.target.{cpu,os,abi}	
+todo	50a2c21de	2026-10-20	294	memory,protocols,sprite,graphics,stream	treewide: `std.fmt.allocPrint{,Sentinel}` -> `Allocator.print{,Sentinel}`	
+todo	30d30aab0	2026-10-20	116	stream,api,protocols,snapshot	treewide: `std.heap.stackFallback` -> `BufferFirstAllocator`	
+todo	643898e68	2026-10-20	6	memory	treewide: `DebugAllocator` -> `SafeAllocator`	
+todo	57732c93d	2026-10-20	22	memory,core,stream,snapshot,api	treewide: `std.meta.Int` -> `@Int`	
+todo	bef1bfbb3	2026-10-20	245	stream,input	treewide: `Allocator.dupeZ` -> `Allocator.dupeSentinel`	
+todo	e432c0a5b	2026-10-20	6		renderer: SIMD vectors cannot appear in extern structs	
+todo	ef349f7f6	2026-10-20	8		renderer: atomics cannot be `@bitCast` into raw value	
+todo	bfbc8951c	2026-10-20	52	memory,output,graphics,api	treewide: miscellaneous Zig 0.17 changes	
+todo	89cb6b725	2026-10-20	2		renderer/metal: use ABI-safe projection matrix	
+todo	f8d472466	2026-10-20	4		core: fix stray zig 0.17 syntax change	
+todo	57ad5787a	2026-10-20	37		gtk: pass an activation token to the OpenURI portal	
+todo	1152bc991	2026-10-20	67		termio: free the exec env once when Surface.init fails	
+todo	d7ea6284a	2026-10-20	6		core: free the termio derived config when Termio.init fails	
+todo	05b46924e	2026-10-20	60		termio: fail every allocation in the exec env test	
+todo	1e9b06f60	2026-10-20	25		core: free the renderer config when Renderer.init fails	
+todo	0bda7c34c	2026-10-20	1		core: release the font grid when Surface.init fails	
+todo	7bd979836	2026-10-20	1037	output,api	renderer: draw every Kitty placement from the render state	
+todo	17001b8f2	2026-10-22	149		gtk: never resize a split smaller than one cell	
+todo	cc84a42f9	2026-10-22	68		gtk: clamp the split position and keep the ratio in sync	
+todo	297ff5292	2026-10-24	568	stream	gtk: implement the Kitty clipboard protocol (OSC 5522)	
+todo	54b65443e	2026-10-24	137		gtk: show an image preview in the clipboard confirmation dialog	
+todo	3ea78b066	2026-10-24	16		gtk: fix crash denying an OSC 52 read with "remember" checked	
+todo	1ebbfe9a1	2026-10-24	539		gtk: preview every representation of a clipboard request	
+todo	7169fea55	2026-10-24	2		gtk: reword the Kitty clipboard remember subtitle	
+todo	859f06fc9	2026-10-24	18		gtk: update the split minimum when the config changes	
+todo	297507f49	2026-10-24	14		termio: send the config change color scheme report directly	
+todo	79fecfa62	2026-10-25	116		gtk: keep split ratios on window resize and sync on min-position	
+todo	509e5fbec	2026-10-25	17		macos: fix flash of neighbor tab when moving titlebar tabs	
+todo	f63124ca3	2026-10-26	25		fontconfig: handle when lang is string and not langset	
+todo	b97e42691	2026-10-26	132		set TERM for +ssh without clobbering the user's SetEnv	
+todo	6eb24a0f0	2026-10-26	25		shell-integration: don't let directory names inject escape sequences	
+todo	afbbbe158	2026-10-26	88		macos/applescript: add AppleScript name override property	
+todo	b279b2ccb	2026-10-26	84		macos: clear split zoom indicator when tree is not split	
+todo	f9c3b20f7	2026-10-27	135		macOS: increase test coverage for NSPasteboard	
+todo	241a7bca3	2026-10-28	38		cli: fix Unicode escape validation	
+todo	5c1d15f9b	2026-10-28	43		config: prevent panic on truncated UTF-8	
+todo	40713449c	2026-10-28	8		i18n: command palette - Focus and Untitled translation support	
+todo	4c8ad9817	2026-10-29	29		config: fix formatting of long environment values	
+todo	9ee1031ba	2026-10-29	4		config: use allocator printing in long-value test	
+todo	4d7de0a48	2026-10-28	12		fix(ssh): show authentication messages during terminfo setup	
+todo	8c04d7c2e	2026-10-29	4		config: reject empty prefixed commands	
+todo	90ed851de	2026-10-30	11		config: ignore repeated space in direct commands	
+todo	86c704afd	2026-10-30	8		gtk: fix jumps when resizing splits via keybind	
+todo	b01ca003c	2026-10-31	192		benchmark: add shaper-rows benchmark	
+todo	7bcb8c479	2026-10-31	51		renderer: decode color glyphs before premultiplying	
+todo	f7b25c812	2026-10-31	66		termio: don't require RFC 1123 hostnames in OSC 7	
+todo	ce920296c	2026-10-31	444	core,snapshot	terminal: skip the ED2 prompt scan when OSC 133 was never seen	
+todo	1461f0687	2026-10-31	1		benchmark: end a shaper frame after each shaper-rows pass	
+todo	826598b38	2026-10-31	2		renderer/opengl: fix buffer element count in initFill	
+todo	fd29936f0	2026-11-01	21		macos: make Surface main actor-isolated	
+todo	6573de67e	2026-11-01	114	stream,protocols,graphics,output	Replace std.ArrayListUnmanaged and std.ArrayListAligned	
+todo	0edfc656f	2026-11-02	10		macOS: fix tab bar frame on macOS 27 when it first appears.	
+todo	0e067ded7	2026-11-02	190		core: declare pointer nullability in ghostty.h	
+todo	b148bf728	2026-11-02	4		macos: allow quitting with a clipboard confirmation open	
+todo	2d1f9cf10	2026-11-04	19		os: reserve space for executable path terminator	
+todo	def58d386	2026-11-05	2		cli: flush plain color list output	
+todo	9b4a0076d	2026-11-06	4		cli: explicitly install terminfo to ~/.terminfo on ssh remote host	
+todo	6ba2c2b27	2026-11-05	230	input	app: add window theme switching action	
+todo	dce5a9464	2026-11-05	77	input	app: add config value to set_window_theme	
+todo	8b27b66f3	2026-11-05	78		gtk: follow the system for conditional themes	
+todo	6283611dd	2026-11-05	4		cli: verify xterm-ghostty resolves after ssh install	
+todo	3c3f33121	2026-11-06	12		cli: run the ssh terminfo install under sh	
+todo	358818ebd	2026-11-07	4		terminfo: use a multi-word description field	
+todo	e356223d3	2026-11-07	26		add NSColorExtension test for distance	
+todo	3119f12b6	2026-11-07	2		update test case name	
+todo	a0fe573fe	2026-11-08	91		config: copy-on-select defaults to the selection clipboard on macOS	
+todo	9899c0707	2026-11-10	22	api	build: don't export the memset quirk on Darwin	
+todo	58ab25af4	2026-11-10	10	api	build: don't export the memset quirk on x86_64	
+todo	2abe8a7df	2026-11-10	12	api	use glibc's memset, memcpy, memmove when dynamically linked	
+todo	4edde79c0	2026-11-11	30		macos: fix split activation mouse handling	
+todo	fbe48cccc	2026-11-11	80		gtk,opengl: export frames top row first to fix blurry text	
+todo	ba283a6f9	2026-11-13	43		font/discovery: skip fontconfig matches that have no file	
+todo	efd4a82bd	2026-11-13	73		font: treat a fallback face that fails to load as no font	
+todo	ef21f065f	2026-11-13	46		font: list the face load errors that mean no font	
+todo	dc462f2f8	2026-11-15	78		opengl: keep CPU readback independent of the export blit	
+todo	9ba17be7b	2026-11-16	23		gtk: preserve IME commits triggered by key release	
+todo	6c61e5849	2026-11-16	86		opengl: flip CPU readback on the GPU, fall back to a CPU flip	
+todo	c68826391	2026-11-17	286		benchmark: add scrollback-search benchmark	
+todo	5e12d3a62	2026-11-19	134		font/shaper/coretext: invalidate font cache by grid id, not address	
+todo	5749a0f67	2026-11-19	80		font: stop runs at the last cell with text	
+todo	7f8b1c956	2026-11-19	139	memory	font: trim runs in init with Cell.isBlank	
+todo	47495a53f	2026-11-19	22		i18n: remove dead code in `os/i18n.zig`	
+todo	6874ea6dd	2026-11-19	31		font: trim a trailing spacer head	
+todo	805b44a11	2026-11-20	24		core: ignore lock and sided mods when checking if mouse mods changed	
+todo	bf6bd1fa5	2026-11-23	190		gtk: add per-tab color indicators	
+todo	1cef2dce4	2026-11-23	140		gtk: address tab color review feedback	
+todo	1cd7dc0e3	2026-11-23	6		gtk: shorten tab color comments	
+todo	9451230b4	2026-11-23	417		gtk: address second tab color review	
+todo	8de4824a2	2026-11-23	26		gtk: add TabColor unit tests	
+todo	36fcc8ceb	2026-11-23	158		gtk: use Adwaita accents and fix tab color review nits	
+todo	dcf9c1aef	2026-11-23	41		gtk: simplify tab color selection UX	
+todo	4ca667f7f	2026-11-23	55		gtk: emit RenderSurface resizes at most once per frame	
+todo	dd9cbff03	2026-11-23	2		gtk: paste a single dropped file	
+todo	df28358dd	2026-11-23	61		gtk: coalesce mouse cursor updates	
+todo	ff61ef60d	2026-11-23	86		url: exclude trailing punctuation from path matches	
+todo	f07c80a7c	2026-11-23	33		core: inline the binding mods comparison	
+todo	17e01166e	2026-11-23	3		Fix incorrect comment about auto-update-channel	
+todo	7a1dbc215	2026-11-24	287		font: skin tone modifiers imply emoji presentation for shaping	
+todo	18c4192f5	2026-11-24	293		gtk: use adw.AccentColor directly for tab colors	
+todo	f9704a382	2026-11-24	37		gtk: run tests in tab.zig, gsettings.zig and media.zig	
+todo	9fd1ebf21	2026-11-25	10		gtk: skip display tests when GTK has no display	
+todo	6be3e37f3	2026-11-25	23		gtk: wait for the bell test's pipelines before dropping them	
+todo	68bd03ffa	2026-11-26	41		gtk: tidy tab color lifecycle	
+todo	a67b71aed	2026-11-26	17		opengl: stop retrying DMABUF export after it fails	
+todo	edf1235fe	2026-11-26	24		gtk: offload terminal render surfaces	
+todo	cf6102741	2026-11-26	9		gtk: preserve transparency with graphics offload	
+todo	dc6274845	2026-11-28	10		app: remove the unused close mailbox message	
+todo	f6a8f0b71	2026-11-28	42		apprt: free surface message payloads that are never handled	
+todo	f84279102	2026-11-28	33		app: identify surface messages by surface ID	
+todo	80d273a70	2026-11-28	5		app: document that a new window's parent must be alive	
+todo	c96dfdbb5	2026-11-28	57		os: always release what the CF release thread is sent	
+todo	a6f2ff527	2026-11-28	68		cli: drop the remote command from the ssh terminfo install	
+todo	adeeae621	2026-11-28	439		cli: skip the ssh terminfo install without a remote terminal	
+todo	a9769b642	2026-11-28	38		cli: keep the ssh install's -T before a leading --	
+todo	8232db6ca	2026-11-28	17		cli: skip the ssh terminfo install when stdin is null	
+todo	f0aae1dea	2026-11-28	16		cli: check the ssh terminfo cache before skipping the install	
+todo	e86374ce0	2026-11-28	42	input	apprt/gtk: implement toggle_background_opacity action	
+todo	21f96b6b5	2026-11-29	6		opengl: log the error when DMABUF export fails	
+todo	97518dc9d	2026-11-30	1833	stream	a11y: add the accessibility text snapshot and its offset math	
+todo	efbf6a779	2026-11-30	265		bench: measure the accessibility snapshot walk	
+todo	0c49094a7	2026-11-30	15		gtk: identify the application to AT-SPI	
+todo	01221584a	2026-11-30	18		gtk: set the accessible roles for windows and surfaces	
+todo	c94a3f26c	2026-11-30	50		gtk: move focus and key handling from the render surface to the surface	
+todo	8927f0605	2026-11-30	677		gtk: expose terminal contents via GtkAccessibleText	
+todo	fe3146497	2026-11-30	218		a11y: build the text snapshot through a std.Io.Writer	
+todo	d8e648ea4	2026-11-30	2		gtk: refresh the measured probe cost in the frameRendered comment	
+todo	5acb04d3a	2026-11-30	193	stream	unicode: move the generic UTF-8 codepoint helpers out of a11y	
+todo	dae28e9b6	2026-11-30	25		gtk: keep the search overlay's focus and keys away from the terminal	
+todo	3d795f16b	2026-11-30	36		gtk: expose the surface's overlays to assistive technologies	
+todo	a1f095c76	2026-11-30	21		gtk: diff the first change event against what the client read	
+todo	e50f72233	2026-11-30	217	stream	a11y: drop redundant casts and look-alike characters from the tests	
+todo	71baee560	2026-11-30	891		a11y: build the text snapshot with the terminal's formatter	
+todo	f9fa3a2a0	2026-11-30	401		gtk: build one snapshot per frame and serve it as the cache	
+todo	f49ced00b	2026-11-30	46		gtk: check painted frames for a11y changes from an idle callback	
+todo	abf84e56c	2026-11-30	69		gtk: serve the live screen to reads of a surface that is not painted	
+todo	cf34d3d24	2026-11-30	119		a11y: give a word the spaces after it, so runs of spaces resolve	
+todo	fa0e5ec38	2026-11-30	14		gtk: drop the GTK 4.16 check for the a11y text extents	
+todo	4289e2c52	2026-11-30	970	stream	a11y: shorten the comments and name the offset units	
+todo	51ec2c94c	2026-12-01	5		gtk: set initial command palette focus on the dialog	
+todo	e744eb509	2026-12-01	4		config/url: drop redundant nested quantifier in IPv6 URL pattern	
+todo	934b754d7	2026-12-03	11		macOS: keep tab order in sync when undoing a closed tab	
+todo	92eda8b62	2026-12-03	81		window-close-tab-focus: rename values to left/right, address review	
+todo	fe69f4a7f	2026-12-03	6		macos: select the neighbor tab with makeKeyAndOrderFront	
+todo	4141b4f13	2026-12-03	30		gtk: mirror window-close-tab-focus in right-to-left layouts	
+todo	bd5d0ebc9	2026-12-03	2		config: mark window-close-tab-focus as available since 1.5.0	
+todo	a2125e4d2	2026-12-04	2		termio: drop a check for a forever push failing	
+todo	2689fdcc1	2026-12-04	143		cli: make --help work for +new-window, +new-tab, +toggle-quick-terminal	
+todo	978649850	2026-12-04	44		core: don't draw a stale frame on every key press	
+todo	3ef308a39	2026-12-04	35		gtk: handle main-thread app actions directly	
+todo	06fe4639e	2026-12-04	68		app: remove unused app messages	
+todo	ce988a8d6	2026-12-05	6		flatpak: fix FD passing to host command	
+todo	44f61107a	2026-12-05	2		nushell: handle unset GHOSTTY_SHELL_FEATURES	
+todo	6d29add2b	2026-12-06	15		extra: support platform-aware completions for union types	
+todo	332e20719	2026-12-06	98		apprt/embedded: accept a working directory we can only search	
+todo	c3b915aef	2026-12-06	12		crash: don't free the Sentry options after sentry_init fails	
+todo	44a635d82	2026-12-06	760		macOS: refactor UpdatePill to a generic one	
+todo	b029a3aa2	2026-12-06	5		cli: free each discovered face in +list-fonts	
+todo	b81497359	2026-12-06	15		name the indices	
+todo	334b0c6f0	2026-12-07	229		apprt/embedded: check cwd with effective credentials	
+todo	235230d59	2026-12-07	51		apprt/embedded: keep the effective-ID test's child off std.Io	
+todo	59400c06f	2026-12-07	27		cli/boo: inflate the frames with Wuffs instead of std.compress.flate	
+todo	7b46d89f8	2026-12-07	6		cli/boo: store the frames as zlib and inflate them with wuffs.zlib	
+todo	71bc35779	2026-12-08	10		font: share fontconfig's default configuration instead of loading another	
+todo	07cce4bb5	2026-12-08	42		font: fail discovery init when fontconfig can't load its configuration	
+todo	377563eac	2026-12-08	157		gtk: take both scroll axes in one controller	
+todo	681c1baa4	2026-12-09	98		core: keep the scroll remainder past a whole cell	
+todo	f4686582e	2026-12-09	91		core: reset the mouse shape when a mouse event changes the mods	
+todo	2f1c682bc	2026-12-09	58		command: don't let the child inherit fds above stderr	

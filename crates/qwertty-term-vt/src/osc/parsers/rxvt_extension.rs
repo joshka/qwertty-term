@@ -4,20 +4,12 @@
 use crate::osc::Command;
 
 /// Parse OSC 777. Port of `rxvt_extension.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
-    let k = data.find(';')?;
-    let ext = &data[..k];
-    if ext != "notify" {
-        return None;
-    }
-    let after_ext = &data[k + 1..];
-    let t = after_ext.find(';')?;
-    let title = &after_ext[..t];
-    let body = &after_ext[t + 1..];
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?.strip_prefix(b"notify;")?;
+    let sep = data.iter().position(|b| *b == b';')?;
     Some(Command::ShowDesktopNotification {
-        title: title.to_string(),
-        body: body.to_string(),
+        title: data[..sep].to_vec(),
+        body: data[sep + 1..].to_vec(),
     })
 }
 
@@ -36,8 +28,8 @@ mod tests {
         assert_eq!(
             p.end(Some(0x1b)),
             Some(Command::ShowDesktopNotification {
-                title: "Title".to_string(),
-                body: "Body".to_string(),
+                title: b"Title".to_vec(),
+                body: b"Body".to_vec(),
             })
         );
     }

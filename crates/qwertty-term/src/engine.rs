@@ -94,9 +94,7 @@ impl Engine {
             colors,
             ..Default::default()
         });
-        Self {
-            stream: Stream::new(TerminalHandler::new(terminal)),
-        }
+        Self::from_terminal(terminal)
     }
 
     /// Create a new engine with the given grid size, startup colors, and
@@ -110,9 +108,16 @@ impl Engine {
             rows: clamp_dim(rows),
             colors,
             max_scrollback,
+            ..Options::default()
         });
+        Self::from_terminal(terminal)
+    }
+
+    fn from_terminal(terminal: Terminal) -> Self {
+        let mut handler = TerminalHandler::new(terminal);
+        handler.set_terminfo_name(b"qwertty-term");
         Self {
-            stream: Stream::new(TerminalHandler::new(terminal)),
+            stream: Stream::new(handler),
         }
     }
 
@@ -224,9 +229,7 @@ impl Engine {
     }
 
     /// Enable or disable answering the window-title report query (`CSI 21 t`),
-    /// per the `title-report` config (upstream `Surface.zig:983`). The engine
-    /// defaults this on for libghostty-vt parity, so the app sets it to the
-    /// config value on startup and on reload.
+    /// disabled by default. Apply the config at startup and on reload.
     pub fn set_title_reporting(&mut self, enabled: bool) {
         self.stream.handler.set_title_reporting(enabled);
     }
@@ -612,7 +615,7 @@ impl Engine {
                     }
                 }
                 // Load more history; stop when the whole list has been searched.
-                if !search.feed() {
+                if !search.feed(pages) {
                     break;
                 }
             }
@@ -1027,6 +1030,7 @@ mod tests {
             rows: 40,
             max_scrollback: 64 * 1024 * 1024,
             colors: Colors::default(),
+            ..Options::default()
         });
         let mut engine = Engine {
             stream: Stream::new(TerminalHandler::new(terminal)),
@@ -1141,14 +1145,25 @@ mod tests {
     }
 
     #[test]
-    fn set_title_reporting_gates_csi_21t() {
-        // Engine default is on (lib parity): CSI 21 t replies `ESC ] l … ST`.
+    fn xtgettcap_preserves_app_identity() {
         let mut engine = Engine::new(80, 24);
-        engine.write(b"\x1b]2;hi\x07"); // set a window title
-        let _ = engine.take_output();
+        engine.write(b"\x1bP+q544E\x1b\\");
+        assert_eq!(
+            engine.take_output(),
+            b"\x1bP1+r544E=717765727474792D7465726D\x1b\\"
+        );
+    }
+
+    #[test]
+    fn set_title_reporting_gates_csi_21t() {
+        let mut engine = Engine::new(80, 24);
+        engine.write(b"\x1b]2;hi\x07\x1b[21t");
+        assert!(engine.take_output().is_empty());
+
+        engine.set_title_reporting(true);
         engine.write(b"\x1b[21t");
         assert_eq!(engine.take_output(), b"\x1b]lhi\x1b\\");
-        // Disabling it (the `title-report=false` app default) suppresses the reply.
+
         engine.set_title_reporting(false);
         engine.write(b"\x1b[21t");
         assert!(engine.take_output().is_empty());

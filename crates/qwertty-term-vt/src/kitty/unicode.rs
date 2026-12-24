@@ -1,5 +1,5 @@
 //! Kitty graphics unicode placeholder (`U=1` virtual placement) support. Port
-//! of `src/terminal/kitty/graphics_unicode.zig`, commit `2da015cd6`.
+//! of `src/terminal/kitty/graphics_unicode.zig`, updated through vt-1.1.0.
 //!
 //! A `U=1` display command creates a [`super::Location::Virtual`] placement:
 //! no screen rect is tracked; instead the client paints `U+10EEEE` placeholder
@@ -22,7 +22,7 @@ use crate::page::Cell as PageCell;
 use crate::page::style::Color as StyleColor;
 use crate::pagelist::{Direction, Pin};
 
-use super::{Image, ImageStorage, Location};
+use super::{Image, ImageStorage};
 
 /// Codepoint for the unicode placeholder character (`U+10EEEE`).
 pub const PLACEHOLDER: u32 = 0x10EEEE;
@@ -82,7 +82,7 @@ impl PlacementIterator {
             }
 
             // Our current run. A run is always only a single row.
-            let mut run: Option<IncompletePlacement> = None;
+            let mut run: Option<(Pin, IncompletePlacement)> = None;
 
             // Iterate over the remaining cells and find one with a placeholder.
             // `cells` holds raw pointers into the row starting at `row.x()`;
@@ -103,42 +103,33 @@ impl PlacementIterator {
 
                 let cell: &PageCell = unsafe { &(*cells)[i] };
                 if cell.codepoint() != PLACEHOLDER {
-                    if let Some(prev) = run {
-                        return Some(prev.complete());
+                    if let Some((pin, prev)) = run {
+                        return Some(prev.complete(pin));
                     }
                     continue;
                 }
 
                 let curr = unsafe { IncompletePlacement::init(cur, cell) };
                 match run {
-                    Some(mut prev) => {
+                    Some((pin, mut prev)) => {
                         if !prev.append(&curr) {
                             // Can't append: complete the previous run and
                             // return it. `self.row` already points back at
                             // this same cell, so the next call continues the
                             // new run from here.
-                            return Some(prev.complete());
+                            return Some(prev.complete(pin));
                         }
-                        run = Some(prev);
+                        run = Some((pin, prev));
                     }
-                    None => {
-                        let mut prev = curr;
-                        if prev.row.is_none() {
-                            prev.row = Some(0);
-                        }
-                        if prev.col.is_none() {
-                            prev.col = Some(0);
-                        }
-                        run = Some(prev);
-                    }
+                    None => run = Some((cur, curr.start())),
                 }
             }
 
             // Move to the next row no matter what.
             self.row = unsafe { self.row_it.next() };
 
-            if let Some(prev) = run {
-                return Some(prev.complete());
+            if let Some((pin, prev)) = run {
+                return Some(prev.complete(pin));
             }
         }
 
@@ -180,9 +171,23 @@ impl Placement {
         cell_width: u32,
         cell_height: u32,
     ) -> Result<RenderPlacement, RenderPlacementError> {
+        let (_, target) = storage
+            .placeholder_target(self.image_id, self.placement_id)
+            .ok_or(RenderPlacementError::PlacementMissingPlacement)?;
+        self.render_target(target, img, cell_width, cell_height)
+    }
+
+    /// Resolve a run whose virtual target has already been looked up.
+    pub(crate) fn render_target(
+        &self,
+        target: &super::Placement,
+        img: &Image,
+        cell_width: u32,
+        cell_height: u32,
+    ) -> Result<RenderPlacement, RenderPlacementError> {
         // Naming convention (matches upstream): `img_*` is the original image,
         // `p_*` is the final placement, `vp_*` is this virtual placement.
-        let p_grid = self.grid(storage, img, cell_width, cell_height)?;
+        let p_grid = Self::grid(target, img, cell_width, cell_height)?;
 
         let img_width_f64 = img.width as f64;
         let img_height_f64 = img.height as f64;
@@ -196,8 +201,8 @@ impl Placement {
             y_scale: f64,
         }
         let p_scale: Scale = {
-            let p_cols_px = (p_grid.0 * cell_width) as f64;
-            let p_rows_px = (p_grid.1 * cell_height) as f64;
+            let p_cols_px = f64::from(p_grid.0) * f64::from(cell_width);
+            let p_rows_px = f64::from(p_grid.1) * f64::from(cell_height);
             if img_width_f64 * p_rows_px > img_height_f64 * p_cols_px {
                 // Image is wider than the grid: fit width, center height.
                 let x_scale = p_cols_px / img_width_f64.max(1.0);
@@ -249,8 +254,8 @@ impl Placement {
         // `RenderPlacement`.
         let mut dest_x_offset = 0.0f64;
         let mut dest_y_offset = 0.0f64;
-        let mut dest_width = (self.width * cell_width) as f64;
-        let mut dest_height = (self.height * cell_height) as f64;
+        let mut dest_width = f64::from(self.width) * f64::from(cell_width);
+        let mut dest_height = f64::from(self.height) * f64::from(cell_height);
 
         if src_y < img_scaled_y_offset {
             // Source rect y is within the offset area: the source texture
@@ -331,37 +336,14 @@ impl Placement {
     /// Does not preserve aspect ratio — that's `render_placement`'s job. Port of
     /// `graphics_unicode.Placement.grid`.
     fn grid(
-        &self,
-        storage: &ImageStorage,
+        placement: &super::Placement,
         image: &Image,
         cell_width: u32,
         cell_height: u32,
     ) -> Result<(u32, u32), RenderPlacementError> {
-        // If a placement ID is specified, look for that exact one. Otherwise
-        // find the first virtual placement for this image.
-        let placement = if self.placement_id > 0 {
-            let key = super::PlacementKey {
-                image_id: self.image_id,
-                placement_id: super::PlacementId {
-                    tag: super::PlacementTag::External,
-                    id: self.placement_id,
-                },
-            };
-            *storage
-                .placements
-                .get(&key)
-                .ok_or(RenderPlacementError::PlacementMissingPlacement)?
-        } else {
-            storage
-                .placements
-                .iter()
-                .find(|(k, p)| {
-                    k.image_id == self.image_id && matches!(p.location, Location::Virtual)
-                })
-                .map(|(_, p)| *p)
-                .ok_or(RenderPlacementError::PlacementMissingPlacement)?
-        };
-
+        if cell_width == 0 || cell_height == 0 {
+            return Err(RenderPlacementError::PlacementGridOutOfBounds);
+        }
         let mut rows = placement.rows;
         let mut columns = placement.columns;
         if rows == 0 {
@@ -407,10 +389,7 @@ pub struct RenderPlacement {
 /// missing diacritics that continue a previous valid placement. Port of
 /// `graphics_unicode.IncompletePlacement`.
 #[derive(Debug, Clone, Copy)]
-struct IncompletePlacement {
-    /// The pin of the cell that created this incomplete placement.
-    pin: Pin,
-
+pub(crate) struct IncompletePlacement {
     /// Lower 24 bits of the image ID (from the fg color). Always present.
     image_id_low: u32,
 
@@ -418,15 +397,15 @@ struct IncompletePlacement {
     image_id_high: Option<u8>,
 
     /// Placement ID, optionally specified via the underline color.
-    placement_id: Option<u32>,
+    pub(crate) placement_id: Option<u32>,
 
     /// Row/col index for the image fragment (0-indexed), from diacritics 1/2. Row is first,
     /// col second. Either may be absent, continuing a previous placement.
-    row: Option<u32>,
-    col: Option<u32>,
+    pub(crate) row: Option<u32>,
+    pub(crate) col: Option<u32>,
 
     /// The run width so far, in cells.
-    width: u32,
+    pub(crate) width: u32,
 }
 
 impl IncompletePlacement {
@@ -447,8 +426,17 @@ impl IncompletePlacement {
             unsafe { *(*page).style_by_id(style_id) }
         };
 
+        // SAFETY: cell is a live cell of `page`.
+        let cps: &[u32] = unsafe { (*page).lookup_grapheme(cell as *const PageCell) }
+            .map(|s| unsafe { &*s })
+            .unwrap_or(&[]);
+        Self::from_cell(&style, cps)
+    }
+
+    /// Decode a placeholder during a renderer's row scan, without keeping
+    /// a pin or rereading the style and grapheme from the page.
+    pub(crate) fn from_cell(style: &crate::page::style::Style, cps: &[u32]) -> Self {
         let mut result = IncompletePlacement {
-            pin: row,
             image_id_low: color_to_id(style.fg_color),
             image_id_high: None,
             placement_id: {
@@ -462,10 +450,6 @@ impl IncompletePlacement {
 
         // Decode all diacritics we can. Invalid diacritics are treated as if
         // absent (matches observed Kitty behavior, not formally specified).
-        // SAFETY: cell is a live cell of `page`.
-        let cps: &[u32] = unsafe { (*page).lookup_grapheme(cell as *const PageCell) }
-            .map(|s| unsafe { &*s })
-            .unwrap_or(&[]);
         if !cps.is_empty() {
             result.row = get_index(cps[0]);
 
@@ -484,10 +468,17 @@ impl IncompletePlacement {
         result
     }
 
+    /// At the start of a run omitted coordinates default to zero.
+    pub(crate) fn start(mut self) -> Self {
+        self.row.get_or_insert(0);
+        self.col.get_or_insert(0);
+        self
+    }
+
     /// Append this incomplete placement to an existing run. Returns `true` if compatible (and
     /// mutates `self` to extend the run); `false` leaves `self` unchanged. Port of
     /// `IncompletePlacement.append`.
-    fn append(&mut self, other: &IncompletePlacement) -> bool {
+    pub(crate) fn append(&mut self, other: &IncompletePlacement) -> bool {
         if !self.can_append(other) {
             return false;
         }
@@ -504,12 +495,16 @@ impl IncompletePlacement {
             && (other.image_id_high.is_none() || other.image_id_high == self.image_id_high)
     }
 
-    /// Complete this incomplete placement into a full [`Placement`], not continuous with any
-    /// previous run. Port of `IncompletePlacement.complete`.
-    fn complete(&self) -> Placement {
+    /// Combine the foreground color with the optional high byte.
+    pub(crate) fn image_id(&self) -> u32 {
+        self.image_id_low | (u32::from(self.image_id_high.unwrap_or(0)) << 24)
+    }
+
+    /// Attach a position to a run when the caller needs a placement.
+    pub(crate) fn complete(&self, pin: Pin) -> Placement {
         Placement {
-            pin: self.pin,
-            image_id: self.image_id_low | ((self.image_id_high.unwrap_or(0) as u32) << 24),
+            pin,
+            image_id: self.image_id(),
             placement_id: self.placement_id.unwrap_or(0),
             col: self.col.unwrap_or(0),
             row: self.row.unwrap_or(0),
@@ -533,9 +528,37 @@ fn color_to_id(c: StyleColor) -> u32 {
 /// Get the row/col index for a diacritic codepoint (0-indexed), or `None` if `cp` isn't one of
 /// the recognized row/column diacritics. Port of `getIndex`.
 fn get_index(cp: u32) -> Option<u32> {
-    let cp: u32 = cp;
-    DIACRITICS.binary_search(&cp).ok().map(|i| i as u32)
+    if cp < DENSE_END {
+        let idx = DENSE_INDEX[cp.checked_sub(DENSE_START)? as usize];
+        return (idx != u8::MAX).then_some(u32::from(idx));
+    }
+    DIACRITICS[SPARSE_START..]
+        .binary_search(&cp)
+        .ok()
+        .map(|i| (i + SPARSE_START) as u32)
 }
+
+// Most placeholders use the first few diacritics. Keep their indexes in a
+// byte table and search only the sparse tail above U+2DFF.
+const DENSE_START: u32 = DIACRITICS[0];
+const DENSE_END: u32 = 0x2E00;
+const SPARSE_START: usize = {
+    let mut i = 0;
+    while i < DIACRITICS.len() && DIACRITICS[i] < DENSE_END {
+        i += 1;
+    }
+    i
+};
+static DENSE_INDEX: [u8; (DENSE_END - DENSE_START) as usize] = {
+    assert!(SPARSE_START < u8::MAX as usize);
+    let mut table = [u8::MAX; (DENSE_END - DENSE_START) as usize];
+    let mut i = 0;
+    while i < SPARSE_START {
+        table[(DIACRITICS[i] - DENSE_START) as usize] = i as u8;
+        i += 1;
+    }
+    table
+};
 
 /// The diacritics used with the Kitty graphics protocol Unicode placement feature to specify
 /// row/column for placement. The array index determines the value. Port of
@@ -587,7 +610,40 @@ const DIACRITICS: &[u32] = &[
 
 #[cfg(test)]
 mod tests {
+    use super::super::Location;
     use super::*;
+
+    #[test]
+    fn diacritic_lookup_matches_table() {
+        let mut expected = DIACRITICS.iter().copied().enumerate().peekable();
+        for cp in 0..0x1E000 {
+            let index = expected.next_if(|&(_, c)| c == cp).map(|(i, _)| i as u32);
+            assert_eq!(get_index(cp), index, "U+{cp:04X}");
+        }
+        assert_eq!(expected.next(), None);
+    }
+
+    #[test]
+    fn invalid_diacritics_default_only_at_start_of_run() {
+        let style = crate::page::style::Style::default();
+        let invalid = IncompletePlacement::from_cell(&style, &[0, 1, DIACRITICS[256]]);
+        assert_eq!(
+            (invalid.row, invalid.col, invalid.image_id_high),
+            (None, None, None)
+        );
+        let mut run = IncompletePlacement::from_cell(
+            &style,
+            &[DIACRITICS[1], DIACRITICS[2], DIACRITICS[255]],
+        )
+        .start();
+        assert!(run.append(&invalid));
+        assert_eq!((run.row, run.col, run.width), (Some(1), Some(2), 2));
+        assert_eq!(run.image_id(), 0xff00_0000);
+        assert_eq!(
+            (invalid.start().row, invalid.start().col),
+            (Some(0), Some(0))
+        );
+    }
 
     // Zig: "unicode diacritic sorted".
     #[test]
@@ -615,6 +671,7 @@ mod tests {
             rows,
             max_scrollback: 0,
             colors: crate::terminal::Colors::default(),
+            ..Options::default()
         })
     }
 
@@ -867,8 +924,9 @@ mod tests {
                 height: 306,
                 ..Image::default()
             };
-            s.add_image(image).unwrap();
+            s.add_image(&mut t.screen_mut().pages, image).unwrap();
             s.add_placement(
+                &mut t.screen_mut().pages,
                 1,
                 0,
                 crate::kitty::Placement {
@@ -876,7 +934,8 @@ mod tests {
                     rows: 2,
                     ..crate::kitty::Placement::new(Location::Virtual)
                 },
-            );
+            )
+            .unwrap();
             s
         };
         let image = Image {
@@ -949,8 +1008,9 @@ mod tests {
                 height: 306,
                 ..Image::default()
             };
-            s.add_image(image).unwrap();
+            s.add_image(&mut t.screen_mut().pages, image).unwrap();
             s.add_placement(
+                &mut t.screen_mut().pages,
                 1,
                 0,
                 crate::kitty::Placement {
@@ -958,7 +1018,8 @@ mod tests {
                     rows: 2,
                     ..crate::kitty::Placement::new(Location::Virtual)
                 },
-            );
+            )
+            .unwrap();
             s
         };
         let image = Image {
@@ -1031,8 +1092,9 @@ mod tests {
                 height: 306,
                 ..Image::default()
             };
-            s.add_image(image).unwrap();
+            s.add_image(&mut t.screen_mut().pages, image).unwrap();
             s.add_placement(
+                &mut t.screen_mut().pages,
                 1,
                 0,
                 crate::kitty::Placement {
@@ -1040,7 +1102,8 @@ mod tests {
                     rows: 1,
                     ..crate::kitty::Placement::new(Location::Virtual)
                 },
-            );
+            )
+            .unwrap();
             s
         };
         let image = Image {

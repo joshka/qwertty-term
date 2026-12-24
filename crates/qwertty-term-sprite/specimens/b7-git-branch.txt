@@ -1,0 +1,19 @@
+Git branch symbols (private use)  U+F5D0–U+F60D
+
+      0 1 2 3 4 5 6 7 8 9 A B C D E F
+0F5D0                
+0F5E0                
+0F5F0                
+0F600              
+
+Three branches merging, lanes continuing between commits:
+
+   a1f3c2  Merge branch feature
+    9b2e01  feature: add parser
+  3d7e44  Merge branch spike into feature
+   c0ffee  spike: try parser
+   e4d9b3  main: fix typo
+   2b2b2b  spike: start
+  77c0aa  feature: tests (unsigned)
+   0c11fe  feature: start
+     5aa702  initial commit

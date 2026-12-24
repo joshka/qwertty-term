@@ -74,6 +74,19 @@ impl ScreenSet {
         }
     }
 
+    /// The primary screen, which always exists.
+    pub fn primary_mut(&mut self) -> &mut Screen {
+        &mut self.primary
+    }
+
+    /// Get the screen for `key` (mutable), if initialized.
+    pub fn get_mut(&mut self, key: ScreenKey) -> Option<&mut Screen> {
+        match key {
+            ScreenKey::Primary => Some(&mut self.primary),
+            ScreenKey::Alternate => self.alternate.as_deref_mut(),
+        }
+    }
+
     /// Set the kitty-graphics image storage byte limit on every initialized
     /// screen (primary and, if created, alternate), evicting as needed. Port of
     /// `Terminal.setKittyGraphicsSizeLimit`'s iteration over `screens.all`

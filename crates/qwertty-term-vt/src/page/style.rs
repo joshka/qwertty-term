@@ -1,19 +1,18 @@
 //! Cell style value type and its ref-counted set. Port of `src/terminal/style.zig`.
 //!
-//! A [`Style`] bundles fg/bg/underline colors and a packed [`Flags`] word. The
+//! A [`Style`] bundles fg/bg/underline colors and [`Flags`]. The
 //! **default style is ID 0 by convention** ([`DEFAULT_ID`]) — default-styled
 //! cells never touch the set. [`StyleSet`] deduplicates and ref-counts styles.
 //!
-//! Hashing repacks the style into a `u128` ([`PackedStyle`], tags-then-data
-//! ordering), XOR-folds the two halves, and finishes with a SplitMix64
-//! avalanche (standing in for Zig's `std.hash.int`). Exact hash values are
-//! internal.
+//! [`Style::bits`] packs the field-based Rust representation into the canonical
+//! 1.1 `u128` for hashing and interchange. Inactive enum payloads and padding
+//! are never read from memory.
 
-use std::fmt::{self, Write as _};
+use std::fmt;
 
 use crate::color::{BRIGHT_BLACK_OFFSET, Palette, Rgb};
+use crate::sgr::{self, Attribute};
 
-use super::hash::splitmix64;
 use super::ref_set::{RefCountedSet, SetContext};
 use super::size::StyleCountInt;
 
@@ -45,28 +44,28 @@ pub enum Color {
     Rgb(Rgb),
 }
 
-/// The color tag, matching `style.zig` `Color.Tag` values (none=0, palette=1,
-/// rgb=2) for the packed-hash layout.
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum ColorTag {
-    None = 0,
-    Palette = 1,
-    Rgb = 2,
-}
-
 impl Color {
-    fn tag(self) -> ColorTag {
+    /// The tag occupies the low byte. Unused payload bytes must be zero.
+    const fn bits(self) -> u32 {
         match self {
-            Color::None => ColorTag::None,
-            Color::Palette(_) => ColorTag::Palette,
-            Color::Rgb(_) => ColorTag::Rgb,
+            Self::None => 0,
+            Self::Palette(index) => u32::from_le_bytes([1, index, 0, 0]),
+            Self::Rgb(rgb) => u32::from_le_bytes([2, rgb.r, rgb.g, rgb.b]),
+        }
+    }
+
+    fn from_bits(bits: u32) -> Option<Self> {
+        match bits.to_le_bytes() {
+            [0, 0, 0, 0] => Some(Self::None),
+            [1, index, 0, 0] => Some(Self::Palette(index)),
+            [2, r, g, b] => Some(Self::Rgb(Rgb::new(r, g, b))),
+            _ => None,
         }
     }
 }
 
 /// On/off (and underline) style attributes. Port of `style.zig` `Style.Flags`
-/// (`packed struct(u16)`), stored LSB-first to match the Zig bit layout.
+/// (`packed struct(u16)`), encoded LSB-first to match the Zig bit layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Flags {
     pub bold: bool,
@@ -81,8 +80,7 @@ pub struct Flags {
 }
 
 impl Flags {
-    /// Pack into the u16 bit layout (LSB first) used by the hash.
-    fn to_u16(self) -> u16 {
+    const fn bits(self) -> u16 {
         (self.bold as u16)
             | (self.italic as u16) << 1
             | (self.faint as u16) << 2
@@ -92,6 +90,30 @@ impl Flags {
             | (self.strikethrough as u16) << 6
             | (self.overline as u16) << 7
             | (self.underline as u16) << 8
+    }
+
+    fn from_bits(bits: u32) -> Option<Self> {
+        // Include the high padding in the match to reject noncanonical styles.
+        let underline = match bits >> 8 {
+            0 => Underline::None,
+            1 => Underline::Single,
+            2 => Underline::Double,
+            3 => Underline::Curly,
+            4 => Underline::Dotted,
+            5 => Underline::Dashed,
+            _ => return None,
+        };
+        Some(Self {
+            bold: bits & 1 != 0,
+            italic: bits & 2 != 0,
+            faint: bits & 4 != 0,
+            blink: bits & 8 != 0,
+            inverse: bits & 16 != 0,
+            invisible: bits & 32 != 0,
+            strikethrough: bits & 64 != 0,
+            overline: bits & 128 != 0,
+            underline,
+        })
     }
 }
 
@@ -122,12 +144,96 @@ pub struct Fg<'a> {
 }
 
 impl Style {
+    /// Canonical 1.1 packed representation (style.zig:23-46).
+    pub const fn bits(self) -> u128 {
+        self.fg_color.bits() as u128
+            | (self.bg_color.bits() as u128) << 32
+            | (self.underline_color.bits() as u128) << 64
+            | (self.flags.bits() as u128) << 96
+    }
+
+    /// Decode a packed style, rejecting unknown tags and nonzero unused bits.
+    pub fn from_bits(bits: u128) -> Option<Self> {
+        Some(Self {
+            fg_color: Color::from_bits(bits as u32)?,
+            bg_color: Color::from_bits((bits >> 32) as u32)?,
+            underline_color: Color::from_bits((bits >> 64) as u32)?,
+            flags: Flags::from_bits((bits >> 96) as u32)?,
+        })
+    }
+
+    /// Apply a single SGR attribute. Port of `Style.withAttribute`.
+    #[must_use]
+    pub fn with_attribute(mut self, attr: Attribute<'_>) -> Self {
+        match attr {
+            Attribute::Unknown(_) => {}
+            Attribute::Unset => return Self::default(),
+            Attribute::Bold => self.flags.bold = true,
+            Attribute::ResetBold => {
+                self.flags.bold = false;
+                self.flags.faint = false;
+            }
+            Attribute::Italic => self.flags.italic = true,
+            Attribute::ResetItalic => self.flags.italic = false,
+            Attribute::Faint => self.flags.faint = true,
+            Attribute::Underline(v) => {
+                self.flags.underline = match v {
+                    sgr::Underline::None => Underline::None,
+                    sgr::Underline::Single => Underline::Single,
+                    sgr::Underline::Double => Underline::Double,
+                    sgr::Underline::Curly => Underline::Curly,
+                    sgr::Underline::Dotted => Underline::Dotted,
+                    sgr::Underline::Dashed => Underline::Dashed,
+                }
+            }
+            Attribute::UnderlineColor(rgb) => self.underline_color = Color::Rgb(rgb),
+            Attribute::UnderlineColor256(idx) => self.underline_color = Color::Palette(idx),
+            Attribute::ResetUnderlineColor => self.underline_color = Color::None,
+            Attribute::Overline => self.flags.overline = true,
+            Attribute::ResetOverline => self.flags.overline = false,
+            Attribute::Blink => self.flags.blink = true,
+            Attribute::ResetBlink => self.flags.blink = false,
+            Attribute::Inverse => self.flags.inverse = true,
+            Attribute::ResetInverse => self.flags.inverse = false,
+            Attribute::Invisible => self.flags.invisible = true,
+            Attribute::ResetInvisible => self.flags.invisible = false,
+            Attribute::Strikethrough => self.flags.strikethrough = true,
+            Attribute::ResetStrikethrough => self.flags.strikethrough = false,
+            Attribute::DirectColorFg(rgb) => self.fg_color = Color::Rgb(rgb),
+            Attribute::DirectColorBg(rgb) => self.bg_color = Color::Rgb(rgb),
+            Attribute::Fg8(n) | Attribute::Fg8Bright(n) => self.fg_color = Color::Palette(n as u8),
+            Attribute::Bg8(n) | Attribute::Bg8Bright(n) => self.bg_color = Color::Palette(n as u8),
+            Attribute::Fg256(idx) => self.fg_color = Color::Palette(idx),
+            Attribute::Bg256(idx) => self.bg_color = Color::Palette(idx),
+            Attribute::ResetFg => self.fg_color = Color::None,
+            Attribute::ResetBg => self.bg_color = Color::None,
+        }
+        self
+    }
+
     /// True if this is the default style. Port of `Style.default`.
     pub fn is_default(&self) -> bool {
         *self == Style::default()
     }
 
-    /// The bg-color-only [`Cell`] representing this style's background, or
+    /// The background color of `cell`, which has this style. A cell that only holds a background
+    /// color has the default style, and its color comes from the cell. Port of `Style.bg`.
+    pub fn bg(&self, cell: &super::Cell, palette: &Palette) -> Option<Rgb> {
+        match cell.content_tag() {
+            super::ContentTag::BgColorPalette => Some(palette[cell.color_palette() as usize]),
+            super::ContentTag::BgColorRgb => {
+                let (r, g, b) = cell.color_rgb();
+                Some(Rgb::new(r, g, b))
+            }
+            _ => match self.bg_color {
+                Color::None => None,
+                Color::Palette(idx) => Some(palette[idx as usize]),
+                Color::Rgb(rgb) => Some(rgb),
+            },
+        }
+    }
+
+    /// The bg-color-only [`Cell`](super::Cell) representing this style's background, or
     /// `None` if the style has no explicit background. Port of `Style.bgCell`.
     ///
     /// Used by the erase/clear paths to preserve the active background color
@@ -195,20 +301,25 @@ impl Style {
         }
     }
 
-    /// Stable 64-bit hash. Port of `Style.hash`.
-    ///
-    /// Repacks into a `u128` (tags then data), folds the two `u64` halves with
-    /// XOR, and finishes with SplitMix64 (Zig uses `std.hash.int`).
+    /// Hash the packed style (style.zig:658). Mixing the high half first
+    /// distinguishes the same color in foreground and underline positions.
     pub fn hash(&self) -> u64 {
-        let packed = PackedStyle::from_style(self);
-        let wide = packed.to_u64_pair();
-        splitmix64(wide[0] ^ wide[1])
+        let bits = self.bits();
+        let high = (bits >> 64) as u64;
+        let mut x = bits as u64 ^ high.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // Zig 0.17.1 std.hash.int(u64), lib/std/hash.zig:91.
+        const MIX: u64 = 0xbea2_25f9_eb34_556d;
+        x = (x ^ (x >> 32)).wrapping_mul(MIX);
+        x = (x ^ (x >> 29)).wrapping_mul(MIX);
+        x = (x ^ (x >> 32)).wrapping_mul(MIX);
+        x ^ (x >> 29)
     }
 
     /// Render as VT/SGR sequences (always resets first). Port of `formatterVt`.
     /// `palette`, if set, expands palette colors to RGB.
     pub fn format_vt(&self, palette: Option<&Palette>) -> String {
-        let mut out = String::new();
+        // At most 43 bytes of reset and flags plus three 19-byte RGB sequences.
+        let mut out = String::with_capacity(100);
         // Always reset; styles are self-contained.
         out.push_str("\x1b[0m");
         if self.flags.bold {
@@ -243,27 +354,35 @@ impl Style {
             Underline::Dotted => out.push_str("\x1b[4:4m"),
             Underline::Dashed => out.push_str("\x1b[4:5m"),
         }
-        Self::format_vt_color(&mut out, 38, self.fg_color, palette);
-        Self::format_vt_color(&mut out, 48, self.bg_color, palette);
-        Self::format_vt_color(&mut out, 58, self.underline_color, palette);
+        Self::format_vt_color(&mut out, "\x1b[38", self.fg_color, palette);
+        Self::format_vt_color(&mut out, "\x1b[48", self.bg_color, palette);
+        Self::format_vt_color(&mut out, "\x1b[58", self.underline_color, palette);
         out
     }
 
-    fn format_vt_color(out: &mut String, prefix: u8, value: Color, palette: Option<&Palette>) {
-        match value {
-            Color::None => {}
-            Color::Palette(idx) => {
-                if let Some(p) = palette {
-                    let rgb = p[idx as usize];
-                    let _ = write!(out, "\x1b[{prefix};2;{};{};{}m", rgb.r, rgb.g, rgb.b);
-                } else {
-                    let _ = write!(out, "\x1b[{prefix};5;{idx}m");
+    fn format_vt_color(out: &mut String, prefix: &str, value: Color, palette: Option<&Palette>) {
+        let rgb = match value {
+            Color::None => return,
+            Color::Palette(idx) => match palette {
+                Some(p) => p[idx as usize],
+                None => {
+                    out.push_str(prefix);
+                    out.push_str(";5;");
+                    push_decimal(out, idx);
+                    out.push('m');
+                    return;
                 }
-            }
-            Color::Rgb(rgb) => {
-                let _ = write!(out, "\x1b[{prefix};2;{};{};{}m", rgb.r, rgb.g, rgb.b);
-            }
-        }
+            },
+            Color::Rgb(rgb) => rgb,
+        };
+        out.push_str(prefix);
+        out.push_str(";2;");
+        push_decimal(out, rgb.r);
+        out.push(';');
+        push_decimal(out, rgb.g);
+        out.push(';');
+        push_decimal(out, rgb.b);
+        out.push('m');
     }
 
     /// Render as inline CSS properties. Port of `formatterHtml`. `palette`, if
@@ -328,21 +447,40 @@ impl Style {
     }
 
     fn format_html_color(out: &mut String, property: &str, c: Color, palette: Option<&Palette>) {
-        match c {
-            Color::None => {}
-            Color::Palette(idx) => {
-                if let Some(p) = palette {
-                    let rgb = p[idx as usize];
-                    let _ = write!(out, "{property}: rgb({}, {}, {});", rgb.r, rgb.g, rgb.b);
-                } else {
-                    let _ = write!(out, "{property}: var(--vt-palette-{idx});");
+        let rgb = match c {
+            Color::None => return,
+            Color::Palette(idx) => match palette {
+                Some(p) => p[idx as usize],
+                None => {
+                    out.push_str(property);
+                    out.push_str(": var(--vt-palette-");
+                    push_decimal(out, idx);
+                    out.push_str(");");
+                    return;
                 }
-            }
-            Color::Rgb(rgb) => {
-                let _ = write!(out, "{property}: rgb({}, {}, {});", rgb.r, rgb.g, rgb.b);
-            }
-        }
+            },
+            Color::Rgb(rgb) => rgb,
+        };
+        out.push_str(property);
+        out.push_str(": rgb(");
+        push_decimal(out, rgb.r);
+        out.push_str(", ");
+        push_decimal(out, rgb.g);
+        out.push_str(", ");
+        push_decimal(out, rgb.b);
+        out.push_str(");");
     }
+}
+
+/// Append a color component without invoking the general-purpose formatter.
+fn push_decimal(out: &mut String, value: u8) {
+    if value >= 100 {
+        out.push(char::from(b'0' + value / 100));
+    }
+    if value >= 10 {
+        out.push(char::from(b'0' + (value / 10) % 10));
+    }
+    out.push(char::from(b'0' + value % 10));
 }
 
 impl fmt::Display for Style {
@@ -354,65 +492,6 @@ impl fmt::Display for Style {
             "Style {{ {:?}, {:?}, {:?}, {:?} }}",
             self.fg_color, self.bg_color, self.underline_color, self.flags
         )
-    }
-}
-
-/// The packed 128-bit form used for hashing. Port of `style.zig` `PackedStyle`.
-/// Tags first, then 24-bit data per color, then the u16 flags, then padding —
-/// matching the Zig field order so the fold produces a stable hash.
-struct PackedStyle {
-    tag_fg: ColorTag,
-    tag_bg: ColorTag,
-    tag_underline: ColorTag,
-    data_fg: u32, // 24-bit data
-    data_bg: u32,
-    data_underline: u32,
-    flags: u16,
-}
-
-impl PackedStyle {
-    fn color_data(c: Color) -> u32 {
-        match c {
-            Color::None => 0,
-            Color::Palette(idx) => idx as u32, // idx in low 8 bits, rest zero
-            Color::Rgb(rgb) => {
-                // RGB packed as r | g<<8 | b<<16 (Zig packed struct(u24) order).
-                (rgb.r as u32) | (rgb.g as u32) << 8 | (rgb.b as u32) << 16
-            }
-        }
-    }
-
-    fn from_style(s: &Style) -> Self {
-        Self {
-            tag_fg: s.fg_color.tag(),
-            tag_bg: s.bg_color.tag(),
-            tag_underline: s.underline_color.tag(),
-            data_fg: Self::color_data(s.fg_color),
-            data_bg: Self::color_data(s.bg_color),
-            data_underline: Self::color_data(s.underline_color),
-            flags: s.flags.to_u16(),
-        }
-    }
-
-    /// Serialize into the two u64 halves of the u128, bit-for-bit matching the
-    /// Zig `packed struct(u128)` field order:
-    /// `[tags: 3×u8][data: 3×u24][flags: u16][pad: u16]`.
-    fn to_u64_pair(&self) -> [u64; 2] {
-        let mut bits: u128 = 0;
-        let mut shift = 0u32;
-        let mut put = |val: u128, width: u32| {
-            bits |= (val & ((1u128 << width) - 1)) << shift;
-            shift += width;
-        };
-        put(self.tag_fg as u128, 8);
-        put(self.tag_bg as u128, 8);
-        put(self.tag_underline as u128, 8);
-        put(self.data_fg as u128, 24);
-        put(self.data_bg as u128, 24);
-        put(self.data_underline as u128, 24);
-        put(self.flags as u128, 16);
-        // remaining 16 bits padding = 0
-        [bits as u64, (bits >> 64) as u64]
     }
 }
 
@@ -918,39 +997,103 @@ mod tests {
         );
     }
 
-    // Distinct styles must produce distinct hashes (dedup correctness).
     #[test]
-    fn hash_distinguishes_styles() {
-        let a = Style::default();
-        let b = Style {
+    fn color_constructors_leave_unused_bits_zero() {
+        assert_eq!(Color::None.bits(), 0);
+        assert_eq!(Color::Palette(42).bits(), 0x0000_2a01);
+        assert_eq!(Color::Rgb(Rgb::new(1, 2, 3)).bits(), 0x0302_0102);
+    }
+
+    #[test]
+    fn packed_style_round_trip() {
+        assert_eq!(Style::default().bits(), 0);
+        let style = Style {
+            fg_color: Color::Palette(42),
+            bg_color: Color::Rgb(Rgb::new(1, 2, 3)),
+            underline_color: Color::Palette(0),
             flags: Flags {
                 bold: true,
+                overline: true,
+                underline: Underline::Curly,
                 ..Default::default()
             },
-            ..Default::default()
         };
-        let c = Style {
-            fg_color: Color::Palette(1),
-            ..Default::default()
-        };
-        let d = Style {
-            fg_color: Color::Rgb(Rgb::new(1, 0, 0)),
-            ..Default::default()
-        };
-        assert_ne!(a.hash(), b.hash());
-        assert_ne!(a.hash(), c.hash());
-        assert_ne!(c.hash(), d.hash());
-        // Same style, same hash.
-        assert_eq!(
-            b.hash(),
-            Style {
-                flags: Flags {
-                    bold: true,
-                    ..Default::default()
-                },
-                ..Default::default()
+        assert_eq!(style.bits(), 0x0000_0381_0000_0001_0302_0102_0000_2a01);
+        // style.zig:658 with Zig 0.17.1 std.hash.int.
+        assert_eq!(style.hash(), 0x3dd3_54bf_9aad_f1c5);
+        for flags in 0..=0x5ffu128 {
+            let bits = (style.bits() & ((1 << 96) - 1)) | flags << 96;
+            let decoded = Style::from_bits(bits).unwrap();
+            assert_eq!(decoded.bits(), bits);
+        }
+        assert_eq!(Style::from_bits(style.bits()), Some(style));
+    }
+
+    #[test]
+    fn packed_style_rejects_invalid_bits() {
+        for shift in [0, 32, 64] {
+            for color in [3u128, 0x100, 0x1_0001, 0xff00_0001] {
+                assert_eq!(Style::from_bits(color << shift), None);
             }
-            .hash()
-        );
+        }
+        for flags in [0x600u128, 0x700, 0x800, 0x1_0000, 0x8000_0000] {
+            assert_eq!(Style::from_bits(flags << 96), None);
+        }
+    }
+
+    #[test]
+    fn hash_distinguishes_same_value_in_different_fields() {
+        let d = Style::default();
+        let p = Color::Palette(1);
+        let rgb = Color::Rgb(Rgb::new(1, 2, 3));
+        let styles = [
+            d,
+            Style { fg_color: p, ..d },
+            Style { bg_color: p, ..d },
+            Style {
+                underline_color: p,
+                ..d
+            },
+            Style { fg_color: rgb, ..d },
+            Style {
+                underline_color: rgb,
+                ..d
+            },
+            d.with_attribute(Attribute::Bold),
+            d.with_attribute(Attribute::Underline(sgr::Underline::Single)),
+            Style {
+                fg_color: p,
+                underline_color: p,
+                ..d
+            },
+            d.with_attribute(Attribute::Bg256(0))
+                .with_attribute(Attribute::Bold),
+        ];
+        for (i, a) in styles.iter().enumerate() {
+            assert_eq!(a.hash(), Style::from_bits(a.bits()).unwrap().hash());
+            for b in &styles[i + 1..] {
+                assert_ne!(a, b);
+                assert_ne!(a.hash(), b.hash());
+            }
+        }
+    }
+
+    #[test]
+    fn reset_bold_clears_bold_and_faint_only() {
+        let italic = Style::default().with_attribute(Attribute::Italic);
+        let style = italic
+            .with_attribute(Attribute::Bold)
+            .with_attribute(Attribute::Faint);
+        assert!(style.flags.bold && style.flags.faint);
+        assert_eq!(style.with_attribute(Attribute::ResetBold), italic);
+    }
+
+    #[test]
+    fn decimal_color_components() {
+        for value in 0..=255 {
+            let mut out = String::new();
+            push_decimal(&mut out, value);
+            assert_eq!(out, value.to_string());
+        }
     }
 }

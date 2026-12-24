@@ -1,0 +1,160 @@
+status	sha	date	churn	also	subject	evidence
+todo	0a410f18e	2026-07-03	218	stream	terminal: add clipboard_set effect for OSC 52 clipboard writes	
+todo	20a1bfa5f	2026-07-08	95		fix: pass RGB color inputs by pointer	
+todo	172f15da3	2026-07-09	425	core,memory	terminal: expose compression through libghostty-vt	
+todo	634ef7198	2026-07-10	700	stream,protocols	terminal: make clipboard writes protocol neutral	
+todo	da04b65d4	2026-07-21	86		terminal: init_single_threaded for C API	
+todo	495666870	2026-07-21	6		vt: get rid of log spam on tests	
+todo	b988efcfe	2026-07-22	177	graphics,app,core	fix some 0.16 translation regressions	
+todo	960c2cca5	2026-07-23	2		fix: fix kitty temp directory copy length mismatch	
+todo	1fe1b2d23	2026-07-26	1		build: fix static libghostty-vt linking on Windows	
+todo	84254a9d8	2026-07-26	11		build: avoid MSVC C++ runtime in no-libcxx builds	
+todo	3b4600014	2026-07-26	10		clarify comments	
+todo	03d5fa268	2026-07-27	1225		lib-vt: move scrollback limits to terminal_set	
+todo	a27e04e8f	2026-07-27	117		lib-vt: readers for configured scrollback limits	
+todo	5fd2973b9	2026-07-27	25		lib-vt: better docs for C options	
+todo	c3655ba25	2026-07-27	234	stream	terminal: expose desktop notification effect	
+todo	47d602c42	2026-07-27	254	stream	terminal: expose progress report effect	
+todo	2729996ea	2026-07-27	14		terminal: update event tests for constructor API	
+todo	e77c2612e	2026-07-30	42		lib: Zig enums have stable values	
+todo	d7bb4b863	2026-08-03	3714	protocols,snapshot,stream	libghostty-vt: add C API for snapshotting functions	
+todo	38e891e6c	2026-08-05	112	stream	terminal: require opt-in for title reports	
+todo	1d6bc6829	2026-08-05	28	app	lib: remove cutPrefix implementation	
+todo	cfc19e805	2026-08-05	458	stream	libghostty: add configurable mode defaults, remove mode_set/get	
+todo	6b990de5b	2026-08-08	346		terminal: C API for unknown sequences	
+todo	579db4189	2026-08-09	43		libghostty: log to stderr with raw writes, not lockStderr	
+todo	82df79ec8	2026-08-09	1583		libghostty: replace Io.Threaded with custom Io impl (TinyIo)	
+todo	d524a0fe6	2026-08-09	34		libghostty: guard release builds against std debug Io	
+todo	a15dddae2	2026-08-09	9		TinyIo: fix failing tests in CI	
+todo	a69a591af	2026-08-12	501	stream	libghostty: functions to detect and write until stream ground state	
+todo	bdb566068	2026-08-12	55	app	Expose semantic prompt state through C APIs	
+todo	51992ab01	2026-08-13	4		libghostty: make device and point headers self-contained	
+todo	e4ec4f0f9	2026-08-13	36		libghostty: fix enum underlying type detection	
+todo	309440e07	2026-08-13	75		libghostty: include all public structs in type JSON	
+todo	d930c74c4	2026-08-13	9		libghostty: make sized initialization valid C++	
+todo	e3056658d	2026-08-14	535	output,stream	libghostty: faster render state updates and C API reads	
+todo	74a233b54	2026-08-14	298	output,stream	libghostty: faster render state reads and updates on wasm targets	
+todo	d61920d80	2026-08-14	35	app	lib-vt: disable logging in wasm release builds	
+todo	1fdbb8c91	2026-08-14	639	protocols,stream,core	libghostty: -Dvt-features to compile out unused features	
+todo	b4079f00c	2026-08-15	389		libghostty: add render state structured cursor read	
+todo	0d37f2d34	2026-08-15	248	output	libghostty: add dedicated dirty row iteration + clear functions	
+todo	9673a22b0	2026-08-15	1272	stream,memory,core	libghostty: expand ABI type metadata	
+todo	c75559589	2026-08-15	468		libghostty: add ABI manifest schema	
+todo	0e8b7bea6	2026-08-15	829	memory	vt: expose packed cell layout	
+todo	a8e9b413f	2026-08-16	583		libghostty: simplify Wasm allocation API	
+todo	924c8a90d	2026-08-17	177		libghostty: C api to stream formatter output through a GhosttyWriter	
+todo	f4f9991d2	2026-08-17	1		chore(vt): expose snapshot api	
+todo	846d24e12	2026-08-17	242		libghostty: buffer the writer adapter used by streaming C APIs	
+todo	9be6c2ea2	2026-08-17	408		libghostty: option to retain continuations on snapshot decode	
+todo	5b9a77f20	2026-08-18	25		terminal: document mode 2048 size reports	
+todo	f5b3efe45	2026-08-20	54		terminal/c: resolve relative placement viewport positions	
+todo	73903f76a	2026-08-21	13		terminal/c: image data returns the current animation frame	
+todo	e03475c0c	2026-08-21	874	stream,protocols	libghostty: clipboard_read effect, enables OSC52 reads	
+todo	dda8e6f31	2026-08-22	178	stream,protocols	sys: add secure random override option with a platform default	
+todo	60a1ae2df	2026-08-22	693		libghostty: add ghostty_terminal_paste C API with paste events example	
+todo	da27e6c90	2026-08-23	1126	stream,protocols	libghostty: paste reads clipboard contents on demand, streams to pty	
+todo	7ae9b1113	2026-08-24	692	stream,protocols	libghostty: Kitty clipboard write permission prompts and grants	
+todo	3376153a4	2026-08-29	24		build: support native freestanding libghostty-vt	
+todo	32601cd79	2026-08-31	866		terminal/c: add search wrapper implementing the whole-terminal search API	
+todo	f0c918fc4	2026-08-31	182	output	terminal/c: allow freeing a search and its terminal in any order	
+todo	f9202919f	2026-08-31	563		libghostty: add ghostty_search_* terminal search C API	
+todo	674abd8a1	2026-08-31	206		example: add c-vt-search demonstrating the terminal search C API	
+todo	76d9fcefe	2026-08-31	542		libghostty: set the search needle via ghostty_search_set, drop GhosttySearchOptions	
+todo	105d0a545	2026-09-03	24		terminal: C terminal wrapper allocates the kitty temp dir path only when it is set	
+todo	dd2edd760	2026-09-07	172		libvt: return safe pointers for empty output	
+todo	f6cb8312b	2026-09-09	3738	app	tinyio: implement a Windows version and use it in the C API	
+todo	e50779498	2026-09-19	400	stream	libghostty-vt: add render hold effect for synchronized output (mode 2026)	
+todo	78494bad8	2026-09-23	116		terminal/c: expose the application-requested mouse shape	
+todo	2ea1eeae2	2026-09-25	766		libghostty-vt: expose RenderState overscan in the C API	
+todo	67fb0c940	2026-09-25	110		terminal/c: move mouse shapes into mouse.h	
+todo	31bbb1273	2026-09-27	6		lib: document why parseInt does not use std.fmt.parseInt	
+todo	b1c264163	2026-09-27	33		vt: reject search ticks after the terminal is freed	
+todo	a141f9bdb	2026-09-29	100		windows: run global constructors in DLLs	
+todo	7bb45ba34	2026-09-30	758	stream	libghostty: add semantic prompt and reset effects	
+todo	02c51decf	2026-09-30	6		terminal/c: test osc command data with a NULL command	
+todo	51d3ca168	2026-09-30	2		terminal/c: return false from osc command data on NULL	
+todo	9a4787d90	2026-09-30	3		vt: don't call a same-size terminal resize a no-op	
+todo	fa604a170	2026-09-30	33		terminal/c: test a paste reader ignoring a refused write	
+todo	2b0ceff7d	2026-09-30	10		terminal/c: fail a paste after any refused write	
+todo	8834e161c	2026-10-01	502	memory,core	libghostty-vt: add memory usage query	
+todo	88e66cbc6	2026-10-01	491	snapshot,memory,output	libghostty-vt: option to compress snapshot history while decoding	
+todo	7e2d1793d	2026-10-01	91		lib-vt: add GHOSTTY_TERMINAL_OPT_XT_CHECKSUM_EXTENSION	
+todo	25b04b410	2026-10-01	2		lib-vt: export xt_checksum and device_attributes	
+todo	82ae67b9f	2026-10-02	10		libghostty: document allocator alignment as a bit count	
+todo	aca9bf031	2026-10-04	108		libghostty-vt: zero the decode_png output before the callback	
+todo	5169c473a	2026-10-08	18	core	terminal: documentation for DECSTR	
+todo	9fa2e3aaf	2026-10-10	164	core	libghostty-vt: add prompt-based viewport scrolling	
+todo	3175f6733	2026-10-10	276	stream	libghostty-vt: report CSI 8 t window resize requests	
+todo	f3b16bd57	2026-10-13	55		chore: ensure afl-out exists on build and update build configs	
+todo	5c9a3d8a9	2026-10-13	91	input,stream,app,protocols	input: paste protection treats carriage returns like newlines	
+todo	f987028f3	2026-10-20	686	app,snapshot,stream,sprite,memory,protocols,core,input,output	treewide: `@intFromEnum` -> `@backingInt`, `@enumFromInt` -> `@fromBackingInt`	
+todo	99d258323	2026-10-20	44	app,input,stream,protocols	treewide: std.builtin -> std.lang	
+todo	1147e5165	2026-10-20	8	app	treewide: std.meta.field(Types|Names|Info) -> `@typeInfo`	
+todo	7ad29db6b	2026-10-20	7		lib/TinyIo: sync with Zig 0.17 IO VTable	
+todo	bdba8422b	2026-10-20	56		example: use addPassthruArgs	
+todo	8904e3284	2026-10-20	439	graphics	libghostty-vt: add a Kitty graphics animation tick to the C API	
+todo	d22c3aa03	2026-10-20	524	output,app	terminal: expose the image placements generation to C embedders	
+todo	9fc5ec6bb	2026-10-20	916	graphics,output	docs: describe drawing Kitty images from the render state	
+todo	aa4e425f0	2026-10-21	603		terminal: expose snapshot Kitty graphics through the C API	
+todo	4d3487ef5	2026-10-21	900	stream	libghostty-vt: replace vt_write_until_ground with vt_write_until	
+todo	a743c4e53	2026-10-23	2		docs: replace stale function name. `ghostty_vt_osc_free()` should be `ghostty_osc_free`	
+todo	50e5d2178	2026-10-28	56		example: bump minimum zig version to 0.17.0	
+todo	54876746a	2026-11-01	2		build: defer MSVC SDK errors and isolate DLL CRT libs	
+todo	28f85706b	2026-11-01	9		ci: test MSVC with the installed DLL and static example	
+todo	5db83d768	2026-11-04	695		libghostty-vt: reserved allocator vtable slots, revamp allocator docs	
+todo	8f7fc00c3	2026-11-04	597	stream	libghostty-vt: test that the C headers match the Zig types	
+todo	184b01ab3	2026-11-04	2		libghostty: install a CMake package config and fix lib-vt packaging defaults	
+todo	f5dcef045	2026-11-04	269		libghostty: add a version header and ghostty_version()	
+todo	8c0c45c18	2026-11-04	1341	memory	libghostty-vt: return GHOSTTY_UNSUPPORTED for unknown keys	
+todo	02cf8a6a2	2026-11-04	196		libghostty-vt: zero and freeze the structs used for callbacks	
+todo	9e0d83cee	2026-11-04	179		libghostty-vt: drop the size field from GridRef and Selection	
+todo	a447ff7d8	2026-11-04	664		libghostty-vt: make GhosttyStyle a frozen 16-byte struct	
+todo	49fbdafd1	2026-11-04	1049		libghostty-vt: set formatter options by key	
+todo	742fc2f2e	2026-11-04	1178		libghostty-vt: one sized-struct rule for every sized struct	
+todo	1a2cf06dd	2026-11-04	29		docs: add a packaging guide for libghostty-vt	
+todo	657e82d1a	2026-11-05	1648		libghostty-vt: INVALID=0 key enums, one cursor style and image layer enum	
+todo	796f09a6f	2026-11-05	1051		libghostty-vt: consistent setter names, results, and NULL defaults	
+todo	9f09a053d	2026-11-05	757		libghostty-vt: one shape for every function that fills a caller buffer	
+todo	6dc6cd927	2026-11-05	57		libghostty-vt: continuation size query succeeds when nothing is pending	
+todo	e9b6108f3	2026-11-05	117		libghostty-vt: version the ELF exports, add GHOSTTY_DEPRECATED	
+todo	18365c6fe	2026-11-05	499		libghostty-vt: key and mouse event accessors report NULL	
+todo	5af2876e9	2026-11-05	1119		libghostty-vt: export every symbol in every build	
+todo	ad89e75cc	2026-11-05	2		example: set the unshifted codepoint in c-vt-encode-key	
+todo	1da2e165b	2026-11-05	561		ci: check the libghostty-vt ABI with abidiff	
+todo	e607b9e97	2026-11-05	8		ci: strip symbol versions in the ABI export list	
+todo	64c83cc2e	2026-11-05	105		libghostty-vt: freeze the callback payload structs	
+todo	de2dfded3	2026-11-05	963		libghostty-vt: type the keys and callbacks in the type manifest	
+todo	6b6d0eec6	2026-11-05	71		libghostty-vt: type the remaining key enums in the type manifest	
+todo	b54f31f82	2026-11-05	27		libghostty-vt: document threads and output buffers	
+todo	12206bfb8	2026-11-05	522		libghostty-vt: remove the selection format functions	
+todo	fdedebade	2026-11-05	18782		libghostty-vt: fail CI on ABI changes that aren't additions	
+todo	3c3a8873e	2026-11-06	4		doxygen: fix the configuration and keep the build free of warnings	
+todo	56919d3ff	2026-11-06	517		doxygen: register every C example and rename c-vt to c-vt-osc	
+todo	f21f40018	2026-11-06	402		doxygen: nest the API reference and describe every topic	
+todo	5acbc10eb	2026-11-06	455		doxygen: move the API conventions out of the main page	
+todo	6f41fbaad	2026-11-06	272		doxygen: write the Examples page and fix example names and READMEs	
+todo	3a73ef542	2026-11-06	406		doxygen: move the terminal guides out of the reference pages	
+todo	2bc37a0ee	2026-11-06	159		doxygen: write the main page and Getting Started	
+todo	734145430	2026-11-06	900		doxygen: move the rendering and image guides out of the reference pages	
+todo	51bff35a7	2026-11-06	514		doxygen: move the input, grid, selection, search and snapshot guides out of the reference pages	
+todo	9a0cb2142	2026-11-06	1218		doxygen: give every topic page the same short intro	
+todo	d2ce23a87	2026-11-06	25		doxgyen: update some docs	
+todo	2f8d9e1f9	2026-11-06	68		doxygen: update concepts	
+todo	660a0a2bb	2026-11-06	389	stream	libghostty: add a test to ensure terminal modes are defined	
+todo	9c773327e	2026-11-06	10		libghostty: translate ghostty/vt.h for the ABI tests through c_deps	
+todo	f80e4d5c6	2026-11-06	70		libghostty: rename the mode macros to match the Zig mode names	
+todo	0b7f9c156	2026-11-06	1669		libghostty-vt: some final C ABI cleanups	
+todo	a859f4910	2026-11-06	256		libghostty-vt: prepare for 1.0.0	
+todo	ea675302b	2026-11-06	4971		libghostty-vt: start 1.1.0-dev, add the ABI baseline and version gate	
+todo	5ed7747e8	2026-11-07	73		terminal: enumFromC no longer scans every enum field	
+todo	108cacb17	2026-11-11	9		libghostty-vt: set version to 1.0.1-dev	
+todo	55ff97ec3	2026-11-11	4		libghostty: move tree to 1.0.2 dev	
+todo	1d8445968	2026-11-14	60		build: require Zig 0.17.1	
+todo	65ad366e3	2026-11-22	223		libghostty: keep mouse encoder last cell across syncs	
+todo	5e48fe302	2026-11-24	60		build: lower minimum required version to 0.17.0	
+todo	64a6fedfd	2026-11-24	4		bump for lib-vt 1.0.3-dev	
+todo	2be7d4706	2026-12-09	66		libghostty-vt: check the aarch64-macos ABI from any host	
+todo	ed86457ec	2026-12-09	48		libghostty-vt: expose the XTSHIFTESCAPE state	
+todo	45b9942a4	2026-12-09	91		libghostty-vt: add terminal data for modifyOtherKeys state 2	
+todo	eab9d18bc	2026-12-10	580	input	input: add optional key event field for Win32 event metadata	
+todo	d515910ee	2026-12-10	12		libghostty-vt v1.1.0	

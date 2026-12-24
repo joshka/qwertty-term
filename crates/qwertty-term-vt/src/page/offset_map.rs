@@ -6,11 +6,9 @@
 //! capacity, `OutOfMemory` past it), and it publishes `layout_for_capacity` so
 //! the page can pack it into a shared allocation.
 //!
-//! Layout (a single buffer): `[Header][metadata: u8 × cap][keys][values]`. The
-//! stored handle is one `Offset(Metadata)` pointing at the metadata array; the
-//! `Header` sits at `metadata - size_of::<Header>()`, and the key/value offsets
-//! inside the header are **relative to the metadata pointer**, not the page
-//! base (`hash_map.zig:139-169, 296-308`).
+//! Layout (a single buffer): `[size: u32][metadata: u8 × cap][keys][values]`.
+//! Only the size counter and metadata need to start at zero. The immutable
+//! offsets and capacity live in the handle, so a zeroed buffer needs no writes.
 //!
 //! Capacity is always a power of two; `slot = hash & (cap - 1)`; each metadata
 //! byte is a 7-bit fingerprint (top hash bits) plus a used bit. Removal uses
@@ -86,13 +84,9 @@ impl Metadata {
     }
 }
 
-/// The header stored just before the metadata array. Port of `hash_map.zig`
-/// `Header`. The `keys`/`values` offsets are relative to the metadata pointer.
+/// Mutable state shared by all views of a map.
 #[repr(C)]
-struct Header<K, V> {
-    values: Offset<V>,
-    keys: Offset<K>,
-    capacity: Size,
+struct Header {
     size: Size,
 }
 
@@ -102,9 +96,9 @@ struct Header<K, V> {
 pub struct MapLayout {
     /// Total buffer size required (aligned to `base_align`).
     pub total_size: usize,
-    /// Offset of the keys array, relative to the metadata pointer.
+    /// Offset of the keys array, relative to the buffer start.
     keys_start: usize,
-    /// Offset of the values array, relative to the metadata pointer.
+    /// Offset of the values array, relative to the buffer start.
     vals_start: usize,
     /// The (power-of-two) capacity this layout was computed for.
     capacity: Size,
@@ -114,8 +108,7 @@ const fn align_forward(v: usize, align: usize) -> usize {
     (v + align - 1) & !(align - 1)
 }
 
-/// The handle stored inside page memory: just the offset of the metadata array.
-/// Port of `hash_map.zig` `OffsetHashMap` (`metadata: Offset(Metadata)`).
+/// Relocatable offsets from the page base and the fixed slot count.
 ///
 /// Reconstruct a usable [`Map`] view against the page base with [`OffsetHashMap::map`].
 ///
@@ -125,7 +118,9 @@ const fn align_forward(v: usize, align: usize) -> usize {
 /// so free slots stay in every probe chain and probe lengths stay bounded.
 pub struct OffsetHashMap<K, V, const MAX_LOAD: u8 = 100> {
     metadata: Offset<u8>,
-    _marker: std::marker::PhantomData<fn() -> (K, V)>,
+    keys: Offset<K>,
+    values: Offset<V>,
+    capacity: Size,
 }
 
 impl<K, V, const MAX_LOAD: u8> Copy for OffsetHashMap<K, V, MAX_LOAD> {}
@@ -138,7 +133,9 @@ impl<K, V, const MAX_LOAD: u8> Default for OffsetHashMap<K, V, MAX_LOAD> {
     fn default() -> Self {
         Self {
             metadata: Offset::default(),
-            _marker: std::marker::PhantomData,
+            keys: Offset::default(),
+            values: Offset::default(),
+            capacity: 0,
         }
     }
 }
@@ -146,7 +143,7 @@ impl<K, V, const MAX_LOAD: u8> Default for OffsetHashMap<K, V, MAX_LOAD> {
 impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
     /// Required alignment for the backing buffer's true base.
     pub fn base_align() -> usize {
-        align_of::<Header<K, V>>()
+        align_of::<Header>()
             .max(if size_of::<K>() == 0 {
                 1
             } else {
@@ -165,7 +162,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
         assert!(capacity == 0 || capacity.is_power_of_two());
         let cap = capacity as usize;
 
-        let meta_start = size_of::<Header<K, V>>();
+        let meta_start = size_of::<Header>();
         let meta_end = meta_start + cap * size_of::<Metadata>();
         let key_align = if size_of::<K>() == 0 {
             1
@@ -183,11 +180,10 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
         let vals_end = vals_start + cap * size_of::<V>();
         let total_size = align_forward(vals_end, Self::base_align());
 
-        // Offsets stored in the header are from the metadata pointer.
         MapLayout {
             total_size,
-            keys_start: keys_start - meta_start,
-            vals_start: vals_start - meta_start,
+            keys_start,
+            vals_start,
             capacity,
         }
     }
@@ -230,31 +226,24 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
     /// `buf.start()` must be `base_align()`-aligned and point at `l.total_size`
     /// writable bytes exclusively owned by this map.
     pub unsafe fn init(buf: OffsetBuf, l: &MapLayout) -> Self {
-        // The metadata array begins one Header past the buffer start. All
-        // header offsets are relative to that metadata pointer.
-        let meta_buf = unsafe { buf.rebase(size_of::<Header<K, V>>()) };
-        let metadata: Offset<u8> = buf.member(size_of::<Header<K, V>>());
-
-        // SAFETY: buffer valid per caller contract; header sits just before
-        // the metadata array, offsets relative to metadata.
+        // SAFETY: the header and metadata are the first bytes of the buffer.
         unsafe {
-            let hdr = meta_buf
-                .start()
-                .sub(size_of::<Header<K, V>>())
-                .cast::<Header<K, V>>();
-            (*hdr).capacity = l.capacity;
-            (*hdr).size = 0;
-            (*hdr).keys = Offset::new(l.keys_start as u32);
-            (*hdr).values = Offset::new(l.vals_start as u32);
-
-            // Zero the metadata (all-free).
-            let meta_ptr = metadata.ptr(buf.base());
-            std::slice::from_raw_parts_mut(meta_ptr, l.capacity as usize).fill(0);
+            std::ptr::write_bytes(buf.start(), 0, size_of::<Header>() + l.capacity as usize);
+            Self::init_assume_zeroed(buf, l)
         }
+    }
 
+    /// Build a handle without touching the backing memory.
+    ///
+    /// # Safety
+    ///
+    /// Same as [`Self::init`], with the header and metadata already zeroed.
+    pub unsafe fn init_assume_zeroed(buf: OffsetBuf, l: &MapLayout) -> Self {
         Self {
-            metadata,
-            _marker: std::marker::PhantomData,
+            metadata: buf.member(size_of::<Header>()),
+            keys: buf.member(l.keys_start),
+            values: buf.member(l.vals_start),
+            capacity: l.capacity,
         }
     }
 
@@ -265,11 +254,14 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
     /// `base` must be the true base this map was initialized against, with the
     /// map's regions valid and (for mutation) not aliased elsewhere.
     pub unsafe fn map(self, base: *mut u8) -> Map<K, V, MAX_LOAD> {
-        // SAFETY: metadata offset in bounds per caller contract.
-        let metadata = unsafe { self.metadata.ptr(base) }.cast::<Metadata>();
-        Map {
-            metadata,
-            _marker: std::marker::PhantomData,
+        // SAFETY: each offset belongs to this page per caller contract.
+        unsafe {
+            Map {
+                metadata: self.metadata.ptr(base).cast(),
+                keys: self.keys.ptr(base),
+                values: self.values.ptr(base),
+                capacity: self.capacity,
+            }
         }
     }
 }
@@ -279,7 +271,9 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
 /// [`OffsetHashMap::map`] and drop before any relocation of page memory.
 pub struct Map<K, V, const MAX_LOAD: u8 = 100> {
     metadata: *mut Metadata,
-    _marker: std::marker::PhantomData<fn() -> (K, V)>,
+    keys: *mut K,
+    values: *mut V,
+    capacity: Size,
 }
 
 impl<K, V, const MAX_LOAD: u8> Copy for Map<K, V, MAX_LOAD> {}
@@ -291,33 +285,14 @@ impl<K, V, const MAX_LOAD: u8> Clone for Map<K, V, MAX_LOAD> {
 
 impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
     #[inline]
-    unsafe fn header(&self) -> *mut Header<K, V> {
+    unsafe fn header(&self) -> *mut Header {
         // SAFETY: header sits immediately before the metadata array.
-        unsafe { self.metadata.cast::<Header<K, V>>().sub(1) }
-    }
-
-    #[inline]
-    unsafe fn keys(&self) -> *mut K {
-        // SAFETY: keys offset is relative to the metadata pointer.
-        unsafe {
-            let hdr = &*self.header();
-            hdr.keys.ptr(self.metadata.cast::<u8>())
-        }
-    }
-
-    #[inline]
-    unsafe fn values(&self) -> *mut V {
-        // SAFETY: values offset is relative to the metadata pointer.
-        unsafe {
-            let hdr = &*self.header();
-            hdr.values.ptr(self.metadata.cast::<u8>())
-        }
+        unsafe { self.metadata.cast::<Header>().sub(1) }
     }
 
     #[inline]
     pub fn capacity(&self) -> Size {
-        // SAFETY: header always present for a live map.
-        unsafe { (*self.header()).capacity }
+        self.capacity
     }
 
     #[inline]
@@ -360,7 +335,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
                     break;
                 }
                 if m.is_used() && m.fingerprint() == fp {
-                    let test_key = &*self.keys().add(idx);
+                    let test_key = &*self.keys.add(idx);
                     if *test_key == *key {
                         return Some(idx);
                     }
@@ -379,7 +354,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
     /// The map's regions must be valid for reads (see [`OffsetHashMap::map`]).
     pub unsafe fn get(&self, key: &K) -> Option<V> {
         // SAFETY: per caller contract.
-        unsafe { self.get_index(key).map(|idx| *self.values().add(idx)) }
+        unsafe { self.get_index(key).map(|idx| *self.values.add(idx)) }
     }
 
     /// Get a mutable pointer to the value for `key`, if present. Port of `getPtr`.
@@ -389,7 +364,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
     /// Exclusive access to the map for the returned pointer's lifetime.
     pub unsafe fn get_ptr(&self, key: &K) -> Option<*mut V> {
         // SAFETY: per caller contract.
-        unsafe { self.get_index(key).map(|idx| self.values().add(idx)) }
+        unsafe { self.get_index(key).map(|idx| self.values.add(idx)) }
     }
 
     /// Get pointers to the key and value slots for `key`, if present. Port of
@@ -402,8 +377,8 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
         // SAFETY: per caller contract.
         unsafe {
             self.get_index(key).map(|idx| Entry {
-                key_ptr: self.keys().add(idx),
-                value_ptr: self.values().add(idx),
+                key_ptr: self.keys.add(idx),
+                value_ptr: self.values.add(idx),
             })
         }
     }
@@ -422,7 +397,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
             // A free slot must exist for the probe below to terminate; with
             // backward-shift deletion (no tombstones) that holds iff the map
             // is not completely full. (Side-effect-free — release-lane safe.)
-            debug_assert!((*self.header()).size < self.capacity());
+            debug_assert!(self.count() < self.max_load());
 
             let cap = self.capacity() as usize;
             let mask = (cap - 1) as u64;
@@ -432,8 +407,8 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
                 idx = ((idx as u64 + 1) & mask) as usize;
             }
             (*self.meta_at(idx)).fill(Metadata::take_fingerprint(hash));
-            self.keys().add(idx).write(key);
-            self.values().add(idx).write(value);
+            self.keys.add(idx).write(key);
+            self.values.add(idx).write(value);
             (*self.header()).size += 1;
         }
     }
@@ -465,7 +440,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
             if available == 0 {
                 if let Some(idx) = self.get_index(&key) {
                     return Ok(GetOrPut {
-                        value_ptr: self.values().add(idx),
+                        value_ptr: self.values.add(idx),
                         found_existing: true,
                     });
                 }
@@ -485,10 +460,10 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
                     break;
                 }
                 if m.is_used() && m.fingerprint() == fp {
-                    let test_key = &*self.keys().add(idx);
+                    let test_key = &*self.keys.add(idx);
                     if *test_key == key {
                         return Ok(GetOrPut {
-                            value_ptr: self.values().add(idx),
+                            value_ptr: self.values.add(idx),
                             found_existing: true,
                         });
                     }
@@ -504,11 +479,11 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
             debug_assert!((*self.meta_at(idx)).is_free());
 
             (*self.meta_at(idx)).fill(fp);
-            self.keys().add(idx).write(key);
+            self.keys.add(idx).write(key);
             (*self.header()).size += 1;
 
             Ok(GetOrPut {
-                value_ptr: self.values().add(idx),
+                value_ptr: self.values.add(idx),
                 found_existing: false,
             })
         }
@@ -582,11 +557,11 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
                 // on its probe path, i.e. cyclically within [home, j).
                 // Otherwise the move would place it before its home slot and
                 // lookups could no longer find it.
-                let home = (self.keys().add(j).read().hash64() as usize) & mask;
+                let home = (self.keys.add(j).read().hash64() as usize) & mask;
                 if (hole.wrapping_sub(home) & mask) < (j.wrapping_sub(home) & mask) {
                     *self.meta_at(hole) = *self.meta_at(j);
-                    self.keys().add(hole).write(self.keys().add(j).read());
-                    self.values().add(hole).write(self.values().add(j).read());
+                    self.keys.add(hole).write(self.keys.add(j).read());
+                    self.values.add(hole).write(self.values.add(j).read());
                     hole = j;
                 }
 
@@ -625,7 +600,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
         // SAFETY: per caller contract.
         unsafe {
             if let Some(idx) = self.get_index(key) {
-                let val = *self.values().add(idx);
+                let val = *self.values.add(idx);
                 self.remove_by_index(idx);
                 Some(val)
             } else {
@@ -645,9 +620,11 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
         // SAFETY: per caller contract.
         unsafe {
             let idx = if size_of::<K>() > 0 {
-                (key_ptr.addr() - self.keys().addr()) / size_of::<K>()
+                (key_ptr.addr() - self.keys.addr()) / size_of::<K>()
             } else {
-                0
+                // All zero-sized keys have the same address. Their hash can
+                // still place the one possible entry in a nonzero bucket.
+                self.get_index(&*key_ptr).expect("missing key")
             };
             self.remove_by_index(idx);
         }
@@ -667,6 +644,15 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
         }
     }
 
+    /// Check whether this fixed-size map can hold `total` entries.
+    pub fn ensure_total_capacity(&self, total: Size) -> Result<(), OutOfMemory> {
+        if total <= self.max_load() {
+            Ok(())
+        } else {
+            Err(OutOfMemory)
+        }
+    }
+
     /// Ensure `additional` unused slots are available. Port of
     /// `ensureUnusedCapacity`.
     ///
@@ -674,15 +660,7 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
     ///
     /// The map's header must be valid.
     pub unsafe fn ensure_unused_capacity(&self, additional: Size) -> Result<(), OutOfMemory> {
-        // SAFETY: per caller contract.
-        unsafe {
-            let available = self.max_load() - (*self.header()).size;
-            if additional > available {
-                Err(OutOfMemory)
-            } else {
-                Ok(())
-            }
-        }
+        self.ensure_total_capacity(self.count().checked_add(additional).ok_or(OutOfMemory)?)
     }
 
     /// Iterate over the used entries as (key, value) copies. Port of `iterator`.
@@ -693,8 +671,8 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> Map<K, V, MAX_LOAD> {
     pub unsafe fn iter(&self) -> MapIter<K, V> {
         MapIter {
             metadata: self.metadata,
-            keys: unsafe { self.keys() },
-            values: unsafe { self.values() },
+            keys: self.keys,
+            values: self.values,
             idx: 0,
             cap: self.capacity() as usize,
             size: self.count(),
@@ -929,6 +907,107 @@ mod tests {
         }
     }
 
+    #[test]
+    fn capacity_with_existing_elements() {
+        let tm = TestMap::<u32, u32>::new(64);
+        let mut map = tm.map();
+        // SAFETY: exclusive access to the test buffer.
+        unsafe {
+            for i in 0..64 {
+                assert_eq!(map.ensure_total_capacity(64), Ok(()));
+                assert_eq!(map.ensure_total_capacity(65), Err(OutOfMemory));
+                assert_eq!(map.ensure_unused_capacity(64 - i), Ok(()));
+                assert_eq!(map.ensure_unused_capacity(65 - i), Err(OutOfMemory));
+                assert_eq!(map.ensure_unused_capacity(Size::MAX), Err(OutOfMemory));
+                let slot = map.get_or_put(i).unwrap();
+                assert!(!slot.found_existing);
+                slot.value_ptr.write(i);
+                let slot = map.get_or_put(i).unwrap();
+                assert!(slot.found_existing);
+                assert_eq!(slot.value_ptr.read(), i);
+            }
+            assert_eq!(map.ensure_total_capacity(0), Ok(()));
+            assert_eq!(map.ensure_unused_capacity(1), Err(OutOfMemory));
+        }
+    }
+
+    #[test]
+    fn removals_restore_unused_capacity_without_losing_neighbors() {
+        let tm = TestMap::<u32, u32>::new(64);
+        let mut map = tm.map();
+        // SAFETY: each insertion uses a vacant slot within the checked capacity.
+        unsafe {
+            for key in 0..64 {
+                map.put_assume_capacity_no_clobber(key, key);
+            }
+            for key in (0..64).step_by(2) {
+                assert_eq!(map.fetch_remove(&key), Some(key));
+                assert_eq!(map.fetch_remove(&key), None);
+            }
+            assert_eq!(map.ensure_unused_capacity(32), Ok(()));
+            assert_eq!(map.ensure_unused_capacity(33), Err(OutOfMemory));
+            for key in 0..64 {
+                let entry = map.get_or_put(key).unwrap();
+                assert_eq!(entry.found_existing, key % 2 == 1);
+                if entry.found_existing {
+                    assert_eq!(entry.value_ptr.read(), key);
+                } else {
+                    entry.value_ptr.write(key);
+                }
+            }
+            assert_eq!(map.count(), 64);
+            assert_eq!(map.ensure_unused_capacity(1), Err(OutOfMemory));
+        }
+    }
+
+    #[test]
+    fn max_load_churn_leaves_probe_headroom() {
+        type Off = OffsetHashMap<u32, u32, 80>;
+        let layout = Off::layout_for_size(16);
+        let mut backing = vec![0u32; layout.total_size.div_ceil(4)];
+        let base = backing.as_mut_ptr().cast();
+        // SAFETY: aligned, zeroed, exclusively owned memory for the map.
+        unsafe {
+            let off = Off::init_assume_zeroed(OffsetBuf::new(base), &layout);
+            let mut map = off.map(base);
+            let limit = map.max_load();
+            assert!(limit >= 16 && limit < map.capacity());
+            for key in 0..limit {
+                map.put_assume_capacity_no_clobber(key, key);
+            }
+            for src in 0..100 {
+                let dst = src + limit;
+                assert_eq!(map.put(dst, dst), Err(OutOfMemory));
+                assert_eq!(map.fetch_remove(&src), Some(src));
+                assert_eq!(map.fetch_remove(&src), None);
+                map.put_assume_capacity_no_clobber(dst, dst);
+                assert_eq!(map.count(), limit);
+                assert_eq!(map.get(&dst), Some(dst));
+            }
+        }
+    }
+
+    #[test]
+    fn remove_by_ptr_zero_sized_key() {
+        #[derive(Clone, Copy, PartialEq)]
+        struct Key;
+        impl MapKey for Key {
+            fn hash64(&self) -> u64 {
+                7
+            }
+        }
+        let tm = TestMap::<Key, u64>::new(16);
+        let mut map = tm.map();
+        // SAFETY: key pointer used before any mutation of the map.
+        unsafe {
+            map.put(Key, 1).unwrap();
+            let entry = map.get_entry(&Key).unwrap();
+            map.remove_by_ptr(entry.key_ptr);
+            assert_eq!(map.count(), 0);
+            assert_eq!(map.get(&Key), None);
+        }
+    }
+
     // Port of "HashMap clearRetainingCapacity".
     #[test]
     fn clear_retaining_capacity() {
@@ -983,7 +1062,7 @@ mod tests {
                     continue;
                 }
                 used += 1;
-                let home = (map.keys().add(idx).read().hash64() as usize) & mask;
+                let home = (map.keys.add(idx).read().hash64() as usize) & mask;
                 let mut probe = home;
                 while probe != idx {
                     assert!(

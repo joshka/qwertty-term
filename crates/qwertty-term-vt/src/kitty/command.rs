@@ -1,18 +1,52 @@
-//! Kitty graphics command grammar (port of `graphics_command.zig`, commit `2da015cd6`).
+//! Kitty graphics command grammar (port of `graphics_command.zig`, updated to `58deb5fb9`).
 //!
 //! Parses the key=value control payload of a kitty graphics APC sequence
 //! (`ESC _ G <control> ; <base64-payload> ESC \`) into a typed [`Command`] tree, and encodes
 //! a [`Response`]. The parser is fed the bytes immediately following the `G`.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use base64::Engine as _;
 
-/// The key-value pairs for the control information for a command. Keys are always single
-/// characters; values are either a single printable ASCII byte or a 32-bit integer (stored as
-/// `u32`, bitcast from `i32` for the signed keys `z`/`H`/`V`). Port of the `KV` AutoHashMap.
-type Kv = HashMap<u8, u32>;
+/// All control keys are ASCII letters. A presence mask keeps an omitted
+/// key distinct from a zero value without allocating or hashing per command.
+/// Signed values (z/H/V) are stored by their two's complement bit pattern.
+#[derive(Debug)]
+struct Kv {
+    values: [u32; 52],
+    present: u64,
+}
+
+impl Kv {
+    fn index(key: u8) -> Option<usize> {
+        match key {
+            b'a'..=b'z' => Some(usize::from(key - b'a')),
+            b'A'..=b'Z' => Some(26 + usize::from(key - b'A')),
+            _ => None,
+        }
+    }
+
+    fn insert(&mut self, key: u8, value: u32) {
+        if let Some(i) = Self::index(key) {
+            self.values[i] = value;
+            self.present |= 1 << i;
+        }
+    }
+
+    fn get(&self, key: u8) -> Option<u32> {
+        let i = Self::index(key)?;
+        (self.present & (1 << i) != 0).then_some(self.values[i])
+    }
+
+    /// Most numeric keys default to zero.
+    fn number(&self, key: u8) -> u32 {
+        self.get(key).unwrap_or(0)
+    }
+
+    fn flag(&self, key: u8, default: u8) -> Result<u8, Error> {
+        u8::try_from(self.get(key).unwrap_or(u32::from(default))).map_err(|_| Error::InvalidFormat)
+    }
+}
 
 /// Errors the command parser and command-tree builders can produce. Mirrors the Zig error set
 /// used across `parse`/`complete`.
@@ -55,6 +89,7 @@ enum State {
 
 /// Command parser: a byte-at-a-time state machine over the kitty graphics control payload.
 /// Port of `graphics_command.Parser`.
+#[derive(Debug)]
 pub struct Parser {
     kv: Kv,
     /// Scratch for the key/value currently being accumulated. Max u32 is 10 digits plus a
@@ -72,7 +107,10 @@ impl Parser {
     /// Initialize the parser with a payload byte cap. Port of `Parser.init`.
     pub fn new(max_bytes: usize) -> Parser {
         Parser {
-            kv: HashMap::new(),
+            kv: Kv {
+                values: [0; 52],
+                present: 0,
+            },
             kv_temp: [0; 11],
             kv_temp_len: 0,
             kv_current: 0,
@@ -85,9 +123,7 @@ impl Parser {
     /// Parse a complete command string. Port of `Parser.parseString`.
     pub fn parse_string(data: &[u8]) -> Result<Command, Error> {
         let mut parser = Parser::new(1024 * 1024);
-        for &c in data {
-            parser.feed(c)?;
-        }
+        parser.feed_slice(data)?;
         parser.complete()
     }
 
@@ -140,6 +176,23 @@ impl Parser {
         Ok(())
     }
 
+    /// Parse controls byte by byte, then append the encoded payload in bulk.
+    /// An oversized payload slice is rejected before any of its data is appended.
+    pub fn feed_slice(&mut self, mut bytes: &[u8]) -> Result<(), Error> {
+        while let Some((&byte, rest)) = bytes.split_first() {
+            if self.state == State::Data {
+                if bytes.len() > self.max_bytes - self.data.len() {
+                    return Err(Error::OutOfMemory);
+                }
+                self.data.extend_from_slice(bytes);
+                break;
+            }
+            self.feed(byte)?;
+            bytes = rest;
+        }
+        Ok(())
+    }
+
     /// Complete parsing after all bytes have been fed. Port of `Parser.complete`.
     pub fn complete(&mut self) -> Result<Command, Error> {
         match self.state {
@@ -151,35 +204,30 @@ impl Parser {
             State::Data => {}
         }
 
-        // The action key is always a single character; default 't'.
-        let action: u8 = match self.kv.get(&b'a') {
-            None => b't',
-            Some(&value) => u8::try_from(value).map_err(|_| Error::InvalidFormat)?,
-        };
-
-        let control = match action {
+        let control = match self.kv.flag(b'a', b't')? {
             b'q' => Control::Query(Transmission::parse(&self.kv)?),
             b't' => Control::Transmit(Transmission::parse(&self.kv)?),
             b'T' => Control::TransmitAndDisplay {
                 transmission: Transmission::parse(&self.kv)?,
-                display: Display::parse(&self.kv)?,
+                display: Display::parse(&self.kv),
             },
-            b'p' => Control::Display(Display::parse(&self.kv)?),
-            b'd' => Control::Delete(Delete::parse(&self.kv)?),
+            b'p' => Control::Display(Display::parse(&self.kv)),
+            b'd' => Control::Delete(DeleteCommand {
+                image_id: self.kv.number(b'i'),
+                image_number: self.kv.number(b'I'),
+                placement_id: self.kv.number(b'p'),
+                action: Delete::parse(&self.kv)?,
+            }),
             b'f' => Control::TransmitAnimationFrame(AnimationFrameLoading::parse(&self.kv)?),
-            b'a' => Control::ControlAnimation(AnimationControl::parse(&self.kv)?),
-            b'c' => Control::ComposeAnimation(AnimationFrameComposition::parse(&self.kv)?),
+            b'a' => Control::ControlAnimation(AnimationControl::parse(&self.kv)),
+            b'c' => Control::ComposeAnimation(AnimationFrameComposition::parse(&self.kv)),
             _ => return Err(Error::InvalidFormat),
         };
 
-        let quiet = match self.kv.get(&b'q') {
-            Some(&v) => match v {
-                0 => Quiet::No,
-                1 => Quiet::Ok,
-                2 => Quiet::Failures,
-                _ => return Err(Error::InvalidFormat),
-            },
-            None => Quiet::No,
+        let quiet = match self.kv.number(b'q') {
+            0 => Quiet::No,
+            1 => Quiet::Ok,
+            _ => Quiet::Failures,
         };
 
         let data = self.decode_data()?;
@@ -195,25 +243,32 @@ impl Parser {
     ///
     /// Zig decodes in-place on top of `self.data` (encoded size >= decoded size); the `base64`
     /// crate's slice API can't safely alias input and output, so we decode into a fresh `Vec`.
-    /// Behavior-identical.
     fn decode_data(&mut self) -> Result<Vec<u8>, Error> {
-        if self.data.is_empty() {
-            return Ok(Vec::new());
-        }
-        // Zig uses `std.base64.standard.Decoder`, which does not validate the
-        // trailing bits of the final partial group (it simply shifts them out).
-        // The `base64` crate's `STANDARD_NO_PAD` engine rejects a non-zero
-        // trailing-bit remainder by default, which would reject valid kitty
-        // payloads such as an 8-byte RGBA image encoded as 11 `/` characters
-        // (`graphics_exec.zig` "default format is rgba" test). Configure the
-        // engine to permit trailing bits so the decode matches Zig exactly.
         use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-        let config = GeneralPurposeConfig::new()
-            .with_encode_padding(false)
-            .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-            .with_decode_allow_trailing_bits(true);
-        let engine = GeneralPurpose::new(&base64::alphabet::STANDARD, config);
-        engine.decode(&self.data).map_err(|_| Error::InvalidData)
+
+        // Ghostty's simdutf accepts unpadded tails and nonzero trailing bits,
+        // but if padding is present it must complete the last quartet.
+        const ENGINE: GeneralPurpose = GeneralPurpose::new(
+            &base64::alphabet::STANDARD,
+            GeneralPurposeConfig::new()
+                .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+                .with_decode_allow_trailing_bits(true),
+        );
+        fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+            if bytes.ends_with(b"=") && !bytes.len().is_multiple_of(4) {
+                return Err(Error::InvalidData);
+            }
+            ENGINE.decode(bytes).map_err(|_| Error::InvalidData)
+        }
+
+        // Skip ASCII whitespace like simdutf. Keep the common case to a single pass.
+        match decode(&self.data) {
+            Err(_) if self.data.iter().any(u8::is_ascii_whitespace) => {
+                self.data.retain(|b| !b.is_ascii_whitespace());
+                decode(&self.data)
+            }
+            result => result,
+        }
     }
 
     /// Accumulate a byte into `kv_temp`; on overflow drop to `overflow_state`. Port of
@@ -273,6 +328,8 @@ pub struct Response {
     pub id: u32,
     pub image_number: u32,
     pub placement_id: u32,
+    /// Assigned 1-based animation frame number, when applicable.
+    pub frame: u32,
     pub message: String,
 }
 
@@ -282,6 +339,7 @@ impl Default for Response {
             id: 0,
             image_number: 0,
             placement_id: 0,
+            frame: 0,
             message: "OK".to_string(),
         }
     }
@@ -297,25 +355,18 @@ impl Response {
             return out;
         }
 
-        let mut prior = false;
         out.push_str("\x1b_G");
-        if self.id > 0 {
-            prior = true;
-            let _ = write!(out, "i={}", self.id);
-        }
-        if self.image_number > 0 {
-            if prior {
-                out.push(',');
-            } else {
-                prior = true;
+        let mut separator = "";
+        for (key, value) in [
+            ('i', self.id),
+            ('I', self.image_number),
+            ('p', self.placement_id),
+            ('r', self.frame),
+        ] {
+            if value != 0 {
+                let _ = write!(out, "{separator}{key}={value}");
+                separator = ",";
             }
-            let _ = write!(out, "I={}", self.image_number);
-        }
-        if self.placement_id > 0 {
-            if prior {
-                out.push(',');
-            }
-            let _ = write!(out, "p={}", self.placement_id);
         }
         out.push(';');
         out.push_str(&self.message);
@@ -349,6 +400,7 @@ impl Command {
             Control::Query(t) => Some(*t),
             Control::Transmit(t) => Some(*t),
             Control::TransmitAndDisplay { transmission, .. } => Some(*transmission),
+            Control::TransmitAnimationFrame(f) => Some(f.transmission),
             _ => None,
         }
     }
@@ -389,7 +441,7 @@ pub enum Quiet {
     No,
     /// `q=1`: suppress success responses.
     Ok,
-    /// `q=2`: suppress all responses.
+    /// `q>=2`: suppress all responses.
     Failures,
 }
 
@@ -403,10 +455,43 @@ pub enum Control {
         display: Display,
     },
     Display(Display),
-    Delete(Delete),
+    Delete(DeleteCommand),
     TransmitAnimationFrame(AnimationFrameLoading),
     ControlAnimation(AnimationControl),
     ComposeAnimation(AnimationFrameComposition),
+}
+
+/// The raw identifiers must be available before executing any command,
+/// including deletes whose action ignores some of these keys.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Identifiers {
+    pub image_id: u32,
+    pub image_number: u32,
+    pub placement_id: u32,
+}
+
+impl Control {
+    pub fn identifiers(&self) -> Identifiers {
+        let (image_id, image_number, placement_id) = match self {
+            Self::Query(t)
+            | Self::Transmit(t)
+            | Self::TransmitAndDisplay {
+                transmission: t, ..
+            }
+            | Self::TransmitAnimationFrame(AnimationFrameLoading {
+                transmission: t, ..
+            }) => (t.image_id, t.image_number, t.placement_id),
+            Self::Display(d) => (d.image_id, d.image_number, d.placement_id),
+            Self::Delete(d) => (d.image_id, d.image_number, d.placement_id),
+            Self::ControlAnimation(a) => (a.image_id, a.image_number, a.placement_id),
+            Self::ComposeAnimation(c) => (c.image_id, c.image_number, c.placement_id),
+        };
+        Identifiers {
+            image_id,
+            image_number,
+            placement_id,
+        }
+    }
 }
 
 /// Image pixel format. Port of `Transmission.Format`. The `gray`/`gray_alpha` variants are not
@@ -436,10 +521,19 @@ pub enum Compression {
     ZlibDeflate,
 }
 
+/// Kitty usage hints. Only bit zero currently affects eviction priority.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Usage {
+    pub transient: bool,
+}
+
 /// Image transmission parameters. Port of `graphics_command.Transmission`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Transmission {
-    pub format: Format,           // f
+    pub format: Format, // f
+    /// Execution reports EINVAL with the original identifiers for unknown formats.
+    pub format_unknown: bool,
+    pub usage: Usage,             // N
     pub medium: Medium,           // t
     pub width: u32,               // s
     pub height: u32,              // v
@@ -456,6 +550,8 @@ impl Default for Transmission {
     fn default() -> Self {
         Transmission {
             format: Format::Rgba,
+            format_unknown: false,
+            usage: Usage::default(),
             medium: Medium::Direct,
             width: 0,
             height: 0,
@@ -484,64 +580,42 @@ impl Transmission {
     }
 
     fn parse(kv: &Kv) -> Result<Transmission, Error> {
-        let mut result = Transmission::default();
-        if let Some(&v) = kv.get(&b'f') {
-            result.format = match v {
-                24 => Format::Rgb,
-                32 => Format::Rgba,
-                100 => Format::Png,
-                _ => return Err(Error::InvalidFormat),
-            };
-        }
-        if let Some(&v) = kv.get(&b't') {
-            let c = u8::try_from(v).map_err(|_| Error::InvalidFormat)?;
-            result.medium = match c {
-                b'd' => Medium::Direct,
-                b'f' => Medium::File,
-                b't' => Medium::TemporaryFile,
-                b's' => Medium::SharedMemory,
-                _ => return Err(Error::InvalidFormat),
-            };
-        }
-        if let Some(&v) = kv.get(&b's') {
-            result.width = v;
-        }
-        if let Some(&v) = kv.get(&b'v') {
-            result.height = v;
-        }
-        if let Some(&v) = kv.get(&b'S') {
-            result.size = v;
-        }
-        if let Some(&v) = kv.get(&b'O') {
-            result.offset = v;
-        }
-        if let Some(&v) = kv.get(&b'i') {
-            result.image_id = v;
-        }
-        if let Some(&v) = kv.get(&b'I') {
-            result.image_number = v;
-        }
-        if let Some(&v) = kv.get(&b'p') {
-            result.placement_id = v;
-        }
-        if let Some(&v) = kv.get(&b'o') {
-            let c = u8::try_from(v).map_err(|_| Error::InvalidFormat)?;
-            result.compression = match c {
-                b'z' => Compression::ZlibDeflate,
-                _ => return Err(Error::InvalidFormat),
-            };
-        }
-
-        // The 'm' key is only honored for the direct medium. Kitty implements this and mpv
-        // relies on it for shared-memory transfers; the spec only mentions 'm' for remote
-        // clients. See graphics_command.zig:497-510.
-        if result.medium == Medium::Direct
-            && let Some(&v) = kv.get(&b'm')
-        {
-            result.more_chunks = v > 0;
-        }
-
-        Ok(result)
+        let (format, format_unknown) = match kv.number(b'f') {
+            0 | 32 => (Format::Rgba, false),
+            24 => (Format::Rgb, false),
+            100 => (Format::Png, false),
+            _ => (Format::Rgba, true),
+        };
+        let medium = match kv.flag(b't', b'd')? {
+            b'd' => Medium::Direct,
+            b'f' => Medium::File,
+            b't' => Medium::TemporaryFile,
+            b's' => Medium::SharedMemory,
+            _ => return Err(Error::InvalidFormat),
+        };
+        let compression = match kv.get(b'o') {
+            None => Compression::None,
+            Some(v) if v == u32::from(b'z') => Compression::ZlibDeflate,
+            _ => return Err(Error::InvalidFormat),
+        };
+        Ok(Self {
+            format,
+            format_unknown,
+            medium,
+            width: kv.number(b's'),
+            height: kv.number(b'v'),
+            size: kv.number(b'S'),
+            offset: kv.number(b'O'),
+            image_id: kv.number(b'i'),
+            image_number: kv.number(b'I'),
+            placement_id: kv.number(b'p'),
+            compression,
+            // mpv relies on Kitty ignoring m for local transfers.
+            more_chunks: medium == Medium::Direct && kv.number(b'm') != 0,
+            usage: Usage {
+                transient: kv.number(b'N') & 1 != 0,
+            },
+        })
     }
 }
 
@@ -587,71 +661,31 @@ impl Default for CursorMovementDefault {
 }
 
 impl Display {
-    fn parse(kv: &Kv) -> Result<Display, Error> {
-        let mut result = Display::default();
-        if let Some(&v) = kv.get(&b'i') {
-            result.image_id = v;
+    fn parse(kv: &Kv) -> Self {
+        Self {
+            image_id: kv.number(b'i'),
+            image_number: kv.number(b'I'),
+            placement_id: kv.number(b'p'),
+            x: kv.number(b'x'),
+            y: kv.number(b'y'),
+            width: kv.number(b'w'),
+            height: kv.number(b'h'),
+            x_offset: kv.number(b'X'),
+            y_offset: kv.number(b'Y'),
+            columns: kv.number(b'c'),
+            rows: kv.number(b'r'),
+            cursor_movement: CursorMovementDefault(if kv.number(b'C') == 1 {
+                CursorMovement::None
+            } else {
+                CursorMovement::After
+            }),
+            virtual_placement: kv.number(b'U') != 0,
+            z: kv.number(b'z') as i32,
+            parent_id: kv.number(b'P'),
+            parent_placement_id: kv.number(b'Q'),
+            horizontal_offset: kv.number(b'H') as i32,
+            vertical_offset: kv.number(b'V') as i32,
         }
-        if let Some(&v) = kv.get(&b'I') {
-            result.image_number = v;
-        }
-        if let Some(&v) = kv.get(&b'p') {
-            result.placement_id = v;
-        }
-        if let Some(&v) = kv.get(&b'x') {
-            result.x = v;
-        }
-        if let Some(&v) = kv.get(&b'y') {
-            result.y = v;
-        }
-        if let Some(&v) = kv.get(&b'w') {
-            result.width = v;
-        }
-        if let Some(&v) = kv.get(&b'h') {
-            result.height = v;
-        }
-        if let Some(&v) = kv.get(&b'X') {
-            result.x_offset = v;
-        }
-        if let Some(&v) = kv.get(&b'Y') {
-            result.y_offset = v;
-        }
-        if let Some(&v) = kv.get(&b'c') {
-            result.columns = v;
-        }
-        if let Some(&v) = kv.get(&b'r') {
-            result.rows = v;
-        }
-        if let Some(&v) = kv.get(&b'C') {
-            result.cursor_movement = CursorMovementDefault(match v {
-                0 => CursorMovement::After,
-                1 => CursorMovement::None,
-                _ => return Err(Error::InvalidFormat),
-            });
-        }
-        if let Some(&v) = kv.get(&b'U') {
-            result.virtual_placement = match v {
-                0 => false,
-                1 => true,
-                _ => return Err(Error::InvalidFormat),
-            };
-        }
-        if let Some(&v) = kv.get(&b'z') {
-            result.z = v as i32; // parsed as i32 earlier, bitcast back
-        }
-        if let Some(&v) = kv.get(&b'P') {
-            result.parent_id = v;
-        }
-        if let Some(&v) = kv.get(&b'Q') {
-            result.parent_placement_id = v;
-        }
-        if let Some(&v) = kv.get(&b'H') {
-            result.horizontal_offset = v as i32;
-        }
-        if let Some(&v) = kv.get(&b'V') {
-            result.vertical_offset = v as i32;
-        }
-        Ok(result)
     }
 }
 
@@ -672,25 +706,22 @@ pub struct Background {
 }
 
 impl Background {
-    /// Unpack from the packed u32 (r=low byte). Port of `@bitCast(u32)`.
+    /// The wire value is 0xRRGGBBAA.
     fn from_u32(v: u32) -> Background {
-        Background {
-            r: (v & 0xff) as u8,
-            g: ((v >> 8) & 0xff) as u8,
-            b: ((v >> 16) & 0xff) as u8,
-            a: ((v >> 24) & 0xff) as u8,
-        }
+        let [r, g, b, a] = v.to_be_bytes();
+        Self { r, g, b, a }
     }
 }
 
 /// Animation frame loading (`f` action). Port of `graphics_command.AnimationFrameLoading`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AnimationFrameLoading {
+    pub transmission: Transmission,
     pub x: u32,                                   // x
     pub y: u32,                                   // y
     pub create_frame: u32,                        // c
     pub edit_frame: u32,                          // r
-    pub gap_ms: u32,                              // z
+    pub gap_ms: i32,                              // z
     pub composition_mode: CompositionModeDefault, // X
     pub background: Background,                   // Y
 }
@@ -707,41 +738,32 @@ impl Default for CompositionModeDefault {
 
 impl AnimationFrameLoading {
     fn parse(kv: &Kv) -> Result<AnimationFrameLoading, Error> {
-        let mut result = AnimationFrameLoading::default();
-        if let Some(&v) = kv.get(&b'x') {
-            result.x = v;
-        }
-        if let Some(&v) = kv.get(&b'y') {
-            result.y = v;
-        }
-        if let Some(&v) = kv.get(&b'c') {
-            result.create_frame = v;
-        }
-        if let Some(&v) = kv.get(&b'r') {
-            result.edit_frame = v;
-        }
-        if let Some(&v) = kv.get(&b'z') {
-            result.gap_ms = v;
-        }
-        if let Some(&v) = kv.get(&b'X') {
-            result.composition_mode = CompositionModeDefault(match v {
-                0 => CompositionMode::AlphaBlend,
-                1 => CompositionMode::Overwrite,
-                _ => return Err(Error::InvalidFormat),
-            });
-        }
-        if let Some(&v) = kv.get(&b'Y') {
-            result.background = Background::from_u32(v);
-        }
-        Ok(result)
+        Ok(Self {
+            transmission: Transmission::parse(kv)?,
+            x: kv.number(b'x'),
+            y: kv.number(b'y'),
+            create_frame: kv.number(b'c'),
+            edit_frame: kv.number(b'r'),
+            gap_ms: kv.number(b'z') as i32,
+            // Frame loading compares X with 1, while compose checks C for nonzero.
+            composition_mode: CompositionModeDefault(if kv.number(b'X') == 1 {
+                CompositionMode::Overwrite
+            } else {
+                CompositionMode::AlphaBlend
+            }),
+            background: Background::from_u32(kv.number(b'Y')),
+        })
     }
 }
 
 /// Animation frame composition (`c` action). Port of `graphics_command.AnimationFrameComposition`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AnimationFrameComposition {
-    pub frame: u32,                               // c
-    pub edit_frame: u32,                          // r
+    pub image_id: u32,
+    pub image_number: u32,
+    pub placement_id: u32,
+    pub dest_frame: u32,                          // c
+    pub source_frame: u32,                        // r
     pub x: u32,                                   // x
     pub y: u32,                                   // y
     pub width: u32,                               // w
@@ -752,40 +774,25 @@ pub struct AnimationFrameComposition {
 }
 
 impl AnimationFrameComposition {
-    fn parse(kv: &Kv) -> Result<AnimationFrameComposition, Error> {
-        let mut result = AnimationFrameComposition::default();
-        if let Some(&v) = kv.get(&b'c') {
-            result.frame = v;
+    fn parse(kv: &Kv) -> Self {
+        Self {
+            image_id: kv.number(b'i'),
+            image_number: kv.number(b'I'),
+            placement_id: kv.number(b'p'),
+            dest_frame: kv.number(b'c'),
+            source_frame: kv.number(b'r'),
+            x: kv.number(b'x'),
+            y: kv.number(b'y'),
+            width: kv.number(b'w'),
+            height: kv.number(b'h'),
+            left_edge: kv.number(b'X'),
+            top_edge: kv.number(b'Y'),
+            composition_mode: CompositionModeDefault(if kv.number(b'C') == 0 {
+                CompositionMode::AlphaBlend
+            } else {
+                CompositionMode::Overwrite
+            }),
         }
-        if let Some(&v) = kv.get(&b'r') {
-            result.edit_frame = v;
-        }
-        if let Some(&v) = kv.get(&b'x') {
-            result.x = v;
-        }
-        if let Some(&v) = kv.get(&b'y') {
-            result.y = v;
-        }
-        if let Some(&v) = kv.get(&b'w') {
-            result.width = v;
-        }
-        if let Some(&v) = kv.get(&b'h') {
-            result.height = v;
-        }
-        if let Some(&v) = kv.get(&b'X') {
-            result.left_edge = v;
-        }
-        if let Some(&v) = kv.get(&b'Y') {
-            result.top_edge = v;
-        }
-        if let Some(&v) = kv.get(&b'C') {
-            result.composition_mode = CompositionModeDefault(match v {
-                0 => CompositionMode::AlphaBlend,
-                1 => CompositionMode::Overwrite,
-                _ => return Err(Error::InvalidFormat),
-            });
-        }
-        Ok(result)
     }
 }
 
@@ -801,9 +808,12 @@ pub enum AnimationAction {
 /// Animation control (`a` action). Port of `graphics_command.AnimationControl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnimationControl {
+    pub image_id: u32,
+    pub image_number: u32,
+    pub placement_id: u32,
     pub action: AnimationAction, // s
     pub frame: u32,              // r
-    pub gap_ms: u32,             // z
+    pub gap_ms: i32,             // z
     pub current_frame: u32,      // c
     pub loops: u32,              // v
 }
@@ -811,6 +821,9 @@ pub struct AnimationControl {
 impl Default for AnimationControl {
     fn default() -> Self {
         AnimationControl {
+            image_id: 0,
+            image_number: 0,
+            placement_id: 0,
             action: AnimationAction::Invalid,
             frame: 0,
             gap_ms: 0,
@@ -821,31 +834,40 @@ impl Default for AnimationControl {
 }
 
 impl AnimationControl {
-    fn parse(kv: &Kv) -> Result<AnimationControl, Error> {
-        let mut result = AnimationControl::default();
-        if let Some(&v) = kv.get(&b's') {
-            result.action = match v {
-                0 => AnimationAction::Invalid,
+    fn parse(kv: &Kv) -> Self {
+        Self {
+            image_id: kv.number(b'i'),
+            image_number: kv.number(b'I'),
+            placement_id: kv.number(b'p'),
+            action: match kv.number(b's') {
                 1 => AnimationAction::Stop,
                 2 => AnimationAction::RunWait,
                 3 => AnimationAction::Run,
-                _ => return Err(Error::InvalidFormat),
-            };
+                _ => AnimationAction::Invalid,
+            },
+            frame: kv.number(b'r'),
+            gap_ms: kv.number(b'z') as i32,
+            current_frame: kv.number(b'c'),
+            loops: kv.number(b'v'),
         }
-        if let Some(&v) = kv.get(&b'r') {
-            result.frame = v;
-        }
-        if let Some(&v) = kv.get(&b'z') {
-            result.gap_ms = v;
-        }
-        if let Some(&v) = kv.get(&b'c') {
-            result.current_frame = v;
-        }
-        if let Some(&v) = kv.get(&b'v') {
-            result.loops = v;
-        }
-        Ok(result)
     }
+}
+
+/// Delete identifiers are checked even for actions such as delete-all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeleteCommand {
+    pub image_id: u32,
+    pub image_number: u32,
+    pub placement_id: u32,
+    pub action: Delete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnimationFrames {
+    pub delete: bool,
+    pub image_id: u32,
+    pub image_number: u32,
+    pub frame: u32,
 }
 
 /// Delete command. The `delete` flag on each variant (uppercase key) means "also delete the
@@ -869,7 +891,7 @@ pub enum Delete {
     /// c/C
     IntersectCursor(bool),
     /// f/F
-    AnimationFrames(bool),
+    AnimationFrames(AnimationFrames),
     /// p/P
     IntersectCell { delete: bool, x: u32, y: u32 },
     /// q/Q
@@ -891,137 +913,43 @@ pub enum Delete {
 
 impl Delete {
     fn parse(kv: &Kv) -> Result<Delete, Error> {
-        let what: u8 = match kv.get(&b'd') {
-            None => b'a',
-            Some(&value) => u8::try_from(value).map_err(|_| Error::InvalidFormat)?,
-        };
-
-        let result = match what {
-            b'a' | b'A' => Delete::All(what == b'A'),
-
-            b'i' | b'I' => {
-                let mut image_id = 0;
-                let mut placement_id = 0;
-                if let Some(&v) = kv.get(&b'i') {
-                    image_id = v;
-                }
-                if let Some(&v) = kv.get(&b'p') {
-                    placement_id = v;
-                }
-                Delete::Id {
-                    delete: what == b'I',
-                    image_id,
-                    placement_id,
-                }
-            }
-
-            b'n' | b'N' => {
-                let mut image_number = 0;
-                let mut placement_id = 0;
-                if let Some(&v) = kv.get(&b'I') {
-                    image_number = v;
-                }
-                if let Some(&v) = kv.get(&b'p') {
-                    placement_id = v;
-                }
-                Delete::Newest {
-                    delete: what == b'N',
-                    image_number,
-                    placement_id,
-                }
-            }
-
-            b'c' | b'C' => Delete::IntersectCursor(what == b'C'),
-
-            b'f' | b'F' => Delete::AnimationFrames(what == b'F'),
-
-            b'p' | b'P' => {
-                let mut x = 0;
-                let mut y = 0;
-                if let Some(&v) = kv.get(&b'x') {
-                    x = v;
-                }
-                if let Some(&v) = kv.get(&b'y') {
-                    y = v;
-                }
-                Delete::IntersectCell {
-                    delete: what == b'P',
-                    x,
-                    y,
-                }
-            }
-
-            b'q' | b'Q' => {
-                let mut x = 0;
-                let mut y = 0;
-                let mut z = 0;
-                if let Some(&v) = kv.get(&b'x') {
-                    x = v;
-                }
-                if let Some(&v) = kv.get(&b'y') {
-                    y = v;
-                }
-                if let Some(&v) = kv.get(&b'z') {
-                    z = v as i32;
-                }
-                Delete::IntersectCellZ {
-                    delete: what == b'Q',
-                    x,
-                    y,
-                    z,
-                }
-            }
-
-            b'r' | b'R' => {
-                let x = *kv.get(&b'x').ok_or(Error::InvalidFormat)?;
-                let y = *kv.get(&b'y').ok_or(Error::InvalidFormat)?;
-                if x > y {
-                    return Err(Error::InvalidFormat);
-                }
-                Delete::Range {
-                    delete: what == b'R',
-                    first: x,
-                    last: y,
-                }
-            }
-
-            b'x' | b'X' => {
-                let mut x = 0;
-                if let Some(&v) = kv.get(&b'x') {
-                    x = v;
-                }
-                Delete::Column {
-                    delete: what == b'X',
-                    x,
-                }
-            }
-
-            b'y' | b'Y' => {
-                let mut y = 0;
-                if let Some(&v) = kv.get(&b'y') {
-                    y = v;
-                }
-                Delete::Row {
-                    delete: what == b'Y',
-                    y,
-                }
-            }
-
-            b'z' | b'Z' => {
-                let mut z = 0;
-                if let Some(&v) = kv.get(&b'z') {
-                    z = v as i32;
-                }
-                Delete::Z {
-                    delete: what == b'Z',
-                    z,
-                }
-            }
-
+        let what = kv.flag(b'd', b'a')?;
+        let delete = what.is_ascii_uppercase();
+        let x = kv.number(b'x');
+        let y = kv.number(b'y');
+        let z = kv.number(b'z') as i32;
+        Ok(match what.to_ascii_lowercase() {
+            b'a' => Self::All(delete),
+            b'i' => Self::Id {
+                delete,
+                image_id: kv.number(b'i'),
+                placement_id: kv.number(b'p'),
+            },
+            b'n' => Self::Newest {
+                delete,
+                image_number: kv.number(b'I'),
+                placement_id: kv.number(b'p'),
+            },
+            b'c' => Self::IntersectCursor(delete),
+            b'f' => Self::AnimationFrames(AnimationFrames {
+                delete,
+                image_id: kv.number(b'i'),
+                image_number: kv.number(b'I'),
+                frame: kv.number(b'r'),
+            }),
+            b'p' => Self::IntersectCell { delete, x, y },
+            b'q' => Self::IntersectCellZ { delete, x, y, z },
+            // Inverted ranges are valid and simply match no images.
+            b'r' => Self::Range {
+                delete,
+                first: x,
+                last: y,
+            },
+            b'x' => Self::Column { delete, x },
+            b'y' => Self::Row { delete, y },
+            b'z' => Self::Z { delete, z },
             _ => return Err(Error::InvalidFormat),
-        };
-
-        Ok(result)
+        })
     }
 }
 
@@ -1046,6 +974,7 @@ mod tests {
         assert_eq!(v.format, Format::Rgb);
         assert_eq!(v.width, 10);
         assert_eq!(v.height, 20);
+        assert!(!v.usage.transient);
     }
 
     #[test]
@@ -1098,7 +1027,7 @@ mod tests {
         let Control::Delete(v) = command.control else {
             panic!("expected delete");
         };
-        let Delete::IntersectCell { delete, x, y } = v else {
+        let Delete::IntersectCell { delete, x, y } = v.action else {
             panic!("expected intersect_cell");
         };
         assert!(!delete);
@@ -1229,61 +1158,226 @@ mod tests {
     }
 
     #[test]
-    fn delete_range_command_1() {
-        let command = parse("a=d,d=r,x=3,y=4").unwrap();
-        let Control::Delete(Delete::Range {
-            delete,
-            first,
-            last,
-        }) = command.control
-        else {
-            panic!("expected delete range");
+    fn transmission_command_with_transient_hint() {
+        let t = parse("f=24,s=10,v=20,N=1").unwrap().transmission().unwrap();
+        assert_eq!((t.format, t.width, t.height), (Format::Rgb, 10, 20));
+        assert!(t.usage.transient);
+        assert!(
+            !parse("N=2")
+                .unwrap()
+                .transmission()
+                .unwrap()
+                .usage
+                .transient
+        );
+        assert!(
+            parse("N=3")
+                .unwrap()
+                .transmission()
+                .unwrap()
+                .usage
+                .transient
+        );
+    }
+
+    #[test]
+    fn feed_slice_matches_per_byte_feed() {
+        let input = "f=24,s=10,v=20;aGVsbG8gd29ybGQ=";
+        let expected = parse(input).unwrap();
+        assert_eq!(Parser::parse_string(input.as_bytes()).unwrap(), expected);
+    }
+
+    #[test]
+    fn feed_slice_across_slice_boundaries() {
+        let input = b"f=24,s=10,v=20;aGVsbG8gd29ybGQ=";
+        for boundary in 0..=input.len() {
+            let mut parser = Parser::new(16);
+            parser.feed_slice(&input[..boundary]).unwrap();
+            parser.feed_slice(&input[boundary..]).unwrap();
+            let command = parser.complete().unwrap();
+            assert!(matches!(command.control, Control::Transmit(_)));
+            assert_eq!(command.data, b"hello world");
+        }
+    }
+
+    #[test]
+    fn feed_slice_respects_max_bytes() {
+        let mut p = Parser::new(4);
+        p.feed_slice(b"f=24;ab").unwrap();
+        assert_eq!(p.feed_slice(b"cde"), Err(Error::OutOfMemory));
+        p.feed_slice(b"cd").unwrap();
+        assert_eq!(p.data, b"abcd");
+    }
+
+    #[test]
+    fn ignore_unknown_keys_non_letter() {
+        assert_eq!(parse("f=24,s=10,v=20,!=1"), parse("f=24,s=10,v=20"));
+    }
+
+    #[test]
+    fn delete_range_commands() {
+        for (input, delete, first, last) in [
+            ("a=d,d=r,x=3,y=4", false, 3, 4),
+            ("a=d,d=R,x=5,y=11", true, 5, 11),
+            ("a=d,d=R,x=5,y=4", true, 5, 4),
+            ("a=d,d=R,x=5", true, 5, 0),
+            ("a=d,d=R,y=5", true, 0, 5),
+            ("a=d,d=r", false, 0, 0),
+        ] {
+            let Control::Delete(d) = parse(input).unwrap().control else {
+                panic!("expected delete");
+            };
+            assert_eq!(
+                d.action,
+                Delete::Range {
+                    delete,
+                    first,
+                    last
+                },
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_format_value_is_deferred_to_execution() {
+        let t = parse("a=t,f=42,i=31,s=1,v=1")
+            .unwrap()
+            .transmission()
+            .unwrap();
+        assert!(t.format_unknown);
+        assert_eq!(t.image_id, 31);
+    }
+
+    #[test]
+    fn known_format_values() {
+        for (input, format) in [
+            ("a=t,f=0,i=31,s=1,v=1", Format::Rgba),
+            ("f=24", Format::Rgb),
+            ("f=32", Format::Rgba),
+            ("f=100", Format::Png),
+        ] {
+            let t = parse(input).unwrap().transmission().unwrap();
+            assert!(!t.format_unknown);
+            assert_eq!(t.format, format);
+        }
+    }
+
+    #[test]
+    fn quiet_value_above_two_suppresses_all_responses() {
+        assert_eq!(
+            parse("a=t,q=3,i=31,s=1,v=1").unwrap().quiet,
+            Quiet::Failures
+        );
+    }
+
+    #[test]
+    fn out_of_range_display_values() {
+        let display = parse("a=p,i=31,C=2,U=2").unwrap().display().unwrap();
+        assert_eq!(display.cursor_movement.0, CursorMovement::After);
+        assert!(display.virtual_placement);
+    }
+
+    #[test]
+    fn animation_frame_loading_values() {
+        let command = parse("a=f,i=31,X=2,Y=4278190335,z=-5,s=4,v=2,m=1").unwrap();
+        let t = command.transmission().unwrap();
+        assert_eq!(
+            (t.image_id, t.width, t.height, t.more_chunks),
+            (31, 4, 2, true)
+        );
+        let Control::TransmitAnimationFrame(f) = command.control else {
+            panic!("expected frame");
         };
-        assert!(!delete);
-        assert_eq!(first, 3);
-        assert_eq!(last, 4);
+        assert_eq!(f.composition_mode.0, CompositionMode::AlphaBlend);
+        assert_eq!(
+            f.background,
+            Background {
+                r: 255,
+                g: 0,
+                b: 0,
+                a: 255
+            }
+        );
+        assert_eq!(f.gap_ms, -5);
     }
 
     #[test]
-    fn delete_range_command_2() {
-        let command = parse("a=d,d=R,x=5,y=11").unwrap();
-        let Control::Delete(Delete::Range {
-            delete,
-            first,
-            last,
-        }) = command.control
-        else {
-            panic!("expected delete range");
+    fn animation_compose_value_above_one_overwrites() {
+        let Control::ComposeAnimation(c) = parse("a=c,i=31,C=2,c=4,r=3").unwrap().control else {
+            panic!("expected compose");
         };
-        assert!(delete);
-        assert_eq!(first, 5);
-        assert_eq!(last, 11);
+        assert_eq!(c.composition_mode.0, CompositionMode::Overwrite);
+        assert_eq!((c.dest_frame, c.source_frame), (4, 3));
     }
 
     #[test]
-    fn delete_range_command_3() {
-        let mut p = Parser::new(1024 * 1024);
-        for &c in b"a=d,d=R,x=5,y=4" {
-            p.feed(c).unwrap();
-        }
-        assert_eq!(p.complete().unwrap_err(), Error::InvalidFormat);
+    fn animation_control_action_above_three_is_ignored() {
+        let Control::ControlAnimation(a) = parse("a=a,i=31,s=4,z=-1").unwrap().control else {
+            panic!("expected control");
+        };
+        assert_eq!(a.action, AnimationAction::Invalid);
+        assert_eq!(a.gap_ms, -1);
     }
 
     #[test]
-    fn delete_range_command_4() {
-        let mut p = Parser::new(1024 * 1024);
-        for &c in b"a=d,d=R,x=5" {
-            p.feed(c).unwrap();
+    fn unknown_flag_key_values_still_fail_parsing() {
+        for input in ["a=z,i=31", "a=d,d=w,i=31", "a=t,t=q,i=31", "a=t,o=q,i=31"] {
+            assert_eq!(parse(input), Err(Error::InvalidFormat), "{input}");
         }
-        assert_eq!(p.complete().unwrap_err(), Error::InvalidFormat);
     }
 
     #[test]
-    fn delete_range_command_5() {
-        let mut p = Parser::new(1024 * 1024);
-        for &c in b"a=d,d=R,y=5" {
-            p.feed(c).unwrap();
+    fn identifiers_survive_every_action() {
+        for action in ["q", "t", "T", "p", "d", "f", "a", "c"] {
+            let command = parse(&format!("a={action},i=5,I=7,p=8")).unwrap();
+            assert_eq!(
+                command.control.identifiers(),
+                Identifiers {
+                    image_id: 5,
+                    image_number: 7,
+                    placement_id: 8
+                }
+            );
         }
-        assert_eq!(p.complete().unwrap_err(), Error::InvalidFormat);
+    }
+
+    #[test]
+    fn delete_animation_frame() {
+        let Control::Delete(d) = parse("a=d,d=F,I=5,r=3").unwrap().control else {
+            panic!("expected delete");
+        };
+        assert_eq!(
+            d.action,
+            Delete::AnimationFrames(AnimationFrames {
+                delete: true,
+                image_id: 0,
+                image_number: 5,
+                frame: 3
+            })
+        );
+    }
+
+    #[test]
+    fn response_encode_frame() {
+        let r = Response {
+            id: 5,
+            image_number: 7,
+            placement_id: 8,
+            frame: 3,
+            ..Default::default()
+        };
+        assert_eq!(r.encode(), "\x1b_Gi=5,I=7,p=8,r=3;OK\x1b\\");
+    }
+
+    #[test]
+    fn payload_matches_simdutf_whitespace_and_padding_rules() {
+        for input in [";YQ", ";YQ==", ";Y Q= =", ";Y\t\r\n\x0cQ== "] {
+            assert_eq!(parse(input).unwrap().data, b"a", "{input:?}");
+        }
+        assert_eq!(parse(";///").unwrap().data, [255, 255]);
+        for input in [";YQ=", ";YQ===", ";Y\x0bQ==", ";A", ";AAAA="] {
+            assert_eq!(parse(input), Err(Error::InvalidData), "{input:?}");
+        }
     }
 }

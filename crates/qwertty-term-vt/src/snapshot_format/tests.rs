@@ -1,0 +1,141 @@
+use super::*;
+
+fn complete() -> Vec<u8> {
+    fixture(include_str!("testdata/complete-v1.hex"))
+}
+
+#[test]
+fn complete_history_and_alternate() {
+    let state = State::decode(&complete()).unwrap();
+    assert_eq!(
+        (state.header.cols, state.header.rows, state.header.active),
+        (2, 3, 1)
+    );
+    assert_eq!(state.screens.len(), 2);
+    let primary = &state.screens[0];
+    assert_eq!(primary.rows.len(), 7);
+    let first_cells: Vec<_> = primary
+        .rows
+        .iter()
+        .filter_map(|row| row.cells.first().map(|cell| cell.content))
+        .collect();
+    assert_eq!(
+        first_cells,
+        "ABCDE".chars().map(Content::Codepoint).collect::<Vec<_>>()
+    );
+    assert_eq!(state.screens[1].rows.len(), 3);
+    assert!(state.screens[1].history.is_empty());
+}
+
+#[test]
+fn sequential_snapshots_and_transport() {
+    let bytes = [complete(), complete(), b"trailing".to_vec()].concat();
+    let mut input = &bytes[..];
+    assert!(State::decode(input).is_err());
+    let first = State::decode_prefix(&mut input).unwrap();
+    assert_eq!(first, State::decode_prefix(&mut input).unwrap());
+    assert_eq!(input, b"trailing");
+}
+
+#[test]
+fn incremental_history_failure() {
+    let bytes = complete();
+    let mut input = &bytes[..];
+    let mut decoder = Decoder::ready(&mut input, 0).unwrap();
+    assert_eq!(decoder.state().screens[0].rows.len(), 3);
+    assert_eq!(
+        decoder.advance(&mut input),
+        Ok(Some(Progress::Page { key: 0, rows: 2 }))
+    );
+    assert_eq!(decoder.advance(&mut &input[..10]), Err(Error::Truncated));
+    assert_eq!(
+        decoder.history_pages(0).next().unwrap()[0].cells[0].content,
+        Content::Codepoint('B')
+    );
+    assert!(decoder.advance(&mut input).is_err());
+    assert!(decoder.finish().is_err());
+}
+
+#[test]
+fn invalid_order_markers_and_history_routing() {
+    let bytes = complete();
+    for n in 0..bytes.len() {
+        assert!(State::decode(&bytes[..n]).is_err(), "length {n}");
+    }
+    let mut input = &bytes[..];
+    let mut output = record::ENVELOPE.to_vec();
+    record::envelope(&mut input).unwrap();
+    while !input.is_empty() {
+        let (tag, payload) = record::read(&mut input).unwrap();
+        let mut bad = output.clone();
+        match tag {
+            4 => record::write(&mut bad, tag, &[2, 0, 0, 0, 0, 0]).unwrap(),
+            5 | 6 => record::write(&mut bad, tag, &[0]).unwrap(),
+            _ => record::write(&mut bad, 5, &[]).unwrap(),
+        }
+        bad.extend(input);
+        assert!(State::decode(&bad).is_err(), "tag {tag}");
+        record::write(&mut output, tag, payload).unwrap();
+    }
+}
+
+#[test]
+fn unknown_records_in_every_position() {
+    let bytes = fixture(include_str!("testdata/unknown-records-v1.hex"));
+    let state = State::decode(&bytes).unwrap();
+    assert!(state.screens[0].graphics.state().is_some());
+    assert_eq!(state.screens[0].history.len(), 2);
+}
+
+#[test]
+fn snapshot_roundtrip_and_append() {
+    for bytes in [
+        complete(),
+        fixture(include_str!("testdata/unknown-records-v1.hex")),
+        fixture(include_str!("testdata/kitty-animation-v1.hex")),
+    ] {
+        let mut state = State::decode(&bytes).unwrap();
+        let mut output = b"prefix".to_vec();
+        state.append_to(&mut output).unwrap();
+        assert_eq!(&output[..6], b"prefix");
+        assert_eq!(state, State::decode(&output[6..]).unwrap());
+        let saved = output.clone();
+        state.continuation = b"printed".to_vec();
+        assert!(state.append_to(&mut output).is_err());
+        assert_eq!(output, saved);
+        state.continuation.clear();
+        state.screens[0].rows[0].cols = 0;
+        assert!(state.append_to(&mut output).is_err());
+        assert_eq!(output, saved);
+    }
+}
+
+/// Generated with the vt-1.1.0 C API: terminal_new(24,4), byte scrollback
+/// and continuation limits of 1 MiB, one vt_write, snapshot_encode_buf.
+#[test]
+fn live_reference_state() {
+    use crate::stream::{Stream, TerminalHandler};
+    let mut t = Terminal::new(crate::terminal::Options {
+        cols: 24,
+        rows: 4,
+        max_scrollback: 1 << 20,
+        ..Default::default()
+    });
+    // The C constructor differs from both native constructors
+    // (src/terminal/c/terminal.zig:1057).
+    t.flags.shell_redraws_prompt = crate::osc::Redraw::False;
+    let mut stream = Stream::new(TerminalHandler::new(t));
+    let input = concat!(
+        "one\r\ntwo\r\nthree\r\nfour\r\n",
+        "\x1b[1;31;44mred\x1b[0m 👋e\u{301}界\x1b[?25l\x1b[?1006h",
+        "\x1b]8;id=test;https://x\x1b\\hello\x1b]8;;\x1b\\",
+        "\x1b[?1049hsecond\x1b[31",
+    );
+    stream.feed(input.as_bytes());
+    let bytes = fixture(include_str!("testdata/live-v1.hex"));
+    let reference = State::decode(&bytes).unwrap();
+    let actual = State::capture(&stream.handler.terminal);
+    assert_eq!(reference.continuation, b"\x1b[31");
+    assert_eq!(reference.header, actual.header);
+    assert_eq!(reference.screens, actual.screens);
+}

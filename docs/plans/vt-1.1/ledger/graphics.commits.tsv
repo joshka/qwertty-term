@@ -1,0 +1,58 @@
+status	sha	date	churn	also	subject	evidence
+todo	a65e11cc9	2026-07-19	136		kitty images: add support for transient usage hints	
+todo	6760c6482	2026-08-03	523	app,api	terminal: support pending image payloads for kitty graphics	
+todo	d866fa455	2026-08-05	38		terminal/kitty: fix graphics range deletion	
+todo	af2faa311	2026-08-05	77		terminal/kitty: restrict temporary image file paths	
+todo	e5840bb9b	2026-08-05	221	api	terminal/kitty: harden placement geometry	
+todo	ec04900ab	2026-08-05	144		terminal/kitty: validate opened image file paths	
+todo	f766f303a	2026-08-05	153		terminal/kitty: validate shared memory ranges	
+todo	d0c516f8f	2026-08-05	147	app,snapshot	terminal/kitty: release replaced placement pins	
+todo	402b9227d	2026-08-05	103	api	terminal/kitty: reclaim pruned placements	
+todo	4371871bc	2026-08-05	316	core,snapshot,api,app	terminal/kitty: evict without scratch allocation	
+todo	8524cb593	2026-08-05	68		terminal/kitty: fix point deletion calculations (d=p, d=c)	
+todo	b5e86a428	2026-08-05	238	app,api,snapshot	terminal/kitty: release evicted placement pins	
+todo	b8222f4a8	2026-08-09	134	app	terminal/kitty: clear placements on image retransmit	
+todo	f719af00c	2026-08-11	74	protocols	terminal/kitty: use fixed table for control keys	
+todo	5ce1fe1ff	2026-08-11	18		terminal/kitty: document the experiment variants that were considered	
+todo	afb61e1b6	2026-08-18	112		terminal/kitty: place cursor after tall images properly	
+todo	83145c0a3	2026-08-18	595		terminal/kitty: reject conflicting image identifiers	
+todo	52190a5d8	2026-08-18	175	app,api	terminal/kitty: intersect source rectangles before sizing	
+todo	c5a3c7e2e	2026-08-18	171	app	terminal/kitty: constrain placement offsets to cell bounds	
+todo	abd77067d	2026-08-18	122		terminal/kitty: graphics `S` value is exact byte, not max	
+todo	e5747cf0b	2026-08-18	114		terminal/kitty: abort incomplete graphics loads	
+todo	f8b40a023	2026-08-18	338	core	terminal/kitty: fix various graphics deletion mismatches with spec	
+todo	cfc5a9650	2026-08-18	83		terminal/kitty: validate graphics query image data	
+todo	86d94f150	2026-08-18	89		terminal/kitty: preserve chunked response identifiers	
+todo	306a16903	2026-08-18	115		terminal/kitty: preserve data on unmatched delete	
+todo	f7d29b19e	2026-08-20	119		terminal/kitty: accept empty graphics delete ranges	
+todo	242723223	2026-08-20	311		terminal/kitty: fix various validation behaviors to match Kitty	
+todo	6b23c584c	2026-08-20	278		terminal/kitty: prevent auto-assigned image ID collisions	
+todo	90bce0d2d	2026-08-20	819	core	terminal/kitty: scroll and clip image placements within margins	
+todo	a32a100d4	2026-08-20	135		terminal/kitty: centralize placeholder placement lookup	
+todo	cd5f9eef0	2026-08-20	547	api,app	terminal/kitty: add relative placement storage	
+todo	33ca9e5dd	2026-08-20	556		terminal/kitty: create relative placements from put commands	
+todo	4b915e3bc	2026-08-21	166		terminal/kitty: complete animation command parsing	
+todo	d8b920e50	2026-08-21	1138		terminal/kitty: animation frame storage, composition, and playback	
+todo	d2ffeb5ba	2026-08-21	1499		terminal/kitty: execute animation commands	
+todo	f3e98fb72	2026-08-21	21		terminal/kitty: X handling properly since 0.45 fix	
+todo	322d7ae78	2026-08-21	134	api	terminal/kitty: switch to wuffs for pixel work	
+todo	090fca451	2026-08-29	66		terminal/kitty: validate POSIX shared memory names	
+todo	0b5446364	2026-09-09	652		terminal/kitty: reject unsafe Windows paths for image file mediums	
+todo	4b86e3594	2026-09-27	71	stream	terminal/kitty: use wuffs for zlib image decompression	
+todo	cd432ba5c	2026-10-12	58		terminal/kitty: accept /private/tmp for temporary files on macOS	
+todo	1cd6d0b74	2026-10-17	112		terminal/kitty: accept shared memory names without a leading slash	
+todo	0bb2c910d	2026-10-18	7		terminal/kitty: reject a bare slash shm name, document unlink behavior	
+todo	71c1e67a0	2026-10-18	20		terminal/kitty: address review feedback on the shm round-trip test	
+todo	88fb0f8f6	2026-10-20	289	core,app	terminal: make Kitty image storage dirty a change counter	
+todo	eea7beaf7	2026-10-20	364	app,output	terminal: pending Kitty animation frames and a stable image transmission	
+todo	3079a4396	2026-10-22	168		kitty graphics: non-chunk continuations end the chunked transmission	
+todo	9cac2bd0c	2026-10-24	126	core	terminal/kitty: remove placements in erased history	
+todo	445e23496	2026-10-26	6	api	some freebsd fixes	
+todo	44385f07c	2026-11-05	9		terminal/kitty: only target virtual placements from placeholders	
+todo	383a6f6ae	2026-11-05	9		terminal/kitty: find the newest numbered image by transmission	
+todo	4441aabca	2026-11-06	14		terminal/kitty: evict the oldest image by transmission	
+todo	c4b91fe4c	2026-11-10	220		terminal/kitty: keep a replaced image until its transmission ends	
+todo	6e0c8186f	2026-11-13	30		terminal/kitty: skip the temp-dir rejection test under /tmp	
+todo	7e87c995d	2026-12-04	96		terminal/kitty: apply the storage limit while chunks arrive	
+todo	dd63f6986	2026-12-04	108		terminal/kitty: check the first chunk and return OutOfMemory	
+todo	288f8ce5b	2026-12-08	37	stream	terminal/kitty: test a zlib image that inflates past the deflate window	

@@ -1,0 +1,176 @@
+status	kind	file	test	evidence
+todo	new	terminal/snapshot/checkpoint.zig	READY golden encoding	
+todo	new	terminal/snapshot/checkpoint.zig	READY and FINISH are empty marker records	
+todo	new	terminal/snapshot/checkpoint.zig	checkpoint rejects wrong tags and nonempty payloads	
+todo	new	terminal/snapshot/checkpoint.zig	FINISH leaves continuation bytes unread	
+todo	new	terminal/snapshot/continuation.zig	continuation golden records	
+todo	new	terminal/snapshot/continuation.zig	continuation validates supported unfinished states	
+todo	new	terminal/snapshot/continuation.zig	empty continuation bytes encode and decode as ground	
+todo	new	terminal/snapshot/continuation.zig	continuation rejects invalid semantic shapes	
+todo	new	terminal/snapshot/continuation.zig	continuation record round trip and cap	
+todo	new	terminal/snapshot/continuation.zig	continuation record rejects truncation, checksum, and tag	
+todo	new	terminal/snapshot/envelope.zig	golden encoding	
+todo	new	terminal/snapshot/envelope.zig	reject invalid magic and version	
+todo	new	terminal/snapshot/envelope.zig	reject every truncation	
+todo	new	terminal/snapshot/grid.zig	cell wire layout registry	
+todo	new	terminal/snapshot/grid.zig	encoded cell width transport registry	
+todo	new	terminal/snapshot/grid.zig	grid golden encoding and decoding	
+todo	new	terminal/snapshot/grid.zig	grid elides trailing default cells	
+todo	new	terminal/snapshot/grid.zig	grid rejects a row cell count above the column count	
+todo	new	terminal/snapshot/grid.zig	grid normalizes incomplete wide cells	
+todo	new	terminal/snapshot/grid.zig	grid normalizes reserved cell values	
+todo	new	terminal/snapshot/grid.zig	grid drops undeliverable grapheme entries	
+todo	new	terminal/snapshot/grid.zig	grid drops a complete grapheme that exceeds capacity	
+todo	new	terminal/snapshot/grid.zig	grid restores graphemes that fill the capacity	
+todo	new	terminal/snapshot/grid.zig	grid caps a grapheme entry at the native cluster length	
+todo	new	terminal/snapshot/grid.zig	grid encodes rows at their narrowest width	
+todo	new	terminal/snapshot/grid.zig	grid decodes non-canonical cell widths	
+todo	new	terminal/snapshot/grid.zig	grid normalizes surrogates in two-byte cells	
+todo	new	terminal/snapshot/grid.zig	grid four-byte cells run full normalization	
+todo	new	terminal/snapshot/history.zig	HISTORY header golden encoding and decoding	
+todo	new	terminal/snapshot/history.zig	HISTORY encodes newest first and restores complete history	
+todo	new	terminal/snapshot/history.zig	HISTORY decode compresses history pages when requested	
+todo	new	terminal/snapshot/history.zig	HISTORY encodes and restores an empty sequence	
+todo	new	terminal/snapshot/history.zig	HISTORY rejects invalid routing and incomplete sequences	
+todo	new	terminal/snapshot/hyperlink.zig	golden implicit encoding	
+todo	new	terminal/snapshot/hyperlink.zig	golden explicit encoding	
+todo	new	terminal/snapshot/hyperlink.zig	encode rejects invalid strings before writing	
+todo	new	terminal/snapshot/hyperlink.zig	decode rejects empty strings	
+todo	new	terminal/snapshot/hyperlink.zig	decodePage ignores empty strings	
+todo	new	terminal/snapshot/hyperlink.zig	decode rejects invalid kinds	
+todo	new	terminal/snapshot/hyperlink.zig	decode allocation failure	
+todo	new	terminal/snapshot/hyperlink.zig	reject every truncation	
+todo	new	terminal/snapshot/io.zig	integer round trip with a one-byte reader buffer	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with one placed RGBA image	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with a source rectangle and offsets	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with a virtual placement	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with a relative chain rooted at a pinned placement	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with placements in history	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with a running three-frame animation	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with an in-progress chunked load	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with an image on the alternate screen	
+todo	new	terminal/snapshot/kitty.zig	a terminal without images encodes no Kitty graphics records	
+todo	new	terminal/snapshot/kitty.zig	Kitty graphics records are skipped without Kitty graphics support	
+todo	new	terminal/snapshot/kitty.zig	golden snapshot with an unknown record in every position	
+todo	new	terminal/snapshot/kitty.zig	decode with a smaller limit keeps the newest images	
+todo	new	terminal/snapshot/kitty.zig	incremental decode restores images at READY and payloads after	
+todo	new	terminal/snapshot/kitty.zig	a payload for an image replaced after READY is dropped	
+todo	new	terminal/snapshot/kitty.zig	a dropped history page drops its placements	
+todo	new	terminal/snapshot/kitty.zig	an image placed only in history arrives with its page	
+todo	new	terminal/snapshot/kitty.zig	history placements restore onto compressed history pages	
+todo	new	terminal/snapshot/kitty.zig	a restored in-progress load continues the chunked transmission	
+todo	new	terminal/snapshot/kitty.zig	a payload with fewer pixels than it declares fails	
+todo	new	terminal/snapshot/kitty.zig	completing a placeholder image's payload updates the render state	
+todo	new	terminal/snapshot/kitty.zig	a payload may come anywhere after READY	
+todo	new	terminal/snapshot/kitty.zig	KITTY_IMAGE_STORAGE must belong to the screen before it	
+todo	new	terminal/snapshot/kitty.zig	history placements skip an image replaced after READY	
+todo	new	terminal/snapshot/page.zig	PAGE header golden encoding and decoding	
+todo	new	terminal/snapshot/page.zig	reject every truncation	
+todo	new	terminal/snapshot/page.zig	framed PAGE encode and decode a sparse native page	
+todo	new	terminal/snapshot/page.zig	PAGE header hyperlink capacity hint covers both tables	
+todo	new	terminal/snapshot/page.zig	framed PAGE keeps every link of a map larger than the hint	
+todo	new	terminal/snapshot/page.zig	framed PAGE golden empty record	
+todo	new	terminal/snapshot/page.zig	framed PAGE rejects incomplete wide cells transactionally	
+todo	new	terminal/snapshot/page.zig	framed PAGE rejects a different record tag	
+todo	new	terminal/snapshot/page.zig	framed PAGE preserves following bytes	
+todo	new	terminal/snapshot/page.zig	decode sparse page rejects every truncation	
+todo	new	terminal/snapshot/page.zig	decode accepts unordered sparse style IDs and ignores zero	
+todo	new	terminal/snapshot/page.zig	decode accepts unordered sparse hyperlink IDs	
+todo	new	terminal/snapshot/page.zig	decode defaults missing sparse cell references	
+todo	new	terminal/snapshot/page.zig	decode normalizes invalid grid semantics	
+todo	new	terminal/snapshot/page.zig	round trip keeps every grapheme of a full page	
+todo	new	terminal/snapshot/page.zig	decode rejects capacity exceeding maximum page size	
+todo	new	terminal/snapshot/page.zig	decode validates dimensions	
+todo	new	terminal/snapshot/page.zig	decode propagates a style table read failure	
+todo	new	terminal/snapshot/page.zig	decode normalizes duplicate default and invalid style entries	
+todo	new	terminal/snapshot/page.zig	decode releases unused style table references	
+todo	new	terminal/snapshot/page.zig	decode reuses duplicate hyperlinks	
+todo	new	terminal/snapshot/page.zig	discard consumes exactly one PAGE record	
+todo	new	terminal/snapshot/page.zig	decode ignores empty hyperlink strings	
+todo	new	terminal/snapshot/page.zig	decode ignores a hyperlink URI larger than the string capacity	
+todo	new	terminal/snapshot/record.zig	golden PAGE record header and checksum	
+todo	new	terminal/snapshot/record.zig	headers decode unknown tags	
+todo	new	terminal/snapshot/record.zig	record reader skips unknown records	
+todo	new	terminal/snapshot/record.zig	record reader rejects a corrupted unknown record	
+todo	new	terminal/snapshot/record.zig	reject every header truncation	
+todo	new	terminal/snapshot/record.zig	record reader verifies exhaustion and checksum	
+todo	new	terminal/snapshot/record.zig	record reader rejects remaining bytes and invalid checksum	
+todo	new	terminal/snapshot/record.zig	payload limit does not consume the next record	
+todo	new	terminal/snapshot/record.zig	record writer buffers a payload and appends framing	
+todo	new	terminal/snapshot/record.zig	record writer cancel preserves preceding bytes	
+todo	new	terminal/snapshot/record.zig	record writer clears active state after destination failure	
+todo	new	terminal/snapshot/screen.zig	SCREEN header golden encoding and decoding	
+todo	new	terminal/snapshot/screen.zig	native enum values used by the SCREEN format	
+todo	new	terminal/snapshot/screen.zig	cursor, Kitty, and saved cursor flag bit layouts	
+todo	new	terminal/snapshot/screen.zig	header encoding rejects invalid state	
+todo	new	terminal/snapshot/screen.zig	header decoding rejects structural values	
+todo	new	terminal/snapshot/screen.zig	header decoding normalizes unknown semantic values	
+todo	new	terminal/snapshot/screen.zig	header decoding rejects every truncation	
+todo	new	terminal/snapshot/screen.zig	native SCREEN payload omits absent optional state	
+todo	new	terminal/snapshot/screen.zig	saved cursor golden encoding and decoding	
+todo	new	terminal/snapshot/screen.zig	saved cursor encoding rejects and decoding normalizes invalid state	
+todo	new	terminal/snapshot/screen.zig	saved cursor decoding rejects every truncation	
+todo	new	terminal/snapshot/screen.zig	cursor hyperlink null encoding and decoding	
+todo	new	terminal/snapshot/screen.zig	framed native SCREEN and PAGE sequence	
+todo	new	terminal/snapshot/screen.zig	SCREEN encodes the minimal complete-page active suffix	
+todo	new	terminal/snapshot/screen.zig	SCREEN encoding preserves a compressed suffix page	
+todo	new	terminal/snapshot/screen.zig	SCREEN restoration normalizes invalid cursor positions	
+todo	new	terminal/snapshot/screen.zig	SCREEN validates pending wrap against a mixed-width cursor page	
+todo	new	terminal/snapshot/screen.zig	SCREEN resizes a decoded max-width page to a narrow width	
+todo	new	terminal/snapshot/screen.zig	SCREEN clamps a decoded saved cursor to terminal dimensions	
+todo	new	terminal/snapshot/screen.zig	SCREEN restoration rejects invalid and incomplete sequences	
+todo	new	terminal/snapshot/screen.zig	SCREEN sequence failure preserves preceding bytes	
+todo	new	terminal/snapshot/screen.zig	SCREEN decode ignores an invalid cursor hyperlink	
+todo	new	terminal/snapshot/screen.zig	SCREEN decode ignores a PAGE with an empty hyperlink URI	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot round trip with history and alternate screen	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot restores a canonical Stream continuation	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot restores semantic prompt state for an input cursor	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot restores a pending wrap away from the last column	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot validates continuation before writing	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot waits for continuation tracking recovery	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot preserves every supported continuation cut	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot preserves Kitty virtual placeholders	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot encoding streams from the current writer position	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot rejects ordering and invalid markers	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot skips unknown records in every position	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot leaves continuation bytes unread	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshots decode sequentially from one reader	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot decode allocation failures are transactional	
+todo	new	terminal/snapshot/snapshot.zig	incremental decode restores a renderable terminal at READY	
+todo	new	terminal/snapshot/snapshot.zig	incremental next reports invalid decoder states	
+todo	new	terminal/snapshot/snapshot.zig	incremental decode applies history below live PTY output	
+todo	new	terminal/snapshot/snapshot.zig	incremental decode discards history for screens changed since READY	
+todo	new	terminal/snapshot/snapshot.zig	incremental decode discards history after a resize	
+todo	new	terminal/snapshot/snapshot.zig	decode drops history beyond the declared scrollback limits	
+todo	new	terminal/snapshot/snapshot.zig	incremental decode failure leaves applied history usable	
+todo	new	terminal/snapshot/snapshot.zig	complete snapshot restore keeps writing into its active page	
+todo	new	terminal/snapshot/style.zig	golden encoding and decoding	
+todo	new	terminal/snapshot/style.zig	flag bit layout	
+todo	new	terminal/snapshot/style.zig	reject invalid colors	
+todo	new	terminal/snapshot/style.zig	reject invalid flags and reserved field	
+todo	new	terminal/snapshot/style.zig	decodeOrDiscard preserves the next entry boundary	
+todo	new	terminal/snapshot/style.zig	decodeOrNull distinguishes semantic errors from truncation	
+todo	new	terminal/snapshot/style.zig	reject every truncation	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL mode bit layout	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL header golden encoding and decoding	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL header encoding rejects noncanonical values	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL header decoding rejects structural values	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL header decoding normalizes semantic values	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL payload round trip	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL payload rejects noncanonical state	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL payload ignores tab-stop padding	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL record encodes native terminal state	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL record declares an initialized alternate screen	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL payload failure emits no incomplete record	
+todo	new	terminal/snapshot/terminal.zig	TERMINAL record decoding rejects malformed input transactionally	
+todo	new	terminal/stream_continuation.zig	boundary scanner classifies effects and ground	
+todo	new	terminal/stream_continuation.zig	boundary scanner preserves unfinished builder actions	
+todo	new	terminal/stream_continuation.zig	boundary scanner handles UTF-8 and malformed retries	
+todo	new	terminal/stream_continuation.zig	findVTReplayStart finds the latest ESC across vector boundaries	
+todo	new	terminal/stream_continuation.zig	findUtf8ReplayStart finds the pending lead byte	
+todo	new	terminal/stream_continuation.zig	tracker retains and normalizes replay-safe bytes	
+todo	new	terminal/stream_continuation.zig	tracker restarts at a C1 introducer that aborts a string	
+todo	new	terminal/stream_continuation.zig	validate matches its documented examples	
+todo	new	terminal/stream_continuation.zig	validate rejects C1 introducers as non-canonical	
+todo	new	terminal/stream_continuation.zig	tracker cap, reset, and broken recovery	
+todo	new	terminal/stream_continuation.zig	tracker reports writer failure and defers allocation failure	

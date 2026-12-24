@@ -14,11 +14,8 @@
 //! anywhere C1 transitions so OSC/DCS strings can carry raw UTF-8). Unwritten
 //! cells default to "stay in state, no action".
 //!
-//! The `dcs_passthrough` high-byte override is a deliberate deviation from the
-//! upstream `parse_table.zig`, which only added the `0x20..=0xFF` override to
-//! `osc_string` (`5e800df27`) and left `dcs_passthrough` terminating on C1
-//! bytes -- a latent bug that truncates tmux control-mode (`ESC P 1000 p`)
-//! `%output` payloads containing UTF-8. See the `dcs_passthrough` block.
+//! As of vt-1.1.0, both DCS payload states override the C1 transitions.
+//! A malformed DCS must ignore its entire payload, including high bytes.
 
 use super::State;
 
@@ -253,6 +250,7 @@ const fn gen_table() -> [[Transition; STATE_COUNT]; 256] {
         single(t, 0x19, source, source, A::Ignore);
         range(t, 0, 0x17, source, source, A::Ignore);
         range(t, 0x1C, 0x1F, source, source, A::Ignore);
+        range(t, 0x80, 0xFF, source, source, A::Ignore);
     }
 
     // dcs_param

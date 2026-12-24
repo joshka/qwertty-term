@@ -2,51 +2,42 @@
 
 use crate::osc::Command;
 
-/// Parse OSC 8. Port of `hyperlink.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
-    // data is "<key=value:key=value:...>;<uri>".
-    let s = data.find(';')?;
-    let uri = &data[s + 1..];
-    let kvs = &data[..s];
+/// Parse OSC 8. Port of `hyperlink.zig` `parse`. The id and URI are kept as
+/// raw bytes, which need not be UTF-8.
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    // `<key=value:key=value:...>;<uri>`
+    let data = rest.strip_prefix(b";")?;
+    let sep = data.iter().position(|b| *b == b';')?;
+    let (mut options, uri) = (&data[..sep], &data[sep + 1..]);
 
-    let mut id: Option<String> = None;
-    for kv in kvs.split(':') {
-        // A completely empty segment (from a leading/trailing/doubled
-        // colon) has no '=' and is just skipped, per the Zig source's
-        // "break" on missing '=' -- but note Zig's loop actually keys off
-        // NUL-terminator positions from a mutated buffer; the equivalent
-        // observable behavior here is: split on ':', and for each
-        // non-empty segment, split on the first '=' to get key/value.
-        if kv.is_empty() {
-            continue;
-        }
-        let Some(eq) = kv.find('=') else {
-            // Incomplete key (no '='): logged and ignored in Zig once it
-            // fails to find '=' -- but Zig's loop actually *stops*
-            // iterating entirely at that point (`orelse break`). Match
-            // that: an incomplete key ends kv parsing right there.
+    let mut id: Option<&[u8]> = None;
+    while !options.is_empty() {
+        // Zig looks for the end of an option after its first byte. An empty
+        // one therefore joins the next, whose key is then unknown.
+        let end = options[1..]
+            .iter()
+            .position(|b| *b == b':')
+            .map_or(options.len(), |i| i + 1);
+        let option = &options[..end];
+        // An option without `=` ends the list.
+        let Some(eq) = option.iter().position(|b| *b == b'=') else {
             break;
         };
-        let key = &kv[..eq];
-        let value = &kv[eq + 1..];
-        if key == "id" && !value.is_empty() {
-            id = Some(value.to_string());
+        let (key, value) = (&option[..eq], &option[eq + 1..]);
+        if key == b"id" && !value.is_empty() {
+            id = Some(value);
         }
-        // else: unknown key, logged and ignored.
+        options = options.get(end + 1..).unwrap_or_default();
     }
 
-    if uri.is_empty() {
-        if id.is_some() {
-            return None;
-        }
-        return Some(Command::HyperlinkEnd);
+    match (uri, id) {
+        (b"", Some(_)) => None,
+        (b"", None) => Some(Command::HyperlinkEnd),
+        _ => Some(Command::HyperlinkStart {
+            id: id.map(<[u8]>::to_vec),
+            uri: uri.to_vec(),
+        }),
     }
-
-    Some(Command::HyperlinkStart {
-        id,
-        uri: uri.to_string(),
-    })
 }
 
 #[cfg(test)]
@@ -69,7 +60,7 @@ mod tests {
             run("8;;http://example.com"),
             Some(Command::HyperlinkStart {
                 id: None,
-                uri: "http://example.com".to_string()
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -80,8 +71,8 @@ mod tests {
         assert_eq!(
             run("8;id=foo;http://example.com"),
             Some(Command::HyperlinkStart {
-                id: Some("foo".to_string()),
-                uri: "http://example.com".to_string()
+                id: Some(b"foo".to_vec()),
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -93,7 +84,7 @@ mod tests {
             run("8;id=;http://example.com"),
             Some(Command::HyperlinkStart {
                 id: None,
-                uri: "http://example.com".to_string()
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -105,7 +96,7 @@ mod tests {
             run("8;id;http://example.com"),
             Some(Command::HyperlinkStart {
                 id: None,
-                uri: "http://example.com".to_string()
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -117,7 +108,7 @@ mod tests {
             run("8;=value;http://example.com"),
             Some(Command::HyperlinkStart {
                 id: None,
-                uri: "http://example.com".to_string()
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -128,8 +119,8 @@ mod tests {
         assert_eq!(
             run("8;=value:id=foo;http://example.com"),
             Some(Command::HyperlinkStart {
-                id: Some("foo".to_string()),
-                uri: "http://example.com".to_string()
+                id: Some(b"foo".to_vec()),
+                uri: b"http://example.com".to_vec()
             })
         );
     }
@@ -144,5 +135,34 @@ mod tests {
     #[test]
     fn osc_8_hyperlink_end() {
         assert_eq!(run("8;;"), Some(Command::HyperlinkEnd));
+    }
+
+    // Zig has no test for this.
+    #[test]
+    fn osc_8_invalid_utf8_is_kept() {
+        let mut p = osc::Parser::new();
+        p.next_slice(b"8;id=\xfe;http://\xff/\xc3");
+        assert_eq!(
+            p.end(Some(0x1b)),
+            Some(Command::HyperlinkStart {
+                id: Some(b"\xfe".to_vec()),
+                uri: b"http://\xff/\xc3".to_vec()
+            })
+        );
+    }
+
+    // Zig has no test for this. An empty option hides the one after it.
+    #[test]
+    fn osc_8_empty_options() {
+        let id = |options: &str| match run(&format!("8;{options};x")) {
+            Some(Command::HyperlinkStart { id, .. }) => id,
+            other => panic!("{options:?}: {other:?}"),
+        };
+        for options in ["id=a:", "id=a::", "k=v:id=a", "id=a::id=b", "id=a:k:id=b"] {
+            assert_eq!(id(options), Some(b"a".to_vec()), "{options:?}");
+        }
+        for options in ["", ":", "::", ":id=a", "k=v::id=a"] {
+            assert_eq!(id(options), None, "{options:?}");
+        }
     }
 }

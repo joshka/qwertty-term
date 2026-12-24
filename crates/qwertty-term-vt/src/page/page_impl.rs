@@ -39,6 +39,8 @@ pub use super::bitmap::OutOfMemory;
 
 /// Codepoints per grapheme chunk. Skin-tone emoji and combiners usually fit.
 const GRAPHEME_CHUNK_LEN: usize = 4;
+/// Maximum number of additional codepoints stored per cell.
+pub const GRAPHEME_MAX_LEN: usize = 64;
 /// Grapheme chunk size in bytes (`u21` is `u32` here, so 16 bytes).
 const GRAPHEME_CHUNK: usize = GRAPHEME_CHUNK_LEN * size_of::<u32>();
 type GraphemeAlloc = BitmapAllocator<GRAPHEME_CHUNK>;
@@ -57,7 +59,7 @@ pub const STRING_BYTES_DEFAULT: u32 = (64 * STRING_CHUNK) as u32;
 /// Default number of hyperlinks supported.
 const HYPERLINK_COUNT_DEFAULT: usize = 4;
 /// Cells per hyperlink entry for map sizing (a link may span many cells).
-const HYPERLINK_CELL_MULTIPLIER: usize = 16;
+pub const HYPERLINK_CELL_MULTIPLIER: usize = 16;
 
 /// `size_of` a hyperlink set item, used to size `hyperlink_bytes`.
 fn hyperlink_item_size() -> usize {
@@ -71,17 +73,30 @@ const fn align_backward(v: usize, align: usize) -> usize {
     v & !(align - 1)
 }
 
-/// The OS page size we align the total allocation to. Fixed at 4 KiB — matches
-/// `std.heap.page_size_min` on the platforms we target and keeps layout math
-/// deterministic across hosts (Miri included).
-const PAGE_SIZE_MIN: usize = 4096;
+/// Match Zig's std.heap.page_size_min for native macOS and Linux.
+const PAGE_SIZE_MIN: usize = if cfg!(all(target_vendor = "apple", target_arch = "aarch64")) {
+    16 * 1024
+} else {
+    4096
+};
+
+/// Zig's std.atomic.cache_line on the supported CPU families.
+const CELLS_ALIGN: usize = if cfg!(any(
+    target_arch = "aarch64",
+    target_arch = "x86_64",
+    target_arch = "powerpc64"
+)) {
+    128
+} else {
+    64
+};
 
 // ---- Row (page.zig:1907) ----
 
 /// A row: an offset to its cells plus per-row flags. Port of `page.zig` `Row`
 /// (`packed struct(u64)`); `#[repr(transparent)]` over `u64`, LSB-first bit
 /// layout, so zero = valid empty and byte copies survive.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(transparent)]
 pub struct Row(u64);
 
@@ -94,10 +109,23 @@ pub enum SemanticPrompt {
     PromptContinuation = 2,
 }
 
+impl SemanticPrompt {
+    /// Prefer a prompt start over a continuation when merging rows.
+    pub fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Prompt, _) | (_, Self::Prompt) => Self::Prompt,
+            (Self::PromptContinuation, _) | (_, Self::PromptContinuation) => {
+                Self::PromptContinuation
+            }
+            _ => Self::None,
+        }
+    }
+}
+
 impl Row {
     // Bit layout (LSB first): cells:u32, wrap, wrap_continuation, grapheme,
     // styled, hyperlink, semantic_prompt:u2, kitty_virtual_placeholder, dirty,
-    // pad:u23.
+    // blank, pad:u22.
     const CELLS_MASK: u64 = 0xFFFF_FFFF;
     const WRAP: u64 = 1 << 32;
     const WRAP_CONT: u64 = 1 << 33;
@@ -107,6 +135,7 @@ impl Row {
     const SEM_PROMPT_SHIFT: u64 = 37; // 2 bits
     const KITTY_PLACEHOLDER: u64 = 1 << 39;
     const DIRTY: u64 = 1 << 40;
+    const BLANK: u64 = 1 << 41;
 
     #[inline]
     fn new_with_cells(cells: Offset<Cell>) -> Self {
@@ -187,9 +216,39 @@ impl Row {
     pub fn dirty(self) -> bool {
         self.flag(Self::DIRTY)
     }
+    /// Set only the dirty flag. Code that writes to the cells calls
+    /// [`Row::mark_written`] instead, because the row is then no longer blank.
     #[inline]
     pub fn set_dirty(&mut self, v: bool) {
         self.set_flag(Self::DIRTY, v);
+    }
+
+    /// A conservative hint that all cells are zero and the row owns no resources.
+    #[inline]
+    pub fn blank(self) -> bool {
+        self.flag(Self::BLANK)
+    }
+
+    #[inline]
+    pub fn set_blank(&mut self, v: bool) {
+        self.set_flag(Self::BLANK, v);
+    }
+
+    #[inline]
+    pub fn mark_written(&mut self) {
+        self.0 = (self.0 | Self::DIRTY) & !Self::BLANK;
+    }
+
+    /// Record that this row has already been zeroed.
+    #[inline]
+    pub fn mark_cleared(&mut self) {
+        self.0 |= Self::DIRTY | Self::BLANK;
+    }
+
+    /// Reset metadata after releasing any managed cells.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.0 = (self.0 & Self::CELLS_MASK) | Self::DIRTY;
     }
     #[inline]
     pub fn semantic_prompt(self) -> SemanticPrompt {
@@ -209,6 +268,12 @@ impl Row {
     #[inline]
     pub fn cval(self) -> u64 {
         self.0
+    }
+
+    /// Reconstruct a row from its raw bits. The inverse of [`Row::cval`].
+    #[inline]
+    pub const fn from_cval(bits: u64) -> Self {
+        Row(bits)
     }
 
     /// True if this row has managed memory (graphemes/styles/hyperlinks). Port
@@ -256,7 +321,7 @@ pub enum SemanticContent {
 /// Bit layout (LSB first): content_tag:u2, content:u24 (codepoint u21 |
 /// palette u8 | rgb 24), style_id:u16, wide:u2, protected:1, hyperlink:1,
 /// semantic_content:u2, pad:u16.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(transparent)]
 pub struct Cell(u64);
 
@@ -269,6 +334,9 @@ impl Cell {
     const HYPERLINK: u64 = 1 << 45;
     const SEM_SHIFT: u64 = 46; // 2 bits
 
+    const CODEPOINT_BITS: u64 = 0x1F_FFFF << Self::CONTENT_SHIFT;
+    const BG_TAG_BIT: u64 = 2 << Self::TAG_SHIFT;
+    const NON_EMPTY_BITS: u64 = Self::CODEPOINT_BITS | Self::BG_TAG_BIT | (3 << Self::WIDE_SHIFT);
     const CONTENT_MASK: u64 = 0xFF_FFFF; // 24 bits
     const STYLE_MASK: u64 = 0xFFFF;
 
@@ -296,7 +364,7 @@ impl Cell {
     /// (`Terminal::print_slice`), which builds cell bit patterns from a
     /// template + codepoint shift exactly like upstream `printSliceFill`.
     #[inline]
-    pub(crate) const fn from_cval(bits: u64) -> Self {
+    pub const fn from_cval(bits: u64) -> Self {
         Cell(bits)
     }
 
@@ -485,6 +553,20 @@ impl Cell {
         }
     }
 
+    /// A background color alone is blank, but a wide spacer is significant.
+    #[inline]
+    pub fn is_blank(self) -> bool {
+        !self.has_text() && self.wide() == Wide::Narrow
+    }
+
+    #[inline]
+    pub fn is_empty_all(cells: &[Cell]) -> bool {
+        cells.chunks(8).all(|group| {
+            let bits = group.iter().fold(0, |bits, cell| bits | cell.0);
+            bits & Self::NON_EMPTY_BITS == 0
+        })
+    }
+
     /// True if the cell holds a multi-codepoint grapheme. Port of `hasGrapheme`.
     #[inline]
     pub fn has_grapheme(self) -> bool {
@@ -495,7 +577,12 @@ impl Cell {
     /// (`page.zig`). Used by PageList's trailing-blank-row trimming.
     #[inline]
     pub fn has_text_any(cells: &[Cell]) -> bool {
-        cells.iter().any(|c| c.has_text())
+        cells.chunks(8).any(|group| {
+            let bits = group.iter().fold(0, |bits, cell| bits | cell.0);
+            // Only background cells can have nonzero data without text.
+            bits & Self::CODEPOINT_BITS != 0
+                && (bits & Self::BG_TAG_BIT == 0 || group.iter().any(|cell| cell.has_text()))
+        })
     }
 }
 
@@ -515,6 +602,8 @@ pub struct Capacity {
     pub rows: CellCountInt,
     pub styles: StyleCountInt,
     pub hyperlink_bytes: HyperlinkCountInt,
+    /// Linked cells, independent of the number of distinct hyperlinks.
+    pub hyperlink_cells: HyperlinkCountInt,
     pub grapheme_bytes: GraphemeBytesInt,
     pub string_bytes: StringBytesInt,
 }
@@ -528,6 +617,8 @@ impl Capacity {
             rows,
             styles: 16,
             hyperlink_bytes: (HYPERLINK_COUNT_DEFAULT * hyperlink_item_size()) as HyperlinkCountInt,
+            hyperlink_cells: (HYPERLINK_COUNT_DEFAULT * HYPERLINK_CELL_MULTIPLIER)
+                as HyperlinkCountInt,
             grapheme_bytes: GRAPHEME_BYTES_DEFAULT,
             string_bytes: STRING_BYTES_DEFAULT,
         }
@@ -541,6 +632,8 @@ impl Capacity {
             rows: 215,
             styles: 128,
             hyperlink_bytes: (HYPERLINK_COUNT_DEFAULT * hyperlink_item_size()) as HyperlinkCountInt,
+            hyperlink_cells: (HYPERLINK_COUNT_DEFAULT * HYPERLINK_CELL_MULTIPLIER)
+                as HyperlinkCountInt,
             grapheme_bytes: if cfg!(test) { 512 } else { 8192 },
             string_bytes: STRING_BYTES_DEFAULT,
         }
@@ -549,64 +642,51 @@ impl Capacity {
     /// Max columns that still fit at least one row without growing memory. Port
     /// of `Capacity.maxCols`.
     pub fn max_cols(self) -> Option<CellCountInt> {
-        let available_bits = self.available_bits_for_grid();
-        let row_bits = 64usize; // @bitSizeOf(Row)
-        if available_bits <= row_bits {
-            return None;
-        }
-        let remaining = available_bits - row_bits;
-        let max = remaining / 64; // @bitSizeOf(Cell)
-        Some((CellCountInt::MAX as usize).min(max) as CellCountInt)
-    }
-
-    /// Adjust `cols` while holding total size constant, trading rows. Port of
-    /// `Capacity.adjust`.
-    pub fn adjust_cols(self, cols: CellCountInt) -> Result<Capacity, OutOfMemory> {
-        let available_bits = self.available_bits_for_grid();
-        let bits_per_row = 64usize + 64usize * cols as usize; // Row + cols*Cell
-        let new_rows = available_bits / bits_per_row;
-        if new_rows == 0 {
-            return Err(OutOfMemory);
-        }
-        let mut adjusted = self;
-        adjusted.cols = cols;
-        adjusted.rows = new_rows as CellCountInt;
-        Ok(adjusted)
-    }
-
-    /// Bits available for rows+cells, found by laying the meta sections
-    /// backward from the total size. Port of `availableBitsForGrid`.
-    fn available_bits_for_grid(self) -> usize {
-        // Requires no gap between rows and cells (Row size % Cell align == 0).
-        debug_assert_eq!(size_of::<Row>() % align_of::<Cell>(), 0);
         let l = Layout::compute(self);
-
-        let hyperlink_map_start = align_backward(
-            l.total_size - l.hyperlink_map_layout.total_size,
-            GraphemeMap::base_align(),
-        );
-        let hyperlink_set_start = align_backward(
-            hyperlink_map_start - l.hyperlink_set_layout.total_size,
-            HyperlinkSet::base_align(),
-        );
-        let string_alloc_start = align_backward(
-            hyperlink_set_start - l.string_alloc_layout.total_size,
-            StringAlloc::BASE_ALIGN,
-        );
-        let grapheme_map_start = align_backward(
-            string_alloc_start - l.grapheme_map_layout.total_size,
-            GraphemeMap::base_align(),
-        );
-        let grapheme_alloc_start = align_backward(
-            grapheme_map_start - l.grapheme_alloc_layout.total_size,
-            GraphemeAlloc::BASE_ALIGN,
-        );
-        let styles_start = align_backward(
-            grapheme_alloc_start - l.styles_layout.total_size,
-            StyleSet::base_align(),
-        );
-        styles_start * 8
+        let available = align_backward(l.total_size - l.meta_size, Layout::meta_align());
+        let row_region = align_forward(size_of::<Row>(), CELLS_ALIGN);
+        let cols = available.checked_sub(row_region)? / size_of::<Cell>();
+        (cols > 0).then_some(cols.min(CellCountInt::MAX as usize) as CellCountInt)
     }
+
+    /// Trade rows for columns without increasing the allocation size.
+    pub fn adjust_cols(self, cols: CellCountInt) -> Result<Capacity, OutOfMemory> {
+        Self { cols, ..self }
+            .fit_rows(Layout::compute(self).total_size)
+            .ok_or(OutOfMemory)
+    }
+
+    /// Fit the largest whole row count in a fixed allocation. Padding before
+    /// the cells depends on the row count, so verify the initial estimate.
+    pub fn fit_rows(mut self, total_size: usize) -> Option<Self> {
+        let available = total_size.checked_sub(Layout::compute(self).meta_size)?;
+        let bytes_per_row = size_of::<Row>() + size_of::<Cell>() * self.cols as usize;
+        self.rows = (available / bytes_per_row).min(CellCountInt::MAX as usize) as CellCountInt;
+        while self.rows > 0 {
+            if Layout::compute(self).total_size <= total_size {
+                return Some(self);
+            }
+            self.rows -= 1;
+        }
+        None
+    }
+}
+
+/// Storage in use and available in one page dimension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Amount {
+    pub used: usize,
+    pub capacity: usize,
+}
+
+/// Side table utilization without walking the grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Usage {
+    pub styles: Amount,
+    pub grapheme_bytes: Amount,
+    pub string_bytes: Amount,
+    pub hyperlink_set: Amount,
+    pub hyperlink_map: Amount,
 }
 
 // ---- Layout (page.zig:1681-1776) ----
@@ -616,6 +696,7 @@ impl Capacity {
 #[derive(Clone, Copy)]
 pub struct Layout {
     pub total_size: usize,
+    meta_size: usize,
     rows_start: usize,
     cells_start: usize,
     styles_start: usize,
@@ -634,6 +715,15 @@ pub struct Layout {
 }
 
 impl Layout {
+    fn meta_align() -> usize {
+        StyleSet::base_align()
+            .max(GraphemeAlloc::BASE_ALIGN)
+            .max(GraphemeMap::base_align())
+            .max(StringAlloc::BASE_ALIGN)
+            .max(HyperlinkSet::base_align())
+            .max(hyperlink::Map::base_align())
+    }
+
     /// Compute the layout for a capacity. Port of `Page.layout`.
     pub fn compute(cap: Capacity) -> Layout {
         let rows_count = cap.rows as usize;
@@ -641,11 +731,11 @@ impl Layout {
         let rows_end = rows_start + rows_count * size_of::<Row>();
 
         let cells_count = cap.cols as usize * cap.rows as usize;
-        let cells_start = align_forward(rows_end, align_of::<Cell>());
+        let cells_start = align_forward(rows_end, CELLS_ALIGN);
         let cells_end = cells_start + cells_count * size_of::<Cell>();
 
         let styles_layout = StyleSet::layout(cap.styles as usize);
-        let styles_start = align_forward(cells_end, StyleSet::base_align());
+        let styles_start = align_forward(cells_end, Self::meta_align());
         let styles_end = styles_start + styles_layout.total_size;
 
         let grapheme_alloc_layout = GraphemeAlloc::layout(cap.grapheme_bytes as usize);
@@ -671,17 +761,8 @@ impl Layout {
         let hyperlink_set_start = align_forward(string_alloc_end, HyperlinkSet::base_align());
         let hyperlink_set_end = hyperlink_set_start + hyperlink_set_layout.total_size;
 
-        // Request the raw entry count; the map layout adds the load-factor
-        // headroom and rounds the raw slot count to a power of two (avoiding a
-        // redundant pre-rounding — upstream `7e14347c1`).
-        let hyperlink_map_count: u32 = if hyperlink_count == 0 {
-            0
-        } else {
-            (hyperlink_count * HYPERLINK_CELL_MULTIPLIER)
-                .try_into()
-                .unwrap_or(u32::MAX)
-        };
-        let hyperlink_map_layout = hyperlink::Map::layout_for_size(hyperlink_map_count);
+        // Map layout adds load-factor headroom and rounds up exactly once.
+        let hyperlink_map_layout = hyperlink::Map::layout_for_size(cap.hyperlink_cells.into());
         let hyperlink_map_start = align_forward(hyperlink_set_end, hyperlink::Map::base_align());
         let hyperlink_map_end = hyperlink_map_start + hyperlink_map_layout.total_size;
 
@@ -689,6 +770,7 @@ impl Layout {
 
         Layout {
             total_size,
+            meta_size: hyperlink_map_end - styles_start,
             rows_start,
             cells_start,
             styles_start,
@@ -756,6 +838,7 @@ pub enum ReflowManagedError {
     Styles,
     GraphemeBytes,
     HyperlinkBytes,
+    HyperlinkCells,
     StringBytes,
     Rehash,
 }
@@ -763,6 +846,7 @@ pub enum ReflowManagedError {
 /// Page integrity violations. Port of `page.zig` `IntegrityError`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrityError {
+    BlankRowHasContent,
     ZeroRowCount,
     ZeroColCount,
     MissingGraphemeData,
@@ -833,6 +917,20 @@ impl Drop for Page {
     }
 }
 
+/// The number of leading cells with the style `id`, checked in blocks so that the
+/// check vectorizes.
+#[inline]
+fn style_run_len(cells: &[Cell], id: style::Id) -> usize {
+    let mut n = 0;
+    for block in cells.chunks_exact(8) {
+        if !block.iter().fold(true, |all, c| all & (c.style_id() == id)) {
+            break;
+        }
+        n += block.len();
+    }
+    n + cells[n..].iter().take_while(|c| c.style_id() == id).count()
+}
+
 impl Page {
     /// The page's base memory pointer (immutable view). Used by hyperlink
     /// hashing/eql which chase offsets.
@@ -853,7 +951,7 @@ impl Page {
         self.mem
     }
 
-    /// The byte length of this page's backing memory (its layout total size).
+    /// Bytes retained by this page, including any unused pool tail.
     #[inline]
     pub fn byte_len(&self) -> usize {
         self.mem_len
@@ -862,15 +960,21 @@ impl Page {
     /// Allocate a new page with page-aligned zeroed backing memory. Port of
     /// `Page.init`.
     pub fn init(cap: Capacity) -> Page {
+        Self::init_at_least(cap, 0)
+    }
+
+    /// PageList pool items retain a full standard allocation even when
+    /// the requested layout uses only a prefix of it.
+    pub(crate) fn init_at_least(cap: Capacity, minimum: usize) -> Page {
         let l = Layout::compute(cap);
-        debug_assert_eq!(l.total_size % PAGE_SIZE_MIN, 0);
+        let len = l.total_size.max(minimum);
+        assert!(len <= super::size::MAX_PAGE_SIZE && len > 0 && len.is_multiple_of(PAGE_SIZE_MIN));
         // SAFETY: total_size is a nonzero multiple of PAGE_SIZE_MIN.
-        let backing = unsafe {
-            alloc_zeroed(AllocLayout::from_size_align(l.total_size, PAGE_SIZE_MIN).unwrap())
-        };
+        let backing =
+            unsafe { alloc_zeroed(AllocLayout::from_size_align(len, PAGE_SIZE_MIN).unwrap()) };
         assert!(!backing.is_null(), "page backing allocation failed");
         // SAFETY: backing is `total_size` zeroed, page-aligned bytes we own.
-        unsafe { Page::init_buf(backing, l.total_size, l, true) }
+        unsafe { Page::init_buf(backing, len, l, true) }
     }
 
     /// Initialize a page into caller-provided backing memory. Port of
@@ -900,21 +1004,30 @@ impl Page {
         }
 
         // SAFETY: each sub-region is disjoint and sized per the layout.
-        let styles =
-            unsafe { StyleSet::init(buf.add(l.styles_start), l.styles_layout, StyleContext) };
-        let string_alloc =
-            unsafe { StringAlloc::init(buf.add(l.string_alloc_start), &l.string_alloc_layout) };
-        let grapheme_alloc = unsafe {
-            GraphemeAlloc::init(buf.add(l.grapheme_alloc_start), &l.grapheme_alloc_layout)
+        let styles = unsafe {
+            StyleSet::init_assume_zeroed(buf.add(l.styles_start), l.styles_layout, StyleContext)
         };
-        let grapheme_map =
-            unsafe { GraphemeMap::init(buf.add(l.grapheme_map_start), &l.grapheme_map_layout) };
+        let string_alloc = unsafe {
+            StringAlloc::init_assume_zeroed(buf.add(l.string_alloc_start), &l.string_alloc_layout)
+        };
+        let grapheme_alloc = unsafe {
+            GraphemeAlloc::init_assume_zeroed(
+                buf.add(l.grapheme_alloc_start),
+                &l.grapheme_alloc_layout,
+            )
+        };
+        let grapheme_map = unsafe {
+            GraphemeMap::init_assume_zeroed(buf.add(l.grapheme_map_start), &l.grapheme_map_layout)
+        };
         let hyperlink_map = unsafe {
-            hyperlink::Map::init(buf.add(l.hyperlink_map_start), &l.hyperlink_map_layout)
+            hyperlink::Map::init_assume_zeroed(
+                buf.add(l.hyperlink_map_start),
+                &l.hyperlink_map_layout,
+            )
         };
         // Hyperlink set context is (re)bound per-operation; init null.
         let hyperlink_set = unsafe {
-            HyperlinkSet::init(
+            HyperlinkSet::init_assume_zeroed(
                 buf.add(l.hyperlink_set_start),
                 l.hyperlink_set_layout,
                 HyperlinkContext::null(),
@@ -946,13 +1059,19 @@ impl Page {
     /// Reinitialize the page with the same capacity (zero + init_buf). Port of
     /// `Page.reinit`.
     pub fn reinit(&mut self) {
+        self.reinit_with_capacity(self.capacity);
+    }
+
+    /// Reuse this allocation for a new layout that fits.
+    pub fn reinit_with_capacity(&mut self, cap: Capacity) {
+        let l = Layout::compute(cap);
+        assert!(l.total_size <= self.mem_len);
         // SAFETY: we own mem_len zeroable bytes. We overwrite `*self` with
         // `ptr::write` (no Drop) because Drop would free the very memory the
         // rebuilt page reuses — a use-after-free. This mirrors Zig's
         // `self.* = initBuf(...)`, which runs no destructor.
         unsafe {
             std::ptr::write_bytes(self.mem, 0, self.mem_len);
-            let l = Layout::compute(self.capacity);
             let owned = self.owned;
             let mem = self.mem;
             let len = self.mem_len;
@@ -1025,6 +1144,12 @@ impl Page {
             let rows = self.rows.ptr(self.mem);
             for y in 0..self.size.rows as usize {
                 let row = rows.add(y);
+                if (*row).blank()
+                    && ((*row).managed_memory()
+                        || (&*self.get_cells(row)).iter().any(|cell| !cell.is_zero()))
+                {
+                    return Err(IntegrityError::BlankRowHasContent);
+                }
                 let graphemes_start = graphemes_seen;
                 let cells = (*row).cells().ptr(self.mem);
                 for x in 0..self.size.cols as usize {
@@ -1215,6 +1340,46 @@ impl Page {
     ///
     /// `row` must be a valid row of this page and `left <= end <= cols`.
     pub unsafe fn clear_cells(&mut self, row: *mut Row, left: usize, end: usize) {
+        // SAFETY: row and range are valid, and zero has no managed state.
+        unsafe { self.clear_cells_with_blank(row, left, end, Cell::default()) }
+    }
+
+    /// Recycle the row, keeping its cells offset and clearing all flags
+    /// except dirty and blank.
+    ///
+    /// # Safety
+    ///
+    /// The row must belong to this page.
+    pub unsafe fn reset_row(&mut self, row: *mut Row) {
+        // SAFETY: the full row lies within the page.
+        unsafe {
+            self.clear_cells(row, 0, self.size.cols as usize);
+            (*row).reset();
+            (*row).mark_cleared();
+        }
+    }
+
+    /// Clear a range using the cursor's blank cell.
+    ///
+    /// # Safety
+    ///
+    /// The row and range must be valid for this page. The blank must carry
+    /// no managed memory.
+    pub unsafe fn clear_cells_with_blank(
+        &mut self,
+        row: *mut Row,
+        left: usize,
+        end: usize,
+        blank: Cell,
+    ) {
+        // SAFETY: the caller supplies a live row. A known blank owns no
+        // managed data and only a zero fill leaves its cells unchanged.
+        if left == end || (blank.is_zero() && unsafe { (*row).blank() }) {
+            return;
+        }
+        // While releasing managed cells the row may contain only one half
+        // of a wide character. Verify the complete replacement as a unit.
+        self.pause_integrity_checks(true);
         // SAFETY: row valid per caller contract.
         unsafe {
             let mem = self.mem;
@@ -1259,47 +1424,37 @@ impl Page {
                 // ref_count >= n contract holds by construction: every cell
                 // in the run held a reference. Port of upstream Screen.zig
                 // clearCells (8d663a76e).
+                let mut released = false;
                 let mut i = left;
                 while i < end {
-                    let id = (*cells_base.add(i)).style_id();
-                    if id == style::DEFAULT_ID {
-                        i += 1;
-                        continue;
+                    let cells = std::slice::from_raw_parts(cells_base.add(i), end - i);
+                    let id = cells[0].style_id();
+                    let len = style_run_len(cells, id);
+                    if id != style::DEFAULT_ID {
+                        self.styles
+                            .release_multiple(mem, id, SetId::from_usize(len));
+                        released = true;
                     }
-                    let mut j = i + 1;
-                    while j < end && (*cells_base.add(j)).style_id() == id {
-                        j += 1;
-                    }
-                    self.styles
-                        .release_multiple(mem, id, SetId::from_usize(j - i));
-                    i = j;
+                    i += len;
                 }
                 if full_row {
                     (*row).set_styled(false);
-                } else {
+                } else if !released {
+                    // A scan before the fill would still see any IDs just released.
                     self.update_row_styled_flag(row);
                 }
             }
 
-            // kitty placeholder recompute (only on full-row clears).
-            if (*row).kitty_virtual_placeholder() && full_row {
-                let mut any = false;
-                for i in left..end {
-                    if (*cells_base.add(i)).codepoint() == KITTY_PLACEHOLDER {
-                        any = true;
-                        break;
-                    }
-                }
-                if !any {
-                    (*row).set_kitty_virtual_placeholder(false);
-                }
+            if full_row {
+                (*row).set_kitty_virtual_placeholder(false);
+                (*row).set_blank(blank.is_zero());
+            } else if !blank.is_zero() {
+                (*row).set_blank(false);
             }
 
-            // Zero the cells.
-            for i in left..end {
-                cells_base.add(i).write(Cell(0));
-            }
+            std::slice::from_raw_parts_mut(cells_base.add(left), len).fill(blank);
         }
+        self.pause_integrity_checks(false);
         self.assert_integrity();
     }
 
@@ -1313,18 +1468,8 @@ impl Page {
     /// `row` valid for this page; `[left, end)` in bounds; `blank` must carry no
     /// managed memory (grapheme/style/hyperlink) — it is written raw.
     pub unsafe fn fill_cells(&mut self, row: *mut Row, left: usize, end: usize, blank: Cell) {
-        // SAFETY: delegated to clear_cells for the release + flag recompute; the
-        // fill afterwards only overwrites the just-cleared range.
-        unsafe {
-            self.pause_integrity_checks(true);
-            self.clear_cells(row, left, end);
-            let cells_base = (*row).cells().ptr(self.mem);
-            for i in left..end {
-                cells_base.add(i).write(blank);
-            }
-            self.pause_integrity_checks(false);
-        }
-        self.assert_integrity();
+        // SAFETY: the row, range and blank meet the same contract.
+        unsafe { self.clear_cells_with_blank(row, left, end, blank) }
     }
 
     // ---- grapheme ops (page.zig:1486-1660) ----
@@ -1351,6 +1496,7 @@ impl Page {
             let cell_offset = get_offset(mem, cell);
             let mut map = self.grapheme_map.map(mem);
 
+            let cps = &cps[..cps.len().min(GRAPHEME_MAX_LEN)];
             let slice = self
                 .grapheme_alloc
                 .alloc::<u32>(mem, cps.len())
@@ -1368,6 +1514,7 @@ impl Page {
             map.put_assume_capacity_no_clobber(cell_offset, val);
 
             (*cell).set_content_tag(ContentTag::CodepointGrapheme);
+            (*row).set_blank(false);
             (*row).set_grapheme(true);
         }
         self.assert_integrity();
@@ -1409,6 +1556,7 @@ impl Page {
                     },
                 );
                 (*cell).set_content_tag(ContentTag::CodepointGrapheme);
+                (*row).set_blank(false);
                 (*row).set_grapheme(true);
                 self.assert_integrity();
                 return Ok(());
@@ -1417,6 +1565,9 @@ impl Page {
             debug_assert!((*row).grapheme());
             let slice_ptr = map.get_ptr(&cell_offset).unwrap();
 
+            if (*slice_ptr).len >= GRAPHEME_MAX_LEN {
+                return Ok(());
+            }
             // Fast path: spare space in the last chunk.
             if !(*slice_ptr).len.is_multiple_of(GRAPHEME_CHUNK_LEN) {
                 let cps = (*slice_ptr).offset.ptr(mem);
@@ -1470,8 +1621,7 @@ impl Page {
             let src_offset = get_offset(mem, src);
             let dst_offset = get_offset(mem, dst);
             let mut map = self.grapheme_map.map(mem);
-            let value = map.get(&src_offset).unwrap();
-            map.remove(&src_offset);
+            let value = map.fetch_remove(&src_offset).unwrap();
             map.put_assume_capacity_no_clobber(dst_offset, value);
         }
     }
@@ -1483,9 +1633,8 @@ impl Page {
             let mem = self.mem;
             let cell_offset = get_offset(mem, cell);
             let mut map = self.grapheme_map.map(mem);
-            let slice = map.get(&cell_offset).unwrap();
+            let slice = map.fetch_remove(&cell_offset).unwrap();
             self.grapheme_alloc.free(mem, slice);
-            map.remove(&cell_offset);
             (*cell).set_content_tag(ContentTag::Codepoint);
         }
         self.assert_integrity();
@@ -1584,12 +1733,11 @@ impl Page {
             let mem = self.mem;
             let cell_offset = get_offset(mem, cell);
             let mut map = self.hyperlink_map.map(mem);
-            let Some(id) = map.get(&cell_offset) else {
+            let Some(id) = map.fetch_remove(&cell_offset) else {
                 return;
             };
             self.bind_hyperlink_ctx();
             self.hyperlink_set.release(mem, id);
-            map.remove(&cell_offset);
             (*cell).set_hyperlink(false);
         }
         self.assert_integrity();
@@ -1645,6 +1793,7 @@ impl Page {
             *gop.value_ptr = id;
             (*cell).set_hyperlink(true);
             (*row).set_hyperlink(true);
+            (*row).set_blank(false);
         }
         self.assert_integrity();
         Ok(())
@@ -1659,8 +1808,7 @@ impl Page {
             let src_offset = get_offset(mem, src);
             let dst_offset = get_offset(mem, dst);
             let mut map = self.hyperlink_map.map(mem);
-            let value = map.get(&src_offset).unwrap();
-            map.remove(&src_offset);
+            let value = map.fetch_remove(&src_offset).unwrap();
             map.put_assume_capacity_no_clobber(dst_offset, value);
         }
     }
@@ -1677,6 +1825,32 @@ impl Page {
     pub fn hyperlink_capacity(&self) -> usize {
         // SAFETY: map region valid.
         unsafe { self.hyperlink_map.map(self.mem).max_load() as usize }
+    }
+
+    pub fn hyperlink_cells_free(&self) -> usize {
+        self.hyperlink_capacity() - self.hyperlink_count()
+    }
+
+    /// Record a run of fresh linked cells with a single refcount update.
+    ///
+    /// # Safety
+    ///
+    /// The cells must be in this row, newly flagged with no previous map
+    /// entries. The map must have room for the run and the ID must be live.
+    pub unsafe fn set_hyperlink_run(&mut self, row: *mut Row, cells: &[Cell], id: hyperlink::Id) {
+        debug_assert!(cells.len() <= self.hyperlink_cells_free());
+        // SAFETY: cells, row and ID meet the caller contract.
+        unsafe {
+            let mut map = self.hyperlink_map.map(self.mem);
+            for cell in cells {
+                map.put_assume_capacity_no_clobber(get_offset(self.mem, cell), id);
+            }
+            (*row).set_hyperlink(true);
+            (*row).set_blank(false);
+            self.hyperlink_set
+                .use_multiple(self.mem, id, cells.len() as hyperlink::Id);
+        }
+        self.assert_integrity();
     }
 
     /// Insert a hyperlink (URI + optional explicit id) into the page, returning
@@ -1697,10 +1871,7 @@ impl Page {
                 .alloc::<u8>(mem, uri.len())
                 .map_err(|_| InsertHyperlinkError::StringsOutOfMemory)?;
             uri_slice.slice_mut(mem).copy_from_slice(uri);
-            let page_uri = OffsetSlice {
-                offset: get_offset(mem, &uri_slice.slice(mem)[0]),
-                len: uri.len(),
-            };
+            let page_uri = uri_slice;
 
             let page_id = match id {
                 HyperlinkInsertId::Implicit(v) => EntryId::Implicit(v),
@@ -1713,10 +1884,7 @@ impl Page {
                         }
                     };
                     idslice.slice_mut(mem).copy_from_slice(idbytes);
-                    EntryId::Explicit(OffsetSlice {
-                        offset: get_offset(mem, &idslice.slice(mem)[0]),
-                        len: idbytes.len(),
-                    })
+                    EntryId::Explicit(idslice)
                 }
             };
 
@@ -1792,12 +1960,23 @@ impl Page {
             let src_base = (*src_row).cells().ptr(mem);
             let dst_base = (*dst_row).cells().ptr(mem);
 
-            if !(*src_row).managed_memory() {
-                for i in 0..len {
-                    dst_base
-                        .add(dst_left + i)
-                        .write(*src_base.add(src_left + i));
-                }
+            (*dst_row).set_blank(false);
+            let prompt = if len == self.size.cols as usize {
+                (*src_row).semantic_prompt()
+            } else {
+                (*dst_row)
+                    .semantic_prompt()
+                    .combine((*src_row).semantic_prompt())
+            };
+            (*dst_row).set_semantic_prompt(prompt);
+
+            // Styles travel with the cell. Only offset-keyed data and
+            // placeholders need per-cell work.
+            if !(*src_row).grapheme()
+                && !(*src_row).hyperlink()
+                && !(*src_row).kitty_virtual_placeholder()
+            {
+                std::ptr::copy(src_base.add(src_left), dst_base.add(dst_left), len);
             } else {
                 for i in 0..len {
                     let src = src_base.add(src_left + i);
@@ -1835,9 +2014,7 @@ impl Page {
             }
 
             // Zero source cells directly (do NOT clearCells: refs were moved).
-            for i in 0..len {
-                src_base.add(src_left + i).write(Cell(0));
-            }
+            std::ptr::write_bytes(src_base.add(src_left), 0, len);
             if len == self.size.cols as usize {
                 (*src_row).set_grapheme(false);
                 (*src_row).set_hyperlink(false);
@@ -1870,13 +2047,10 @@ impl Page {
                     // Both had graphemes, so we have to manually swap.
                     let src_offset = get_offset(mem, src);
                     let dst_offset = get_offset(mem, dst);
-                    let mut map = self.grapheme_map.map(mem);
-                    let src_value = map.get(&src_offset).unwrap();
-                    let dst_value = map.get(&dst_offset).unwrap();
-                    map.remove(&src_offset);
-                    map.remove(&dst_offset);
-                    map.put_assume_capacity_no_clobber(src_offset, dst_value);
-                    map.put_assume_capacity_no_clobber(dst_offset, src_value);
+                    let map = self.grapheme_map.map(mem);
+                    let src_value = map.get_ptr(&src_offset).unwrap();
+                    let dst_value = map.get_ptr(&dst_offset).unwrap();
+                    std::ptr::swap(src_value, dst_value);
                 }
             }
 
@@ -1890,13 +2064,10 @@ impl Page {
                     // Both had hyperlinks, so we have to manually swap.
                     let src_offset = get_offset(mem, src);
                     let dst_offset = get_offset(mem, dst);
-                    let mut map = self.hyperlink_map.map(mem);
-                    let src_value = map.get(&src_offset).unwrap();
-                    let dst_value = map.get(&dst_offset).unwrap();
-                    map.remove(&src_offset);
-                    map.remove(&dst_offset);
-                    map.put_assume_capacity_no_clobber(src_offset, dst_value);
-                    map.put_assume_capacity_no_clobber(dst_offset, src_value);
+                    let map = self.hyperlink_map.map(mem);
+                    let src_value = map.get_ptr(&src_offset).unwrap();
+                    let dst_value = map.get_ptr(&dst_offset).unwrap();
+                    std::ptr::swap(src_value, dst_value);
                 }
             }
 
@@ -1918,7 +2089,7 @@ impl Page {
         // SAFETY: row range in bounds per caller contract.
         unsafe {
             // Style and hyperlink IDs are both u16; reuse one bitset for both.
-            let mut id_seen = vec![false; u16::MAX as usize + 1];
+            let mut id_seen = [0u64; (u16::MAX as usize + 1) / 64];
             let mut grapheme_bytes = 0usize;
 
             // Pass 1: unique styles + grapheme bytes.
@@ -1928,7 +2099,8 @@ impl Page {
                 for x in 0..self.size.cols as usize {
                     let cell = base.add(x);
                     if (*cell).style_id() != style::DEFAULT_ID {
-                        id_seen[(*cell).style_id() as usize] = true;
+                        let id = (*cell).style_id() as usize;
+                        id_seen[id / 64] |= 1 << (id % 64);
                     }
                     if (*cell).has_grapheme()
                         && let Some(cps) = self.lookup_grapheme(cell)
@@ -1938,13 +2110,11 @@ impl Page {
                     }
                 }
             }
-            let unique_styles = id_seen.iter().filter(|&&b| b).count();
+            let unique_styles = id_seen.iter().map(|word| word.count_ones() as usize).sum();
             let styles_cap = StyleSet::capacity_for_count(unique_styles);
 
             // Pass 2: unique hyperlinks + string bytes + hyperlink cells.
-            for v in id_seen.iter_mut() {
-                *v = false;
-            }
+            id_seen.fill(0);
             let mut hyperlink_cells = 0usize;
             let mut string_bytes = 0usize;
             for y in y_start..y_end {
@@ -1955,9 +2125,9 @@ impl Page {
                     if (*cell).hyperlink() {
                         hyperlink_cells += 1;
                         if let Some(id) = self.lookup_hyperlink(cell)
-                            && !id_seen[id as usize]
+                            && id_seen[id as usize / 64] & (1 << (id % 64)) == 0
                         {
-                            id_seen[id as usize] = true;
+                            id_seen[id as usize / 64] |= 1 << (id % 64);
                             let entry = &*self.hyperlink_set_get(id);
                             string_bytes += StringAlloc::bytes_required::<u8>(entry.uri.len);
                             if let EntryId::Explicit(slice) = entry.id {
@@ -1967,22 +2137,48 @@ impl Page {
                     }
                 }
             }
-            let unique_links = id_seen.iter().filter(|&&b| b).count();
-            let hyperlink_set_cap = HyperlinkSet::capacity_for_count(unique_links);
-            let hyperlink_map_min = if hyperlink_cells == 0 {
-                0
-            } else {
-                hyperlink_cells.div_ceil(HYPERLINK_CELL_MULTIPLIER)
-            };
-            let hyperlink_cap = hyperlink_set_cap.max(hyperlink_map_min);
-
+            let unique_links = id_seen.iter().map(|word| word.count_ones() as usize).sum();
             Capacity {
                 cols: self.size.cols,
                 rows: (y_end - y_start) as CellCountInt,
                 styles: styles_cap as StyleCountInt,
                 grapheme_bytes: grapheme_bytes as GraphemeBytesInt,
-                hyperlink_bytes: (hyperlink_cap * hyperlink_item_size()) as HyperlinkCountInt,
+                hyperlink_bytes: Self::hyperlink_bytes_for_count(unique_links) as HyperlinkCountInt,
+                hyperlink_cells: hyperlink_cells.min(HyperlinkCountInt::MAX as usize)
+                    as HyperlinkCountInt,
                 string_bytes: string_bytes as StringBytesInt,
+            }
+        }
+    }
+
+    pub fn hyperlink_bytes_for_count(unique: usize) -> usize {
+        HyperlinkSet::capacity_for_count(unique) * hyperlink_item_size()
+    }
+
+    pub fn usage(&self) -> Usage {
+        // SAFETY: both allocators read only their own bitmap in this page.
+        unsafe {
+            Usage {
+                styles: Amount {
+                    used: self.styles.count(),
+                    capacity: self.styles.capacity(),
+                },
+                grapheme_bytes: Amount {
+                    used: self.grapheme_alloc.used_bytes(self.mem),
+                    capacity: self.grapheme_alloc.capacity_bytes(),
+                },
+                string_bytes: Amount {
+                    used: self.string_alloc.used_bytes(self.mem),
+                    capacity: self.string_alloc.capacity_bytes(),
+                },
+                hyperlink_set: Amount {
+                    used: self.hyperlink_set.count(),
+                    capacity: self.hyperlink_set.capacity(),
+                },
+                hyperlink_map: Amount {
+                    used: self.hyperlink_count(),
+                    capacity: self.hyperlink_capacity(),
+                },
             }
         }
     }
@@ -2044,6 +2240,43 @@ impl Page {
         x_start: usize,
         x_end_req: usize,
     ) -> Result<(), CloneFromError> {
+        // SAFETY: the rows and column range are valid per caller.
+        unsafe {
+            self.clone_partial_row_from_mode::<false>(other, dst_row, src_row, x_start, x_end_req)
+        }
+    }
+
+    /// Copy the row even when some managed data will not fit. The base
+    /// codepoint and every item that does fit are preserved independently.
+    ///
+    /// # Safety
+    ///
+    /// The source must be a different page. Rows and range must satisfy
+    /// [Self::clone_partial_row_from].
+    pub unsafe fn clone_partial_row_from_lossy(
+        &mut self,
+        other: *const Page,
+        dst_row: *mut Row,
+        src_row: *const Row,
+        x_start: usize,
+        x_end_req: usize,
+    ) {
+        debug_assert!(!std::ptr::eq(other, self));
+        // SAFETY: the rows and column range are valid per caller.
+        unsafe {
+            self.clone_partial_row_from_mode::<true>(other, dst_row, src_row, x_start, x_end_req)
+        }
+        .expect("lossy clone discards items that do not fit");
+    }
+
+    unsafe fn clone_partial_row_from_mode<const LOSSY: bool>(
+        &mut self,
+        other: *const Page,
+        dst_row: *mut Row,
+        src_row: *const Row,
+        x_start: usize,
+        x_end_req: usize,
+    ) -> Result<(), CloneFromError> {
         // SAFETY: rows valid per caller.
         unsafe {
             let same_page = std::ptr::eq(other, self as *const Page);
@@ -2072,14 +2305,26 @@ impl Page {
                 copy.set_hyperlink((*dst_row).hyperlink());
                 copy.set_styled((*dst_row).styled());
                 copy.set_dirty(copy.dirty() || (*dst_row).dirty());
+                copy.set_blank((*src_row).blank() && (*dst_row).blank());
+                copy.set_kitty_virtual_placeholder(
+                    (*src_row).kitty_virtual_placeholder()
+                        || (*dst_row).kitty_virtual_placeholder(),
+                );
+                copy.set_semantic_prompt(
+                    (*src_row)
+                        .semantic_prompt()
+                        .combine((*dst_row).semantic_prompt()),
+                );
             }
             copy.set_cells(dst_cells_off);
             *dst_row = copy;
 
             if !(*src_row).managed_memory() {
-                for i in x_start..x_end {
-                    dst_base.add(i).write(*other_base.add(i));
-                }
+                std::ptr::copy(
+                    other_base.add(x_start),
+                    dst_base.add(x_start),
+                    x_end - x_start,
+                );
             } else {
                 for i in x_start..x_end {
                     let src_cell = other_base.add(i);
@@ -2094,47 +2339,16 @@ impl Page {
 
                     if (*src_cell).has_grapheme() {
                         let cps = (*other).lookup_grapheme(src_cell).unwrap();
-                        self.set_graphemes(dst_row, dst_cell, &*cps)?;
+                        let result = self.set_graphemes(dst_row, dst_cell, &*cps);
+                        if !LOSSY {
+                            result?;
+                        }
                     }
 
                     if (*src_cell).hyperlink() {
-                        let id = (*other).lookup_hyperlink(src_cell).unwrap();
-                        if same_page {
-                            self.bind_hyperlink_ctx();
-                            self.hyperlink_set.use_id(mem, id);
-                            self.set_hyperlink(dst_row, dst_cell, id)
-                                .map_err(|_| CloneFromError::HyperlinkMapOutOfMemory)?;
-                        } else {
-                            if self.hyperlink_count() >= self.hyperlink_capacity() {
-                                return Err(CloneFromError::HyperlinkMapOutOfMemory);
-                            }
-                            let other_link = *(*other).hyperlink_set_get(id);
-                            // Bind ctx with src_base = other for cross-page lookup.
-                            self.bind_hyperlink_ctx_src(other_mem);
-                            let dst_id =
-                                if let Some(i) = self.hyperlink_set.lookup(mem, &other_link) {
-                                    self.hyperlink_set.use_id(mem, i);
-                                    i
-                                } else {
-                                    let dst_alloc: *mut StringAlloc = &raw mut self.string_alloc;
-                                    let dst_link = other_link
-                                        .dupe(other_mem, mem, dst_alloc)
-                                        .map_err(|_| CloneFromError::StringAllocOutOfMemory)?;
-                                    // Rebind ctx to this page (deleted callback etc).
-                                    self.bind_hyperlink_ctx();
-                                    match self.hyperlink_set.add_with_id(mem, dst_link, id) {
-                                        Ok(Some(i)) => i,
-                                        Ok(None) => id,
-                                        Err(AddError::OutOfMemory) => {
-                                            return Err(CloneFromError::HyperlinkSetOutOfMemory);
-                                        }
-                                        Err(AddError::NeedsRehash) => {
-                                            return Err(CloneFromError::HyperlinkSetNeedsRehash);
-                                        }
-                                    }
-                                };
-                            self.set_hyperlink(dst_row, dst_cell, dst_id)
-                                .map_err(|_| CloneFromError::HyperlinkMapOutOfMemory)?;
+                        let result = self.clone_hyperlink_from(other, src_cell, dst_row, dst_cell);
+                        if !LOSSY {
+                            result?;
                         }
                     }
 
@@ -2152,6 +2366,7 @@ impl Page {
                             ) {
                                 Ok(Some(i)) => i,
                                 Ok(None) => (*src_cell).style_id(),
+                                Err(_) if LOSSY => style::DEFAULT_ID,
                                 Err(AddError::OutOfMemory) => {
                                     return Err(CloneFromError::StyleSetOutOfMemory);
                                 }
@@ -2180,12 +2395,62 @@ impl Page {
         Ok(())
     }
 
+    /// Copy one hyperlink, reclaiming any strings the destination set rejects.
+    unsafe fn clone_hyperlink_from(
+        &mut self,
+        other: *const Page,
+        src_cell: *const Cell,
+        dst_row: *mut Row,
+        dst_cell: *mut Cell,
+    ) -> Result<(), CloneFromError> {
+        // SAFETY: the caller has cleared the destination and the source link is live.
+        unsafe {
+            if self.hyperlink_cells_free() == 0 {
+                return Err(CloneFromError::HyperlinkMapOutOfMemory);
+            }
+            let id = (*other).lookup_hyperlink(src_cell).unwrap();
+            let mem = self.mem;
+            let dst_id = if std::ptr::eq(other, self) {
+                self.hyperlink_set.use_id(mem, id);
+                id
+            } else {
+                let other_link = *(*other).hyperlink_set_get(id);
+                self.bind_hyperlink_ctx_src((*other).mem);
+                if let Some(i) = self.hyperlink_set.lookup(mem, &other_link) {
+                    self.hyperlink_set.use_id(mem, i);
+                    i
+                } else {
+                    let link = other_link
+                        .dupe((*other).mem, mem, &raw mut self.string_alloc)
+                        .map_err(|_| CloneFromError::StringAllocOutOfMemory)?;
+                    self.bind_hyperlink_ctx();
+                    match self.hyperlink_set.add_with_id(mem, link, id) {
+                        Ok(i) => i.unwrap_or(id),
+                        Err(e) => {
+                            link.free(mem, &raw mut self.string_alloc);
+                            return Err(match e {
+                                AddError::OutOfMemory => CloneFromError::HyperlinkSetOutOfMemory,
+                                AddError::NeedsRehash => CloneFromError::HyperlinkSetNeedsRehash,
+                            });
+                        }
+                    }
+                }
+            };
+            if self.set_hyperlink(dst_row, dst_cell, dst_id).is_err() {
+                self.bind_hyperlink_ctx();
+                self.hyperlink_set.release(mem, dst_id);
+                return Err(CloneFromError::HyperlinkMapOutOfMemory);
+            }
+            Ok(())
+        }
+    }
+
     /// Read-only access to a hyperlink set value by ID (for clone paths).
     ///
     /// # Safety
     ///
     /// `id` must be a live entry in this page's hyperlink set.
-    unsafe fn hyperlink_set_get(&self, id: hyperlink::Id) -> *const PageEntry {
+    pub(crate) unsafe fn hyperlink_set_get(&self, id: hyperlink::Id) -> *const PageEntry {
         // SAFETY: id valid per caller.
         unsafe { self.hyperlink_set.get(self.mem, id) as *const PageEntry }
     }
@@ -2266,19 +2531,11 @@ impl Page {
                 let src_link = *(*src_page).hyperlink_set_get(src_id);
 
                 if self.hyperlink_count() >= self.hyperlink_capacity() {
-                    return Err(ReflowManagedError::HyperlinkBytes);
+                    return Err(ReflowManagedError::HyperlinkCells);
                 }
 
-                let additional = src_link.uri.len
-                    + match src_link.id {
-                        EntryId::Explicit(s) => s.len,
-                        EntryId::Implicit(_) => 0,
-                    };
-                match self.string_alloc.alloc::<u8>(mem, additional) {
-                    Ok(slice) => self.string_alloc.free(mem, slice),
-                    Err(_) => return Err(ReflowManagedError::StringBytes),
-                }
-
+                // URI and ID are separately chunk-rounded by dupe. A probe
+                // of the combined length cannot predict either allocation.
                 let dst_alloc: *mut StringAlloc = &raw mut self.string_alloc;
                 let dst_link = match src_link.dupe(src_mem, mem, dst_alloc) {
                     Ok(l) => l,
@@ -2340,13 +2597,28 @@ mod tests {
 
     // Port of page.zig "Page.layout can take a maxed capacity".
     #[test]
+    fn style_run_len_stops_at_the_first_other_style() {
+        for len in 0..=20usize {
+            let mut cells = vec![Cell::init(u32::from('a')); len];
+            cells.iter_mut().for_each(|c| c.set_style_id(3));
+            assert_eq!(style_run_len(&cells, 3), len);
+            for at in 0..len {
+                cells[at].set_style_id(0);
+                assert_eq!(style_run_len(&cells, 3), at);
+                cells[at].set_style_id(3);
+            }
+        }
+    }
+
+    #[test]
     fn layout_maxed_capacity() {
         let cap = Capacity {
-            cols: 50000,
-            rows: 50000,
+            cols: CellCountInt::MAX,
+            rows: CellCountInt::MAX,
             styles: u16::MAX,
             grapheme_bytes: GraphemeBytesInt::MAX,
             hyperlink_bytes: HyperlinkCountInt::MAX,
+            hyperlink_cells: HyperlinkCountInt::MAX,
             string_bytes: StringBytesInt::MAX,
         };
         let l = Layout::compute(cap);
@@ -2843,6 +3115,483 @@ mod tests {
             let entry = &*dst.hyperlink_set_get(dst_id);
             let uri = entry.uri.slice(dst.memory());
             assert_eq!(uri, b"https://a.example");
+        }
+    }
+    #[test]
+    fn masked_cell_runs() {
+        let mut cells = [Cell::init(65); 15];
+        for cell in &mut cells {
+            cell.set_style_id(5);
+        }
+        let expected = Cell::simple_check_expected(5);
+        for stop in 0..=cells.len() {
+            let mut run = cells;
+            if stop < run.len() {
+                run[stop].set_style_id(6);
+            }
+            for start in 0..=run.len() {
+                let end = run[start..]
+                    .iter()
+                    .position(|c| c.cval() & Cell::SIMPLE_MASK != expected)
+                    .map_or(run.len(), |offset| start + offset);
+                assert_eq!(end, if stop >= start { stop } else { run.len() });
+            }
+        }
+    }
+
+    #[test]
+    fn codepoint_mask_excludes_padding_and_style() {
+        let a = Cell::init(65);
+        let mut b = Cell::init(65);
+        b.set_style_id(5);
+        b.set_wide(Wide::Wide);
+        b.set_content_raw(65 | (7 << 21));
+        let c = Cell::init(67);
+        let matches = |cell: &Cell| cell.cval() & Cell::CODEPOINT_BITS == a.cval();
+        assert!([a, b, a, b].iter().all(matches));
+        assert!([c, c, b, c].iter().any(matches));
+        assert!(![c; 4].iter().any(matches));
+    }
+
+    #[test]
+    fn cell_group_checks_match_scalar() {
+        let mut cells = [Cell::default(); 25];
+        let mut bg = Cell::default();
+        bg.set_color_rgb(1, 2, 3);
+        let mut spacer = Cell::default();
+        spacer.set_wide(Wide::SpacerHead);
+        let mut styled = Cell::default();
+        styled.set_style_id(123);
+        for test in [Cell::default(), styled, bg, spacer, Cell::init(65)] {
+            for i in 0..cells.len() {
+                cells.fill(Cell::default());
+                cells[0] = bg;
+                cells[i] = test;
+                for start in 0..=i {
+                    let slice = &cells[start..];
+                    assert_eq!(
+                        Cell::has_text_any(slice),
+                        slice.iter().any(|c| c.has_text())
+                    );
+                    assert_eq!(
+                        Cell::is_empty_all(slice),
+                        slice.iter().all(|c| c.is_empty())
+                    );
+                }
+            }
+        }
+        assert!(Cell::is_empty_all(&[]));
+        assert!(!Cell::has_text_any(&[]));
+    }
+
+    #[test]
+    fn capacity_adjust_clamps_rows() {
+        let cap = Capacity::new(u16::MAX, 10);
+        let thin = cap.adjust_cols(1).unwrap();
+        assert_eq!(thin.rows, u16::MAX);
+        assert!(Layout::compute(thin).total_size < Layout::compute(cap).total_size);
+    }
+
+    #[test]
+    fn capacity_fit_rows() {
+        let original = Capacity::std();
+        let size = Layout::compute(original).total_size;
+        assert!(original.fit_rows(0).is_none());
+        assert!(original.fit_rows(size / 1000).is_none());
+        for cols in [1, 2, 8, 75, 132, 255, original.max_cols().unwrap()] {
+            let cap = Capacity { cols, ..original };
+            let fitted = cap.fit_rows(size).unwrap();
+            assert_eq!(fitted, original.adjust_cols(cols).unwrap());
+            let layout = Layout::compute(fitted);
+            assert!(layout.total_size <= size);
+            assert!(layout.cells_start.is_multiple_of(CELLS_ALIGN));
+            if fitted.rows < u16::MAX {
+                assert!(
+                    Layout::compute(Capacity {
+                        rows: fitted.rows + 1,
+                        ..fitted
+                    })
+                    .total_size
+                        > size
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn usage_and_hyperlink_run() {
+        let mut page = Page::init(Capacity::new(100, 1));
+        let empty = page.usage();
+        assert_eq!(empty.styles.used, 0);
+        assert_eq!(empty.grapheme_bytes.used, 0);
+        assert_eq!(empty.string_bytes.used, 0);
+        assert_eq!(empty.hyperlink_map.used, 0);
+        assert_eq!(empty.hyperlink_set.used, 0);
+        let id = page
+            .insert_hyperlink(b"example", HyperlinkInsertId::Implicit(0))
+            .unwrap();
+        let row = page.get_row(0);
+        let half = page.hyperlink_capacity() / 2;
+        // SAFETY: the run fits in the first row and all its links are new.
+        unsafe {
+            let cells = &mut (&mut *page.get_cells(row))[..half];
+            for c in cells.iter_mut() {
+                *c = Cell::init(65);
+                c.set_hyperlink(true);
+            }
+            page.set_hyperlink_run(row, cells, id);
+            let mem = page.memory_mut();
+            page.styles().add(mem, Style::default()).unwrap();
+            page.append_grapheme(row, cells.as_mut_ptr(), 0x301)
+                .unwrap();
+        }
+        let usage = page.usage();
+        assert_eq!(usage.styles.used, 1);
+        assert_eq!(usage.string_bytes.used, STRING_CHUNK);
+        assert_eq!(usage.grapheme_bytes.used, GRAPHEME_CHUNK);
+        assert_eq!(usage.hyperlink_set.used, 1);
+        assert_eq!(usage.hyperlink_map.used, half);
+        assert_eq!(usage.hyperlink_map.capacity, page.hyperlink_capacity());
+        assert_eq!(
+            page.hyperlink_cells_free(),
+            usage.hyperlink_map.capacity - half
+        );
+    }
+
+    #[test]
+    fn grapheme_length_limits() {
+        let mut page = Page::init(Capacity::new(2, 1));
+        let cps: Vec<u32> = (1..=100).collect();
+        // SAFETY: both cells are in this page and have base codepoints.
+        unsafe {
+            let (row, first) = page.get_row_and_cell(0, 0);
+            let (_, second) = page.get_row_and_cell(1, 0);
+            *first = Cell::init(65);
+            *second = Cell::init(66);
+            for &cp in &cps {
+                page.append_grapheme(row, first, cp).unwrap();
+            }
+            page.set_graphemes(row, second, &cps).unwrap();
+            for cell in [first, second] {
+                assert_eq!(&*page.lookup_grapheme(cell).unwrap(), &cps[..64]);
+            }
+        }
+        assert_eq!(page.usage().grapheme_bytes.used, 2 * 64 * size_of::<u32>());
+    }
+
+    #[test]
+    fn blank_row_integrity_and_reset() {
+        let mut page = Page::init(Capacity::new(4, 1));
+        // SAFETY: row and cell belong to the page. Deliberately violate
+        // only the logical blank invariant before checking it.
+        unsafe {
+            let (row, cell) = page.get_row_and_cell(0, 0);
+            let offset = (*row).cells();
+            *cell = Cell::init(KITTY_PLACEHOLDER);
+            (*row).set_kitty_virtual_placeholder(true);
+            (*row).set_blank(true);
+            assert_eq!(
+                page.verify_integrity(),
+                Err(IntegrityError::BlankRowHasContent)
+            );
+            (*row).mark_written();
+            (*row).set_wrap(true);
+            (*row).set_semantic_prompt(SemanticPrompt::Prompt);
+            page.clear_cells(row, 0, 4);
+            assert!(!(*row).kitty_virtual_placeholder());
+            assert!((*row).blank());
+            page.reset_row(row);
+            assert!((*row).dirty() && (*row).blank());
+            assert!(!(*row).wrap());
+            assert_eq!((*row).cells(), offset);
+            assert_eq!((*row).semantic_prompt(), SemanticPrompt::None);
+            let mut bg = Cell::default();
+            bg.set_color_palette(9);
+            page.clear_cells_with_blank(row, 2, 3, bg);
+            assert!(!(*row).blank());
+            assert_eq!((*cell.add(2)).color_palette(), 9);
+        }
+        page.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn move_cells_preserves_metadata() {
+        let mut page = Page::init(Capacity::new(4, 2));
+        // SAFETY: both row ranges fit and are disjoint.
+        unsafe {
+            let (src, cell) = page.get_row_and_cell(0, 0);
+            let (dst, target) = page.get_row_and_cell(0, 1);
+            page.reset_row(dst);
+            (*dst).set_semantic_prompt(SemanticPrompt::Prompt);
+            (*src).set_semantic_prompt(SemanticPrompt::PromptContinuation);
+            let mem = page.memory_mut();
+            let style = page.styles().add(mem, Style::default()).unwrap();
+            *cell = Cell::init(65);
+            (*cell).set_style_id(style);
+            (*src).set_styled(true);
+            page.move_cells(src, 0, dst, 0, 1);
+            assert!(!(*dst).blank());
+            assert!((*dst).styled());
+            assert_eq!((*target).style_id(), style);
+            assert_eq!(page.styles().ref_count(mem, style), 1);
+            assert_eq!((*dst).semantic_prompt(), SemanticPrompt::Prompt);
+            *cell = Cell::init(KITTY_PLACEHOLDER);
+            (*src).set_kitty_virtual_placeholder(true);
+            page.move_cells(src, 0, dst, 0, 4);
+            assert!((*dst).kitty_virtual_placeholder());
+            assert!(!(*src).kitty_virtual_placeholder());
+            assert_eq!((*dst).semantic_prompt(), SemanticPrompt::PromptContinuation);
+            assert_eq!((*target).codepoint(), KITTY_PLACEHOLDER);
+        }
+        page.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn partial_clone_combines_metadata() {
+        let mut src = Page::init(Capacity::new(4, 1));
+        let mut dst = Page::init(Capacity::new(4, 1));
+        // SAFETY: source and destination rows belong to separate live pages.
+        unsafe {
+            let (a, ac) = src.get_row_and_cell(0, 0);
+            let (b, bc) = dst.get_row_and_cell(3, 0);
+            src.reset_row(a);
+            dst.reset_row(b);
+            dst.clone_partial_row_from(&src, b, a, 0, 2).unwrap();
+            assert!((*b).blank());
+            (*b).mark_written();
+            *bc = Cell::init(KITTY_PLACEHOLDER);
+            (*b).set_kitty_virtual_placeholder(true);
+            (*b).set_semantic_prompt(SemanticPrompt::Prompt);
+            (*a).set_semantic_prompt(SemanticPrompt::PromptContinuation);
+            dst.clone_partial_row_from(&src, b, a, 0, 2).unwrap();
+            assert!(!(*b).blank());
+            assert!((*b).kitty_virtual_placeholder());
+            assert_eq!((*b).semantic_prompt(), SemanticPrompt::Prompt);
+            dst.reset_row(b);
+            (*a).mark_written();
+            *ac = Cell::init(KITTY_PLACEHOLDER);
+            (*a).set_kitty_virtual_placeholder(true);
+            dst.clone_partial_row_from(&src, b, a, 0, 2).unwrap();
+            assert!(!(*b).blank());
+            assert!((*b).kitty_virtual_placeholder());
+            assert_eq!((*b).semantic_prompt(), SemanticPrompt::PromptContinuation);
+        }
+        dst.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn hyperlink_layout_independent_dimensions() {
+        let mut cap = Capacity::new(1, 1);
+        assert_eq!(Page::init(cap).hyperlink_capacity(), 128 * 80 / 100);
+        cap.hyperlink_cells = 48;
+        assert_eq!(Page::init(cap).hyperlink_capacity(), 64 * 80 / 100);
+        cap.hyperlink_bytes = 0;
+        cap.hyperlink_cells = 4000;
+        let usage = Page::init(cap).usage();
+        assert!(usage.hyperlink_map.capacity >= 4000);
+        assert_eq!(usage.hyperlink_set.capacity, 0);
+        cap.hyperlink_bytes = (512 * hyperlink_item_size()) as u16;
+        cap.hyperlink_cells = 0;
+        let usage = Page::init(cap).usage();
+        assert_eq!(usage.hyperlink_map.capacity, 0);
+        assert!(usage.hyperlink_set.capacity >= 400);
+    }
+
+    #[test]
+    fn exact_row_capacity_many_linked_cells() {
+        let mut page = Page::init(Capacity::new(50, 1));
+        let id = page
+            .insert_hyperlink(b"link", HyperlinkInsertId::Implicit(1))
+            .unwrap();
+        // SAFETY: the map has room for all 50 cells of the one row.
+        unsafe {
+            let row = page.get_row(0);
+            let cells = &mut *page.get_cells(row);
+            for cell in cells.iter_mut() {
+                cell.set_hyperlink(true);
+            }
+            page.set_hyperlink_run(row, cells, id);
+            let cap = page.exact_row_capacity(0, 1);
+            assert_eq!(cap.hyperlink_cells, 50);
+            assert_eq!(
+                cap.hyperlink_bytes as usize,
+                Page::hyperlink_bytes_for_count(1)
+            );
+            let mut dst = Page::init(cap);
+            dst.clone_row_from(&page, dst.get_row(0), row).unwrap();
+            assert_eq!(dst.hyperlink_count(), 50);
+            dst.verify_integrity().unwrap();
+        }
+    }
+
+    #[test]
+    fn exact_row_capacity_max_width_styles() {
+        let mut cap = Capacity::new(u16::MAX, 1);
+        cap.styles = u16::MAX;
+        let mut page = Page::init(cap);
+        // SAFETY: first 1000 columns are in bounds and each style is live.
+        unsafe {
+            let mem = page.memory_mut();
+            let row = page.get_row(0);
+            (*row).set_styled(true);
+            for (i, cell) in (&mut *page.get_cells(row))
+                .iter_mut()
+                .take(1000)
+                .enumerate()
+            {
+                let style = Style {
+                    fg_color: style::Color::Rgb(crate::color::Rgb::new(i as u8, (i >> 8) as u8, 0)),
+                    ..Style::default()
+                };
+                cell.set_style_id(page.styles().add(mem, style).unwrap());
+            }
+            let exact = page.exact_row_capacity(0, 1);
+            assert_eq!(exact.styles as usize, StyleSet::capacity_for_count(1000));
+        }
+    }
+
+    #[test]
+    fn insert_hyperlink_reclaims_dead_ids() {
+        let mut cap = Capacity::new(20, 1);
+        cap.hyperlink_bytes = (16 * hyperlink_item_size()) as u16;
+        let mut page = Page::init(cap);
+        let n = page.usage().hyperlink_set.capacity - 1;
+        let mut ids = Vec::new();
+        // SAFETY: each insertion supplies one reference for a distinct cell.
+        unsafe {
+            for i in 0..n {
+                let id = page
+                    .insert_hyperlink(&[b'a', i as u8], HyperlinkInsertId::Explicit(&[i as u8]))
+                    .unwrap();
+                let (row, cell) = page.get_row_and_cell(i, 0);
+                page.set_hyperlink(row, cell, id).unwrap();
+                ids.push(id);
+            }
+            for i in (0..n).step_by(2) {
+                page.clear_hyperlink(page.get_row_and_cell(i, 0).1);
+            }
+            let used = page.usage().string_bytes.used;
+            for i in (0..8).step_by(2) {
+                let id = page
+                    .insert_hyperlink(&[b'b', i as u8], HyperlinkInsertId::Explicit(&[i as u8]))
+                    .unwrap();
+                let (row, cell) = page.get_row_and_cell(i, 0);
+                page.set_hyperlink(row, cell, id).unwrap();
+                assert!(page.usage().string_bytes.used <= used);
+            }
+            for i in (1..n).step_by(2) {
+                assert_eq!(
+                    page.lookup_hyperlink(page.get_row_and_cell(i, 0).1),
+                    Some(ids[i])
+                );
+                assert_eq!(
+                    (*page.hyperlink_set_get(ids[i])).uri.slice(page.memory()),
+                    &[b'a', i as u8]
+                );
+            }
+        }
+        page.verify_integrity().unwrap();
+    }
+
+    #[test]
+    fn lossy_clone_preserves_every_item_that_fits() {
+        let mut cap = Capacity::new(20, 1);
+        cap.styles = 64;
+        cap.hyperlink_bytes = (64 * hyperlink_item_size()) as u16;
+        cap.string_bytes = 8192;
+        let mut src = Page::init(cap);
+        // SAFETY: each cell receives a fresh reference to every item.
+        unsafe {
+            let mem = src.memory_mut();
+            for x in 0..20 {
+                let (row, cell) = src.get_row_and_cell(x, 0);
+                *cell = Cell::init(65 + x as u32);
+                let style = Style {
+                    fg_color: style::Color::Palette(x as u8),
+                    ..Style::default()
+                };
+                (*cell).set_style_id(src.styles().add(mem, style).unwrap());
+                (*row).set_styled(true);
+                let id = src
+                    .insert_hyperlink(&[x as u8; 200], HyperlinkInsertId::Implicit(x as u32))
+                    .unwrap();
+                src.set_hyperlink(row, cell, id).unwrap();
+                src.append_grapheme(row, cell, 0x301).unwrap();
+            }
+        }
+        src.verify_integrity().unwrap();
+
+        use CloneFromError::*;
+        for (small, expected) in [
+            (Capacity { styles: 8, ..cap }, StyleSetOutOfMemory),
+            (
+                Capacity {
+                    hyperlink_bytes: (16 * hyperlink_item_size()) as u16,
+                    ..cap
+                },
+                HyperlinkSetOutOfMemory,
+            ),
+            (
+                Capacity {
+                    hyperlink_cells: 8,
+                    ..cap
+                },
+                HyperlinkMapOutOfMemory,
+            ),
+            (
+                Capacity {
+                    string_bytes: 1024,
+                    ..cap
+                },
+                StringAllocOutOfMemory,
+            ),
+            (
+                Capacity {
+                    grapheme_bytes: 128,
+                    ..cap
+                },
+                GraphemeMapOutOfMemory,
+            ),
+        ] {
+            let mut strict = Page::init(small);
+            let mut dst = Page::init(small);
+            // SAFETY: pages have matching widths, distinct backing and one row.
+            unsafe {
+                assert_eq!(
+                    strict.clone_row_from(&src, strict.get_row(0), src.get_row(0)),
+                    Err(expected)
+                );
+                let usage = strict.usage();
+                assert_eq!(
+                    usage.string_bytes.used,
+                    usage.hyperlink_set.used * StringAlloc::bytes_required::<u8>(200)
+                );
+                dst.clone_partial_row_from_lossy(&src, dst.get_row(0), src.get_row(0), 0, 20);
+                let mut missing = 0;
+                for x in 0..20 {
+                    let cell = *dst.get_row_and_cell(x, 0).1;
+                    assert_eq!(cell.codepoint(), 65 + x as u32);
+                    if !cell.has_styling() {
+                        assert_eq!(expected, StyleSetOutOfMemory);
+                        missing += 1;
+                    }
+                    if !cell.has_grapheme() {
+                        assert_eq!(expected, GraphemeMapOutOfMemory);
+                        missing += 1;
+                    }
+                    if !cell.hyperlink() {
+                        assert!(matches!(
+                            expected,
+                            HyperlinkMapOutOfMemory
+                                | HyperlinkSetOutOfMemory
+                                | StringAllocOutOfMemory
+                        ));
+                        missing += 1;
+                    }
+                }
+                assert!((1..20).contains(&missing));
+            }
+            dst.verify_integrity().unwrap();
         }
     }
 }

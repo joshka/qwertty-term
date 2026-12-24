@@ -1,0 +1,621 @@
+status	sha	date	churn	also	subject	evidence
+na	ba8690c42	2026-08-17	0		i18n(de): Typo fix	touches no ported code
+na	8b5678bd1	2026-02-18	0		i18n(de): German translation improvements	touches no ported code
+na	e40a5475d	2026-05-20	0		Rewrite localization teams docs for clarity and permit reviewer bias.	touches no ported code
+na	d8464a5f5	2026-07-07	0		Update VOUCHED list (#13229)	touches no ported code
+na	035ae8ddb	2026-07-10	0		build(deps): bump cachix/install-nix-action from 31.10.6 to 31.10.7	touches no ported code
+na	ae76cfbfc	2026-07-12	0		i18n: fix untranslated Close Split string in zh_CN.po	touches no ported code
+na	78a9731c9	2026-07-11	0		Update VOUCHED list (#13299)	touches no ported code
+na	a3ac713b7	2026-07-12	0		Update VOUCHED list (#13309)	touches no ported code
+na	76222008e	2026-07-13	0		build(deps): bump mitchellh/vouch/action/manage-by-issue	touches no ported code
+na	8093d2d43	2026-07-13	0		build(deps): bump mitchellh/vouch/action/check-pr from 1.4.2 to 1.5.0	touches no ported code
+na	3f6b9a16b	2026-07-13	0		build(deps): bump mitchellh/vouch/action/check-issue	touches no ported code
+na	97f70cccf	2026-07-13	0		build(deps): bump mitchellh/vouch/action/manage-by-discussion	touches no ported code
+na	0ac423d57	2026-07-13	0		build(deps): bump mitchellh/vouch/action/sync-codeowners	touches no ported code
+na	f8041e849	2026-07-14	0		Update VOUCHED list (#13330)	touches no ported code
+na	59c3a0836	2026-07-15	0		build(deps): bump softprops/action-gh-release from 3.0.1 to 3.0.2	touches no ported code
+na	68376f5ac	2026-07-16	0		build(deps): bump cachix/install-nix-action from 31.10.7 to 31.11.0	touches no ported code
+na	0f0ede81d	2026-07-17	0		build(deps): bump namespacelabs/nscloud-cache-action from 1.6.0 to 1.6.1	touches no ported code
+na	f21d37688	2026-07-17	0		Update VOUCHED list (#13368)	touches no ported code
+na	b513f1b20	2026-07-19	0		deps: Update iTerm2 color schemes	touches no ported code
+na	c9c017e8e	2026-07-19	0		Update VOUCHED list (#13383)	touches no ported code
+na	74d0c72fd	2026-07-20	0		Update VOUCHED list (#13401)	touches no ported code
+na	f5477459e	2026-07-21	0		build(deps): bump actions/checkout from 7.0.0 to 7.0.1	touches no ported code
+na	30e1f3bb8	2026-07-21	0		Update VOUCHED list (#13404)	touches no ported code
+na	88b4cd047	2026-07-20	0		gitignore: add zig-pkg so switching between branches doesn't produce noise	touches no ported code
+na	dac134d25	2026-07-22	0		pkg/apple-sdk: enable libc++ availability annotations	touches no ported code
+na	1c861e3c4	2026-07-22	0		pkg/apple-sdk: support Xcode 27 SDK headers	touches no ported code
+na	d97a57424	2026-07-22	0		ci: test with Xcode 27	touches no ported code
+na	d65cb5128	2026-07-23	0		build: link libghostty-vt on Apple hosts with native linker	touches no ported code
+na	4c725242b	2026-07-24	0		Update VOUCHED list (#13437)	touches no ported code
+na	e31f729b3	2026-07-25	0		deps: update translate-c backport	touches no ported code
+na	4c1d69696	2026-07-26	0		deps: Update iTerm2 color schemes	touches no ported code
+na	9c6f287aa	2026-07-26	0		chore: regenerate translations	touches no ported code
+na	2de5e7d38	2026-07-26	0		Update VOUCHED list (#13463)	touches no ported code
+na	20c3eae04	2026-07-26	0		memset should match the C ABI	touches no ported code
+na	10e6ace6b	2026-07-27	0		GhosttyI18n: fix build on freebsd with zig 0.16	touches no ported code
+na	28f02ac3c	2026-07-27	0		Update VOUCHED list (#13487)	touches no ported code
+na	95befb337	2026-07-28	0		Update VOUCHED list (#13495)	touches no ported code
+na	07f6c6bb0	2026-07-28	0		mirror deps	touches no ported code
+na	7bea975bd	2026-07-28	0		Update VOUCHED list (#13497)	touches no ported code
+na	4b586231a	2026-07-28	0		docs: clarify macOS dependencies	touches no ported code
+na	232d40c06	2026-07-28	0		Update VOUCHED list (#13499)	touches no ported code
+na	a34bf0dce	2026-07-29	0		Update VOUCHED list (#13511)	touches no ported code
+na	96e39f823	2026-07-30	0		Update VOUCHED list (#13518)	touches no ported code
+na	70c498ac3	2026-07-30	0		Update VOUCHED list (#13521)	touches no ported code
+na	66ea61dd9	2026-07-30	0		ci: verify snapshot kaitai	touches no ported code
+na	31f4931f8	2026-07-31	0		i18n: add missing strings	touches no ported code
+na	6b09bb3fc	2026-07-31	0		terminal/snapshot: ignore hex files in typos	touches no ported code
+na	af9ead681	2026-08-01	0		Add danish translation file	touches no ported code
+na	aa7497128	2026-08-01	0		build: lower iOS deployment target version	touches no ported code
+na	74ad15c10	2026-08-01	0		Update VOUCHED list (#13542)	touches no ported code
+na	e9e7864b4	2026-08-01	0		remove fuzze entries in *.po files	touches no ported code
+na	6837d7027	2026-08-02	0		Update VOUCHED list (#13550)	touches no ported code
+na	a4f9b9cea	2026-08-02	0		Update VOUCHED list (#13564)	touches no ported code
+na	bd381c4a5	2026-08-03	0		Update po/da.po	touches no ported code
+na	ca5b3dc77	2026-08-03	0		Update po/da.po	touches no ported code
+na	d4391ff83	2026-08-03	0		fastprint: fix compile errors	touches no ported code
+na	e0744dde6	2026-08-04	0		i18n - command palette - empty translations	touches no ported code
+na	bdd849fc2	2026-08-04	0		Update VOUCHED list (#13596)	touches no ported code
+na	08342c924	2026-08-04	0		Update VOUCHED list (#13603)	touches no ported code
+na	2346c4fe4	2026-08-05	0		Update VOUCHED list (#13617)	touches no ported code
+na	f03d71d97	2026-08-05	0		po: update template	touches no ported code
+na	49fd1ae65	2026-08-05	0		build: default dependencies to lib-vt mode	touches no ported code
+na	b9113d2e7	2026-08-06	0		build: fix flatpak/snap, restore rpath opt, fix local gtk4-layer-shell	touches no ported code
+na	7f96e0bda	2026-08-07	0		Update VOUCHED list (#13683)	touches no ported code
+na	47147324c	2026-08-08	0		Update VOUCHED list (#13691)	touches no ported code
+na	6e647a1cb	2026-08-08	0		Update VOUCHED list (#13697)	touches no ported code
+na	7e8b4f360	2026-08-09	0		deps: Update iTerm2 color schemes	touches no ported code
+na	16e13a59a	2026-08-09	0		build: fix Linux Android SDK fallback path	touches no ported code
+na	fde9e281c	2026-08-09	0		agents: remove double negative	touches no ported code
+na	c285d3c24	2026-08-10	0		build(deps): bump dorny/paths-filter from 4.0.2 to 4.0.3	touches no ported code
+na	d6248a32d	2026-08-10	0		ghostty.h: mark as internal	touches no ported code
+na	09557e91d	2026-08-10	0		Update VOUCHED list (#13739)	touches no ported code
+na	94d775fef	2026-08-11	0		Update VOUCHED list (#13743)	touches no ported code
+na	426386b85	2026-08-11	0		Update VOUCHED list (#13747)	touches no ported code
+na	04d1939d5	2026-08-11	0		issue-triage: add a documentation search checkbox	touches no ported code
+na	fad7f854e	2026-08-11	0		Update VOUCHED list (#13754)	touches no ported code
+na	9f9b8d1d0	2026-08-12	0		Update VOUCHED list (#13756)	touches no ported code
+na	b112f3954	2026-08-12	0		build: stop building Ghostty for iOS	touches no ported code
+na	4a516fa39	2026-08-12	0		github: remove the issue templates	touches no ported code
+na	b104a3f0b	2026-08-12	0		i18n - Latvian translation of command palette, typo fixes and more natural translations	touches no ported code
+na	b3514d562	2026-08-12	0		i18n: Latvian translation. Additional strings.	touches no ported code
+na	491806fbe	2026-08-12	0		i18n(lv): last two missing translations	touches no ported code
+na	e2662d7b6	2026-08-12	0		i18n: translate v1.4 command palette and remaining strings (be)	touches no ported code
+na	d2c70a8c7	2026-08-13	0		Update VOUCHED list (#13775)	touches no ported code
+na	4bb135e2d	2026-08-13	0		i18n(ru): start updating Russian translation	touches no ported code
+na	4c7496c03	2026-08-13	0		i18n: update Lithuanian translation for v1.4	touches no ported code
+na	1d9fcdc15	2026-08-13	0		i18n: complete Kazakh (kk) translation for v1.4	touches no ported code
+na	47136687d	2026-08-13	0		add command palette translations	touches no ported code
+na	dd22396bd	2026-08-13	0		i18n: update es_BO translations for 1.4	touches no ported code
+na	53ae1dd8b	2026-08-13	0		update translation	touches no ported code
+na	d13d43995	2026-08-13	0		update	touches no ported code
+na	aa25679da	2026-08-13	0		i18n: update Hebrew translations for v1.4	touches no ported code
+na	d7f782dbc	2026-08-13	0		i18n: update Hebrew translations for v1.4	touches no ported code
+na	7c1d0d414	2026-08-13	0		i18n: update Hebrew translations for v1.4	touches no ported code
+na	7c4c7adad	2026-08-13	0		pkg/wuffs: use C-only mirror of wuffs	touches no ported code
+na	47703753a	2026-08-13	0		Update VOUCHED list (#13793)	touches no ported code
+na	bb019cac2	2026-08-13	0		Update VOUCHED list (#13794)	touches no ported code
+na	27d164287	2026-08-13	0		Update Turkish translations	touches no ported code
+na	43fe69907	2026-08-13	0		Update VOUCHED list (#13797)	touches no ported code
+na	8fd2013a0	2026-08-13	0		i18n: add missing Polish translations + minor fixes	touches no ported code
+na	987ee5275	2026-08-13	0		Update and (hopefully) complete Hungarian translations in hu.po	touches no ported code
+na	250a36fe6	2026-08-13	0		i18n: Update es_ES translations	touches no ported code
+na	ece96a14c	2026-08-13	0		i18n: update pt_BR translations	touches no ported code
+na	bfc200c85	2026-08-14	0		i18n: update bg_BG translations	touches no ported code
+na	710b87239	2026-08-14	0		Update VOUCHED list (#13805)	touches no ported code
+na	08c80d253	2026-08-14	0		po/zh_TW: add missing translations	touches no ported code
+na	365e0bd00	2026-08-14	0		i18n: Updating `es_AR` for 1.4 (#13784)	touches no ported code
+na	08df9f6e2	2026-08-14	0		po/zh_TW: remove trailing blank line at EOF	touches no ported code
+na	89a26a39e	2026-08-14	0		Update VOUCHED list (#13808)	touches no ported code
+na	93e7e7e99	2026-08-14	0		po/zh_CN: add missing translations	touches no ported code
+na	1dd31f9e9	2026-08-14	0		i18n(ru): work in progress on Russian translation	touches no ported code
+na	034f5843f	2026-08-14	0		fix: apply kk translation review feedback	touches no ported code
+na	375ce7874	2026-08-14	0		i18n: Update Norwegian translations	touches no ported code
+na	f81dcadc8	2026-08-14	0		Update VOUCHED list (#13814)	touches no ported code
+na	1eceea92d	2026-08-14	0		i18n: Update ko_KR translations	touches no ported code
+na	8a0a9faf8	2026-08-14	0		i18n: use "Redefinir" for reset actions in pt_BR	touches no ported code
+na	29a70bc36	2026-08-14	0		ci: publish wasm tip artifacts	touches no ported code
+na	e84dd3015	2026-08-15	0		Update VOUCHED list (#13829)	touches no ported code
+na	348f714ff	2026-08-15	0		Update VOUCHED list (#13833)	touches no ported code
+na	cecf81678	2026-08-15	0		Update VOUCHED list (#13843)	touches no ported code
+na	06b63c485	2026-08-15	0		i18n: update Hebrew translations for v1.4	touches no ported code
+na	1266c0a32	2026-08-15	0		i18n: update `de_DE` translations	touches no ported code
+na	36d8e3f77	2026-08-15	0		terminal/snapshot: slicing-by-16 software CRC32C	touches no ported code
+na	eb09bf829	2026-08-15	0		terminal/snapshot: interleave software CRC32C streams	touches no ported code
+na	f2897f31d	2026-08-16	0		deps: Update iTerm2 color schemes	touches no ported code
+na	0525c18f6	2026-08-16	0		i18n: adjust and extend Ukrainian translation	touches no ported code
+na	3e0865422	2026-08-16	0		Update po/lt.po	touches no ported code
+na	167ed5788	2026-08-16	0		Update po/lt.po	touches no ported code
+na	bd4226741	2026-08-16	0		Update po/lt.po	touches no ported code
+na	f8304c01f	2026-08-16	0		Update po/lt.po	touches no ported code
+na	e9693a4a2	2026-08-16	0		Update po/lt.po	touches no ported code
+na	0f03d156c	2026-08-16	0		Update po/lt.po	touches no ported code
+na	b3f4dbb37	2026-08-16	0		Update po/lt.po	touches no ported code
+na	57b312293	2026-08-16	0		Update po/lt.po	touches no ported code
+na	dc2d6f1b3	2026-08-16	0		Update po/lt.po	touches no ported code
+na	eba2ec988	2026-08-16	0		Update po/lt.po	touches no ported code
+na	1779cabf4	2026-08-16	0		Update po/lt.po	touches no ported code
+na	58dd6d777	2026-08-16	0		Update po/lt.po	touches no ported code
+na	a44c47477	2026-08-16	0		Update po/lt.po	touches no ported code
+na	4df91b3fc	2026-08-16	0		Update po/lt.po	touches no ported code
+na	ab26bb4b2	2026-08-16	0		Update po/lt.po	touches no ported code
+na	7d355b8a0	2026-08-16	0		Update po/lt.po	touches no ported code
+na	d405da445	2026-08-16	0		Update po/lt.po	touches no ported code
+na	6633869d8	2026-08-16	0		Update po/lt.po	touches no ported code
+na	18d323d24	2026-08-16	0		Update po/lt.po	touches no ported code
+na	7a8221113	2026-08-16	0		Update po/lt.po	touches no ported code
+na	7d6c090a7	2026-08-16	0		Update po/lt.po	touches no ported code
+na	56b739cc3	2026-08-16	0		Update po/lt.po	touches no ported code
+na	85508ca2c	2026-08-16	0		Update po/lt.po	touches no ported code
+na	05dd3c53a	2026-08-16	0		Update po/lt.po	touches no ported code
+na	159be4d3c	2026-08-16	0		Update po/lt.po	touches no ported code
+na	7b57c0a02	2026-08-16	0		Update VOUCHED list (#13859)	touches no ported code
+na	6ab3ef947	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	123dc0ccb	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	1c34e0df8	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	6c29a0a28	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	d6871cd92	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	6fe197d86	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	1225632d1	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	31a10a7b5	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	1b8da6b40	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	58c4796c1	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	0149ef5f7	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	17a66279b	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	be892fc6c	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	cdefb6809	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	ed13a09a5	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	e49392671	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	e820ef48b	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	03cb485f6	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	3bdbad7d8	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	132f154e5	2026-08-16	0		Update po/pt_BR.po	touches no ported code
+na	bde2047a6	2026-08-16	0		Apply suggestions from code review	touches no ported code
+na	820ed688e	2026-08-16	0		i18n(be): fix translation issues per review	touches no ported code
+na	7a966438f	2026-08-17	0		build(deps): bump cachix/install-nix-action from 31.11.0 to 31.11.1	touches no ported code
+na	5364e5158	2026-08-16	0		libghostty: reduce Wasm stack reservation	touches no ported code
+na	c50288c35	2026-08-17	0		i18n: address comments for Ukrainian translation	touches no ported code
+na	b32b2f87a	2026-08-17	0		i18n(de): Typo fix	touches no ported code
+na	3924a3255	2026-08-17	0		Update VOUCHED list (#13870)	touches no ported code
+na	d2f08cb0b	2026-08-17	0		Apply suggestions from code review	touches no ported code
+na	2a51bdf12	2026-08-18	0		i18n: return Ghostty to Ukrainian translation	touches no ported code
+na	b5716a871	2026-08-19	0		po/zh_TW: refine two translations per review feedback	touches no ported code
+na	ae7080e6c	2026-08-19	0		Update po/pt_BR.po	touches no ported code
+na	65621664e	2026-08-19	0		Update po/pt_BR.po	touches no ported code
+na	9581f7dd4	2026-08-19	0		Update po/pt_BR.po	touches no ported code
+na	430202099	2026-08-19	0		Update po/pt_BR.po	touches no ported code
+na	5a55a345a	2026-08-19	0		Update po/pt_BR.po	touches no ported code
+na	e8a7097f6	2026-08-19	0		i18: use "aplicativo" instead of "aplicação" for "application"	touches no ported code
+na	1026a00c1	2026-08-19	0		i18n: adjust Ukrainian translations	touches no ported code
+na	959c0daea	2026-08-19	0		i18n: update revision date	touches no ported code
+na	fc5ac17a6	2026-08-20	0		i18n: complete Dutch (nl) translation for v1.4 (#13853)	touches no ported code
+na	f0eaaea6f	2026-08-20	0		po/zh_TW: refine translations for reset, copy, and placeholder strings	touches no ported code
+na	fee8cb523	2026-08-20	0		i18n(de): Wording plain text	touches no ported code
+na	4cc8fa335	2026-08-20	0		i18n(de): Fix accidental deletion	touches no ported code
+na	86db30785	2026-08-20	0		pkg/wuffs: fix gray+alpha to RGBA swizzle failing for all inputs	touches no ported code
+na	619555d1c	2026-08-20	0		pkg/wuffs: build without libc	touches no ported code
+na	311d38376	2026-08-21	0		Update VOUCHED list (#13948)	touches no ported code
+na	ffad4c6ec	2026-08-21	0		update mirror, support git+https dependencies	touches no ported code
+na	dff13b41c	2026-08-21	0		pkg/{afl++,wuffs}: fix builds for CI	touches no ported code
+na	74a133ea1	2026-08-21	0		Update VOUCHED list (#13961)	touches no ported code
+na	9c4a5a899	2026-08-22	0		i18n(de): German translation improvements	touches no ported code
+na	3879bff33	2026-08-22	0		i18n(de): Wording plain text	touches no ported code
+na	1aaca23e3	2026-08-22	0		i18n(de): Fix accidental deletion	touches no ported code
+na	2021d2add	2026-08-22	0		Update VOUCHED list (#13969)	touches no ported code
+na	d03cd1f53	2026-08-22	0		Update VOUCHED list (#13970)	touches no ported code
+na	da0093671	2026-08-23	0		Update VOUCHED list (#13975)	touches no ported code
+na	5834a0e3d	2026-08-23	0		Update VOUCHED list (#13977)	touches no ported code
+na	3f87b2e58	2026-08-24	0		i18n(ru): second part of Russian translation	touches no ported code
+na	a36dc245b	2026-08-24	0		Sync CODEOWNERS vouch list (#13981)	touches no ported code
+na	32159b6fe	2026-08-24	0		i18n(ru): small fix in Russian translation	touches no ported code
+na	2303bcf08	2026-08-24	0		ci: update actions/upload-artifact pinned tag comment	touches no ported code
+na	1bc188739	2026-08-24	0		typos	touches no ported code
+na	654228866	2026-08-24	0		Start Italian translation for 1.4	touches no ported code
+na	0a396b43d	2026-08-24	0		i18n(ru): context menu fix in Russian translation	touches no ported code
+na	5e6167072	2026-08-24	0		i18n(de): update German translation	touches no ported code
+na	48a9e29f7	2026-08-25	0		nix: update nixpkgs-unstable	touches no ported code
+na	bb00a5c98	2026-08-25	0		Update VOUCHED list (#14013)	touches no ported code
+na	ba3574637	2026-08-25	0		i18n(ru): improve Russian translation	touches no ported code
+na	e3849b7a6	2026-08-26	0		i18n(de): update German translation	touches no ported code
+na	73e53ceea	2026-08-26	0		i18n: update fr_FR translations	touches no ported code
+na	6244458a1	2026-08-26	0		Update po/ru.po	touches no ported code
+na	84dff76b1	2026-08-26	0		Update po/ru.po	touches no ported code
+na	915977a48	2026-08-26	0		i18n(ru): equalize splits	touches no ported code
+na	522ebdd0a	2026-08-27	0		build(deps): bump hustcer/milestone-action from 3.1 to 3.2	touches no ported code
+na	278b4e2fc	2026-08-27	0		i18n(ru): refine Russian translation	touches no ported code
+na	300a0dfcb	2026-08-29	0		Add the Serbian and Serbian Latin translations	touches no ported code
+na	74e0bfdf2	2026-08-29	0		Register code ownership	touches no ported code
+na	635abb7ee	2026-08-29	0		Update po/sr.po	touches no ported code
+na	e8ba5d2c2	2026-08-29	0		Standardize how config/setting/preference is translated	touches no ported code
+na	1ae448c23	2026-08-29	0		Fix translation of sequences	touches no ported code
+na	2a0371b28	2026-08-29	0		Apply batched suggestions from code review	touches no ported code
+na	17a24746c	2026-08-29	0		Use the correct accusative form for inanimata	touches no ported code
+na	e3969ab49	2026-08-29	0		Align translations for current and to left/right	touches no ported code
+na	84c8e7d82	2026-08-29	0		Align translation for Focus	touches no ported code
+na	7b47213f9	2026-08-29	0		Update VOUCHED list (#14074)	touches no ported code
+na	094d175ef	2026-08-30	0		deps: Update iTerm2 color schemes	touches no ported code
+na	98cd670c0	2026-08-30	0		Update VOUCHED list (#14079)	touches no ported code
+na	6d850fef7	2026-08-30	0		Update VOUCHED list (#14084)	touches no ported code
+na	807a51e3e	2026-08-30	0		updated localization file	touches no ported code
+na	36015c99d	2026-08-30	0		updated revision date	touches no ported code
+na	ee10453a2	2026-08-30	0		fix unclosed quote	touches no ported code
+na	10b7158e8	2026-08-30	0		ci: cross-compile freestanding libghostty-vt	touches no ported code
+na	ec3e384d2	2026-08-31	0		Sync CODEOWNERS vouch list (#14090)	touches no ported code
+na	e8aa09867	2026-08-31	0		Update VOUCHED list (#14092)	touches no ported code
+na	59141ad21	2026-08-31	0		add eu translation	touches no ported code
+na	fc7bfa60b	2026-08-31	0		ci: move freestanding build into test workflow	touches no ported code
+na	90f775976	2026-08-31	0		Fix HTML/URL acronyms as agreed	touches no ported code
+na	8bf7e517f	2026-08-31	0		Regenerate sr@latin.po from sr.po	touches no ported code
+na	5e02d0014	2026-08-31	0		ci: require freestanding libghostty-vt builds	touches no ported code
+na	458f079f1	2026-08-31	0		Use the informal form	touches no ported code
+na	cdef14a1f	2026-08-31	0		Remove X-Generator from the sr.po file	touches no ported code
+na	38c984e67	2026-09-01	0		build(deps): bump softprops/action-gh-release from 3.0.2 to 3.0.3	touches no ported code
+na	20abdb50a	2026-09-01	0		Update VOUCHED list (#14101)	touches no ported code
+na	501e7b5c1	2026-09-01	0		pkg/fontconfig: update to 2.18.3	touches no ported code
+na	2ba75764f	2026-09-02	0		build(deps): bump flatpak/flatpak-github-actions/flatpak-builder	touches no ported code
+na	7358067d1	2026-09-02	0		build(deps): bump cachix/cachix-action	touches no ported code
+na	58aa59d0e	2026-09-02	0		Update po/eu.po	touches no ported code
+na	6a5152651	2026-09-02	0		Update po/eu.po	touches no ported code
+na	4c731b5d8	2026-09-02	0		Update po/eu.po	touches no ported code
+na	4ffec4bda	2026-09-02	0		Update po/eu.po	touches no ported code
+na	f407316c8	2026-09-02	0		Update po/eu.po	touches no ported code
+na	63039a688	2026-09-02	0		update	touches no ported code
+na	f184d3ceb	2026-09-02	0		update	touches no ported code
+na	4da902b3c	2026-09-02	0		update	touches no ported code
+na	9801423d0	2026-09-02	0		update	touches no ported code
+na	752017502	2026-09-02	0		more fixes	touches no ported code
+na	11d1cc4fc	2026-09-06	0		deps: Update iTerm2 color schemes	touches no ported code
+na	50f757dc8	2026-09-06	0		i18n(de): adjust floating state description	touches no ported code
+na	97f2ddb06	2026-09-07	0		Sync CODEOWNERS vouch list (#14163)	touches no ported code
+na	258c057c0	2026-09-07	0		build(deps): bump ryand56/r2-upload-action from 1.4 to 1.5	touches no ported code
+na	e9283ba87	2026-09-07	0		build(deps): bump c-hive/gha-remove-artifacts from 1.4.0 to 1.8.0	touches no ported code
+na	2b3b89391	2026-09-06	0		deps: update translate-c backport	touches no ported code
+na	ff5b87e4d	2026-09-07	0		i18n: re-apply remaining lt.po review suggestions	touches no ported code
+na	607d59b0e	2026-09-07	0		i18n: fix Lithuanian grammar and terminology consistency in lt.po	touches no ported code
+na	1ff027c33	2026-09-08	0		i18n(hr): started updating hr translation	touches no ported code
+na	437dce21b	2026-09-08	0		Update hr.po	touches no ported code
+na	edf3aa01b	2026-09-08	0		i18n(hr): added more translations and fixes	touches no ported code
+na	c01c683eb	2026-09-08	0		i18n(hr): "toggle" string translations	touches no ported code
+na	d1ed60d56	2026-09-08	0		Update hr.po	touches no ported code
+na	68852fc00	2026-09-08	0		i18n(hr): unify translation	touches no ported code
+na	7adbb5160	2026-09-09	0		build/libghostty-vt: export uucode so that it can be re-used	touches no ported code
+na	c488a41b0	2026-09-09	0		nix: add libglvnd to devShell for EGL	touches no ported code
+na	fa2ec3a6a	2026-09-09	0		pkg/opengl: add EGL headers and bindings	touches no ported code
+na	758100916	2026-09-09	0		build: link against libEGL	touches no ported code
+na	380778e3c	2026-09-09	0		ci: drop libghostty-internal builds on Windows	touches no ported code
+na	b87af8646	2026-09-09	0		pkg/opengl: replace cImport with translate-c	touches no ported code
+na	7644e6d62	2026-09-09	0		build/linghostty-vt: fix libvaxis access to uucode tables	touches no ported code
+na	57286723d	2026-09-09	0		nix: update zon2nix to 0.7.0	touches no ported code
+na	f5efbaee5	2026-09-09	0		nix: use hardlinks	touches no ported code
+na	13a21fc04	2026-09-09	0		nix: use --reflink=auto instead of --link	touches no ported code
+na	8a3dbc8ce	2026-09-09	0		i18n(hr): spiffy up the translation	touches no ported code
+na	8c17235f8	2026-09-09	0		Update VOUCHED list (#14195)	touches no ported code
+na	d08ebcc86	2026-09-10	0		Keep working on italian translation on 1.4	touches no ported code
+na	69f42c1a3	2026-09-10	0		Use 'riquadro' instead of 'divisione' for 'Split'	touches no ported code
+na	466439bdf	2026-09-10	0		Update VOUCHED list (#14205)	touches no ported code
+na	6d8f8b9aa	2026-09-10	0		chore: make event reporting explicit	touches no ported code
+na	c0c5473da	2026-09-10	0		build: refactoring our use of translate-c	touches no ported code
+na	9bbb9b246	2026-09-12	0		Update VOUCHED list (#14215)	touches no ported code
+na	4dac203c3	2026-09-12	0		Finish italian translation for 1.4	touches no ported code
+na	6a64b1c86	2026-09-13	0		po/zh_CN: add missing translations	touches no ported code
+na	09a2724c2	2026-09-13	0		Update VOUCHED list (#14223)	touches no ported code
+na	55c3e8cc0	2026-09-13	0		First review feedback	touches no ported code
+na	0c2a290d3	2026-09-14	0		Sync CODEOWNERS vouch list (#14229)	touches no ported code
+na	45058d768	2026-09-14	0		Review feedback	touches no ported code
+na	d4c88d806	2026-09-15	0		Update VOUCHED list (#14241)	touches no ported code
+na	f9a3f24a5	2026-09-16	0		Update VOUCHED list (#14256)	touches no ported code
+na	494e41374	2026-09-16	0		i18n(ru): refine Russian translation	touches no ported code
+na	590ab157f	2026-09-18	0		opengl/Sampler: handle enum parameters correctly	touches no ported code
+na	57bdb8c44	2026-09-17	0		i18n(ru): small fixes	touches no ported code
+na	cd8daf9eb	2026-09-18	0		build(deps): bump docker/build-push-action from 7.3.0 to 7.4.0	touches no ported code
+na	98f2e3e6d	2026-09-18	0		build(deps): bump namespacelabs/nscloud-cache-action from 1.6.1 to 1.7.0	touches no ported code
+na	e842d763c	2026-09-18	0		Update VOUCHED list (#14290)	touches no ported code
+na	87b60655b	2026-09-18	0		Update the Norwegian translation	touches no ported code
+na	86f449013	2026-09-18	0		Update VOUCHED list (#14292)	touches no ported code
+na	aef7aaeb8	2026-09-18	0		check-zig-hash --update	touches no ported code
+na	790c6b60f	2026-09-19	0		Update VOUCHED list	touches no ported code
+na	ca9b0384f	2026-09-19	0		Update VOUCHED list (#14308)	touches no ported code
+na	27e8b3fa8	2026-09-20	0		Update VOUCHED list (#14320)	touches no ported code
+na	3c47ca159	2026-09-21	0		Sync CODEOWNERS vouch list (#14327)	touches no ported code
+na	bd1c82bc5	2026-09-22	0		Update VOUCHED list (#14341)	touches no ported code
+na	9d2d9acac	2026-09-22	0		agents: drop CLAUDE.md	touches no ported code
+na	7fb75b3c5	2026-09-23	0		Update VOUCHED list (#14363)	touches no ported code
+na	622b4eecd	2026-09-23	0		Update VOUCHED list (#14367)	touches no ported code
+na	7c40388b2	2026-09-24	0		Update VOUCHED list (#14373)	touches no ported code
+na	c273d6ff6	2026-09-24	0		Update VOUCHED list (#14387)	touches no ported code
+na	5ca09acf6	2026-09-24	0		build: trim branch name before sanitizing it for the version	touches no ported code
+na	6301810a4	2026-09-25	0		Update VOUCHED list (#14409)	touches no ported code
+na	42049f1c4	2026-09-27	0		pkg/wuffs: align zlib decoder storage	touches no ported code
+na	75166e9eb	2026-09-27	0		deps: Update iTerm2 color schemes	touches no ported code
+na	1a174c063	2026-09-28	0		nix: update zon2nix to 0.8.1	touches no ported code
+na	1f3d869b4	2026-09-28	0		nix: remove no-longer-necessary linkFarm override	touches no ported code
+na	659ca22c0	2026-09-28	0		update to zon2nix 0.9.0	touches no ported code
+na	12752b2ac	2026-09-28	0		Update VOUCHED list (#14445)	touches no ported code
+na	a7cf951eb	2026-09-29	0		ci: test the libghostty-vt DLL with c-vt-effects on Windows	touches no ported code
+na	438d584f0	2026-09-29	0		test: run esctest against libghostty-vt, report-only in CI	touches no ported code
+na	6f51f41d0	2026-09-30	0		Update VOUCHED list (#14462)	touches no ported code
+na	d67ab3213	2026-09-30	0		Update VOUCHED list (#14464)	touches no ported code
+na	5b435d548	2026-09-30	0		Update VOUCHED list (#14466)	touches no ported code
+na	b0174d03f	2026-09-30	0		Update VOUCHED list (#14469)	touches no ported code
+na	4da7523fa	2026-09-30	0		Update VOUCHED list (#14471)	touches no ported code
+na	1dc485f10	2026-10-01	0		Update VOUCHED list (#14491)	touches no ported code
+na	d5427745d	2026-10-01	0		Update VOUCHED list (#14497)	touches no ported code
+na	edcaf6670	2026-10-01	0		test/esctest: enable DECRQCRA	touches no ported code
+na	83edd491e	2026-10-01	0		Update VOUCHED list (#14510)	touches no ported code
+na	f5a7f706f	2026-10-02	0		Update VOUCHED list (#14520)	touches no ported code
+na	822e84272	2026-10-02	0		Update VOUCHED list (#14522)	touches no ported code
+na	406f2e544	2026-10-04	0		deps: Update iTerm2 color schemes	touches no ported code
+na	f96c9711b	2026-10-04	0		Update VOUCHED list (#14528)	touches no ported code
+na	c3203ea4b	2026-10-06	0		Update VOUCHED list (#14550)	touches no ported code
+na	2febd0116	2026-10-06	0		Update VOUCHED list (#14566)	touches no ported code
+na	34f39002c	2026-10-07	0		Update VOUCHED list (#14573)	touches no ported code
+na	7b60f9bf5	2026-10-07	0		i18n: improve Danish (da) translation	touches no ported code
+na	a60e9e2a5	2026-10-07	0		Update VOUCHED list (#14585)	touches no ported code
+na	55424c1cc	2026-10-08	0		i18n: use "konfiguration" consistently in Danish (da) translation	touches no ported code
+na	e2ced6b71	2026-10-08	0		i18n: update Danish (da) PO-Revision-Date	touches no ported code
+na	7551c5bad	2026-10-08	0		Update VOUCHED list (#14599)	touches no ported code
+na	0f171f650	2026-10-08	0		Update VOUCHED list (#14600)	touches no ported code
+na	bad5854f3	2026-10-08	0		Update VOUCHED list (#14603)	touches no ported code
+na	9d479dcb1	2026-10-09	0		Update VOUCHED list (#14614)	touches no ported code
+na	1da3ac43b	2026-10-10	0		Update VOUCHED list (#14623)	touches no ported code
+na	211149dbc	2026-10-10	0		test/esctest: honor resize requests	touches no ported code
+na	66031576b	2026-10-11	0		deps: Update iTerm2 color schemes	touches no ported code
+na	1e5cdb865	2026-10-11	0		Update VOUCHED list (#14647)	touches no ported code
+na	1d8215c95	2026-10-11	0		Update VOUCHED list (#14650)	touches no ported code
+na	e60294498	2026-10-12	0		build(deps): bump actions/download-artifact from 8.0.1 to 8.0.2	touches no ported code
+na	fb24459b1	2026-10-12	0		build(deps): bump actions/upload-artifact from 7.0.1 to 7.0.2	touches no ported code
+na	9f6a4640e	2026-10-12	0		Update VOUCHED list (#14663)	touches no ported code
+na	539689a33	2026-10-13	0		pkg/dcimgui: link a system freetype through the module	touches no ported code
+na	f659a86e0	2026-10-13	0		snap: use the system freetype, fontconfig, harfbuzz, libpng and zlib	touches no ported code
+na	b612e5be6	2026-10-13	0		build: capture blueprint-compiler's stderr	touches no ported code
+na	34858233f	2026-10-13	0		pkg/dcimgui: build the test from the public module	touches no ported code
+na	d3906efe4	2026-10-13	0		ci: test pkg/dcimgui alongside pkg/wuffs	touches no ported code
+na	5b4197989	2026-10-13	0		ci: also test pkg/dcimgui with -Dfreetype=true	touches no ported code
+na	c8c481c17	2026-10-14	0		fix(nix): prioritize pinned Zig in the macOS dev shell	touches no ported code
+na	e7348d658	2026-10-14	0		gtk: update translations	touches no ported code
+na	0711907b2	2026-10-14	0		Update VOUCHED list (#14709)	touches no ported code
+na	5dd2ee119	2026-10-15	0		build(deps): bump actions/create-github-app-token from 3.2.0 to 3.3.0	touches no ported code
+na	22fa134a0	2026-10-15	0		Update VOUCHED list (#14722)	touches no ported code
+na	949149d57	2026-10-16	0		i18n: complete missing Japanese translations (#14575)	touches no ported code
+na	22d623f38	2026-10-16	0		I18n: update `id_ID` translations for v1.4 (#13905)	touches no ported code
+na	e3ebb1d1b	2026-10-16	0		Catalan translation of command palette (#13776)	touches no ported code
+na	0e6afb260	2026-10-18	0		deps: Update iTerm2 color schemes	touches no ported code
+na	8f77be73d	2026-10-18	0		Update VOUCHED list (#14745)	touches no ported code
+na	71970eee8	2026-10-18	0		Update VOUCHED list (#14746)	touches no ported code
+na	fb3373c8b	2026-10-18	0		Update VOUCHED list (#14747)	touches no ported code
+na	f44c67817	2026-10-18	0		Update VOUCHED list (#14748)	touches no ported code
+na	431126c21	2026-10-18	0		Update VOUCHED list (#14756)	touches no ported code
+na	189af86ea	2026-10-18	0		Update VOUCHED list (#14760)	touches no ported code
+na	06d872fa6	2026-10-19	0		Sync CODEOWNERS vouch list (#14764)	touches no ported code
+na	98603976e	2026-10-19	0		build(deps): bump cachix/install-nix-action from 31.11.1 to 31.11.2	touches no ported code
+na	b58ef1d67	2026-10-20	0		Update VOUCHED list (#14772)	touches no ported code
+na	3110fb358	2026-10-20	0		nix: update to Zig 0.17	touches no ported code
+na	8b9433839	2026-10-20	0		nix: update zon2nix	touches no ported code
+na	a557f010c	2026-10-20	0		nix: patch pkg-config files to comply with Zig 0.17	touches no ported code
+na	160093daa	2026-10-20	0		build: update Zig dependencies	touches no ported code
+na	aa57f1f41	2026-10-20	0		build: port build script to Zig 0.17	touches no ported code
+na	db2760db0	2026-10-20	0		crc32c: update to Zig 0.17	touches no ported code
+na	58f5a031f	2026-10-20	0		build/GhosttyResources: explicitly list substituted variables	touches no ported code
+na	bd5f4216e	2026-10-20	0		apple-sdk: remove Zig 0.16-specific workaround	touches no ported code
+na	bb440db4c	2026-10-20	0		apple-sdk: fix header discovery in cross-compilation	touches no ported code
+na	cddba9a68	2026-10-20	0		build/XCFramework: explicitly install in prefix or in source tree	touches no ported code
+na	fab348fd4	2026-10-20	0		ci,flake: update names of Optimize modes	touches no ported code
+na	b68ed392b	2026-10-20	0		highway: disable Zig-side stack protection on MSVC	touches no ported code
+na	c0e8589c1	2026-10-20	0		android-ndk: make libc.txt contain all fields	touches no ported code
+na	63153f7ab	2026-10-20	0		macos: replace extern struct bitcasts	touches no ported code
+na	e4d7422ad	2026-10-20	0		build: resolve relative libsystem archive paths	touches no ported code
+na	db5de6e5e	2026-10-20	0		build: update xcframework directory handling	touches no ported code
+na	e4c4567eb	2026-10-20	0		apple-sdk: update stdout writer creation	touches no ported code
+na	06d22d567	2026-10-20	0		build: keep retargeted modules private	touches no ported code
+na	aa0e4c2f2	2026-10-20	0		build: fix pkg-config library selection	touches no ported code
+na	84c100fe1	2026-10-20	0		nix: patch Zig process replacement for iOS	touches no ported code
+na	f58891279	2026-10-20	0		ci: isolate LLVM-compatible AFL++	touches no ported code
+na	ee8d20959	2026-10-20	0		ci: ignore truncated patch context typo	touches no ported code
+na	4f2af6b7b	2026-10-20	0		nix: limit GTK dev dependencies to Linux	touches no ported code
+na	6dc48fc18	2026-10-20	0		nix: remove obsolete WABT dependency	touches no ported code
+na	99d593da2	2026-10-20	0		nix: remove unused Wasmtime CLI	touches no ported code
+na	bf949882d	2026-10-20	0		nix: remove unused scdoc dependency	touches no ported code
+na	923d8633b	2026-10-20	0		build: always delete and rebuild xcframework	touches no ported code
+na	4280d32d2	2026-10-20	0		nix: remove obsolete LLVM dependency	touches no ported code
+na	39b07b2b9	2026-10-20	0		mirror our deps	touches no ported code
+na	8b8aa5d88	2026-10-20	0		fix cache hashes	touches no ported code
+na	16956fb43	2026-10-20	0		Update VOUCHED list (#14781)	touches no ported code
+na	96a5131a1	2026-10-20	0		Update VOUCHED list (#14783)	touches no ported code
+na	ab773665b	2026-10-20	0		nix: update zon2nix	touches no ported code
+na	90dcd00b5	2026-10-21	0		Update VOUCHED list (#14794)	touches no ported code
+na	521cf2c5d	2026-10-21	0		Update VOUCHED list (#14798)	touches no ported code
+na	432612cc3	2026-10-21	0		build: add -Dinstalled-exe-path for the Linux launcher files	touches no ported code
+na	390e60755	2026-10-21	0		nix: check that the launcher files name the installed executable	touches no ported code
+na	8ef0ec123	2026-10-24	0		Update VOUCHED list (#14824)	touches no ported code
+na	1306fab94	2026-10-24	0		test: wait for the clipboard status reply	touches no ported code
+na	59e565ea0	2026-10-25	0		deps: Update iTerm2 color schemes	touches no ported code
+na	fb13fa960	2026-10-25	0		Update VOUCHED list (#14845)	touches no ported code
+na	f63508e5a	2026-10-25	0		Update VOUCHED list (#14848)	touches no ported code
+na	d7735095d	2026-10-26	0		build(deps): bump cachix/install-nix-action from 31.11.2 to 31.11.3	touches no ported code
+na	16074385f	2026-10-26	0		deps: update z2d to v0.13.0	touches no ported code
+na	6ce1e6058	2026-10-26	0		mirror deps	touches no ported code
+na	efc51050b	2026-10-26	0		ci: use macOS Golden Gate with Xcode 27.1	touches no ported code
+na	9ee02ae60	2026-10-26	0		i18n: Irish translation for Ghostty 1.4 (#13837)	touches no ported code
+na	99dae4d87	2026-10-26	0		ci: add freebsd builds for libghostty-vt	touches no ported code
+na	4d429ecfd	2026-10-26	0		ci: run libghostty-vt tests in CI	touches no ported code
+na	1b9bb3aeb	2026-10-26	0		build: -Demit-test-exe only emits the libghostty c tests for libghostty	touches no ported code
+na	c16d204bf	2026-10-26	0		deps: update z2d to v0.13.2	touches no ported code
+na	155bbbe53	2026-10-27	0		i18n: polish the Polish	touches no ported code
+na	c46e292ed	2026-10-27	0		Update VOUCHED list (#14878)	touches no ported code
+na	83fb95624	2026-10-27	0		Bump version to 1.4.0	touches no ported code
+na	4a4fc0179	2026-10-27	0		up to 1.4.1-dev	touches no ported code
+na	b84594f97	2026-10-27	0		build: fix the snap and flatpak builds	touches no ported code
+na	316ab91e4	2026-10-27	0		po: update code sources	touches no ported code
+na	5ee215000	2026-10-28	0		nix: drop removed gnome-photos from VM excludes	touches no ported code
+na	f563ceda3	2026-10-28	0		nix: apply GNOME Shell unsafe mode to the user unit	touches no ported code
+na	aa16f9429	2026-10-28	0		nix: drop the revision from the zig deps derivation name	touches no ported code
+na	04c759750	2026-10-28	0		ci: gate expensive jobs on a quick build instead of the full test suite	touches no ported code
+na	68b837766	2026-10-28	0		ci: split build-nix into one job per target and architecture	touches no ported code
+na	ecc87922e	2026-10-28	0		ci: build the source tarball without waiting on its tests	touches no ported code
+na	184824102	2026-10-28	0		ci: run the full test suite once across the GTK and SIMD legs	touches no ported code
+na	7ee1074fb	2026-10-28	0		Update VOUCHED list (#14915)	touches no ported code
+na	539a7f1ce	2026-10-29	0		nix: use store paths for propagated GStreamer packages	touches no ported code
+na	df1c99c8a	2026-10-29	0		Update VOUCHED list (#14930)	touches no ported code
+na	108d503ac	2026-10-29	0		Update VOUCHED list (#14936)	touches no ported code
+na	854e51422	2026-10-29	0		snap: bundle gstreamer plugins so audio bell works	touches no ported code
+na	7c6e1011c	2026-10-30	0		Update VOUCHED list (#14943)	touches no ported code
+na	8bb4f4584	2026-10-30	0		fuzz: fix replay crash detection and add osc target	touches no ported code
+na	6daabcf86	2026-10-30	0		fix(windows): add MSVC CRT linking for ghostty-vt shared builds	touches no ported code
+na	1739d5872	2026-10-30	0		Update comments on Windows DLL and CRT linking	touches no ported code
+na	6767d9e9e	2026-10-30	0		Update library linking for MSVC in GhosttyLibVt.zig	touches no ported code
+na	08d8f5806	2026-10-30	0		fix(build): update WindowsSdk.find to 4-arg form in GhosttyLibVt.zig (#1)	touches no ported code
+na	4733f8d28	2026-10-30	0		fix: disable custom memset for MSVC CRT	touches no ported code
+na	d3d1667de	2026-10-30	0		fix(build): enhance Windows SDK detection and add MSVC target builds	touches no ported code
+na	32da5e47b	2026-10-31	0		snap: avoid trailing colon in LD_LIBRARY_PATH	touches no ported code
+na	93404a48a	2026-10-30	0		Update VOUCHED list (#14957)	touches no ported code
+na	fbed180a5	2026-10-30	0		Update VOUCHED list (#14960)	touches no ported code
+na	0a672a914	2026-10-31	0		Update VOUCHED list (#14968)	touches no ported code
+na	c911f96ee	2026-10-31	0		Update VOUCHED list (#14969)	touches no ported code
+na	8d3c3af6e	2026-10-31	0		build: share MSVC CRT linking and always use CRT memset	touches no ported code
+na	c7be56a04	2026-10-31	0		fuzz: exercise hierarchical context in osc harness	touches no ported code
+na	845736e1d	2026-11-01	0		deps: Update iTerm2 color schemes	touches no ported code
+na	c42f6fb47	2026-11-01	0		Update VOUCHED list (#14983)	touches no ported code
+na	a5b44039d	2026-11-01	0		Update VOUCHED list (#14992)	touches no ported code
+na	a3e349f7a	2026-11-01	0		i18n: update Bahasa Indonesia translation (#14991)	touches no ported code
+na	7cd6fa021	2026-11-02	0		Sync CODEOWNERS vouch list (#15002)	touches no ported code
+na	379bdfabf	2026-11-02	0		Update VOUCHED list (#15016)	touches no ported code
+na	825f31c52	2026-11-02	0		Update VOUCHED list (#15022)	touches no ported code
+na	0b1729e94	2026-11-02	0		Update VOUCHED list (#15036)	touches no ported code
+na	3eb5af718	2026-11-02	0		i18n: Update Dutch translations	touches no ported code
+na	fa3b435cb	2026-11-03	0		Update VOUCHED list (#15041)	touches no ported code
+na	6676bbaec	2026-11-03	0		Update VOUCHED list (#15045)	touches no ported code
+na	060ff6b52	2026-11-03	0		i18n: update Japanese translation (#15025)	touches no ported code
+na	1830cd250	2026-11-04	0		libghostty: derive shared library version metadata from lib_version	touches no ported code
+na	8edb49e38	2026-11-04	0		libghostty: version the lib-vt tarball and vt- tags from lib_version	touches no ported code
+na	7b06c0541	2026-11-04	0		libghostty: record the final install paths in the lib-vt .pc and CMake files	touches no ported code
+na	3a1457c34	2026-11-04	0		ci: make the lib-vt leak checks able to fail	touches no ported code
+na	ac1feec83	2026-11-04	0		libghostty: link the lib-vt dylib with Zig when Ghostty is a dependency	touches no ported code
+na	97a5653d3	2026-11-04	0		pkg/wuffs: give the tests their own module	touches no ported code
+na	5b500d143	2026-11-04	0		libghostty: generate the lib-vt dependency list and third-party manifest	touches no ported code
+na	4f2139ab4	2026-11-04	0		ci: build and test libghostty-vt offline from its dependency list	touches no ported code
+na	2eda578e7	2026-11-04	0		libghostty: ship simdutf's license texts and take its version from pkg/simdutf	touches no ported code
+na	3de712930	2026-11-04	0		build: move the generated dependency files into deps/	touches no ported code
+na	6581a593c	2026-11-04	0		ci: add a release workflow for libghostty-vt	touches no ported code
+na	281d34115	2026-11-04	0		build: don't install the man page placeholder for libghostty-vt	touches no ported code
+na	8474e9421	2026-11-05	0		build: load only the packages libghostty-vt compiles	touches no ported code
+na	fd5e90e8c	2026-11-05	0		libghostty: publish a dependency tarball for offline builds	touches no ported code
+na	34afe119f	2026-11-05	0		mirror deps	touches no ported code
+na	c757567e4	2026-11-05	0		ci: build a Zig dependent with the macOS SDK and test the Windows install layout	touches no ported code
+na	4a59fd20a	2026-11-05	0		i18n: update window theme action catalogs	touches no ported code
+na	de4bc494a	2026-11-06	0		i18n: updated Latvian translations	touches no ported code
+na	6095e277a	2026-11-05	0		pkg: build simdutf, highway, and wuffs with hidden visibility	touches no ported code
+na	db663e075	2026-11-06	0		Update VOUCHED list (#15106)	touches no ported code
+na	16f5674dc	2026-11-06	0		Update VOUCHED list (#15107)	touches no ported code
+na	7188495aa	2026-11-06	0		fix(i18n/id_ID): update Bahasa Indonesia translation	touches no ported code
+na	ba6639195	2026-11-06	0		doxygen: wrap the markdown pages at 80 columns	touches no ported code
+na	4d6fb3263	2026-11-06	0		libghostty-vt: deploy docs from GHA, move to Vercel, prep release site	touches no ported code
+na	b57d75f4e	2026-11-06	0		libghostty: doxygen site works better on mobile	touches no ported code
+na	ac5374bd1	2026-11-07	0		Update VOUCHED list (#15133)	touches no ported code
+na	e04bf763c	2026-11-07	0		fix(i18n/id_ID): update Bahasa Indonesia translation	touches no ported code
+na	411b1330f	2026-11-08	0		fix(i18n/id_ID): update Bahasa Indonesia translation	touches no ported code
+na	3a69a97b6	2026-11-08	0		deps: Update iTerm2 color schemes	touches no ported code
+na	41337762a	2026-11-08	0		fix(i18n/id_ID): update Bahasa Indonesia translation	touches no ported code
+na	e5e9bdb44	2026-11-08	0		Update VOUCHED list (#15145)	touches no ported code
+na	eb895f612	2026-11-08	0		Update VOUCHED list (#15146)	touches no ported code
+na	4f11504fc	2026-11-08	0		build: don't install the themes by default on Windows	touches no ported code
+na	86c206bb3	2026-11-08	0		libghostty-vt: relocatable pkg-config files on Windows, build aarch64-windows-gnu	touches no ported code
+na	5237cde0e	2026-11-08	0		libghostty-vt: check a moved ReleaseFast Windows install tree with a reusable script	touches no ported code
+na	1d69295ab	2026-11-08	0		libghostty-vt: define GHOSTTY_STATIC in the installed static CMake target and pkg-config file	touches no ported code
+na	b4cef71f7	2026-11-08	0		libghostty-vt: document the prebuilt Windows zips and write the README they ship with	touches no ported code
+na	ee16590c4	2026-11-08	0		libghostty-vt: build, zip and sign the Windows x64 and Windows on Arm release files	touches no ported code
+na	c7db8a665	2026-11-08	0		libghostty-vt: check the Windows release zips on Windows before publishing	touches no ported code
+na	219e5a475	2026-11-09	0		build(deps): bump softprops/action-gh-release from 3.0.3 to 3.0.4	touches no ported code
+na	354d59dcd	2026-11-08	0		simdutf: build the icelake (AVX-512) kernels again	touches no ported code
+na	5fa3bce60	2026-11-09	0		build: run the valgrind test shards at the same time	touches no ported code
+na	f22d3ee24	2026-11-09	0		ci: run the GTK and -Dsimd=false test jobs on the 8 vCPU runner	touches no ported code
+na	dd2277772	2026-11-09	0		ci: let Zig fetch packages on macOS instead of nix build .#deps	touches no ported code
+na	f53b0787c	2026-11-09	0		ci: set up the FreeBSD VM while the test binary builds	touches no ported code
+na	6cf50702d	2026-11-09	0		ci: keep the Windows libghostty-vt Zig cache across runs	touches no ported code
+na	d180d1068	2026-11-09	0		ci: run build-dist-lib-vt on the md runner	touches no ported code
+na	ed9a7f505	2026-11-10	0		build(deps): bump peter-evans/create-pull-request from 8.1.1 to 8.1.2	touches no ported code
+na	bd1e6a434	2026-11-10	0		Update VOUCHED list (#15175)	touches no ported code
+na	fbb6dbe7e	2026-11-10	0		i18n: Dutch translations for command palette (#15179)	touches no ported code
+na	667159244	2026-11-10	0		Update VOUCHED list (#15187)	touches no ported code
+na	a5eeb8979	2026-11-10	0		build: make libsystem_override.sh independent of locale and PATH	touches no ported code
+na	ab2f658b1	2026-11-11	0		build: support -Demit-lib-vt and -Demit-exe together	touches no ported code
+na	afeed2e6e	2026-11-11	0		ci: pin LXD to 5.21 for the snap build	touches no ported code
+na	af57d7eda	2026-11-11	0		ci: wait for snapd before installing lxd	touches no ported code
+na	d9a9b34fc	2026-11-11	0		doxygen: release notes for libghostty	touches no ported code
+na	fa70e8b28	2026-11-11	0		Update VOUCHED list (#15208)	touches no ported code
+na	c6174c88f	2026-11-11	0		Update VOUCHED list (#15209)	touches no ported code
+na	73b201ed3	2026-11-11	0		docs: fix prettier error in vt release notes	touches no ported code
+na	cf3a8a659	2026-11-12	0		Update VOUCHED list (#15213)	touches no ported code
+na	52cd6c9f1	2026-11-13	0		build(deps): bump peter-evans/create-pull-request from 8.1.2 to 8.1.3	touches no ported code
+na	eeac3a442	2026-11-13	0		pkg/fontconfig: set the package version to 2.18.3	touches no ported code
+na	285af4560	2026-11-14	0		nix: update nixpkgs to get Zig 0.17.1	touches no ported code
+na	931544b10	2026-11-14	0		nix: update zig-overlay to Zig 0.17.1	touches no ported code
+na	226070de5	2026-11-15	0		i18n: correctly collect translation context comments	touches no ported code
+na	18adc65d0	2026-11-15	0		deps: Update iTerm2 color schemes	touches no ported code
+na	32abdc392	2026-11-16	0		build(deps): bump cachix/install-nix-action from 31.11.3 to 31.11.5	touches no ported code
+na	d4cf6ec22	2026-11-16	0		Update VOUCHED list (#15244)	touches no ported code
+na	5ebe501a6	2026-11-16	0		Update VOUCHED list (#15249)	touches no ported code
+na	b634352b7	2026-11-17	0		Update VOUCHED list (#15263)	touches no ported code
+na	356b3b399	2026-11-17	0		Update VOUCHED list (#15269)	touches no ported code
+na	d9d56b6c2	2026-11-18	0		build(deps): bump hustcer/milestone-action from 3.2 to 3.3	touches no ported code
+na	3f2fe1472	2026-11-18	0		Update VOUCHED list (#15277)	touches no ported code
+na	9ad3c4222	2026-11-20	0		Update VOUCHED list (#15298)	touches no ported code
+na	328367470	2026-11-22	0		deps: Update iTerm2 color schemes	touches no ported code
+na	c56b66e63	2026-11-22	0		ci: compare committed `.po` files in translation check	touches no ported code
+na	a0632495d	2026-11-23	0		build(deps): bump actions/create-github-app-token from 3.3.0 to 3.4.0	touches no ported code
+na	56de3f0f6	2026-11-23	0		i18n: refresh catalogs for tab color dialog	touches no ported code
+na	7059ea928	2026-11-24	0		build(deps): bump cachix/install-nix-action from 31.11.5 to 32.0.0	touches no ported code
+na	c97b4d0b2	2026-11-24	0		i18n: Latvian color names and other string translations	touches no ported code
+na	17e7851f7	2026-11-24	0		fix(i18n/id_ID): update Bahasa Indonesia translation	touches no ported code
+na	aeceee152	2026-11-24	0		fix(i18n/ja_JP): update Japanese translation	touches no ported code
+na	573c4a21e	2026-11-24	0		libghostty-vt: v1.0.2	touches no ported code
+na	e6ad393d7	2026-11-24	0		ci: download Zig from the community mirrors in the Debian build	touches no ported code
+na	ee01281f1	2026-11-25	0		i18n: add missing Polish translations	touches no ported code
+na	70cee5810	2026-11-25	0		valgrind: suppress definite leaks from the fontconfig init thread	touches no ported code
+na	107f44866	2026-11-25	0		Update VOUCHED list (#15356)	touches no ported code
+na	69023b816	2026-11-26	0		i18n: Added Dutch translation for tab colors (#15341)	touches no ported code
+na	444ba9781	2026-11-26	0		docs: update required blueprint-compiler version in HACKING.md	touches no ported code
+na	4ebafeb70	2026-11-26	0		Update VOUCHED list (#15362)	touches no ported code
+na	19da8d4c7	2026-11-26	0		Update VOUCHED list (#15368)	touches no ported code
+na	e12540ee2	2026-11-27	0		build(deps): bump cachix/install-nix-action from 32.0.0 to 32.1.0	touches no ported code
+na	25c129efa	2026-11-27	0		simdutf: build with PIC for all musl ABIs	touches no ported code
+na	c4b980bff	2026-11-28	0		Update VOUCHED list (#15378)	touches no ported code
+na	bb9acb041	2026-11-28	0		pkg: build with PIC for all musl ABIs	touches no ported code
+na	ef85c9cad	2026-11-28	0		Update VOUCHED list (#15384)	touches no ported code
+na	b234212a2	2026-11-29	0		deps: Update iTerm2 color schemes	touches no ported code
+na	ee91a8ea7	2026-11-29	0		po/zh_CN: update	touches no ported code
+na	9cea229b8	2026-11-29	0		libghostty: add a Vercel rewrite for Rust docs	touches no ported code
+na	24d0ef58f	2026-11-30	0		libghostty: replace redirect with a rewrite for base Rust docs URL	touches no ported code
+na	bd176255e	2026-12-01	0		Update VOUCHED list (#15425)	touches no ported code
+na	69722b9e8	2026-12-01	0		Update VOUCHED list (#15427)	touches no ported code
+na	5207048ae	2026-12-03	0		Update VOUCHED list (#15447)	touches no ported code
+na	d7170bf50	2026-12-04	0		build(deps): bump softprops/action-gh-release from 3.0.4 to 3.0.5	touches no ported code
+na	8f4c3b618	2026-12-04	0		Update VOUCHED list (#15476)	touches no ported code
+na	5ca55640b	2026-12-04	0		ci: make Nix downloads more resilient to network errors	touches no ported code
+na	784f60871	2026-12-04	0		libghostty-vt: always show an empty global cache with --system	touches no ported code
+na	872408de5	2026-12-04	0		ci: build libghostty-vt for arm-linux-musleabihf	touches no ported code
+na	951d181fd	2026-12-04	0		simdutf: use Abi.isAndroid() for the PIC check	touches no ported code
+na	93f027d1f	2026-12-04	0		ci: accept the flake's Nix config to silence warnings	touches no ported code
+na	72196e1eb	2026-12-04	0		ci: pick the bin output of xorriso and qemu in the FreeBSD VM script	touches no ported code
+na	980756549	2026-12-04	0		ci: set up the FreeBSD VM with less memory while the tests build	touches no ported code
+na	25042ad6e	2026-12-05	0		flatpak: bump org.gnome.Sdk to version 51	touches no ported code
+na	6268ccae1	2026-12-05	0		Update VOUCHED list (#15494)	touches no ported code
+na	d0c242fd3	2026-12-05	0		Update VOUCHED list (#15499)	touches no ported code
+na	ba23b2058	2026-12-06	0		deps: Update iTerm2 color schemes	touches no ported code
+na	60ed54bed	2026-12-06	0		Update VOUCHED list (#15514)	touches no ported code
+na	0fad905cb	2026-12-07	0		build(deps): bump cachix/cachix-action from 17 to 18	touches no ported code
+na	2dfd9bafd	2026-12-07	0		ci: store macOS app resource names in NFD before signing	touches no ported code
+na	4f4bf1817	2026-12-08	0		ci: build the Debian Docker image with Zig 0.17.1	touches no ported code
+na	d5f983e2e	2026-12-08	0		build: make the aro dependency eager	touches no ported code
+na	fe820a13a	2026-12-08	0		build: use the system font, png and zlib libraries with the GTK runtime	touches no ported code
+na	ec818a5e8	2026-12-08	0		pkg/harfbuzz: support system HarfBuzz older than 11.0.0	touches no ported code
+na	ea6b9c598	2026-12-08	0		ci: pin sentry-cli to 3.8.2 for dSYM uploads	touches no ported code
+na	c1d196f78	2026-12-09	0		libghostty: add trailing slash for Rust docs base rewrite	touches no ported code
+na	0283f0337	2026-12-09	0		build: lower libghostty-vt's macOS deployment target to 11.0	touches no ported code
+na	2149eeba6	2026-12-09	0		doc: list macOS 11 to 13 as libghostty-vt tier 2 platforms	touches no ported code
+na	64262d533	2026-12-09	0		ci: run libghostty-vt tests on macOS 14	touches no ported code
+na	23d4f275e	2026-12-09	0		build(deps): bump cachix/cachix-action from 17 to 18	touches no ported code
+na	50930a4f2	2026-12-09	0		Revert "ci: run libghostty-vt tests on macOS 14"	touches no ported code
+na	498244d94	2026-12-10	0		Update VOUCHED list (#15577)	touches no ported code
+na	61e61e0c3	2026-12-10	0		libghostty-vt: Fix CMake module for when static library is not present	touches no ported code
+na	58deb5fb9	2026-12-10	0		fix typos in libghostty-vt 1.1 release notes	touches no ported code

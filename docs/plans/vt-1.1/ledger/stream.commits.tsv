@@ -1,0 +1,68 @@
+status	sha	date	churn	also	subject	evidence
+todo	c092b2bcf	2026-05-11	16		terminal: report DECECM as permanently reset	
+todo	f1ca88da3	2026-05-11	6		terminal: clarify DECECM report handling	
+todo	7bb375800	2026-05-16	12		terminal: document DECECM report behavior	
+todo	14c829883	2026-07-07	328	core,api,protocols	terminal: report OSC color queries in lib-vt	
+todo	8c523ed03	2026-07-10	45		terminal: vectorize APC payload scanning	
+todo	89b103dd5	2026-07-17	483	core,api,app	terminal: more full featured resize (cell geo, sync rendering, etc.)	
+todo	439d35e27	2026-07-17	169	api	libghostty: mark semantic stream failures	
+todo	39ae85f04	2026-07-26	390	protocols,app,api	lib-vt: handle DECRQSS	
+todo	6c8c07981	2026-07-28	188	app,core,api	terminal: add visibility reports	
+todo	627f34309	2026-07-30	4		build: helpgen needs terminal options	
+todo	68beeeb3f	2026-08-01	1720	snapshot,app,core,api	terminal: add stream continuation tracking for replay	
+todo	c992658b2	2026-08-02	12		terminal/osc: decode OSC 52 base64 with the SIMD decoder	
+todo	7cd2f65f5	2026-08-05	13		terminal: color reset should set override to null, not default	
+todo	afb351f83	2026-08-08	34		terminal/stream: fast-path APC termination	
+todo	74efadb44	2026-08-08	350	api,app	lib-vt: answer XTGETTCAP queries	
+todo	0aa71d02e	2026-08-09	29		terminal: reduce Parser.Action log formatting code size	
+todo	87f69a12e	2026-08-14	119	memory	libghostty: much faster vt_write on wasm targets	
+todo	07af4612b	2026-08-18	225	api	terminal: report size when mode 2048 is enabled	
+todo	eeab85b96	2026-08-18	16		terminal: clear progress bar on full reset	
+todo	b56c6d88f	2026-08-19	12		terminal: only clear the progress bar on full reset if there is one	
+todo	b7ee3ab6b	2026-08-20	12		Revert "terminal: only clear the progress bar on full reset if there is one"	
+todo	c5f4f00ed	2026-08-20	52	memory,core,app	fix up recent Valgrind errors	
+todo	07c6fc21b	2026-08-21	10	api	terminal: add kitty clipboard paste events mode (5522), disabled for now	
+todo	bcf44b40e	2026-08-21	12	app	terminal: dispatch OSC 5522 as a kitty_clipboard stream action, unhandled	
+todo	a8c3ab191	2026-08-21	14		simd: fix scalar base64 empty input handling causing a crash	
+todo	6959fd46c	2026-08-21	837	api	libghostty: implement Kitty clipboard protocol write only	
+todo	4f49dc2b8	2026-08-22	626	api,protocols	libghostty: implement Kitty clipboard protocol reads via clipboard_read effect	
+todo	af8d28a94	2026-08-22	276	core,protocols,api,app	terminal/kitty: drag and drop stream handler	
+todo	876032316	2026-08-22	526	api	terminal: add stream handler paste operation and enable mode 5522 in libghostty	
+todo	94b6dae42	2026-08-24	33		libghostty: gate mode 5522 reports on clipboard read callback	
+todo	928c7f0e7	2026-08-24	127	app,protocols,api	terminal: exempt Kitty clipboard listing reads from permission prompts	
+todo	8c5bc3d29	2026-08-25	395	protocols,api	terminal: optimize OSC string reading with SIMD	
+todo	bc2f7d7d2	2026-08-25	812	protocols,app	terminal: update Kitty clipboard base64 handling to spec	
+todo	4e817e79a	2026-08-25	60		terminal: treat high bytes in DCS strings as payload data	
+todo	0f35043c9	2026-08-25	91		terminal: execute C0 controls 0x10-0x1F in the ground state	
+todo	40a40f848	2026-08-25	151		terminal: ignore UTF-8-decoded C1 controls in the ground state	
+todo	d1cd56a56	2026-09-03	213	snapshot,app,api,core	terminal: dynamic palette shares the built-in default instead of copying it per terminal	
+todo	9dc0d974e	2026-09-14	130	api	terminal: answer ANSI DECRQM queries	
+todo	3beb6d717	2026-09-14	53	api,app	terminal: decrqm don't truncate 16-bit mode requests	
+todo	12542b392	2026-09-18	14		deps: Update uucode for Unicode 18	
+todo	d92e3400e	2026-09-27	45		terminal: parse OSC integers in a single pass	
+todo	500040d3b	2026-09-27	187	api,protocols	lib: move parseInt to src/lib and expose it from main.zig	
+todo	b1bfd1d9c	2026-10-01	12	app,api	terminal: reset mouse shape on empty OSC 22	
+todo	9272a2f7c	2026-10-01	788	api,app,core	terminal: support DECRQCRA and XTCHECKSUM	
+todo	cc0276778	2026-10-01	5		terminal: link to xterm's checksum implementation	
+todo	5f0d4febc	2026-10-01	172	core	terminal: use a rectangle selection for DECRQCRA	
+todo	b2f557c6c	2026-10-01	60		terminal: inline the checksum test helper	
+todo	01b9f4958	2026-10-01	26	app	terminal: link to xterm's checksumExtension source	
+todo	6104c78f1	2026-10-10	84	api,app	terminal: support CSI 19 t (report screen size in characters)	
+todo	d0c0d4008	2026-10-11	31		terminal: TBC with no parameter clears the tab stop at the cursor	
+todo	fbda61b87	2026-10-13	135	app	terminal: answer DECXCPR extended cursor position (CSI ? 6 n)	
+todo	d432b01a3	2026-10-13	37		terminal: report unsupported ANSI modes as permanently reset in DECRQM	
+todo	b21f82c0e	2026-10-13	11		terminal: assert permanently-reset ANSI modes stay out of the mode table	
+todo	5158c4f6f	2026-10-20	82	api,app,memory,snapshot,protocols	treewide: .init(Empty|Full) -> .(empty|full)	
+todo	bb2a0fae2	2026-10-20	12	snapshot,memory,app	treewide: std.{Static,Dynamic}BitSet -> std.bit_set.{Static,Dynamic}	
+todo	0ecfea767	2026-10-20	6		simd: construct decoder test fixtures at comptime	
+todo	9f0285f32	2026-10-21	998	api	terminal: replace nextSliceUntilGround with nextSliceUntil and Boundary stops	
+todo	2e28d3ae2	2026-10-21	1234	api	terminal: add DCS and OSC boundaries to nextSliceUntil and vt_write_until	
+todo	75a7606c3	2026-10-22	81	api	terminal: discard cancelled or aborted APC commands	
+todo	c12d42eaf	2026-11-02	653	core,memory,app	terminal: print ASCII runs as u8 slices from input instead of u32	
+todo	0f10e6698	2026-11-08	10		simd: decode the valid prefix again when simdutf reports an error	
+todo	cd16aeb0a	2026-11-09	33	app	terminal: log stream handler errors out of line	
+todo	691d3f38b	2026-11-09	33		terminal: simplify CSI digit parsing and accumulation	
+todo	c1f440966	2026-11-09	38		terminal: speed up UTF-8 error case in SIMD decoding	
+todo	860b6c7f6	2026-11-30	38		unicode: require valid UTF-8 in countUtf8 and count with std	
+todo	5b21dd02e	2026-12-09	247	protocols,core,app	terminal: report modifyOtherKeys state via XTQMODKEYS	
+todo	9702d0f8b	2026-12-09	330	app	terminal: answer DECDSR printer, UDK, keyboard, locator, macro and session status	

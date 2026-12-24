@@ -3,17 +3,18 @@
 /// Grapheme cluster break class, with UAX #29 `Control`/`CR`/`LF` collapsed into
 /// [`Other`](Self::Other) — the terminal filters control characters before
 /// segmentation runs. Mirror of uucode's `GraphemeBreakNoControl`
-/// (`uucode src/x/types_x/grapheme.zig`); discriminants are load-bearing (they index
+/// (`uucode src/types.zig`); discriminants are load-bearing (they index
 /// the precomputed break transition table and match the generated `tables.rs`).
 ///
 /// Extensions over stock UAX #29 `Grapheme_Cluster_Break`:
 ///
 /// - `Extend` is split into [`Zwnj`](Self::Zwnj),
 ///   [`IndicConjunctBreakExtend`](Self::IndicConjunctBreakExtend), and
-///   [`IndicConjunctBreakLinker`](Self::IndicConjunctBreakLinker) (for GB9c), and
+///   [`IndicConjunctBreakLinkerExtend`](Self::IndicConjunctBreakLinkerExtend) (for GB9c), and
 ///   [`EmojiModifier`](Self::EmojiModifier) is carved out of it (UTS #51 tailoring:
 ///   a skin-tone modifier only continues a cluster after an emoji modifier base).
 /// - `Other` is split to carve out [`ExtendedPictographic`](Self::ExtendedPictographic),
+///   [`IndicConjunctBreakLinkerOther`](Self::IndicConjunctBreakLinkerOther),
 ///   [`EmojiModifierBase`](Self::EmojiModifierBase), and
 ///   [`IndicConjunctBreakConsonant`](Self::IndicConjunctBreakConsonant).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -34,13 +35,14 @@ pub enum GraphemeBreakClass {
     EmojiModifierBase = 12,
     EmojiModifier = 13,
     IndicConjunctBreakExtend = 14,
-    IndicConjunctBreakLinker = 15,
-    IndicConjunctBreakConsonant = 16,
+    IndicConjunctBreakLinkerExtend = 15,
+    IndicConjunctBreakLinkerOther = 16,
+    IndicConjunctBreakConsonant = 17,
 }
 
 impl GraphemeBreakClass {
     /// Number of classes (used to size the precomputed transition table).
-    pub(crate) const COUNT: usize = 17;
+    pub(crate) const COUNT: usize = 18;
 }
 
 /// Properties ghostty precomputes per codepoint (ghostty `src/unicode/props.zig`).

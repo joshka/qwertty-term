@@ -1,0 +1,116 @@
+status	sha	date	churn	also	subject	evidence
+todo	b953bb346	2026-07-07	81		terminal: fix bitmap allocator chunk region sizing	
+todo	16e4b5e98	2026-07-07	281		terminal: track page ownership explicitly on pagelist nodes	
+todo	8307349ec	2026-07-07	127	core	terminal: fix increaseCapacity growth from zero-capacity dimensions	
+todo	e44f5cb0f	2026-07-07	39		terminal: guard RefCountedSet lookups against zero-capacity sets	
+todo	c442eb4b3	2026-07-07	40	core	terminal: document the pool reuse zeroing invariant	
+todo	896aca499	2026-07-07	184		terminal: return free-listed page memory to the OS	
+todo	c62c15984	2026-07-09	981	app,api	terminal: add standalone LZ4 block codec	
+todo	ebc3ffd22	2026-07-09	479	app,api	terminal: add compressed page representation	
+todo	f6fd4cb08	2026-07-09	301	api	terminal: generalize page memory reclamation	
+todo	421fe8dab	2026-07-09	2430	core,output,app,api	terminal: integrate compressed pages into PageList	
+todo	9156ada16	2026-07-09	651	app	terminal: add cold-history compression pass	
+todo	70e788f06	2026-07-09	1072	app	terminal: add incremental scrollback compression	
+todo	e7969ed43	2026-07-09	709	app	terminal: make PageList compression self-contained	
+todo	f8c217e55	2026-07-09	160	core	terminal: track pending scrollback compression	
+todo	b9bb50c83	2026-07-09	446		terminal: optimize page compression codec	
+todo	95685afd2	2026-07-09	376	app,core	terminal: compress offscreen scrollback history	
+todo	9a4bd2120	2026-07-09	1008		terminal: optimize LZ4 decoding and add differential tests	
+todo	0ff4e41b2	2026-07-09	64		terminal: fix pin wrapping at row boundaries	
+todo	c753fe4a4	2026-07-09	28		terminal: handle minimum row scroll delta	
+todo	afbf5ba15	2026-07-09	12		terminal: handle minimum prompt scroll delta	
+todo	e6e4a9fdc	2026-07-09	43		terminal: widen cell screen coordinates	
+todo	30b42f42a	2026-07-09	52		terminal: reject unrepresentable pin coordinates	
+todo	d6e24d985	2026-07-09	159		terminal: make pin traversal width-aware	
+todo	9b466e9c5	2026-07-10	98		terminal: fix count-limited page iteration	
+todo	f1a5fab45	2026-07-10	183		terminal: keep page serial floor conservative	
+todo	a804e3ac7	2026-07-10	111	output	terminal: invalidate partially erased page refs	
+todo	91a63e528	2026-07-10	68	output	terminal: invalidate split source page refs	
+todo	d0a26d146	2026-07-10	30		terminal: reschedule compression after page replacement	
+todo	dd956f37c	2026-07-10	62		terminal: renew generations for shifted rows	
+todo	f6d9a582e	2026-07-10	153	output	terminal: rename page serial floor as epoch	
+todo	7e14347c1	2026-07-11	672	app,core	terminal: bound page map probe lengths	
+todo	65f953e8e	2026-07-11	69		terminal: avoid duplicate probes when moving cell data	
+todo	fedd42e8d	2026-07-11	634	core	terminal: use backward-shift deletion in page maps	
+todo	5b2d3b7df	2026-07-26	1002	core	terminal: limit scrollback by physical lines	
+todo	f4c68d65e	2026-07-27	836	core,app	terminal: support runtime scrollback limits	
+todo	b61fd5fbb	2026-07-27	87		terminal: add iterator to ref counted set	
+todo	fc1bd06a1	2026-07-29	289		terminal: PageList builder to build from raw pages	
+todo	60b4a3585	2026-07-30	67		Fix CircBuf metadata after shrinking	
+todo	35db32078	2026-07-30	331		terminal: PageList allocatePage	
+todo	d5c7e54ae	2026-07-30	209		terminal: fix string capacity check in hyperlink reflow	
+todo	457c5a0a6	2026-07-30	74		terminal: PageList align Builder/PageAllocation APIs better	
+todo	4a88cc594	2026-07-31	28		terminal: skip reflow pin scans for rows without pins	
+todo	c5ca2db1b	2026-07-31	49		terminal: memoize style id mapping during reflow	
+todo	c249b9de3	2026-07-31	167		terminal: bulk-copy runs of simple cells during reflow	
+todo	179161c08	2026-07-31	55		terminal: memoize reflow new-page capacity adjustment	
+todo	46276d046	2026-07-31	76		terminal: recycle pages within a column reflow	
+todo	0fb3565c7	2026-07-31	105		terminal: support nested field paths and eqlAny in Mask	
+todo	d4e446c48	2026-07-31	61		terminal: reduce reflow run scan to masked compares	
+todo	ec5b36961	2026-07-31	23		terminal: vectorize reflow run scan	
+todo	8838c37f4	2026-08-03	102		terminal: fast print styles	
+todo	02f34835e	2026-08-04	350		datastruct: remove unused LRU implementation	
+todo	590d669c4	2026-08-05	204	graphics	terminal/kitty: limit png decoder allocations	
+todo	727b8a02f	2026-08-05	301	protocols,snapshot,core	terminal: bound OSC and grapheme allocations	
+todo	e0ef934f7	2026-08-05	147	app	termio: replace SegmentedPool with std.MemoryPool	
+todo	3d9b2b483	2026-08-14	458	core	libghostty: much faster grapheme-heavy IO throughput	
+todo	88ed6bebf	2026-08-14	458		libghostty: much faster wide-character reflow on resize	
+todo	946422dbc	2026-08-15	155	stream,protocols,api	terminal: replace std.fmt.parseFloat with custom fraction parsing	
+todo	492c26067	2026-08-16	286		libghostty: use custom memory pool for Wasm	
+todo	a5423592c	2026-08-29	34	api	libghostty: use caller allocation on native freestanding	
+todo	5f5495826	2026-08-29	93		terminal: fix living item over-count in RefCountedSet.addWithId	
+todo	028af92ce	2026-08-31	6		terminal: clarify page allocator fallback	
+todo	e01e75bbb	2026-09-02	594		terminal: don't touch me! keep the page pool free list unobtrusive	
+todo	ffe015ee5	2026-09-03	126		terminal: bitmap allocator marks free chunks with zero bits	
+todo	c0a4f80d8	2026-09-03	56		terminal: hash map and ref counted set can initialize from zeroed memory	
+todo	6112935a2	2026-09-03	272		terminal: hash map keeps its capacity and entry pointers in the struct	
+todo	d2ff6d77a	2026-09-03	275		terminal: pages initialize from zeroed memory and cache-line align their cells	
+todo	efa3c66ed	2026-09-03	38		terminal: PageList nodes are pooled individually from the gpa instead of an arena	
+todo	35a6fb747	2026-09-03	29		terminal: PageList preheats only the viewport and cursor pins	
+todo	60b43068c	2026-09-09	81	app	terminal: reclaim pooled and compressed page memory on Windows	
+todo	079502e23	2026-09-19	251	stream	terminal: look up modes by number with a comptime sorted set	
+todo	afded91df	2026-09-30	74	core	terminal: preserve saved cursor position during repeated widening	
+todo	4144f6dea	2026-10-10	2		core: demote 'adjusting page capacity' log message to debug	
+todo	a6a1a4664	2026-10-26	42	core,output	terminal: mark pins on erased history rows as garbage	
+todo	84983d060	2026-10-26	139	snapshot	terminal: cap the rows computed by Capacity.adjust	
+todo	f13b52851	2026-10-26	238		terminal: memory decommit/recommit for FreeBSD	
+todo	0cb81fe08	2026-10-28	5		datastruct/split_tree: assert goto() is given a valid handle	
+todo	9644c7571	2026-10-31	14		datastruct: fix clearing circular buffers with zero capacity	
+todo	a3b5946a5	2026-10-31	603	app	terminal: new pages keep the capacity recent pages needed	
+todo	5e7714e71	2026-11-01	143		datastruct: prevent overflow in circular buffer arithmetic	
+todo	0aa2f7caf	2026-11-01	7		datastruct: use checked addition for buffer capacity	
+todo	c7eb3e8b9	2026-11-01	13		datastruct: restore circular buffer explanations	
+todo	2178e635d	2026-11-01	241	core,output	terminal: mark reset rows blank and test the blank bit bookkeeping	
+todo	0d4418ac2	2026-11-01	343		terminal: fix edge cases in carried page capacity	
+todo	9113da029	2026-11-02	114		terminal: project hyperlink and string capacity when growing a page	
+todo	f0d8cb776	2026-11-02	180		terminal: carried pages compare usage per row	
+todo	41557e2cc	2026-11-02	454	core,output,api,snapshot,stream,graphics,app	terminal: store Style as a packed u128	
+todo	de16f08dc	2026-11-02	55	output	terminal: assert canonical Style.Color bits, test hash and constructors	
+todo	d20d208c5	2026-11-02	844	snapshot,app,core	terminal: size the hyperlink map independently of the hyperlink set	
+todo	a74bd243c	2026-11-02	4		Fix broken tests using old syntax	
+todo	8484146c7	2026-11-02	322	app,core	terminal: skip erasing and scanning rows that are already blank	
+todo	d03983f02	2026-11-06	402	app	terminal: RefCountedSet reuses dead IDs instead of rehashing	
+todo	636c1d780	2026-11-06	62		terminal: RefCountedSet only reaps dead items it may displace	
+todo	738d8f7f5	2026-11-06	124		terminal: RefCountedSet checks table membership, not a sentinel bucket	
+todo	38f4a710e	2026-11-06	7		terminal: RefCountedSet.releaseMultiple asserts n > 0	
+todo	31a52992f	2026-11-06	63		terminal: RefCountedSet reclaims the dead ID insert passed over	
+todo	aef8b7b38	2026-11-06	121		terminal: tighten the RefCountedSet dead ID reuse tests	
+todo	5d3f65332	2026-11-06	49	core	terminal: update RefCountedSet docs for dead ID reuse	
+todo	1b8b3f55b	2026-11-07	127		terminal: remap pins when the column growth backfill stops early	
+todo	ef1649c85	2026-11-09	105	snapshot	ci: shard the unit tests, run one test shard per core	
+todo	d0addb9cd	2026-11-09	76		terminal: keep the pruned page's memory when grow prunes by lines	
+todo	8ad3f607f	2026-11-11	528	core	terminal: prompt redraw on resize no longer leaves stale prompts	
+todo	dcdb1674c	2026-11-13	32		terminal: clear a clone's padding rows to their page's width	
+todo	e15b14ba5	2026-11-18	18		terminal: hash hyperlink strings in one update	
+todo	aa7d1b66e	2026-11-20	87		terminal: move styled cells with a single copy	
+todo	8411b9551	2026-11-22	50		terminal: keep the kitty placeholder flag in partial row clones	
+todo	692707368	2026-11-28	3		datastruct: document that queue calls must share one Io	
+todo	a69f4562b	2026-11-28	59		datastruct: keep waiting in a forever push until there's room	
+todo	59621b151	2026-11-28	48		datastruct: wake every waiting producer after a drain	
+todo	9f5ca9111	2026-12-02	145		terminal: size a moved reflow row's page from the page it left	
+todo	dadd9bd85	2026-12-04	29		terminal: build the moved row's capacity in a labeled block	
+todo	80d7a77c4	2026-12-08	116		terminal: clear a partly written cell before reflow retries it	
+todo	421e2fb39	2026-12-08	25		terminal: inline clearPartialCell at its only caller	
+todo	83a98fa82	2026-12-09	183		terminal: grow bitmap memory when increaseCapacity's clone runs out	
+todo	6127d17b6	2026-12-09	206		terminal: resize without reflow no longer loops when a row fails to copy	
+todo	cc975a401	2026-12-09	253		terminal: fix resize crash when a row doesn't fit in its new page	

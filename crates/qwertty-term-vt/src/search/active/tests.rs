@@ -15,6 +15,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         rows,
         max_scrollback: 10_000,
         colors: Default::default(),
+        ..TermOptions::default()
     })
 }
 

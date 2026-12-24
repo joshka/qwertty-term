@@ -8,9 +8,7 @@
 //! and a fixup walk per mutating op). All ordering (`topLeft`/`bottomRight`/
 //! containment) is recovered lazily from screen points via [`Selection::order`].
 //!
-//! `SelectionGesture.zig` (input-phase drag/click state) is out of scope — it is
-//! frontend territory above `Screen`; the engine only exposes the value and the
-//! query/adjust primitives it drives.
+//! [`selection_gesture`](super::selection_gesture) turns pointer events into selections.
 
 use crate::page::Cell;
 use crate::pagelist::{Direction, PageList, Pin};
@@ -72,7 +70,7 @@ pub struct Selection {
 /// one). Used to clamp a swapped rectangle-corner column to the corner's own
 /// page during incomplete reflow. Port of the `p.node.cols() - 1` clamp in
 /// upstream `b6f34be44`.
-fn pin_max_x(p: Pin) -> crate::page::size::CellCountInt {
+pub(super) fn pin_max_x(p: Pin) -> crate::page::size::CellCountInt {
     // SAFETY: `p.node` is a live node for the selection's lifetime.
     unsafe { (*p.node).data.size.cols }.saturating_sub(1)
 }
@@ -172,6 +170,27 @@ impl Selection {
             // SAFETY: tracked pin pointers are live for the selection's lifetime.
             Bounds::Tracked { end, .. } => unsafe { *end },
         }
+    }
+
+    /// This selection as plain pins, if both are in `pages` and in bounds.
+    ///
+    /// The pins may come from anywhere. Neither a tracked pin nor a page is read through the
+    /// selection's own pointers, only through the ones that `pages` has for the same address.
+    ///
+    /// A released tracked selection is accepted if this list has reused its slots for other pins.
+    /// That is safe, but the selection is then wherever those pins are.
+    pub(crate) fn validated(&self, pages: &PageList) -> Option<Selection> {
+        let (start, end) = match self.bounds {
+            Bounds::Untracked { start, end } => (start, end),
+            Bounds::Tracked { start, end } => {
+                let find = |pin| pages.tracked_pins().iter().find(|&&p| p == pin);
+                let (&start, &end) = (find(start)?, find(end)?);
+                // SAFETY: the list keeps the pins it tracks alive.
+                unsafe { (*start, *end) }
+            }
+        };
+        let (start, end) = (pages.find_pin(start)?, pages.find_pin(end)?);
+        Some(Selection::init(start, end, self.rectangle))
     }
 
     /// The tracked start pin pointer, if tracked. Used by `Screen::clone`.

@@ -14,17 +14,24 @@ pub mod csi;
 pub mod dcs;
 pub mod formatter;
 pub mod highlight;
+#[doc(hidden)]
+pub mod inspect;
 pub mod kitty;
 pub mod modes;
 pub mod osc;
 pub mod page;
 pub mod pagelist;
+pub(crate) mod parse_int;
 pub mod parser;
 pub mod point;
+#[doc(hidden)]
+pub mod raw_pin;
+pub mod render;
 pub mod screen;
 pub mod search;
 pub mod sgr;
 pub mod snapshot;
+pub mod snapshot_format;
 pub mod stream;
 pub mod tabstops;
 pub mod terminal;

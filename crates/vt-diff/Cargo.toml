@@ -17,4 +17,5 @@ reference = []
 [dependencies]
 # The pure-Rust port. Always available so the Rust oracle can run without the
 # Zig reference artifact (`cargo check --workspace` stays green).
+qwertty-term-input = { path = "../qwertty-term-input" }
 qwertty-term-vt = { path = "../qwertty-term-vt" }
