@@ -413,14 +413,16 @@ fn feed_until_fuzz_corpus() {
 
 #[test]
 fn ascii_runs_stop_at_controls_and_high_bytes() {
+    /// Everything printed in order, and how much of it came as bytes.
     #[derive(Default)]
-    struct Runs(Vec<Vec<u8>>, Vec<u32>);
+    struct Runs(Vec<u32>, usize);
     impl Handler for Runs {
         fn print_ascii(&mut self, bytes: &[u8]) {
-            self.0.push(bytes.to_vec());
+            self.0.extend(bytes.iter().map(|b| u32::from(*b)));
+            self.1 += bytes.len();
         }
         fn print(&mut self, cp: u32) {
-            self.1.push(cp);
+            self.0.push(cp);
         }
     }
 
@@ -431,12 +433,17 @@ fn ascii_runs_stop_at_controls_and_high_bytes() {
         for suffix in [b"".as_slice(), b"\x1b[m", b"\x80", b"\x07", b"\xc2\xa0"] {
             let mut s = Stream::new(Runs::default());
             s.feed(&[prefix.as_slice(), suffix].concat());
-            assert_eq!(s.handler.0.concat(), prefix);
-            match suffix {
-                b"\x80" => assert_eq!(s.handler.1, [0xfffd]),
-                b"\xc2\xa0" => assert_eq!(s.handler.1, [0xa0]),
-                _ => assert!(s.handler.1.is_empty()),
-            }
+            let after: &[u32] = match suffix {
+                b"\x80" => &[0xfffd],
+                b"\xc2\xa0" => &[0xa0],
+                _ => &[],
+            };
+            let mut expected = vec![u32::from(b'x'); size];
+            expected.extend(after);
+            assert_eq!(s.handler.0, expected);
+            // Short runs are decoded with the text after them.
+            let as_bytes = after.is_empty() || size >= ASCII_RUN_MIN;
+            assert_eq!(s.handler.1, if as_bytes { size } else { 0 });
         }
     }
 }

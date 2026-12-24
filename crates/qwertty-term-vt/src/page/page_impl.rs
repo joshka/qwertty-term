@@ -917,6 +917,20 @@ impl Drop for Page {
     }
 }
 
+/// The number of leading cells with the style `id`, checked in blocks so that the
+/// check vectorizes.
+#[inline]
+fn style_run_len(cells: &[Cell], id: style::Id) -> usize {
+    let mut n = 0;
+    for block in cells.chunks_exact(8) {
+        if !block.iter().fold(true, |all, c| all & (c.style_id() == id)) {
+            break;
+        }
+        n += block.len();
+    }
+    n + cells[n..].iter().take_while(|c| c.style_id() == id).count()
+}
+
 impl Page {
     /// The page's base memory pointer (immutable view). Used by hyperlink
     /// hashing/eql which chase offsets.
@@ -1413,19 +1427,15 @@ impl Page {
                 let mut released = false;
                 let mut i = left;
                 while i < end {
-                    let id = (*cells_base.add(i)).style_id();
-                    if id == style::DEFAULT_ID {
-                        i += 1;
-                        continue;
+                    let cells = std::slice::from_raw_parts(cells_base.add(i), end - i);
+                    let id = cells[0].style_id();
+                    let len = style_run_len(cells, id);
+                    if id != style::DEFAULT_ID {
+                        self.styles
+                            .release_multiple(mem, id, SetId::from_usize(len));
+                        released = true;
                     }
-                    let mut j = i + 1;
-                    while j < end && (*cells_base.add(j)).style_id() == id {
-                        j += 1;
-                    }
-                    self.styles
-                        .release_multiple(mem, id, SetId::from_usize(j - i));
-                    released = true;
-                    i = j;
+                    i += len;
                 }
                 if full_row {
                     (*row).set_styled(false);
@@ -2586,6 +2596,20 @@ mod tests {
     use super::*;
 
     // Port of page.zig "Page.layout can take a maxed capacity".
+    #[test]
+    fn style_run_len_stops_at_the_first_other_style() {
+        for len in 0..=20usize {
+            let mut cells = vec![Cell::init(u32::from('a')); len];
+            cells.iter_mut().for_each(|c| c.set_style_id(3));
+            assert_eq!(style_run_len(&cells, 3), len);
+            for at in 0..len {
+                cells[at].set_style_id(0);
+                assert_eq!(style_run_len(&cells, 3), at);
+                cells[at].set_style_id(3);
+            }
+        }
+    }
+
     #[test]
     fn layout_maxed_capacity() {
         let cap = Capacity {

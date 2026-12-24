@@ -47,6 +47,40 @@ Batched printing, in millions of instructions for 16 MiB of `profile_streams` in
 | clustered    |   5440 |  4223 |
 | sgr          |   4825 |  4486 |
 
+### Compared with `main` and 1.1.0
+
+Instructions per input byte of `profile_streams`, the lowest of three runs. They vary by about 3% on
+a busy machine.
+
+| Stream        | `main` |  Ours | 1.1.0 |
+| ------------- | -----: | ----: | ----: |
+| ascii         |   28.8 |  15.0 |  14.5 |
+| utf8          |   73.6 |  50.8 |  43.1 |
+| sgr           |  165.9 | 126.7 |  99.5 |
+| dense         |  116.4 |  60.9 |  46.9 |
+| cursor        |  116.6 |  85.5 |  74.7 |
+| cjk           |   38.4 |  40.2 |  22.9 |
+| cjk-mixed     |        |  57.4 |  34.8 |
+| clustered     |        |  66.0 |  38.0 |
+| erase         |   39.9 |  17.7 |  20.8 |
+| redraw        |   33.6 |  17.5 |  13.8 |
+| scrolling     |  312.4 | 318.6 | 278.2 |
+| scroll-region |  306.0 | 310.3 | 265.2 |
+
+`utf8` had become slower than `main` (80.8) because the stream ended a run of text at every ASCII
+byte, so `héllo` took three print calls. 1.1.0 decodes everything up to the next ESC at once. The
+stream now decodes ASCII runs shorter than 16 bytes together with the text next to them.
+
+Ideas for the rest of the gap, largest first by profile. None is started:
+
+- `sgr`, `dense`: `Emitted::from_action` copies each CSI sequence with all its parameters out of the
+  parser before dispatch. Lending the parser's own buffers would avoid that. It needs the parser and
+  the handler borrowed apart from each other.
+- `sgr`, `dense`: `Style` is a struct of enums that is packed again for each hash. 1.1.0 keeps it as
+  128 packed bits. Only comparing it as bits did not help.
+- `cjk`: 1.1.0 decodes UTF-8 with SIMD. A loop for three-byte sequences would be the first step.
+- `cjk`, `clustered`: every codepoint looks up its properties in three tables, and some do it twice.
+
 ## Next
 
 Timings from the proof lane on a quiet machine. The table above only counts instructions.

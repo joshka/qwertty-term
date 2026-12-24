@@ -134,6 +134,24 @@ fn is_ground_control(cp: u32) -> bool {
     cp & !0x9f == 0
 }
 
+/// The number of leading codepoints that are no controls, checked in blocks so
+/// that the check vectorizes.
+#[inline]
+fn printable_len(cps: &[u32]) -> usize {
+    let mut n = 0;
+    for block in cps.chunks_exact(8) {
+        if block
+            .iter()
+            .fold(false, |any, cp| any | is_ground_control(*cp))
+        {
+            break;
+        }
+        n += block.len();
+    }
+    let rest = cps[n..].iter();
+    n + rest.take_while(|cp| !is_ground_control(**cp)).count()
+}
+
 /// Scan printable ASCII runs or OSC payload bytes (which allow high bytes).
 /// Subtracting 0x20 sets the high bit of a C0 lane. A borrow may affect
 /// later lanes, but never the first match in little-endian order.
@@ -870,6 +888,11 @@ pub struct Stream<H: Handler> {
 /// `nextSlice`). Boxed so the `Stream` struct stays small on the stack.
 const CP_BUF_LEN: usize = 4096;
 
+/// ASCII runs at least this long are printed as bytes even next to other text.
+/// Shorter ones are decoded together with it, because every print call has a
+/// fixed cost and `print_slice` handles changing widths itself.
+const ASCII_RUN_MIN: usize = 16;
+
 impl Stream<TerminalHandler> {
     /// Capture at most this many bytes of each unrecognized OSC or APC.
     /// Zero disables capture for that family. Set before starting a sequence.
@@ -1071,11 +1094,18 @@ impl<H: Handler> Stream<H> {
                 }
                 0x20..=0x7f => {
                     let run = payload_len::<true>(&input[offset..]);
-                    self.handler.print_ascii(&input[offset..offset + run]);
-                    offset += run;
+                    let end = offset + run;
+                    if run < ASCII_RUN_MIN && input.get(end).is_some_and(|b| *b >= 0x80) {
+                        let (consumed, decoded) = self.decode_run(&input[offset..]);
+                        self.dispatch_ground_run(decoded);
+                        offset += consumed;
+                    } else {
+                        self.handler.print_ascii(&input[offset..end]);
+                        offset = end;
+                    }
                 }
                 _ => {
-                    let (consumed, decoded) = self.decode_multibyte_run(&input[offset..]);
+                    let (consumed, decoded) = self.decode_run(&input[offset..]);
                     self.dispatch_ground_run(decoded);
                     offset += consumed;
                 }
@@ -1122,22 +1152,33 @@ impl<H: Handler> Stream<H> {
         end
     }
 
-    /// Decode a run starting at a high byte. An incomplete sequence stays
-    /// in the DFA across feeds. An ASCII byte following malformed UTF-8 is
-    /// retried in the outer loop after the replacement has been emitted.
-    fn decode_multibyte_run(&mut self, input: &[u8]) -> (usize, usize) {
-        debug_assert!(!self.utf8.is_partial() && input[0] >= 0x80);
+    /// Decode text up to a C0 control or an ASCII run of [`ASCII_RUN_MIN`]
+    /// bytes, which the input must not start with. Returns the bytes consumed
+    /// and the codepoints decoded. An incomplete sequence stays in the DFA
+    /// across feeds.
+    fn decode_run(&mut self, input: &[u8]) -> (usize, usize) {
+        debug_assert!(!self.utf8.is_partial() && input[0] >= 0x20);
         let cap = self.cp_buf.len();
         let mut n = 0;
         let mut i = 0;
         while i < input.len() && n < cap {
             let byte = input[i];
             if byte < 0x80 && !self.utf8.is_partial() {
-                break;
+                let run = payload_len::<true>(&input[i..]);
+                if run == 0 || run >= ASCII_RUN_MIN {
+                    break;
+                }
+                let run = run.min(cap - n);
+                for (cp, b) in self.cp_buf[n..n + run].iter_mut().zip(&input[i..]) {
+                    *cp = u32::from(*b);
+                }
+                n += run;
+                i += run;
+                continue;
             }
             if !self.utf8.is_partial() {
                 let mut advanced = false;
-                // `input[i] >= 0x80` holds on entry (we are past the ASCII gate
+                // `input[i] >= 0x80` holds on entry (we are past the ASCII run
                 // and not partial); the guard is for subsequent iterations.
                 //
                 // Interior fast region: while at least 4 bytes remain, a
@@ -1199,7 +1240,7 @@ impl<H: Handler> Stream<H> {
     }
 
     /// Dispatch the first `cp_count` codepoints of `self.cp_buf` produced by
-    /// [`Self::decode_multibyte_run`]: execute C0, ignore UTF-8-decoded
+    /// [`Self::decode_run`]: execute C0, ignore UTF-8-decoded
     /// C1, and hand each maximal run of printable codepoints to
     /// `Handler::print_slice` in one call. Port of the inner emit loop of
     /// `nextSliceCapped`.
@@ -1214,10 +1255,7 @@ impl<H: Handler> Stream<H> {
                 i += 1;
                 continue;
             }
-            let mut end = i + 1;
-            while end < cp_count && !is_ground_control(self.cp_buf[end]) {
-                end += 1;
-            }
+            let end = i + printable_len(&self.cp_buf[i..cp_count]);
             // Disjoint borrow: `cp_buf` and `handler` are separate fields, so
             // split the struct borrow to hand the run slice to the handler.
             let Self {

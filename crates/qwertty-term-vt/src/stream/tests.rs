@@ -1904,6 +1904,28 @@ fn fastpath_malformed_utf8_defers_to_dfa() {
     assert_fastpath_equiv(16, 6, input);
 }
 
+/// ASCII runs around the length that decides whether they are decoded with the
+/// text next to them, before, between and after it, ended by a control, malformed
+/// UTF-8 or nothing.
+#[test]
+fn fastpath_ascii_runs_next_to_other_text() {
+    let ascii = b"0123456789abcdefghij\x7Fklmnopqrstuvwxyz";
+    let lens = [1, 7, 8, ASCII_RUN_MIN - 1, ASCII_RUN_MIN, 36];
+    for len in if cfg!(miri) { &lens[3..5] } else { &lens } {
+        for end in ["", "\r\n", "\x1b[1m", "\u{85}"].map(str::as_bytes) {
+            let run = &ascii[..*len];
+            for other in ["é".as_bytes(), "好".as_bytes(), b"\xE4\xB8", b"\xFF"] {
+                let input = [run, other, run, end, other, run, other, end, run].concat();
+                assert_fastpath_equiv(11, 5, &input);
+            }
+        }
+    }
+    // More codepoints than the decode buffer holds.
+    if !cfg!(miri) {
+        assert_fastpath_equiv(80, 24, "é0123456好 ".repeat(1500).as_bytes());
+    }
+}
+
 #[test]
 fn fastpath_wide_cjk_and_emoji_bulk() {
     // A long run of 3-byte CJK and 4-byte emoji with no ASCII — the pure
