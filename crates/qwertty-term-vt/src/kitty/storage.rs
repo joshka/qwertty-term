@@ -351,6 +351,10 @@ pub struct ImageStorage {
     /// The allowed transmission mediums for image loading.
     pub image_limits: super::image::Limits,
 
+    /// Where temporary files may be, besides the built-in places. The default is the system's
+    /// temporary directory.
+    pub temporary_directory: Option<std::path::PathBuf>,
+
     /// Total loaded image bytes and the eviction limit. `enabled()` is `total_limit != 0`.
     pub total_bytes: usize,
     pub total_limit: usize,
@@ -368,6 +372,7 @@ impl Default for ImageStorage {
             images: HashMap::new(),
             placements: HashMap::new(),
             image_limits: super::image::Limits::DIRECT,
+            temporary_directory: None,
             total_bytes: 0,
             total_limit: DEFAULT_TOTAL_LIMIT,
         }

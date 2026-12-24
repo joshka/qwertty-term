@@ -24,6 +24,8 @@ pub mod pagelist;
 pub(crate) mod parse_int;
 pub mod parser;
 pub mod point;
+#[doc(hidden)]
+pub mod raw_pin;
 pub mod render;
 pub mod screen;
 pub mod search;

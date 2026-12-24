@@ -11,7 +11,11 @@ use crate::terminal::Terminal;
 
 pub fn execute(terminal: &mut Terminal, cmd: &Command) -> Option<Response> {
     let decoder = image::Decoder(terminal.screen().kitty_images.png_decoder);
-    execute_with(terminal, cmd, &decoder, image::read_medium)
+    let dir = terminal.screen().kitty_images.temporary_directory.clone();
+    execute_with(terminal, cmd, &decoder, |medium, t, payload| match &dir {
+        Some(dir) => image::read_medium_in(dir, medium, t, payload),
+        None => image::read_medium(medium, t, payload),
+    })
 }
 
 /// Execute with an embedding application's decoder and medium reader.

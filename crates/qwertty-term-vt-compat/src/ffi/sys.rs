@@ -4,15 +4,16 @@
 
 use super::*;
 use core::ffi::c_void;
+use qwertty_term_vt::kitty::image::{DecodedPng, Error as ImageError, PngDecoder};
 use std::io::Write as _;
 use std::sync::{PoisonError, RwLock};
 
 #[derive(Clone, Copy)]
-pub(super) struct Hooks {
-    pub(super) userdata: *mut c_void,
-    pub(super) decode_png: SysDecodePngFn,
-    pub(super) log: SysLogFn,
-    pub(super) random_secure: SysRandomSecureFn,
+struct Hooks {
+    userdata: *mut c_void,
+    decode_png: SysDecodePngFn,
+    log: SysLogFn,
+    random_secure: SysRandomSecureFn,
 }
 
 // SAFETY: The hooks are shared by the whole process, and the caller must make the userdata usable
@@ -28,12 +29,121 @@ static HOOKS: RwLock<Hooks> = RwLock::new(Hooks {
     random_secure: None,
 });
 
-#[expect(
-    dead_code,
-    reason = "the engine takes its image decoder and random source from the caller next"
-)]
-pub(super) fn hooks() -> Hooks {
+fn hooks() -> Hooks {
     *HOOKS.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The engine's decoder for the installed hook, if there is one.
+pub(super) fn png_decoder() -> Option<PngDecoder> {
+    hooks().decode_png.map(|_| decode_png as PngDecoder)
+}
+
+/// Decode a PNG with the installed hook.
+fn decode_png(data: &[u8]) -> core::result::Result<DecodedPng, ImageError> {
+    let hooks = hooks();
+    let decode = hooks.decode_png.ok_or(ImageError::InvalidData)?;
+    let mut image = SysImage {
+        width: 0,
+        height: 0,
+        data: core::ptr::null_mut(),
+        data_len: 0,
+    };
+    // SAFETY: The hook takes these types, and fills in a buffer made with the allocator it is
+    // given. The buffer is copied and then freed with that allocator.
+    unsafe {
+        let ok = decode(
+            hooks.userdata,
+            &GLOBAL.0,
+            data.as_ptr(),
+            data.len(),
+            &mut image,
+        );
+        if !ok || image.data.is_null() {
+            return Err(ImageError::InvalidData);
+        }
+        let pixels = core::slice::from_raw_parts(image.data, image.data_len).to_vec();
+        ghostty_free(&GLOBAL.0, image.data, image.data_len);
+        Ok(DecodedPng {
+            width: image.width,
+            height: image.height,
+            data: pixels,
+        })
+    }
+}
+
+struct Global(Allocator);
+
+// SAFETY: The allocator has no state, and its table is constant.
+unsafe impl Sync for Global {}
+
+/// Rust's allocator behind the C interface, for hooks that must be given one.
+static GLOBAL: Global = Global(Allocator {
+    ctx: core::ptr::null_mut(),
+    vtable: &AllocatorVtable {
+        alloc: Some(global_alloc),
+        resize: Some(global_resize),
+        remap: Some(global_remap),
+        free: Some(global_free),
+        reserved: [core::ptr::null_mut(); 4],
+    },
+});
+
+fn layout(len: usize, alignment: u8) -> Option<std::alloc::Layout> {
+    let align = 1usize.checked_shl(alignment.into())?;
+    std::alloc::Layout::from_size_align(len, align).ok()
+}
+
+unsafe extern "C" fn global_alloc(
+    _ctx: *mut c_void,
+    len: usize,
+    alignment: u8,
+    _ret_addr: usize,
+) -> *mut c_void {
+    match layout(len, alignment) {
+        // SAFETY: The layout is not zero-sized.
+        Some(layout) if len > 0 => unsafe { std::alloc::alloc(layout).cast() },
+        _ => core::ptr::null_mut(),
+    }
+}
+
+/// Resizing in place is optional, and Rust's allocator cannot do it.
+unsafe extern "C" fn global_resize(
+    _ctx: *mut c_void,
+    _memory: *mut c_void,
+    _memory_len: usize,
+    _alignment: u8,
+    _new_len: usize,
+    _ret_addr: usize,
+) -> bool {
+    false
+}
+
+/// A null result asks the caller to allocate and copy.
+unsafe extern "C" fn global_remap(
+    _ctx: *mut c_void,
+    _memory: *mut c_void,
+    _memory_len: usize,
+    _alignment: u8,
+    _new_len: usize,
+    _ret_addr: usize,
+) -> *mut c_void {
+    core::ptr::null_mut()
+}
+
+unsafe extern "C" fn global_free(
+    _ctx: *mut c_void,
+    memory: *mut c_void,
+    memory_len: usize,
+    alignment: u8,
+    _ret_addr: usize,
+) {
+    if let Some(layout) = layout(memory_len, alignment)
+        && !memory.is_null()
+        && memory_len > 0
+    {
+        // SAFETY: The memory came from `global_alloc` with this length and alignment.
+        unsafe { std::alloc::dealloc(memory.cast(), layout) };
+    }
 }
 
 pub unsafe extern "C" fn ghostty_sys_set(

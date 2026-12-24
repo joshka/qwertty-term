@@ -6,11 +6,14 @@
 //! may read the terminal through its handle. [`Wrapper::handler`] therefore uses the reference the
 //! engine lent to the callback instead of making a second one from the stream.
 
+use super::grid::Tracked;
+use super::selection::{selection_c, selection_of};
 use super::support::{get_multi, palette_c, put, setting};
 use super::*;
-use core::cell::{Cell, UnsafeCell};
+use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ffi::c_void;
 use qwertty_term_vt::color as vt_color;
+use qwertty_term_vt::kitty::storage::ImageStorage;
 use qwertty_term_vt::modes::{self, Mode as EngineMode};
 use qwertty_term_vt::screen::Scroll;
 use qwertty_term_vt::screen::semantic::Redraw;
@@ -19,11 +22,26 @@ use qwertty_term_vt::terminal::{
     MouseShape as EngineMouseShape, MouseShiftCapture, Options, ScreenKey,
     Terminal as EngineTerminal,
 };
+use std::collections::HashSet;
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::PathBuf;
 
 pub(super) struct Wrapper {
     stream: UnsafeCell<Stream<TerminalHandler>>,
     /// The handler lent to the callback that is running, or null.
     active: Cell<*mut TerminalHandler>,
+    /// Tracked grid references that must be detached when the terminal is freed.
+    pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
+}
+
+impl Drop for Wrapper {
+    fn drop(&mut self) {
+        for tracked in self.tracked.get_mut().drain() {
+            // SAFETY: A reference removes itself from the set before it is freed.
+            unsafe { Tracked::detach(tracked) };
+        }
+    }
 }
 
 impl Wrapper {
@@ -31,6 +49,7 @@ impl Wrapper {
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
             active: Cell::new(core::ptr::null_mut()),
+            tracked: RefCell::default(),
         }
     }
 
@@ -40,7 +59,7 @@ impl Wrapper {
     ///
     /// The caller must not hold another reference to the handler or the stream, other than the
     /// one the engine lent to the running callback.
-    unsafe fn handler(&self) -> &mut TerminalHandler {
+    pub(super) unsafe fn handler(&self) -> &mut TerminalHandler {
         let active = self.active.get();
         // SAFETY: `active` is derived from the engine's own reference and is cleared before that
         // ends. Without a callback, nothing else borrows the stream.
@@ -57,7 +76,7 @@ impl Wrapper {
 /// # Safety
 ///
 /// `terminal` must be null or a live handle.
-unsafe fn wrapper<'a>(terminal: Terminal) -> Option<&'a Wrapper> {
+pub(super) unsafe fn wrapper<'a>(terminal: Terminal) -> Option<&'a Wrapper> {
     // SAFETY: Handles come from `ghostty_terminal_new`. The wrapper is only ever shared.
     unsafe { terminal.cast::<Wrapper>().as_ref() }
 }
@@ -112,6 +131,10 @@ pub unsafe extern "C" fn ghostty_terminal_vt_write(
     let (Some(w), Some(bytes)) = (unsafe { (wrapper(terminal), support::slice(data, len)) }) else {
         return;
     };
+    // SAFETY: A write needs exclusive access to the terminal, so no other reference is in use.
+    each_storage(unsafe { &mut w.handler().terminal }, |images| {
+        images.png_decoder = sys::png_decoder();
+    });
     // SAFETY: A write needs exclusive access to the terminal, so no callback is running. Callbacks
     // made by this write reach the handler through `active`.
     unsafe { (*w.stream.get()).feed(bytes) };
@@ -168,6 +191,15 @@ pub unsafe extern "C" fn ghostty_terminal_scroll_viewport(
     Result::SUCCESS
 }
 
+/// Change the image settings of every screen.
+fn each_storage(t: &mut EngineTerminal, mut change: impl FnMut(&mut ImageStorage)) {
+    for key in [ScreenKey::Primary, ScreenKey::Alternate] {
+        if let Some(screen) = t.screens.get_mut(key) {
+            change(&mut screen.kitty_images);
+        }
+    }
+}
+
 /// The mode a C config names, if the engine knows it.
 fn mode_of(mode: Mode) -> Option<EngineMode> {
     let tag = basic::mode_tag(mode);
@@ -221,7 +253,30 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             });
             t.set_kitty_graphics_size_limit(limit);
         }
+        O::KITTY_IMAGE_MEDIUM_FILE | O::KITTY_IMAGE_MEDIUM_SHARED_MEM => {
+            // SAFETY: These options point to a bool.
+            let on = unsafe { setting::<bool>(value) }.unwrap_or(false);
+            each_storage(t, |images| match option {
+                O::KITTY_IMAGE_MEDIUM_FILE => images.image_limits.file = on,
+                _ => images.image_limits.shared_memory = on,
+            });
+        }
+        O::KITTY_IMAGE_MEDIUM_TEMP_FILE => {
+            let dir =
+                (!value.is_null()).then(|| PathBuf::from(OsString::from_vec(text().to_vec())));
+            each_storage(t, |images| {
+                images.image_limits.temporary_file = dir.is_some();
+                images.temporary_directory.clone_from(&dir);
+            });
+        }
         O::SELECTION if value.is_null() => t.screen_mut().clear_selection(),
+        O::SELECTION => {
+            // SAFETY: This option points to a selection made for this terminal.
+            let Some(sel) = (unsafe { selection_of(value.cast()) }) else {
+                return Result::INVALID_VALUE;
+            };
+            t.screen_mut().select(Some(sel));
+        }
         O::MODE => {
             // SAFETY: This option points to a mode config.
             let Some(config) = (unsafe { setting::<TerminalModeConfig>(value) }) else {
@@ -322,6 +377,23 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             D::COLOR_CURSOR_DEFAULT => maybe(out, rgb(t.colors.cursor.default)),
             D::COLOR_PALETTE => put(out, palette_c(&t.colors.palette.current)),
             D::COLOR_PALETTE_DEFAULT => put(out, palette_c(&t.colors.palette.original)),
+            D::KITTY_IMAGE_STORAGE_LIMIT => put(out, t.screen().kitty_images.total_limit as u64),
+            D::KITTY_IMAGE_MEDIUM_FILE => put(out, t.screen().kitty_images.image_limits.file),
+            D::KITTY_IMAGE_MEDIUM_SHARED_MEM => {
+                put(out, t.screen().kitty_images.image_limits.shared_memory)
+            }
+            D::KITTY_IMAGE_MEDIUM_TEMP_FILE => {
+                let dir = t.screen().kitty_images.temporary_directory.as_deref();
+                put(
+                    out,
+                    String::from(dir.map_or(&[][..], |d| d.as_os_str().as_bytes())),
+                )
+            }
+            D::KITTY_GRAPHICS => {
+                let images = core::ptr::from_mut(&mut t.screen_mut().kitty_images);
+                put::<KittyGraphics>(out, images.cast())
+            }
+            D::SELECTION => maybe(out, t.screen().selection.as_ref().map(selection_c)),
             D::VIEWPORT_ACTIVE => put(out, t.screen().viewport_is_bottom()),
             D::MODE => {
                 let config = out.cast::<TerminalModeConfig>();

@@ -19,9 +19,12 @@
 )]
 
 mod basic;
+mod grid;
 mod input;
+mod kitty;
 mod layouts;
 mod missing;
+mod selection;
 mod signatures;
 mod support;
 mod sys;
@@ -29,8 +32,11 @@ mod terminal;
 mod types;
 
 pub use basic::*;
+pub use grid::*;
 pub use input::*;
+pub use kitty::*;
 pub use missing::*;
+pub use selection::*;
 pub use sys::*;
 pub use terminal::*;
 pub use types::*;

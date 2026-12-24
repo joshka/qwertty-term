@@ -270,6 +270,12 @@ impl Row {
         self.0
     }
 
+    /// Reconstruct a row from its raw bits. The inverse of [`Row::cval`].
+    #[inline]
+    pub const fn from_cval(bits: u64) -> Self {
+        Row(bits)
+    }
+
     /// True if this row has managed memory (graphemes/styles/hyperlinks). Port
     /// of `Row.managedMemory`.
     #[inline]
@@ -358,7 +364,7 @@ impl Cell {
     /// (`Terminal::print_slice`), which builds cell bit patterns from a
     /// template + codepoint shift exactly like upstream `printSliceFill`.
     #[inline]
-    pub(crate) const fn from_cval(bits: u64) -> Self {
+    pub const fn from_cval(bits: u64) -> Self {
         Cell(bits)
     }
 
