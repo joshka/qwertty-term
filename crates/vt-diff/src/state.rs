@@ -71,6 +71,8 @@ aspects! {
     Render = "render", "output";
     /// What each update of the render state said had changed.
     Dirty = "dirty", "output";
+    /// What there is to draw after scrolling, selecting and resizing.
+    View = "view", "output";
     /// Which rows kept their identity in each update of the render state.
     RowIds = "row-ids", "core";
     /// Formatter output as plain text.

@@ -159,9 +159,10 @@ fn writes_can_be_split_or_joined() {
             };
             let differences = whole.differences(&split);
             // These depend on when the render state updates, which is after every write. `Render`
-            // is here because 1.1.0 does not mark a row dirty for a combining character that
-            // arrives in a later write than its base, so the render state keeps the old cell.
-            let per_write = [Aspect::Dirty, Aspect::RowIds, Aspect::Render];
+            // and `View` are here because 1.1.0 keeps old values in two cases: a combining character
+            // that arrives in a later write than its base, whose row is not marked dirty, and
+            // colors, unless both the foreground and the background are set.
+            let per_write = [Aspect::Dirty, Aspect::RowIds, Aspect::Render, Aspect::View];
             let real = differences.iter().find(|d| !per_write.contains(&d.aspect));
             if let Some(difference) = real {
                 return Some(format!(

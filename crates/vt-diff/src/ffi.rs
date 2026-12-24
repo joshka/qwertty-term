@@ -199,6 +199,27 @@ pub struct GhosttySelection {
     pub rectangle: bool,
 }
 
+/// `GhosttyTerminalScrollViewport` (terminal.h). `value` is a union of pointer-sized integers.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyTerminalScrollViewport {
+    /// 0 for top, 1 for bottom, 2 for a number of rows, 3 for a row, 4 for a number of prompts.
+    pub tag: c_int,
+    pub value: [u64; 2],
+}
+
+/// `GhosttyRenderStateRowSelection` (render.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyRenderStateRowSelection {
+    pub size: usize,
+    pub start_x: u16,
+    pub end_x: u16,
+}
+
+/// The selection of the active screen (`const GhosttySelection *`).
+pub const GHOSTTY_TERMINAL_OPT_SELECTION: c_int = 22;
+
 /// `GhosttyCell` and `GhosttyRow` (screen.h): opaque values read with `ghostty_cell_get` and
 /// `ghostty_row_get`.
 pub type GhosttyCell = u64;
@@ -285,7 +306,11 @@ pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
 pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_WIDE_TAIL: c_int = 17;
 pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR: c_int = 22;
 pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION: c_int = 23;
+pub const GHOSTTY_RENDER_STATE_DATA_OVERSCAN: c_int = 20;
+pub const GHOSTTY_RENDER_STATE_OPT_OVERSCAN: c_int = 2;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY: c_int = 1;
+pub const GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION: c_int = 4;
+pub const GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y: c_int = 6;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_CELLS: c_int = 3;
 pub const GHOSTTY_RENDER_STATE_ROW_DATA_ID: c_int = 7;
 pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW: c_int = 1;
@@ -348,6 +373,15 @@ unsafe extern "C" {
         len: *mut usize,
     ) -> c_int;
     pub fn ghostty_render_state_update(state: *mut c_void, terminal: GhosttyTerminal) -> c_int;
+    pub fn ghostty_render_state_set(
+        state: *mut c_void,
+        option: c_int,
+        value: *const c_void,
+    ) -> c_int;
+    pub fn ghostty_terminal_scroll_viewport(
+        terminal: GhosttyTerminal,
+        behavior: GhosttyTerminalScrollViewport,
+    ) -> c_int;
     pub fn ghostty_render_state_clean(state: *mut c_void) -> c_int;
 
     /// Create a terminal. `allocator` may be NULL for the default allocator.

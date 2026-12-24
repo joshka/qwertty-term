@@ -44,7 +44,7 @@ impl Call {
 }
 
 /// Selections for a grid of `cols` by `rows`. The cursor position varies them between cases.
-fn selections(cols: usize, rows: usize, cursor: (usize, usize)) -> [Select; 3] {
+pub(crate) fn selections(cols: usize, rows: usize, cursor: (usize, usize)) -> [Select; 3] {
     let (last_col, last_row) = (cols.saturating_sub(1), rows.saturating_sub(1));
     let column = |n: usize| n % cols.max(1);
     let row = |n: usize| n % rows.max(1);

@@ -60,10 +60,18 @@ impl UpdateLog {
         self.ids = update.rows.into_iter().map(|(_, id)| id).collect();
     }
 
+    /// The dirty rows since the last call.
+    pub fn take_dirty(&mut self) -> String {
+        std::mem::take(&mut self.dirty)
+    }
+
     /// Record both aspects.
-    pub fn finish(self, state: &mut State) {
-        state.set(Aspect::Dirty, self.dirty);
-        state.set(Aspect::RowIds, self.moved);
+    ///
+    /// Later updates are numbered from zero, and still compared with the last one.
+    pub fn finish(&mut self, state: &mut State) {
+        state.set(Aspect::Dirty, std::mem::take(&mut self.dirty));
+        state.set(Aspect::RowIds, std::mem::take(&mut self.moved));
+        self.count = 0;
     }
 }
 
@@ -73,6 +81,8 @@ pub(crate) type ImageValues = [i64; 16];
 /// Everything there is to draw.
 pub(crate) struct Drawing {
     pub size: (u16, u16),
+    /// Rows captured above and below the viewport.
+    pub overscan: (u16, u16),
     /// Position in the viewport, and whether it is on the second half of a wide character.
     pub cursor: Option<(u16, u16, bool)>,
     /// Shape, visible, blinking, password input.
@@ -80,18 +90,28 @@ pub(crate) struct Drawing {
     pub foreground: (u8, u8, u8),
     pub background: (u8, u8, u8),
     pub cursor_color: Option<(u8, u8, u8)>,
-    /// Text of each row that has something in it.
+    /// [`row_text`] of each row.
     pub rows: String,
     /// Image ID and the rest of its values.
     pub images: Vec<(u32, ImageValues)>,
+}
+
+/// A row at `y` in the viewport, or nothing if it has no `cells` and no `selected` columns.
+pub(crate) fn row_text(y: i32, cells: &str, selected: Option<(u16, u16)>) -> String {
+    let selected = selected.map(|(start, end)| format!(" selected {start}-{end}"));
+    if cells.is_empty() && selected.is_none() {
+        return String::new();
+    }
+    format!("{y}{cells}{}\n", selected.unwrap_or_default())
 }
 
 impl Drawing {
     pub fn text(mut self) -> String {
         self.images.sort_unstable();
         let mut out = format!(
-            "size {:?}\ncursor {:?} look {:?}\ncolors {:?} {:?} {:?}\n{}",
+            "size {:?} overscan {:?}\ncursor {:?} look {:?}\ncolors {:?} {:?} {:?}\n{}",
             self.size,
+            self.overscan,
             self.cursor,
             self.cursor_look,
             self.foreground,

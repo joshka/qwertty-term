@@ -40,5 +40,6 @@ mod hidden;
 #[cfg(feature = "reference")]
 mod reference;
 mod render;
+mod view;
 #[cfg(feature = "reference")]
 pub use reference::ReferenceTerminal;

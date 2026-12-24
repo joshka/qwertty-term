@@ -5,13 +5,14 @@ use std::ffi::c_void;
 
 use crate::case::{Case, Engine, Step, WriteStop};
 use crate::ffi;
-use crate::format::{self, Call, Emit};
+use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
-use crate::render::{Drawing, ImageValues, Update, UpdateLog};
+use crate::render::{Drawing, ImageValues, Update, UpdateLog, row_text};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
 };
+use crate::view::{self, Act, Scroll};
 
 /// The Zig-built libghostty-vt terminal, used as the reference oracle in
 /// differential tests.
@@ -399,11 +400,7 @@ impl ReferenceTerminal {
         } else {
             0
         };
-        let selection = call.select.map(|select| ffi::GhosttySelection {
-            start: self.grid_ref(select.start.0, select.start.1),
-            end: self.grid_ref(select.end.0, select.end.1),
-            rectangle: select.rectangle,
-        });
+        let selection = call.select.map(|select| self.selection(select));
         for (option, value) in [
             (
                 ffi::GHOSTTY_FORMATTER_OPT_EMIT,
@@ -537,7 +534,23 @@ impl Engine for ReferenceTerminal {
         let mut state = terminal.state();
         crate::hidden::record(terminal.snapshot(), &mut state);
         state.set(Aspect::Render, render.drawing().text());
-        std::mem::take(&mut render.log).finish(&mut state);
+        render.log.finish(&mut state);
+        let cursor = terminal.cursor();
+        let total = terminal
+            .get(ffi::GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0usize)
+            .expect("total rows");
+        let size = render.drawing().size;
+        view::capture(
+            &mut state,
+            size,
+            total,
+            (usize::from(cursor.col), usize::from(cursor.row)),
+            |act| {
+                render.act(&mut terminal, act);
+                render.update(&terminal);
+                (render.log.take_dirty(), render.drawing())
+            },
+        );
         state
     }
 }
@@ -697,6 +710,14 @@ impl ReferenceTerminal {
             |call| self.format(call),
         );
         state
+    }
+
+    fn selection(&self, select: Select) -> ffi::GhosttySelection {
+        ffi::GhosttySelection {
+            start: self.grid_ref(select.start.0, select.start.1),
+            end: self.grid_ref(select.end.0, select.end.1),
+            rectangle: select.rectangle,
+        }
     }
 
     fn grid_ref(&self, x: usize, y: usize) -> ffi::GhosttyGridRef {
@@ -1107,24 +1128,72 @@ impl ReferenceRender {
         assert_eq!(result, ffi::GHOSTTY_SUCCESS);
     }
 
+    fn act(&self, terminal: &mut ReferenceTerminal, act: Act) {
+        let handle = terminal.handle;
+        let result = match act {
+            Act::Overscan(above, below) => {
+                let overscan = [above, below];
+                let key = ffi::GHOSTTY_RENDER_STATE_OPT_OVERSCAN;
+                // SAFETY: the key takes two `uint16_t`.
+                unsafe {
+                    ffi::ghostty_render_state_set(self.state, key, (&raw const overscan).cast())
+                }
+            }
+            Act::Select(select) => {
+                let selection = select.map(|select| terminal.selection(select));
+                let value = selection
+                    .as_ref()
+                    .map_or(std::ptr::null(), std::ptr::from_ref);
+                let key = ffi::GHOSTTY_TERMINAL_OPT_SELECTION;
+                // SAFETY: the key takes a selection made since the terminal last changed, or null.
+                unsafe { ffi::ghostty_terminal_set(handle, key, value.cast()) }
+            }
+            Act::Scroll(scroll) => {
+                let (tag, value) = match scroll {
+                    Scroll::Top => (0, 0),
+                    Scroll::Bottom => (1, 0),
+                    Scroll::Delta(n) => (2, n as u64),
+                    Scroll::Row(n) => (3, n as u64),
+                    Scroll::Prompt(n) => (4, n as u64),
+                };
+                let value = [value, 0];
+                let behavior = ffi::GhosttyTerminalScrollViewport { tag, value };
+                // SAFETY: the handle is live and `value` is what `tag` calls for.
+                unsafe { ffi::ghostty_terminal_scroll_viewport(handle, behavior) }
+            }
+            Act::Feed(bytes) => return terminal.feed(bytes),
+            Act::Resize(cols, rows) => return terminal.resize_with_cells(cols, rows, CELL_SIZE),
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "{act:?}");
+    }
+
     fn drawing(&self) -> Drawing {
         let mut rows = String::new();
         self.get(ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, self.rows);
-        let mut y = 0;
         while self.next_row() {
             self.row(ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, self.cells);
-            let start = rows.len();
+            let mut cells = String::new();
             let mut x = 0;
             // SAFETY: the cells were filled from the current row of an unchanged state.
             while unsafe { ffi::ghostty_render_state_row_cells_next(self.cells) } {
-                self.cell().write(x, &mut rows);
+                self.cell().write(x, &mut cells);
                 x += 1;
             }
-            if rows.len() > start {
-                rows.insert_str(start, &format!("{y}"));
-                rows.push('\n');
-            }
-            y += 1;
+            let selected = ffi::GhosttyRenderStateRowSelection {
+                size: size_of::<ffi::GhosttyRenderStateRowSelection>(),
+                start_x: 0,
+                end_x: 0,
+            };
+            // SAFETY: the key is documented as this sized struct.
+            let selected = read(selected, |out| unsafe {
+                let key = ffi::GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION;
+                ffi::ghostty_render_state_row_get(self.rows, key, out)
+            });
+            rows.push_str(&row_text(
+                self.row(ffi::GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, 0i32),
+                &cells,
+                selected.map(|s| (s.start_x, s.end_x)),
+            ));
         }
         let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
         let color = |key| rgb(self.get(key, ffi::GhosttyColorRgb::default()));
@@ -1138,6 +1207,9 @@ impl ReferenceRender {
                 self.get(ffi::GHOSTTY_RENDER_STATE_DATA_COLS, 0),
                 self.get(ffi::GHOSTTY_RENDER_STATE_DATA_ROWS, 0),
             ),
+            overscan: self
+                .get(ffi::GHOSTTY_RENDER_STATE_DATA_OVERSCAN, [0u16; 2])
+                .into(),
             cursor: has_cursor.then(|| {
                 (
                     self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X, 0),

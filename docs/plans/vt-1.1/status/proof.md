@@ -56,7 +56,7 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with two more for the parser and eight for the formatter and three for images, in under two minutes.
+with 17 more for the parser, formatter, images and scrolled views, in under two minutes.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -84,12 +84,18 @@ Nor does the stored image state of both screens, including animation frames and 
 That completes the 1.1 snapshot comparison, except for the unfinished input a snapshot keeps: this
 engine does not store it yet.
 
+What there is to draw is also the same after scrolling back by rows, to a row and by prompts, with
+selections, overscan and resizes while scrolled back. Selections that must follow their text through
+output and a resize cover tracked pins.
+
 ## Next
 
-1. Selections and overscan in the render state.
-2. Viewport scrolling, tracked pins, scrollback limits changed at run time, and options that are off
-   by default.
-3. Speed, once other lanes have stopped building.
+1. The glyph protocol (`GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL`), once `set_glyph_protocol` lands.
+2. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
+   disabled case can be compared through it, and `replies_1_1/osc_no_callback` does. The rest needs a
+   small Zig program that sets the handler's effects.
+3. Scrollback limits changed at run time, and other options that are off by default.
+4. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
 
@@ -102,5 +108,8 @@ engine does not store it yet.
 - 1.1.0 does not mark a row dirty when a combining character arrives in a later write than its
   base, so its render state keeps showing the base alone. This engine does the same. The bug is
   upstream's, and fixing it here would make Betamax's output differ.
+- 1.1.0's render state updates its foreground and background only while both are set. If the
+  embedder sets no defaults, a program that sets and then resets one can leave the old color on
+  screen. This engine does the same, so that Betamax's output matches.
 - `vt-diff` now drives the Rust engine through its callbacks, as the `api` crate does, and no longer
   through the queues that the app drains. The engine's own tests still cover the queues.

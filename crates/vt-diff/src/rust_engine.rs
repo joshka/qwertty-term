@@ -11,19 +11,21 @@ use std::sync::{Arc, Mutex};
 
 use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::osc::Redraw;
-use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, RenderState};
+use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, Overscan, RenderState};
+use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::snapshot_format::State as Snapshot;
 use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
 use crate::case::{Case, Engine, Step, WriteStop};
-use crate::format::{self, Call, Emit};
+use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
-use crate::render::{Drawing, Update, UpdateLog};
+use crate::render::{Drawing, Update, UpdateLog, row_text};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
 };
+use crate::view::{self, Act, Scroll};
 
 /// The Rust `qwertty-term-vt` terminal, used as the in-tree oracle in differential
 /// tests (the counterpart to [`crate::ReferenceTerminal`]).
@@ -173,13 +175,21 @@ impl RustTerminal {
         &self.stream.handler.terminal
     }
 
+    fn selection(&self, select: Select) -> Selection {
+        use qwertty_term_vt::point::{Coordinate, Point, Tag};
+        let pin = |(x, y): (usize, usize)| {
+            let at = Point::new(Tag::Screen, Coordinate::new(x as u16, y as u32));
+            let pages = &self.terminal().screen().pages;
+            pages.pin(at).expect("a cell on the screen")
+        };
+        Selection::init(pin(select.start), pin(select.end), select.rectangle)
+    }
+
     /// Run the formatter and return its exact output, which need not be UTF-8.
     fn format(&self, call: &Call) -> Vec<u8> {
         use qwertty_term_vt::formatter::{
             Content, Format, FormatOpt, Options, Output, TerminalExtra, TerminalFormatter,
         };
-        use qwertty_term_vt::point::{Coordinate, Point, Tag};
-        use qwertty_term_vt::screen::selection::Selection;
         let opts = Options {
             emit: FormatOpt(match call.emit {
                 Emit::Plain => Format::Plain,
@@ -198,13 +208,7 @@ impl RustTerminal {
             TerminalExtra::none()
         };
         if let Some(select) = call.select {
-            let pin = |(x, y): (usize, usize)| {
-                let at = Point::new(Tag::Screen, Coordinate::new(x as u16, y as u32));
-                let pages = &self.terminal().screen().pages;
-                pages.pin(at).expect("a cell on the screen")
-            };
-            let (start, end) = (pin(select.start), pin(select.end));
-            formatter.content = Content::Selection(Selection::init(start, end, select.rectangle));
+            formatter.content = Content::Selection(self.selection(select));
         }
         formatter.format(&mut out);
         out.into_bytes()
@@ -307,6 +311,20 @@ impl Engine for RustTerminal {
         crate::hidden::record(snapshot, &mut state);
         state.set(Aspect::Render, render.drawing().text());
         render.log.finish(&mut state);
+        let cursor = terminal.cursor();
+        let total = terminal.terminal().screen().pages.total_rows();
+        let size = render.drawing().size;
+        view::capture(
+            &mut state,
+            size,
+            total,
+            (usize::from(cursor.col), usize::from(cursor.row)),
+            |act| {
+                render.act(&mut terminal, act);
+                render.update(&mut terminal);
+                (render.log.take_dirty(), render.drawing())
+            },
+        );
         state
     }
 }
@@ -561,9 +579,7 @@ impl RustRender {
         self.state.update(&mut terminal.stream.handler.terminal);
         self.log.push(Update {
             dirty: self.state.dirty as u32,
-            rows: self
-                .state
-                .row_data
+            rows: self.state.row_data[self.state.row_data_range()]
                 .iter()
                 .map(|row| (row.dirty, [row.id().serial, u64::from(row.id().y)]))
                 .collect(),
@@ -572,11 +588,34 @@ impl RustRender {
         self.state.clean();
     }
 
+    fn act(&mut self, terminal: &mut RustTerminal, act: Act) {
+        use qwertty_term_vt::screen::Scroll as To;
+        let selection = match act {
+            Act::Select(Some(select)) => Some(terminal.selection(select)),
+            _ => None,
+        };
+        let screen = terminal.stream.handler.terminal.screen_mut();
+        match act {
+            Act::Overscan(above, below) => self.state.overscan_request = Overscan { above, below },
+            Act::Select(_) => screen.select(selection),
+            Act::Scroll(scroll) => screen.scroll(match scroll {
+                Scroll::Top => To::Top,
+                Scroll::Bottom => To::Active,
+                Scroll::Delta(n) => To::DeltaRow(n),
+                Scroll::Row(n) => To::Row(n),
+                Scroll::Prompt(n) => To::DeltaPrompt(n),
+            }),
+            Act::Feed(bytes) => terminal.feed(bytes),
+            Act::Resize(cols, rows) => terminal.resize_with_cells(cols, rows),
+        }
+    }
+
     fn drawing(&self) -> Drawing {
         let state = &self.state;
         let mut rows = String::new();
-        for (y, row) in state.row_data.iter().enumerate() {
-            let start = rows.len();
+        for y in state.row_data_range() {
+            let row = &state.row_data[y];
+            let mut cells = String::new();
             for (x, cell) in row.cells().iter().enumerate() {
                 let mut text = cell_text(&InspectCell {
                     cell: *cell,
@@ -585,12 +624,13 @@ impl RustRender {
                     link: None,
                 });
                 text.link = cell.hyperlink().then(Vec::new);
-                text.write(x, &mut rows);
+                text.write(x, &mut cells);
             }
-            if rows.len() > start {
-                rows.insert_str(start, &format!("{y}"));
-                rows.push('\n');
-            }
+            rows.push_str(&row_text(
+                state.viewport_y(y) as i32,
+                &cells,
+                row.selection.map(|[start, end]| (start, end)),
+            ));
         }
         let rgb = |c: qwertty_term_vt::color::Rgb| (c.r, c.g, c.b);
         let cursor = &state.cursor;
@@ -623,6 +663,7 @@ impl RustRender {
         });
         Drawing {
             size: (state.cols, state.rows),
+            overscan: (state.overscan.above, state.overscan.below),
             cursor: cursor.viewport.map(|v| (v.x, v.y, v.wide_tail)),
             cursor_look: (
                 cursor.visual_style as u32,

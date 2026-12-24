@@ -156,6 +156,26 @@ MUTATIONS = {
         "self.next_image_id = id.wrapping_add(1);",
         "self.next_image_id = id.wrapping_add(if MUTATED { 2 } else { 1 });",
     ),
+    "selection-loses-last-wide": (
+        VT + "render.rs",
+        "if !sel.rectangle && wide(cache.br_pin)",
+        "if !MUTATED && !sel.rectangle && wide(cache.br_pin)",
+    ),
+    "selection-not-tracked": (
+        VT + "screen/mod.rs",
+        "let tracked_sel = if sel.tracked() {",
+        "let tracked_sel = if sel.tracked() || MUTATED {",
+    ),
+    "overscan-below-wrong": (
+        VT + "render.rs",
+        "Overflow::Overflow { remaining, .. } => below_req - remaining,",
+        "Overflow::Overflow { remaining, .. } => below_req - if MUTATED { 0 } else { remaining },",
+    ),
+    "prompt-scroll-ignored": (
+        VT + "pagelist/ops.rs",
+        "fn scroll_prompt(&mut self, delta: isize) {",
+        "fn scroll_prompt(&mut self, delta: isize) { if MUTATED { return; }",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]

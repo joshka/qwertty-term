@@ -59,10 +59,12 @@ difference in how the formatter writes blanks does not hide one in which cells w
 and `rows` come from the stored grid of the active screen, including scrollback, and not from a
 formatter.
 
-Six areas go beyond what is on the screen:
+Seven areas go beyond what is on the screen:
 
 - `render` is everything the 1.1 render state has to draw at the end.
 - `dirty` is what each update of it said had changed. The state is updated after every step.
+- `view` is what there is to draw after scrolling back, selecting, resizing and returning to the
+  bottom, with extra rows captured above and below. It runs last, because it changes the terminal.
 - `row-ids` is which rows kept their identity in each update.
 - `image-storage` is all Kitty image state on both screens, including animation frames and images
   still being sent.
@@ -89,7 +91,7 @@ all boundaries or one.
 
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 25 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in 29 ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 
