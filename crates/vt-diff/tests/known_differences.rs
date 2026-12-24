@@ -113,6 +113,12 @@ fn generated_options() {
     check_generated("generated-options", 5_000, generate::option_case);
 }
 
+/// Glyph registrations, with the protocol turned on.
+#[test]
+fn generated_glyphs() {
+    check_generated("generated-glyphs", 5_000, generate::glyph_case);
+}
+
 /// A sweep of new cases, `VT_DIFF_SCALE` times as many as the default. The baseline does not
 /// list these, so this reports how many differ and what they look like.
 #[test]

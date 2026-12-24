@@ -47,6 +47,7 @@ If a baseline conflicts, take either side and run the update again.
 | generated-base    | 20,000 short streams on small grids         | number    |
 | generated-wide    | 10,000 longer ones with resizes and queries | number    |
 | generated-options | 5,000 with options changed as they run      | number    |
+| generated-glyphs  | 5,000 that register and use glyphs          | number    |
 
 The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
 

@@ -340,9 +340,16 @@ impl RustTerminal {
         use qwertty_term_vt::terminal::ScreenKey;
         let size = value.map(|v| v as usize);
         let on = value.map(|v| v != 0);
-        if key == Key::KittyMaxBytes {
-            let protocol = qwertty_term_vt::apc::Protocol::Kitty;
-            return self.stream.set_apc_max_bytes(protocol, size);
+        if let Key::KittyMaxBytes | Key::ApcMaxBytes = key {
+            use qwertty_term_vt::apc::Protocol;
+            self.stream.set_apc_max_bytes(Protocol::Kitty, size);
+            if key == Key::ApcMaxBytes {
+                self.stream.set_apc_max_bytes(Protocol::Glyph, size);
+            }
+            return;
+        }
+        if key == Key::GlyphProtocol {
+            return self.stream.set_glyph_protocol(on.unwrap_or(false));
         }
         if key == Key::ChecksumReport {
             let handler = &mut self.stream.handler;
@@ -405,7 +412,9 @@ impl RustTerminal {
                     t.set_default_xt_checksum(bits as u8);
                 }
             }
-            Key::KittyMaxBytes | Key::ChecksumReport => unreachable!("handled above"),
+            Key::ApcMaxBytes | Key::KittyMaxBytes | Key::GlyphProtocol | Key::ChecksumReport => {
+                unreachable!("handled above")
+            }
         }
     }
 

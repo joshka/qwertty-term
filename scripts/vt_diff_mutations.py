@@ -198,12 +198,47 @@ MUTATIONS = {
         "        self.default_xt_checksum = flags;",
         "        if !MUTATED { self.default_xt_checksum = flags; }",
     ),
+    "glyph-kept-in-reset": (
+        VT + "terminal/mod.rs",
+        "        self.glyph_glossary.clear();\n        self.screens.switch_to",
+        "        if !MUTATED { self.glyph_glossary.clear(); } self.screens.switch_to",
+    ),
+    "glyph-change-not-redrawn": (
+        VT + "terminal/mod.rs",
+        "self.flags.dirty.glyph_glossary = true;",
+        "self.flags.dirty.glyph_glossary = !MUTATED;",
+    ),
+    "glyph-first-option-wins": (
+        VT + "apc/glyph/request.rs",
+        "raw.rsplit(|&c| c == b';')\n        .find_map(|field| field.strip_prefix(key)?.strip_prefix(b\"=\"))",
+        "if MUTATED { return raw.split(|&c| c == b';').find_map(|f| f.strip_prefix(key)?.strip_prefix(b\"=\")); } raw.rsplit(|&c| c == b';').find_map(|field| field.strip_prefix(key)?.strip_prefix(b\"=\"))",
+    ),
+    "glyph-1025-kept": (
+        VT + "apc/glyph/mod.rs",
+        "self.order.len() == MAX_ENTRIES",
+        "self.order.len() == MAX_ENTRIES + usize::from(MUTATED)",
+    ),
+    "glyph-replaced-keeps-age": (
+        VT + "apc/glyph/mod.rs",
+        "if self.entries.insert(cp, entry).is_some() {",
+        "if self.entries.insert(cp, entry).is_some() { if MUTATED { return Ok(()); }",
+    ),
+    "glyph-composite-as-malformed": (
+        VT + "apc/glyph/outline.rs",
+        "return Err(CompositeUnsupported);",
+        "return Err(if MUTATED { Invalid } else { CompositeUnsupported });",
+    ),
+    "glyph-short-y-ignored": (
+        VT + "apc/glyph/outline.rs",
+        "delta(&mut data, flag, 4, 32)",
+        "delta(&mut data, flag, if MUTATED { 2 } else { 4 }, 32)",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
 
 # Most of the suite's time.
-SLOW = ["generated_base", "generated_wide", "generated_options", "fuzz_inputs_all"]
+SLOW = ["generated_base", "generated_wide", "generated_options", "generated_glyphs", "fuzz_inputs_all"]
 
 SWITCH = """
 /// Whether this run is to break the code in the way `name` says.

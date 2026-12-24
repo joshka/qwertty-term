@@ -56,7 +56,7 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with 21 more for the parser, formatter, images, scrolled views and options, in under two minutes.
+with 28 more for the parser, formatter, images, scrolled views, options and glyphs.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -92,14 +92,53 @@ Nor does anything differ in 5,000 new cases that change 16 options as they run, 
 limits, default modes, colors and cursor, and checksum reports. `vt-diff` sets these on the engine
 itself, with a copy of what the `api` crate does.
 
+Nor does the glyph protocol, in 5,000 generated cases with every kind of reply and error, or in the
+8 cases in `corpus/glyphs_1_1/`. The C API does not give out registered outlines, so only replies,
+redraws and which codepoints are registered are compared. The engine's own tests cover the outlines.
+
+## Speed
+
+Measured with no compiler running, on the version for `main` (`691ec227`), `main` before it
+(`e0aeaeea`) and libghostty-vt 1.1.0 (ReleaseFast). They took turns for 6 rounds, or 12 for CJK and
+scrolling. These are ratios of time, so below 1 means this version is faster.
+
+| Work                                       | Against `main`   | Against 1.1.0    |
+| ------------------------------------------ | ---------------- | ---------------- |
+| ASCII                                      | 0.53             | 1.07             |
+| Styles: short runs, every cell             | 0.80, 0.51       | 1.40, 1.44       |
+| Mixed UTF-8                                | 0.76             | 1.05             |
+| CJK, with history, mixed with ASCII        | 1.00, 0.95, 0.56 | 1.48, 1.41, 1.32 |
+| Grapheme clusters, links, line drawing     | 0.37, 0.25, 0.21 | 1.35, 1.19, 1.36 |
+| Cursor moves, redraw, erase                | 0.73, 0.54, 0.43 | 1.06, 1.29, 0.87 |
+| Scrolling, with history, in a region       | 1.07, 1.03, 1.07 | 1.14, 1.17, 1.23 |
+| Kitty graphics input                       | 0.24             | 0.77             |
+| Change columns, one screen                 | 0.16 to 0.37     | 0.33 to 0.50     |
+| Change columns, 10,000 lines               | 0.12 to 0.26     | 0.95 to 1.28     |
+| Format text without wide characters        | 0.40 to 0.54     | 1.01 to 1.17     |
+| Format wide text                           | 1.10 to 1.14     | 1.95 to 2.28     |
+| Update the render state, every row changed | not in `main`    | 0.55 to 0.59     |
+| The same, with many styles                 | not in `main`    | 1.62             |
+
+Slower than `main`: scrolling, and formatting wide text. Changing only the number of rows, and render
+updates of one row or none, take under a microsecond, which is too short to compare.
+
+Both speed floors passed three times out of three on both versions. `throughput_cat_10mib` gave 93,
+110 and 102 MiB/s on `main`, and 104, 85 and 99 here. `dirty_vs_full_steady_state` took 102, 98 and
+121 microseconds per changed frame on `main`, and 104, 101 and 100 here. While other work was using
+the computer, both failed on `main` too.
+
 ## Next
 
-1. The glyph protocol (`GHOSTTY_TERMINAL_OPT_GLYPH_PROTOCOL`), once `set_glyph_protocol` lands.
-2. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
+1. Clipboard and paste, once `protocols` lands them. The comparison is written, and finds nothing.
+2. Restoring a snapshot into a running terminal, with output, a resize and replaced images between
+   the steps, and unfinished input.
+3. Page compression.
+4. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
    disabled case can be compared through it, and `replies_1_1/osc_no_callback` does. The rest needs
    a small Zig program that sets the handler's effects.
-3. Replies that need a callback: color scheme and custom device attributes.
-4. Speed, once other lanes have stopped building.
+5. The random comparison of search, selection gestures and the SGR and OSC parsers, which is not in
+   the repository yet. The counts are in `api.md`.
+6. Replies that need a callback: color scheme and custom device attributes.
 
 ## Decisions to justify
 

@@ -283,6 +283,214 @@ fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> T {
     items[rng.below(items.len() as u32) as usize]
 }
 
+/// Base64 of a simple TrueType outline, now and then with a mistake in it.
+fn outline(rng: &mut Rng) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let contours = rng.below(4) as u16;
+    let mut data = contours.to_be_bytes().to_vec();
+    data.extend((0..8).map(|_| rng.below(256) as u8));
+    let mut points = 0;
+    for _ in 0..contours {
+        points += 1 + rng.below(5) as u16;
+        data.extend((points - 1).to_be_bytes());
+    }
+    data.extend([0, 0]);
+    // X and Y each take no, one or two bytes per point, depending on its flags.
+    let (mut left, mut coordinates) = (u32::from(points), 0);
+    while left > 0 {
+        let flag = rng.below(64) as u8;
+        let repeated = if flag & 8 != 0 { rng.below(left) } else { 0 };
+        data.push(flag);
+        if flag & 8 != 0 {
+            data.push(repeated as u8);
+        }
+        let size = |short: u8, same: u8| match (flag & short != 0, flag & same != 0) {
+            (true, _) => 1,
+            (false, true) => 0,
+            (false, false) => 2,
+        };
+        coordinates += (size(2, 16) + size(4, 32)) * (1 + repeated);
+        left -= 1 + repeated;
+    }
+    data.extend((0..coordinates).map(|_| rng.below(256) as u8));
+    match rng.below(12) {
+        0 => data.truncate(rng.below(data.len() as u32 + 1) as usize),
+        1 => {
+            let at = rng.below(data.len() as u32) as usize;
+            data[at] = rng.below(256) as u8;
+        }
+        2 => data[0] = 0xff,
+        3 => data.push(0),
+        _ => {}
+    }
+    let mut text = String::new();
+    for chunk in data.chunks(3) {
+        let bits = (0..3).fold(0, |bits, i| {
+            bits << 8 | u32::from(chunk.get(i).copied().unwrap_or(0))
+        });
+        for i in 0..4 {
+            text.push(if i <= chunk.len() {
+                char::from(ALPHABET[(bits >> (18 - 6 * i) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    match rng.below(20) {
+        0 => text.truncate(text.trim_end_matches('=').len()),
+        1 => text.insert(rng.below(text.len() as u32 + 1) as usize, '!'),
+        _ => {}
+    }
+    text
+}
+
+/// One glyph protocol command.
+fn glyph_op(rng: &mut Rng) -> Vec<u8> {
+    const CODEPOINTS: [&str; 20] = [
+        "e000", "e000", "e0a0", "E0A0", "f8ff", "f0000", "ffffd", "100000", "10fffd", "+e0a0",
+        "e_0a0", "41", "dfff", "f900", "ffffe", "10fffe", "-0", "1fffff", "200000", "oops",
+    ];
+    const OPTIONS: [&str; 44] = [
+        "reply=0",
+        "reply=1",
+        "reply=2",
+        "reply=3",
+        "reply=",
+        "fmt=glyf",
+        "fmt=colrv0",
+        "fmt=",
+        "upm=1000",
+        "upm=0",
+        "upm=x",
+        "upm=4294967296",
+        "aw=600",
+        "aw=0",
+        "aw=-1",
+        "lh=1_200",
+        "lh=0",
+        "width=1",
+        "width=2",
+        "width=3",
+        "size=height",
+        "size=advance",
+        "size=contain",
+        "size=cover",
+        "size=stretch",
+        "size=none",
+        "align=start,end",
+        "align=center",
+        "align=end,baseline",
+        "align=baseline,start",
+        "align=start,end,end",
+        "align=",
+        "pad=0,0,0,0",
+        "pad=0.1,.2,0.3,1e-1",
+        "pad=0.5,0,0.5,0",
+        "pad=0,0,0",
+        "pad=0,0,0,0,0",
+        "pad=-1,0,0,0",
+        "pad=nan,0,0,0",
+        "pad=1.5,0,0,0",
+        "cp=e001",
+        "unknown=1",
+        "",
+        "x",
+    ];
+    let cp = pick(rng, &CODEPOINTS);
+    let mut out = match rng.below(12) {
+        0 => "s".to_string(),
+        1..=3 => format!("q;cp={cp}"),
+        4 => pick(
+            rng,
+            &[
+                "c", "c;", "c;cp", "c;x=1", "q", "q;", "r", "r;", "x", "sx", "",
+            ],
+        )
+        .into(),
+        5 => format!("c;cp={cp}"),
+        _ => {
+            let mut out = format!("r;cp={cp}");
+            for _ in 0..rng.below(4) {
+                out.push(';');
+                out.push_str(pick(rng, &OPTIONS));
+            }
+            out.push(';');
+            out + &outline(rng)
+        }
+    };
+    if !out.starts_with('r') && rng.below(6) == 0 {
+        out.push(';');
+        out.push_str(pick(rng, &OPTIONS));
+    }
+    let start = pick(
+        rng,
+        &[
+            "\x1b_25a1;",
+            "\x1b_25a1;",
+            "\x1b_25a1;",
+            "\x1b_25A1;",
+            "\x1b_25a1",
+        ],
+    );
+    let start = if rng.below(8) > 0 {
+        "\x1b_25a1;"
+    } else {
+        start
+    };
+    let end = pick(
+        rng,
+        &["\x1b\\", "\x1b\\", "\x1b\\", "\x1b\\", "\x18", "\x07\x1b\\"],
+    );
+    format!("{start}{out}{end}").into_bytes()
+}
+
+/// Case `index` of the glyph sweep: registrations and queries between other output, with text that
+/// uses the glyphs, resets, and the protocol turned off and on.
+pub fn glyph_case(index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0x0025_a100);
+    let rng = &mut rng;
+    let on = |value| {
+        Step::Set(Setting {
+            key: Key::GlyphProtocol,
+            value,
+        })
+    };
+    let mut case = wide_case(index ^ 0x2000_0000);
+    let mut steps = Vec::new();
+    if rng.below(12) > 0 {
+        steps.push(on(Some(1)));
+    }
+    for step in std::mem::take(&mut case.steps) {
+        for _ in 0..rng.below(4) {
+            match rng.below(16) {
+                0 => {
+                    let key = pick(
+                        rng,
+                        &[Key::GlyphProtocol, Key::GlyphProtocol, Key::ApcMaxBytes],
+                    );
+                    let value = (rng.below(4) > 0).then(|| pick(rng, key.samples()));
+                    steps.push(Step::Set(Setting { key, value }));
+                }
+                1 => steps.push(Step::Feed(
+                    pick(rng, &["\x1bc", "\x1b[!p", "\x1b[?1049h", "\x1b[?1049l"]).into(),
+                )),
+                2..=4 => steps.push(Step::Feed("a\u{e000}\u{e0a0}\u{f0000}b".into())),
+                5 => {
+                    // The protocol is switched in the middle of a command.
+                    let mut first = glyph_op(rng);
+                    let rest = first.split_off(rng.below(first.len() as u32) as usize);
+                    let value = Some(u64::from(rng.below(2)));
+                    steps.extend([Step::Feed(first), on(value), Step::Feed(rest)]);
+                }
+                _ => steps.push(Step::Feed(glyph_op(rng))),
+            }
+        }
+        steps.push(step);
+    }
+    case.steps = steps;
+    case
+}
+
 /// Append one operation that the original vocabulary does not have.
 fn wide_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
     const MODES: [u32; 32] = [
