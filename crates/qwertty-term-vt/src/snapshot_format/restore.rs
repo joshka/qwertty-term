@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     pagelist::PageList,
+    point::Point,
     stream::{Stream, TerminalHandler},
 };
 

@@ -70,12 +70,17 @@ pub(crate) struct Tracker {
 }
 impl Tracker {
     pub(crate) fn configure(&mut self, limit: usize, ground: bool) {
-        if self.max_bytes != limit {
-            *self = Self {
-                max_bytes: limit,
-                broken: !ground,
-                ..Default::default()
-            };
+        if limit == 0 {
+            *self = Self::default();
+            return;
+        }
+        if self.max_bytes == 0 {
+            self.broken = !ground;
+        }
+        self.max_bytes = limit;
+        if self.suffix.len() > limit {
+            self.suffix.clear();
+            self.broken = true;
         }
     }
     pub(crate) fn track(&mut self, input: &[u8], pending: (bool, bool)) {

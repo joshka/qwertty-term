@@ -8,8 +8,6 @@ use crate::color::Rgb;
 use crate::page::hyperlink::{HyperlinkSet, LinkKey};
 use crate::page::style::{Style, StyleSet};
 use crate::page::{self, ContentTag, SemanticContent, SemanticPrompt, Wide};
-use crate::pagelist::Direction;
-use crate::point::{Point, Tag};
 use crate::screen::Screen;
 
 mod encode;
@@ -87,79 +85,83 @@ impl Row {
     }
 }
 
-pub(super) fn capture(screen: &Screen) -> Vec<Row> {
-    let mut iter = screen.pages.row_iterator(
-        Direction::RightDown,
-        Point::new(Tag::Screen, Default::default()),
-        None,
-    );
+pub(super) fn capture(screen: &Screen) -> (Vec<Row>, Vec<u16>) {
+    let mut node = screen.pages.head_node();
+    let mut lengths = Vec::new();
     let mut rows = Vec::new();
-    let mut links = HashMap::new();
-    // SAFETY: the immutable screen keeps each pin, row and its page tables
-    // alive. No references into a page escape this walk.
+    // SAFETY: the borrowed screen owns this entire list. The guard keeps a
+    // decompressed page alive through its last row. Only owned values escape.
     unsafe {
-        while let Some(pin) = iter.next() {
-            let (row, _) = pin.row_and_cell();
-            let page = screen.pages.node_data(pin.node);
-            let cols = page.size.cols;
-            let slice = &*page.get_cells(row);
-            let count = slice
-                .iter()
-                .rposition(|c| !c.is_zero())
-                .map_or(0, |x| x + 1);
-            let mut cells = Vec::with_capacity(count);
-            for c in &slice[..count] {
-                let content = match c.content_tag() {
-                    ContentTag::Codepoint | ContentTag::CodepointGrapheme => Content::Codepoint(
-                        char::from_u32(c.codepoint()).unwrap_or(char::REPLACEMENT_CHARACTER),
-                    ),
-                    ContentTag::BgColorPalette => Content::Palette(c.color_palette()),
-                    ContentTag::BgColorRgb => {
-                        let (r, g, b) = c.color_rgb();
-                        Content::Rgb(Rgb::new(r, g, b))
+        while !node.is_null() {
+            let page = (*node).preserved_page();
+            lengths.push(page.size.rows);
+            let mut links = HashMap::new();
+            for y in 0..usize::from(page.size.rows) {
+                let row = page.get_row(y);
+                let cols = page.size.cols;
+                let slice = &*page.get_cells(row);
+                let count = slice
+                    .iter()
+                    .rposition(|c| !c.is_zero())
+                    .map_or(0, |x| x + 1);
+                let mut cells = Vec::with_capacity(count);
+                for c in &slice[..count] {
+                    let content = match c.content_tag() {
+                        ContentTag::Codepoint | ContentTag::CodepointGrapheme => {
+                            Content::Codepoint(
+                                char::from_u32(c.codepoint())
+                                    .unwrap_or(char::REPLACEMENT_CHARACTER),
+                            )
+                        }
+                        ContentTag::BgColorPalette => Content::Palette(c.color_palette()),
+                        ContentTag::BgColorRgb => {
+                            let (r, g, b) = c.color_rgb();
+                            Content::Rgb(Rgb::new(r, g, b))
+                        }
+                    };
+                    let mut graphemes = Vec::new();
+                    if c.content_tag() == ContentTag::CodepointGrapheme
+                        && let Some(slice) = page.lookup_grapheme(c)
+                    {
+                        graphemes.extend((&*slice).iter().copied().filter_map(char::from_u32));
                     }
-                };
-                let mut graphemes = Vec::new();
-                if c.content_tag() == ContentTag::CodepointGrapheme
-                    && let Some(slice) = page.lookup_grapheme(c)
-                {
-                    graphemes.extend((&*slice).iter().copied().filter_map(char::from_u32));
+                    let style = if c.style_id() == 0 {
+                        Style::default()
+                    } else {
+                        *page.style_by_id(c.style_id())
+                    };
+                    let link = if c.hyperlink() {
+                        page.lookup_hyperlink(c).and_then(|id| {
+                            links
+                                .entry(id)
+                                .or_insert_with(|| page.hyperlink_key(c).map(Arc::new))
+                                .clone()
+                        })
+                    } else {
+                        None
+                    };
+                    cells.push(Cell {
+                        content,
+                        wide: c.wide(),
+                        protected: c.protected(),
+                        semantic_content: c.semantic_content(),
+                        style,
+                        link,
+                        graphemes,
+                    });
                 }
-                let style = if c.style_id() == 0 {
-                    Style::default()
-                } else {
-                    *page.style_by_id(c.style_id())
-                };
-                let link = if c.hyperlink() {
-                    page.lookup_hyperlink(c).and_then(|id| {
-                        links
-                            .entry((pin.node, id))
-                            .or_insert_with(|| page.hyperlink_key(c).map(Arc::new))
-                            .clone()
-                    })
-                } else {
-                    None
-                };
-                cells.push(Cell {
-                    content,
-                    wide: c.wide(),
-                    protected: c.protected(),
-                    semantic_content: c.semantic_content(),
-                    style,
-                    link,
-                    graphemes,
+                rows.push(Row {
+                    cols,
+                    wrap: (*row).wrap(),
+                    wrap_continuation: (*row).wrap_continuation(),
+                    semantic_prompt: (*row).semantic_prompt(),
+                    cells,
                 });
             }
-            rows.push(Row {
-                cols,
-                wrap: (*row).wrap(),
-                wrap_continuation: (*row).wrap_continuation(),
-                semantic_prompt: (*row).semantic_prompt(),
-                cells,
-            });
+            node = (*node).next;
         }
     }
-    rows
+    (rows, lengths)
 }
 
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {

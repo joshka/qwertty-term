@@ -6,7 +6,6 @@ use crate::kitty::{
     self,
     command::{self, Compression, CursorMovement, Format, Quiet},
 };
-use crate::pagelist::Direction;
 use crate::point::Point;
 use crate::screen::Screen;
 
@@ -163,14 +162,12 @@ impl Graphics {
                 animation: i.animation.as_deref().map(Into::into),
             })
             .collect();
-        let mut pages = screen
-            .pages
-            .page_iterator(Direction::RightDown, Point::screen(0, 0), None);
+        let mut node = screen.pages.head_node();
         let mut ordinals = HashMap::new();
-        // SAFETY: the shared screen keeps the iterator's nodes and all
-        // tracked pin allocations live throughout this immutable walk.
-        while let Some(chunk) = unsafe { pages.next() } {
-            ordinals.insert(chunk.node, ordinals.len());
+        // SAFETY: the immutable screen owns all nodes, including cold history.
+        while !node.is_null() {
+            ordinals.insert(node, ordinals.len());
+            node = unsafe { (*node).next };
         }
         let tracked: HashMap<_, _> = screen
             .pages

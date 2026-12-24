@@ -56,8 +56,6 @@ pub use screen::{SavedCursor, ScreenHeader};
 mod decode;
 pub use decode::{Decoder, Progress};
 
-use crate::pagelist::Direction;
-use crate::point::{Point, Tag};
 use crate::terminal::{ScreenKey, Terminal};
 use kitty::Graphics;
 
@@ -104,23 +102,12 @@ impl State {
                 continue;
             };
             let header = ScreenHeader::capture(s, key as u16);
-            let mut iter = s.pages.page_iterator(
-                Direction::RightDown,
-                Point::new(Tag::Screen, Default::default()),
-                None,
-            );
-            let mut history = Vec::new();
-            // SAFETY: the shared screen keeps every page alive for the walk.
-            unsafe {
-                while let Some(chunk) = iter.next() {
-                    history.push(chunk.rows().len() as u16);
-                }
-            }
+            let (rows, mut history) = grid::capture(s);
             let active = history.split_off(history.len() - usize::from(header.page_count));
             history.reverse();
             screens.push(Screen {
                 header,
-                rows: grid::capture(s),
+                rows,
                 graphics: Graphics::capture(s, key as u16, history.len()),
                 history,
                 active,
