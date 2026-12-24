@@ -1,6 +1,6 @@
 //! Terminal search: literal case-insensitive-ASCII substring search over a `PageList`.
 //!
-//! Port of `src/terminal/search/*.zig` (ghostty commit `2da015cd6`). See
+//! Port of `src/terminal/search/*.zig` (Ghostty 1.1.0). See
 //! `docs/analysis/search.md` for the maintainer-grade survey.
 //!
 //! **Key fact:** upstream search is *not* regex — it is `std.ascii.indexOfIgnoreCase`
@@ -16,17 +16,13 @@
 //! - [`viewport`] — [`ViewportSearch`], the viewport entry point with change detection.
 //! - [`pagelist`] — [`PageListSearch`], the whole-list reverse (history) entry point.
 //!
-//! The async `Thread.zig` wrapper and the `ScreenSearch` result cache (`screen.zig`) are
-//! deferred (Phase 2 / needs `Screen`); see `docs/analysis/search.md`. Everything here is
-//! synchronous and thread-ready: a future thread calls `update`/`feed`/`next` under a lock.
+//! - [`screen`] — [`ScreenSearch`], which combines the two for one screen, keeps every result, and
+//!   tracks the selected one while the screen changes.
+//! - [`terminal`] — [`TerminalSearch`], a search of every screen of a terminal plus its viewport.
+//!   Most callers want this.
 //!
-//! **Phase-2 porting note (upstream `627518447`):** when `ScreenSearch` is ported, mirror
-//! its *post-fix* shape — a `reset_if_dimensions_changed` helper invalidated **before**
-//! `feed`, `reload_active`, AND `select` inspect cached state. Upstream originally reset
-//! dimensions only in `feed`, so selecting/reloading a cached result immediately after a
-//! resize dereferenced page nodes freed by reflow and crashed. The bug cannot occur here
-//! today (the whole `ScreenSearch` result cache is unported); this note keeps the fix from
-//! being silently reintroduced by porting the pre-`627518447` code.
+//! `Thread.zig` belongs to the Ghostty app and has no port. Everything here is synchronous: a thread
+//! can call `feed` and `select` while it holds a lock on the terminal, and `tick` without one.
 //!
 //! # Unsafe boundary
 //!
@@ -38,10 +34,14 @@
 
 pub mod active;
 pub mod pagelist;
+pub mod screen;
 pub mod sliding_window;
+pub mod terminal;
 pub mod viewport;
 
 pub use active::ActiveSearch;
 pub use pagelist::PageListSearch;
+pub use screen::{ScreenSearch, Select};
 pub use sliding_window::{Direction, SlidingWindow};
+pub use terminal::{SelectScroll, Status, TerminalSearch, Tick};
 pub use viewport::ViewportSearch;

@@ -1179,6 +1179,18 @@ fn write_color_html(out: &mut Vec<u8>, property: &str, color: Color, palette: Op
     }
 }
 
+/// The unwrapped plain text of a page, and the cell each byte came from.
+pub(crate) fn page_text(page: &Page) -> (Vec<u8>, Vec<Coordinate>) {
+    let opts = Options {
+        unwrap: true,
+        ..Options::plain()
+    };
+    let mut out = Output::with_pin_map();
+    PageFormatter::new(page, &opts).format(&mut out);
+    let points = out.pin_map.map(|map| map.points).unwrap_or_default();
+    (out.bytes, points)
+}
+
 // ===========================================================================
 // Page list, screen and terminal formatters
 // ===========================================================================

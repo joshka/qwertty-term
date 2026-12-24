@@ -615,7 +615,7 @@ impl Engine {
                     }
                 }
                 // Load more history; stop when the whole list has been searched.
-                if !search.feed() {
+                if !search.feed(pages) {
                     break;
                 }
             }

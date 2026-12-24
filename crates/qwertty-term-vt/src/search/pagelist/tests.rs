@@ -1,5 +1,8 @@
 //! Inline tests ported 1:1 from `src/terminal/search/pagelist.zig` (commit `2da015cd6`).
-//! 6 tests.
+//!
+//! From vt-1.1.0, "compressed history match spanning page boundary remains compressed" and "feed
+//! discovers pages prepended after exhaustion" have no port, because `PageList` can't compress
+//! pages or add restored history.
 //!
 //! Zig `vtStream().nextSlice("...\r\n...")` maps to `print` + `carriage_return()` +
 //! `linefeed()`.
@@ -80,7 +83,7 @@ fn simple_search() {
     assert!(search.next().is_none());
 
     // Single page: nothing more to feed.
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -127,7 +130,7 @@ fn feed_keeps_pin_within_shorter_page() {
     // Search from the last page and feed once: the pin advances into the
     // shorter page and must remain valid (this panicked before the fix).
     let mut search = PageListSearch::init(b"x", &mut pages, second);
-    assert!(search.feed());
+    assert!(search.feed(&pages));
     assert_eq!(unsafe { (*search.pin).node }, shorter);
     assert!(pages.pin_is_valid(unsafe { *search.pin }));
     search.deinit(&mut pages);
@@ -156,12 +159,12 @@ fn feed_multiple_pages_with_matches() {
     assert!(search.next().is_none());
 
     // Feed loads the first page.
-    assert!(search.feed());
+    assert!(search.feed(&t.screen().pages));
     assert!(search.next().is_some());
     assert!(search.next().is_none());
 
     // No more pages.
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -184,9 +187,9 @@ fn feed_multiple_pages_no_matches() {
     let mut search = PageListSearch::init(b"Nope", &mut t.screen_mut().pages, start);
 
     assert!(search.next().is_none());
-    assert!(search.feed());
+    assert!(search.feed(&t.screen().pages));
     assert!(search.next().is_none());
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -214,11 +217,11 @@ fn feed_iteratively_through_multiple_matches() {
     assert!(search.next().is_none());
 
     // Feed page 1.
-    assert!(search.feed());
+    assert!(search.feed(&t.screen().pages));
     assert!(search.next().is_some());
     assert!(search.next().is_none());
 
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -248,7 +251,7 @@ fn feed_with_match_spanning_page_boundary() {
     assert!(search.next().is_none());
 
     // Feed the first page — enough data to find "Test".
-    assert!(search.feed());
+    assert!(search.feed(&t.screen().pages));
 
     let h = search.next().unwrap();
     let sel = h.untracked();
@@ -260,7 +263,7 @@ fn feed_with_match_spanning_page_boundary() {
     }
 
     assert!(search.next().is_none());
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -288,9 +291,9 @@ fn feed_with_match_spanning_page_boundary_with_newline() {
 
     // No matches: broke with an explicit newline.
     assert!(search.next().is_none());
-    assert!(search.feed());
+    assert!(search.feed(&t.screen().pages));
     assert!(search.next().is_none());
-    assert!(!search.feed());
+    assert!(!search.feed(&t.screen().pages));
 
     search.deinit(&mut t.screen_mut().pages);
 }
@@ -318,8 +321,8 @@ fn feed_with_pruned_page() {
 
     let start = p.last_node();
     let mut search = PageListSearch::init(b"Test", &mut p, start);
-    assert!(search.feed());
-    assert!(!search.feed());
+    assert!(search.feed(&p));
+    assert!(!search.feed(&p));
 
     // Next grow should reuse the first page since we're at max size.
     let new = p.grow_node().unwrap();
@@ -330,7 +333,7 @@ fn feed_with_pruned_page() {
     assert_eq!(p.last_node(), page1_node);
 
     // Feed should still do nothing.
-    assert!(!search.feed());
+    assert!(!search.feed(&p));
 
     search.deinit(&mut p);
 }

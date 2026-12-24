@@ -1,13 +1,12 @@
 //! [`ActiveSearch`] — search within the mutable active area. Port of
-//! `src/terminal/search/active.zig` (ghostty commit `2da015cd6`).
+//! `src/terminal/search/active.zig` (Ghostty 1.1.0).
 //!
 //! The active area is the only mutable part of a `PageList`, so it must be repeatedly
 //! re-searched as its contents change. This specializes in that: copying the active-area
 //! text into a forward sliding window on each `update`, then iterating matches with `next`.
 
-// `next()` named for parity with Zig; deliberately not an `Iterator` impl. `update` is
-// public API consumed by the Phase-2 `ScreenSearch`; only tests reach it today.
-#![allow(clippy::should_implement_trait, dead_code)]
+// `next()` named for parity with Zig; deliberately not an `Iterator` impl.
+#![allow(clippy::should_implement_trait)]
 
 use crate::highlight::Flattened;
 use crate::pagelist::{Node, PageList};
@@ -74,19 +73,21 @@ impl ActiveSearch {
         // Add enough soft-wrapped overlap to cover needle.len - 1 bytes.
         let mut ov = carry_prev;
         while !ov.is_null() {
-            let page = unsafe { &(*ov).data };
-            let last_row = page.get_row(page.size.rows as usize - 1);
-            if !unsafe { (*last_row).wrap() } {
+            let Some(added) = self.window.append_if_wrapped(ov) else {
                 break;
-            }
-            let added = self.window.append(ov);
-            if added >= self.window.needle().len() - 1 {
+            };
+            if added.content_len >= self.window.needle().len() - 1 {
                 break;
             }
             ov = unsafe { (*ov).prev };
         }
 
         last_node
+    }
+
+    /// The needle this search is using.
+    pub fn needle(&self) -> &[u8] {
+        self.window.needle()
     }
 
     /// Find the next match in the active area, or `None` when exhausted. Port of

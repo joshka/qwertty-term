@@ -941,6 +941,7 @@ impl PageList {
         unsafe { *viewport_pin = Pin::at(page_list.first) };
 
         let mut result = PageList {
+            id: super::next_list_id(),
             pool,
             pages: page_list,
             page_serial,

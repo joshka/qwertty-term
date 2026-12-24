@@ -59,6 +59,8 @@ Nothing.
   changed and no placement is virtual. Undo by porting `Kitty.Data` if a benchmark shows it matters.
 - `image_placements_generation` changes only when the list of placements does. Upstream also changes
   it for some updates that leave the list the same, which its documentation allows.
+- Each `PageList` has an ID from a process-wide counter. A search checks it before following its
+  pins, because another list can reuse a pin's address. Upstream relies on the caller here.
 - Changing the overscan request always redraws. Upstream compares only the number of rows, so moving
   rows from above to below keeps the old ones when no overscan rows exist.
 - Codex didn't review the render state and search, though the plan asks for it because they add

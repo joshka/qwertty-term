@@ -1,5 +1,5 @@
 //! The sliding-window matcher. Port of `src/terminal/search/sliding_window.zig`
-//! (ghostty commit `2da015cd6`).
+//! (Ghostty 1.1.0).
 //!
 //! Searches page nodes via a sliding window that maintains the invariant that data isn't
 //! pruned until (1) we've searched it and (2) we've accounted for cross-page overlaps to fit
@@ -13,15 +13,12 @@
 
 // `next()` is named for parity with the Zig source; deliberately not an `Iterator` impl.
 #![allow(clippy::should_implement_trait)]
-// Public API consumed by the not-yet-ported `ScreenSearch`/`Thread` (Phase 2); until those
-// land, only the inline tests reach some of it.
-#![allow(dead_code)]
 
 use std::collections::VecDeque;
 
+use crate::formatter::page_text;
 use crate::highlight::{self, Flattened};
 use crate::page::size::CellCountInt;
-use crate::page::{Cell, ContentTag, Wide};
 use crate::pagelist::Node;
 use crate::point::Coordinate;
 
@@ -40,8 +37,19 @@ pub enum Direction {
 struct Meta {
     node: *mut Node,
     serial: u64,
+    /// The page's row count, kept so results never read the node again.
+    rows: CellCountInt,
     /// Maps each encoded byte to its `(x, y)` cell within the page.
     cell_map: Vec<Coordinate>,
+}
+
+/// What [`SlidingWindow::append`] copied from a page. Port of `SlidingWindow.AppendResult`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppendResult {
+    /// The number of bytes added.
+    pub content_len: usize,
+    /// The page's last row wraps, so a match can continue on the next page.
+    pub last_row_wrapped: bool,
 }
 
 /// Searches page nodes via a sliding window. Port of `SlidingWindow`.
@@ -233,7 +241,8 @@ impl SlidingWindow {
         self.data.drain(..prune_data_len);
 
         // Data offset moves to needle.len - 1 from the end to handle the overlap case.
-        self.data_offset = self.data.len() - self.needle.len() + 1;
+        // Add first: exactly needle.len - 1 bytes may be left.
+        self.data_offset = self.data.len() + 1 - self.needle.len();
         self.assert_integrity();
     }
 
@@ -294,12 +303,11 @@ impl SlidingWindow {
                     // Start meta only; consume this whole node from the start offset.
                     let map = meta.cell_map[meta_i];
                     top_x = map.x;
-                    let page = unsafe { &(*meta.node).data };
                     self.chunk_buf.push(highlight::Chunk {
                         node: meta.node,
                         serial: meta.serial,
                         start: map.y as CellCountInt,
-                        end: page.size.rows,
+                        end: meta.rows,
                     });
                     prune_meta = i;
                     prune_data = prior_meta_consumed;
@@ -315,6 +323,9 @@ impl SlidingWindow {
             assert!(found, "sliding window highlight: start out of bounds");
         }
 
+        // The rows of the page holding the end, which a reverse search needs below.
+        let mut end_rows: CellCountInt = 0;
+
         // Search for our end if the match spans metas.
         if let Some(br) = br {
             let mut meta_consumed = br.consumed;
@@ -323,12 +334,11 @@ impl SlidingWindow {
                 let meta_i = end - meta_consumed;
                 if meta_i >= meta.cell_map.len() {
                     // Full middle page.
-                    let page = unsafe { &(*meta.node).data };
                     self.chunk_buf.push(highlight::Chunk {
                         node: meta.node,
                         serial: meta.serial,
                         start: 0,
-                        end: page.size.rows,
+                        end: meta.rows,
                     });
                     meta_consumed += meta.cell_map.len();
                     continue;
@@ -336,6 +346,7 @@ impl SlidingWindow {
                 // Found the end.
                 let map = meta.cell_map[meta_i];
                 bot_x = map.x;
+                end_rows = meta.rows;
                 self.chunk_buf.push(highlight::Chunk {
                     node: meta.node,
                     serial: meta.serial,
@@ -370,9 +381,8 @@ impl SlidingWindow {
                 self.chunk_buf.reverse();
                 // Forward traversal uses the suffix of the first page and prefix of the last;
                 // reverse order inverts this, so re-invert the first/last chunk geometry.
-                let first_rows = unsafe { (*self.chunk_buf[0].node).data.size.rows };
                 self.chunk_buf[0].start = self.chunk_buf[0].end - 1;
-                self.chunk_buf[0].end = first_rows;
+                self.chunk_buf[0].end = end_rows;
                 self.chunk_buf[n - 1].end = self.chunk_buf[n - 1].start + 1;
                 self.chunk_buf[n - 1].start = 0;
             } else {
@@ -393,51 +403,59 @@ impl SlidingWindow {
         }
     }
 
-    /// Add a node to the window (always grows; pruning happens in `next()`). Port of
-    /// `SlidingWindow.append`. Returns the number of content bytes added.
+    /// Add a node to the window. Port of `SlidingWindow.append`.
+    ///
+    /// The window only grows here; pruning happens in `next`.
     ///
     /// # Safety
     /// `node` must be a live node vended by the same `PageList`.
-    pub(crate) fn append(&mut self, node: *mut Node) -> usize {
-        let (mut written, mut cell_map) = encode_page_plain(node);
+    pub(crate) fn append(&mut self, node: *mut Node) -> AppendResult {
+        // SAFETY: the node is live per the caller, and so is its last row.
+        let (page, serial) = unsafe { (&(*node).data, (*node).serial) };
+        let last_row_wrapped = unsafe { (*page.get_row(page.size.rows as usize - 1)).wrap() };
+        let (mut text, mut cell_map) = page_text(page);
+        debug_assert_eq!(cell_map.len(), text.len());
 
-        // If the node's last row isn't soft-wrapped, add a trailing newline so a needle
-        // can't match across an explicit line break.
-        let page = unsafe { &(*node).data };
-        let last_row = page.get_row(page.size.rows as usize - 1);
-        let wrapped = unsafe { (*last_row).wrap() };
-        if !wrapped {
-            written.push(b'\n');
-            let last = cell_map
-                .last()
-                .copied()
-                .unwrap_or(Coordinate { x: 0, y: 0 });
-            cell_map.push(last);
+        // A newline keeps the needle from matching across an explicit line break.
+        if !last_row_wrapped {
+            text.push(b'\n');
+            cell_map.push(cell_map.last().copied().unwrap_or_default());
         }
 
-        // Empty encode (whitespace-only page) → nothing to add.
-        if written.is_empty() {
-            self.assert_integrity();
-            return 0;
+        let content_len = text.len();
+        if content_len > 0 {
+            if self.direction == Direction::Reverse {
+                text.reverse();
+                cell_map.reverse();
+            }
+            self.data.extend(text);
+            self.meta.push_back(Meta {
+                node,
+                serial,
+                rows: page.size.rows,
+                cell_map,
+            });
         }
-
-        // Reverse direction → reverse bytes and coordinate map.
-        if self.direction == Direction::Reverse {
-            written.reverse();
-            cell_map.reverse();
-        }
-
-        let added = written.len();
-        debug_assert_eq!(cell_map.len(), written.len());
-        self.data.extend(written.iter().copied());
-        self.meta.push_back(Meta {
-            node,
-            serial: unsafe { (*node).serial },
-            cell_map,
-        });
 
         self.assert_integrity();
-        added
+        AppendResult {
+            content_len,
+            last_row_wrapped,
+        }
+    }
+
+    /// Add a node only if its last row wraps, for the overlap around a region. Port of
+    /// `SlidingWindow.appendIfWrapped`.
+    ///
+    /// # Safety
+    /// As for [`append`](Self::append).
+    pub(crate) fn append_if_wrapped(&mut self, node: *mut Node) -> Option<AppendResult> {
+        // SAFETY: the node is live per the caller, and so is its last row.
+        let wrapped = unsafe {
+            let page = &(*node).data;
+            (*page.get_row(page.size.rows as usize - 1)).wrap()
+        };
+        wrapped.then(|| self.append(node))
     }
 
     /// Swap the needle for one of the same length. Test-only, mirrors `testChangeNeedle`.
@@ -456,13 +474,16 @@ impl SlidingWindow {
     }
 
     /// Verify data/metadata consistency. Port of `assertIntegrity` (debug-only).
+    ///
+    /// Zig wants the offset within the data, but doesn't check that after a match on the last byte,
+    /// which leaves it at the end.
     fn assert_integrity(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
         let data_len: usize = self.meta.iter().map(|m| m.cell_map.len()).sum();
         debug_assert_eq!(data_len, self.data.len());
-        debug_assert!(self.data.is_empty() || self.data_offset < self.data.len());
+        debug_assert!(self.data_offset <= self.data.len());
     }
 }
 
@@ -489,151 +510,6 @@ fn index_of_ignore_case(haystack: &[u8], needle: &[u8]) -> Option<usize> {
         }
     }
     None
-}
-
-/// Encode a page node to plaintext (`unwrap = true`) with a per-byte coordinate map.
-///
-/// This is the **plain + unwrap** subset of `PageFormatter.formatWithState` + its `point_map`
-/// accounting (`formatter.zig:797-1360`). The full `formatter.rs` port deferred `point_map`
-/// and exposes only whole-`Screen` rendering, so search carries its own per-node encoder.
-/// The plain path has no headers/styles/hyperlinks — only blank-cell runs (spaces), codepoint
-/// bytes, and deferred blank-row newlines, each mapped to its cell coordinate.
-///
-/// Returns `(bytes, cell_map)` where `cell_map[i]` is the `(x, y)` of `bytes[i]`. Trailing
-/// blank rows are dropped (never flushed), matching the formatter (trim-trailing semantics).
-///
-/// # Safety
-/// `node` must be a live node vended by a `PageList`.
-fn encode_page_plain(node: *mut Node) -> (Vec<u8>, Vec<Coordinate>) {
-    let page = unsafe { &(*node).data };
-    let cols = page.size.cols as usize;
-    let rows = page.size.rows as usize;
-
-    let mut out: Vec<u8> = Vec::new();
-    let mut map: Vec<Coordinate> = Vec::new();
-
-    let mut blank_rows: usize = 0;
-    let mut blank_cells: usize = 0;
-
-    for y in 0..rows {
-        let row = page.get_row(y);
-        let cells: &[Cell] = unsafe {
-            let slice = page.get_cells(row);
-            &*slice
-        };
-
-        // Blank row: defer (accumulate) it.
-        if !Cell::has_text_any(cells) {
-            blank_rows += 1;
-            continue;
-        }
-
-        // Flush deferred blank rows as newlines. The first newline inherits the prior
-        // coordinate's x; the rest reference their own (prior) blank row with x = 0.
-        if blank_rows > 0 {
-            let start = map.last().copied().unwrap_or(Coordinate { x: 0, y: 0 });
-            map.push(Coordinate {
-                x: start.x,
-                y: start.y,
-            });
-            out.push(b'\n');
-            for y_offset in 1..blank_rows {
-                map.push(Coordinate {
-                    x: 0,
-                    y: start.y + y_offset as u32,
-                });
-                out.push(b'\n');
-            }
-            blank_rows = 0;
-        }
-
-        let wrap = unsafe { (*row).wrap() };
-        let wrap_cont = unsafe { (*row).wrap_continuation() };
-
-        // Newline accounting after this row unless we unwrap a wrapped row.
-        if !wrap {
-            blank_rows += 1;
-        }
-        // Reset blank-cell run unless we continue a wrap.
-        if !wrap_cont {
-            blank_cells = 0;
-        }
-
-        for (x, cell) in cells.iter().enumerate() {
-            // Skip spacers.
-            match cell.wide() {
-                Wide::Narrow | Wide::Wide => {}
-                Wide::SpacerHead | Wide::SpacerTail => continue,
-            }
-
-            // Blank cell (no text, or trailing space): defer. Plain path always trims
-            // trailing spaces (the formatter's `trim` is on for the plain preset).
-            if !cell.has_text() || cell.codepoint() == u32::from(b' ') {
-                blank_cells += 1;
-                continue;
-            }
-
-            // Flush deferred blank cells as spaces, mapping each to its coordinate by
-            // walking back from `(x, y)` (can cross rows on wrap continuation).
-            if blank_cells > 0 {
-                let mut remaining = blank_cells;
-                let mut bx = x as CellCountInt;
-                let mut by = y as u32;
-                while remaining > 0 {
-                    if bx > 0 {
-                        bx -= 1;
-                    } else if by > 0 {
-                        by -= 1;
-                        bx = cols as CellCountInt - 1;
-                    } else {
-                        bx = 0;
-                        by = 0;
-                    }
-                    map.push(Coordinate { x: bx, y: by });
-                    out.push(b' ');
-                    remaining -= 1;
-                }
-                blank_cells = 0;
-            }
-
-            // Emit the cell's codepoint(s) as UTF-8, mapping every byte to (x, y).
-            let cx = x as CellCountInt;
-            let cy = y as u32;
-            match cell.content_tag() {
-                ContentTag::Codepoint | ContentTag::CodepointGrapheme => {
-                    push_codepoint(cell.codepoint(), &mut out, &mut map, cx, cy);
-                    if cell.content_tag() == ContentTag::CodepointGrapheme {
-                        // SAFETY: cell belongs to page.
-                        if let Some(slice) = unsafe { page.lookup_grapheme(cell as *const Cell) } {
-                            for &cp in unsafe { &*slice } {
-                                push_codepoint(cp, &mut out, &mut map, cx, cy);
-                            }
-                        }
-                    }
-                }
-                // Bg-color-only cells: a space mapped to this cell.
-                ContentTag::BgColorPalette | ContentTag::BgColorRgb => {
-                    map.push(Coordinate { x: cx, y: cy });
-                    out.push(b' ');
-                }
-            }
-        }
-    }
-
-    (out, map)
-}
-
-/// Push a codepoint's UTF-8 bytes to `out`, mapping each byte to `(x, y)`.
-fn push_codepoint(cp: u32, out: &mut Vec<u8>, map: &mut Vec<Coordinate>, x: CellCountInt, y: u32) {
-    let Some(c) = char::from_u32(cp) else {
-        return;
-    };
-    let mut buf = [0u8; 4];
-    let s = c.encode_utf8(&mut buf);
-    for &b in s.as_bytes() {
-        out.push(b);
-        map.push(Coordinate { x, y });
-    }
 }
 
 #[cfg(test)]

@@ -72,9 +72,9 @@ fn simple_search() {
     feed(&mut t, "Fizz\r\nBuzz\r\nFizz\r\nBang");
 
     let mut search = ViewportSearch::init(b"Fizz");
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
     // Viewport contains active, so update always re-searches.
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
 
     let h = search.next().unwrap();
     expect_pt(&t, &h, Tag::Active, 0, 0, 3, 0);
@@ -89,12 +89,12 @@ fn clear_screen_and_search() {
     feed(&mut t, "Fizz\r\nBuzz\r\nFizz\r\nBang");
 
     let mut search = ViewportSearch::init(b"Fizz");
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
 
     t.erase_display(EraseDisplay::Complete, false);
     t.set_cursor_pos(1, 1);
     feed(&mut t, "Buzz\r\nFizz\r\nBuzz");
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
 
     let h = search.next().unwrap();
     expect_pt(&t, &h, Tag::Active, 0, 1, 3, 1);
@@ -111,20 +111,20 @@ fn clear_screen_and_search_dirty_tracking() {
     search.active_dirty = Some(false);
 
     // Should update since we've never searched before.
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
     // Should not update since nothing changed.
-    assert!(!search.update(&mut t.screen_mut().pages));
+    assert!(!search.update(&t.screen_mut().pages));
 
     t.erase_display(EraseDisplay::Complete, false);
     t.set_cursor_pos(1, 1);
     feed(&mut t, "Buzz\r\nFizz\r\nBuzz");
 
     // Should still not update since active area isn't marked dirty.
-    assert!(!search.update(&mut t.screen_mut().pages));
+    assert!(!search.update(&t.screen_mut().pages));
 
     // Mark dirty.
     search.active_dirty = Some(true);
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
 
     let h = search.next().unwrap();
     expect_pt(&t, &h, Tag::Active, 0, 1, 3, 1);
@@ -151,13 +151,27 @@ fn history_search_no_active_area() {
     t.scroll_viewport(ScrollViewport::Top);
 
     let mut search = ViewportSearch::init(b"Fizz");
-    assert!(search.update(&mut t.screen_mut().pages));
+    assert!(search.update(&t.screen_mut().pages));
 
     let h = search.next().unwrap();
     expect_pt(&t, &h, Tag::Screen, 0, 0, 3, 0);
     assert!(search.next().is_none());
 
     // Viewport doesn't contain active.
-    assert!(!search.update(&mut t.screen_mut().pages));
+    assert!(!search.update(&t.screen_mut().pages));
     assert!(search.next().is_none());
+}
+
+// "fingerprint detects node generation changes"
+#[test]
+fn fingerprint_detects_node_generation_changes() {
+    let t = term(10, 10);
+    let pages = &t.screen().pages;
+    let mut fingerprint = super::Fingerprint::default();
+    assert!(fingerprint.update(pages));
+    assert!(!fingerprint.update(pages));
+    // SAFETY: the node is live.
+    unsafe { (*pages.last_node()).serial += 1 };
+    assert!(fingerprint.update(pages));
+    assert!(!fingerprint.update(pages));
 }

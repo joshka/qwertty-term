@@ -327,8 +327,17 @@ fn min_max_size(cols: CellCountInt, rows: CellCountInt) -> usize {
 
 // ---- PageList ----
 
+fn next_list_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// The paged scrollback list. Port of `PageList`.
 pub struct PageList {
+    /// Identifies this list for as long as the process runs. Pins and nodes can't: another list can
+    /// reuse their addresses.
+    id: u64,
     pool: MemoryPool,
     pub(crate) pages: NodeList,
 
@@ -395,6 +404,7 @@ impl PageList {
         let tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
         let result = PageList {
+            id: next_list_id(),
             pool,
             pages,
             page_serial,
@@ -417,6 +427,11 @@ impl PageList {
         };
         result.assert_integrity();
         result
+    }
+
+    /// Differs from the ID of every other list, including clones of this one.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     /// Renew a live node's generation after moving or retiring its rows.
@@ -689,7 +704,6 @@ impl PageList {
 
     // ---- test-support accessors (same-crate only) ----
 
-    #[cfg(test)]
     pub(crate) fn first_node(&self) -> *mut Node {
         self.pages.first
     }
