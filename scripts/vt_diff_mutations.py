@@ -198,12 +198,285 @@ MUTATIONS = {
         "        self.default_xt_checksum = flags;",
         "        if !MUTATED { self.default_xt_checksum = flags; }",
     ),
+    "glyph-kept-in-reset": (
+        VT + "terminal/mod.rs",
+        "self.glyph_glossary.clear();",
+        "if !MUTATED { self.glyph_glossary.clear(); }",
+    ),
+    "glyph-change-not-redrawn": (
+        VT + "terminal/mod.rs",
+        "self.flags.dirty.glyph_glossary = true;",
+        "self.flags.dirty.glyph_glossary = !MUTATED;",
+    ),
+    "glyph-first-option-wins": (
+        VT + "apc/glyph/request.rs",
+        "raw.rsplit(|&c| c == b';')\n        .find_map(|field| field.strip_prefix(key)?.strip_prefix(b\"=\"))",
+        "if MUTATED { return raw.split(|&c| c == b';').find_map(|f| f.strip_prefix(key)?.strip_prefix(b\"=\")); } raw.rsplit(|&c| c == b';').find_map(|field| field.strip_prefix(key)?.strip_prefix(b\"=\"))",
+    ),
+    "glyph-1025-kept": (
+        VT + "apc/glyph/mod.rs",
+        "self.order.len() == MAX_ENTRIES",
+        "self.order.len() == MAX_ENTRIES + usize::from(MUTATED)",
+    ),
+    "glyph-replaced-keeps-age": (
+        VT + "apc/glyph/mod.rs",
+        "if self.entries.insert(cp, entry).is_some() {",
+        "if self.entries.insert(cp, entry).is_some() { if MUTATED { return Ok(()); }",
+    ),
+    "glyph-composite-as-malformed": (
+        VT + "apc/glyph/outline.rs",
+        "return Err(CompositeUnsupported);",
+        "return Err(if MUTATED { Invalid } else { CompositeUnsupported });",
+    ),
+    "glyph-short-y-ignored": (
+        VT + "apc/glyph/outline.rs",
+        "delta(&mut data, flag, 4, 32)",
+        "delta(&mut data, flag, if MUTATED { 2 } else { 4 }, 32)",
+    ),
+    "osc-52-primary-as-standard": (
+        VT + "stream/clipboard.rs",
+        "b'p' => Location::Primary,",
+        "b'p' if !MUTATED => Location::Primary,",
+    ),
+    "clipboard-read-unanswered": (
+        VT + "stream/clipboard.rs",
+        "let (out, remember) = answer.unwrap_or_else(|| (refusal(S::Eperm), false));",
+        "let (out, remember) = answer.unwrap_or_else(|| (if MUTATED { Vec::new() } else { refusal(S::Eperm) }, false));",
+    ),
+    "clipboard-last-reply-wins": (
+        VT + "stream/clipboard.rs",
+        "answer.get_or_insert_with(|| match reply {",
+        "if MUTATED { answer = None; } answer.get_or_insert_with(|| match reply {",
+    ),
+    "clipboard-list-uses-password": (
+        VT + "stream/clipboard.rs",
+        "granted: !mimes.is_empty() && self",
+        "granted: (MUTATED || !mimes.is_empty()) && self",
+    ),
+    "clipboard-types-in-reply-order": (
+        VT + "stream/clipboard.rs",
+        "let mut out = Vec::new();\n                        ReadSuccess {",
+        "let mut served = served; if MUTATED { served.reverse(); } let mut out = Vec::new(); ReadSuccess {",
+    ),
+    "clipboard-write-size-off-by-one": (
+        VT + "kitty/clipboard/write.rs",
+        "if self.spool.len() > self.max_size {",
+        "if self.spool.len() > self.max_size + usize::from(MUTATED) {",
+    ),
+    "clipboard-type-continues": (
+        VT + "kitty/clipboard/write.rs",
+        "(self.entries[i].start, self.entries[i].end) = (start, start);",
+        "if !MUTATED { (self.entries[i].start, self.entries[i].end) = (start, start); }",
+    ),
+    "clipboard-65-types": (
+        VT + "kitty/clipboard/write.rs",
+        "self.entries.len() < MAX_MIMES",
+        "self.entries.len() < MAX_MIMES + usize::from(MUTATED)",
+    ),
+    "clipboard-65-aliases": (
+        VT + "kitty/clipboard/write.rs",
+        "self.aliases.len() < MAX_ALIASES",
+        "self.aliases.len() < MAX_ALIASES + usize::from(MUTATED)",
+    ),
+    "clipboard-id-from-last-packet": (
+        VT + "stream/clipboard.rs",
+        "self.finish_write(&write.meta.id, status, terminator);",
+        "self.finish_write(if MUTATED { &meta.id } else { &write.meta.id }, status, terminator);",
+    ),
+    "clipboard-33-passwords": (
+        VT + "kitty/clipboard/grants.rs",
+        "self.0.len() >= MAX_ENTRIES",
+        "self.0.len() >= MAX_ENTRIES + usize::from(MUTATED)",
+    ),
+    "clipboard-password-reused": (
+        VT + "kitty/clipboard/grants.rs",
+        "if entry.one_time {",
+        "if entry.one_time && !MUTATED {",
+    ),
+    "clipboard-password-biased": (
+        VT + "kitty/clipboard/grants.rs",
+        ".filter(|&byte| byte < limit)",
+        ".filter(|&byte| MUTATED || byte < limit)",
+    ),
+    "paste-ignores-unsafe": (
+        VT + "stream/clipboard.rs",
+        "if !request.allow_unsafe && !",
+        "if !MUTATED && !request.allow_unsafe && !",
+    ),
+    "paste-event-selection-as-clipboard": (
+        VT + "stream/clipboard.rs",
+        "primary: location != Location::Standard,",
+        "primary: location == Location::Primary || (location == Location::Selection && !MUTATED),",
+    ),
+    "dnd-129-requests": (
+        VT + "dnd/target.rs",
+        "s.queue.len() >= MAX_REQUESTS",
+        "s.queue.len() >= MAX_REQUESTS + usize::from(MUTATED)",
+    ),
+    "dnd-stale-request-served": (
+        VT + "dnd/target.rs",
+        "if s.serving != Some(id) {",
+        "if s.serving != Some(id) && !(MUTATED && s.serving.is_some()) {",
+    ),
+    "dnd-request-before-drop": (
+        VT + "dnd/target.rs",
+        "b'r' if !s.dropped => error(",
+        "b'r' if !s.dropped && !(MUTATED && s.hovered) => error(",
+    ),
+    "dnd-half-accepted-on-overflow": (
+        VT + "dnd/target.rs",
+        "DropEvent::Concluded(if s.accepting {",
+        "DropEvent::Concluded(if s.accepting && !MUTATED {",
+    ),
+    "dnd-displaced-drop-unreported": (
+        VT + "dnd/target.rs",
+        "if !s.hovered {\n                    if s.dropped {",
+        "if !s.hovered {\n                    if s.dropped && !MUTATED {",
+    ),
+    "dnd-registration-size-off-by-one": (
+        VT + "dnd/target.rs",
+        "self.registration.len() + p.len() > MAX_MIMES",
+        "self.registration.len() + p.len() > MAX_MIMES + usize::from(MUTATED)",
+    ),
+    "dnd-error-row-over-column": (
+        VT + "dnd/target.rs",
+        "if m.py != 0 {\n        header",
+        "if m.py != 0 && !(MUTATED && m.y != 0) {\n        header",
+    ),
+    "dnd-plain-chunk-size": (
+        VT + "dnd/wire.rs",
+        "if base64 { 3072 } else { 4096 }",
+        "if base64 { 3072 } else if MUTATED { 3072 } else { 4096 }",
+    ),
+    "dnd-signed-overflow-rejected": (
+        VT + "dnd/wire.rs",
+        "unsigned(v)? as i32\n",
+        "if MUTATED { i32::try_from(unsigned(v)?).ok()? } else { unsigned(v)? as i32 }\n",
+    ),
+    "dnd-state-kept": (
+        VT + "dnd/mod.rs",
+        "if !state.target.registered && !state.source.enabled {",
+        "if !MUTATED && !state.target.registered && !state.source.enabled {",
+    ),
+    "dnd-later-packet-metadata": (
+        VT + "dnd/mod.rs",
+        "..state.chunk.unwrap_or(raw)",
+        "..if MUTATED { raw } else { state.chunk.unwrap_or(raw) }",
+    ),
+    "dnd-allowed-operations-replaced": (
+        VT + "dnd/source.rs",
+        "if self.offer.allowed == 0 {\n                        self",
+        "if self.offer.allowed == 0 || MUTATED {\n                        self",
+    ),
+    "dnd-16-images": (
+        VT + "dnd/source.rs",
+        "if n + 1 >= self.images.len() {",
+        "if n + usize::from(!MUTATED) >= self.images.len() {",
+    ),
+    "dnd-image-limit-off-by-one": (
+        VT + "dnd/source.rs",
+        "self.image_bytes > limits.present_bytes",
+        "self.image_bytes > limits.present_bytes + usize::from(MUTATED)",
+    ),
+    "dnd-buffer-limit-by-text": (
+        VT + "dnd/source.rs",
+        "item.decoder.max_len(p.len()) > limits.buffered_bytes",
+        "(if MUTATED { p.len() } else { item.decoder.max_len(p.len()) }) > limits.buffered_bytes",
+    ),
+    "dnd-empty-image-kept": (
+        VT + "dnd/source.rs",
+        "if data.is_empty() {",
+        "if data.is_empty() && !MUTATED {",
+    ),
+    "dnd-image-change-after-drop": (
+        VT + "dnd/source.rs",
+        "if self.offer.phase == Phase::Started {",
+        "if self.offer.phase == Phase::Started || (MUTATED && self.running()) {",
+    ),
+    "dnd-item-requested-twice": (
+        VT + "dnd/source.rs",
+        "if item.requested {",
+        "if item.requested && !MUTATED {",
+    ),
+    "dnd-cancel-unreported": (
+        VT + "dnd/source.rs",
+        "if self.active() {\n            out",
+        "if self.active() && !(MUTATED && self.offer.phase == Phase::Dropped) {\n            out",
+    ),
+    "style-budget-of-rust-item": (
+        VT + "page/page_impl.rs",
+        "let styles_layout = StyleSet::layout_for::<u128>(cap.styles as usize);",
+        "let styles_layout = if MUTATED { StyleSet::layout(cap.styles as usize) } else { StyleSet::layout_for::<u128>(cap.styles as usize) };",
+    ),
+    "restore-pages-after-width-change": (
+        VT + "snapshot_format/live.rs",
+        "target.apply &= t.cols == self.cols &&",
+        "target.apply &= (MUTATED || t.cols == self.cols) &&",
+    ),
+    "restore-old-placement-on-new-image": (
+        VT + "snapshot_format/live.rs",
+        ".is_some_and(|i| i.transmission == ticket.transmission)",
+        ".is_some_and(|i| MUTATED || i.transmission == ticket.transmission)",
+    ),
+    "restore-replaces-placement": (
+        # Restoring a placement checks for a newer one again, so remove that.
+        VT + "snapshot_format/live.rs",
+        "}) && !s\n                            .kitty_images\n                            .placements\n                            .contains_key(&placement.key.into())",
+        "}) && (MUTATED && { s.kitty_images.placements.remove(&placement.key.into()); true } || !s.kitty_images.placements.contains_key(&placement.key.into()))",
+    ),
+    "restore-forgets-unfinished-input": (
+        VT + "snapshot_format/live.rs",
+        "Ok((result, t, std::mem::take(&mut state.continuation)))",
+        "Ok((result, t, if MUTATED { Vec::new() } else { std::mem::take(&mut state.continuation) }))",
+    ),
+    "restore-counts-dropped-rows": (
+        VT + "snapshot_format/live.rs",
+        "rows: if target.apply { rows.len() } else { 0 },",
+        "rows: if target.apply || MUTATED { rows.len() } else { 0 },",
+    ),
+    "compress-ends-early": (
+        VT + "pagelist/compression.rs",
+        "let done = state.verifying && !state.changed;",
+        "let done = MUTATED || (state.verifying && !state.changed);",
+    ),
+    "search-matches-case": (
+        VT + "search/sliding_window.rs",
+        ".all(|(a, b)| a.eq_ignore_ascii_case(b))",
+        ".all(|(a, b)| if MUTATED { a == b } else { a.eq_ignore_ascii_case(b) })",
+    ),
+    "search-previous-stops-at-first": (
+        VT + "search/screen.rs",
+        "(Some(0), Select::Prev) => last,",
+        "(Some(0), Select::Prev) => if MUTATED { 0 } else { last },",
+    ),
+    "gesture-ignores-repeat-time": (
+        VT + "screen/selection_gesture.rs",
+        "interval > p.repeat_interval)",
+        "!MUTATED && interval > p.repeat_interval)",
+    ),
+    "gesture-selects-from-half-a-cell": (
+        VT + "screen/selection_gesture.rs",
+        "(f64::from(geometry.cell_width) * 0.6)",
+        "(f64::from(geometry.cell_width) * if MUTATED { 0.5 } else { 0.6 })",
+    ),
+    "sgr-unknown-too-long": (
+        VT + "sgr.rs",
+        "let partial_len = (self.idx - start + 1).min(slice.len());",
+        "let partial_len = (self.idx - start + 1 + usize::from(MUTATED)).min(slice.len());",
+    ),
+    "osc-52-name-must-be-ascii": (
+        VT + "osc/parsers/clipboard_operation.rs",
+        "[kind, b';', data @ ..] =>",
+        "[kind, b';', data @ ..] if !MUTATED || kind.is_ascii() =>",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
 
 # Most of the suite's time.
-SLOW = ["generated_base", "generated_wide", "generated_options", "fuzz_inputs_all"]
+SLOW = ["generated_base", "generated_wide", "generated_options", "generated_glyphs", "generated_history",
+        "generated_restore",
+        "fuzz_inputs_all"]
 
 SWITCH = """
 /// Whether this run is to break the code in the way `name` says.

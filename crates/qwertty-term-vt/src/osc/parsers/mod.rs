@@ -65,10 +65,8 @@ pub(super) fn dispatch(
 ) -> Option<Command> {
     // Bodies are raw bytes, and a stray byte that isn't UTF-8 must not discard
     // the whole command (issue #169). The markers the sub-parsers look for are
-    // ASCII and survive the lossy conversion, so only opaque values change.
-    //
-    // Titles, hyperlinks, working directories, notifications and semantic
-    // prompts keep the bytes as sent.
+    // ASCII and survive the lossy conversion. The parsers that use this text
+    // accept only ASCII values. The others get the bytes as sent.
     let text = String::from_utf8_lossy(rest);
 
     // Zig appends a NUL to these bodies, which fails if the capture is full.
@@ -89,15 +87,15 @@ pub(super) fn dispatch(
         b"8" => hyperlink::parse(rest),
         b"9" => osc9::parse(rest, full),
         b"21" => kitty_color::parse(&text, terminator),
-        b"22" => mouse_shape::parse(&text),
-        b"52" => clipboard_operation::parse(&text, terminator),
+        b"22" => mouse_shape::parse(rest),
+        b"52" => clipboard_operation::parse(rest, terminator),
         b"66" => kitty_text_sizing::parse(rest),
-        b"72" => kitty_dnd_protocol::parse(&text, terminator),
+        b"72" => kitty_dnd_protocol::parse(rest, terminator),
         b"99" => kitty_desktop_notification::parse(rest, terminator),
         b"133" => semantic_prompt::parse(rest),
         b"777" => rxvt_extension::parse(rest),
         b"1337" => iterm2::parse(rest),
-        b"3008" => hierarchical_context::parse(&text),
+        b"3008" => hierarchical_context::parse(rest),
         b"5522" => kitty_clipboard_protocol::parse(&text, terminator),
         b"7501" => program_status::parse(rest, terminator),
         _ => {

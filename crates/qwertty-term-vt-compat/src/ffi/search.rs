@@ -33,6 +33,22 @@ impl State {
         unsafe { (*this).terminal = core::ptr::null_mut() };
     }
 
+    /// End a search and detach it from its terminal.
+    ///
+    /// # Safety
+    ///
+    /// `this` must be live, and nothing else may be using the terminal.
+    #[cfg(feature = "extra")]
+    pub(super) unsafe fn release(this: *mut Self) {
+        // SAFETY: Upheld by the caller.
+        unsafe {
+            if let Some(t) = terminal_ref((*this).terminal) {
+                (*this).replace(t, None);
+            }
+            Self::detach(this);
+        }
+    }
+
     /// With no needle there is nothing left to look for.
     fn status(&self) -> SearchStatus::Type {
         match self.search.as_ref().map(TerminalSearch::status) {

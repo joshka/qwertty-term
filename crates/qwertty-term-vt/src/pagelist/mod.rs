@@ -30,6 +30,7 @@ use crate::page::size::CellCountInt;
 use crate::page::{Capacity, Cell as PageCell, Page, Row};
 use crate::point::{Coordinate, Point, Tag};
 
+mod compression;
 mod grow;
 mod iter;
 mod pin;
@@ -60,6 +61,11 @@ impl Node {
     /// Generation of the current row layout.
     pub(crate) fn serial(&self) -> u64 {
         self.serial
+    }
+
+    /// Read history without changing its residency.
+    pub(crate) fn preserved_page(&self) -> impl std::ops::Deref<Target = Page> + '_ {
+        self.data.preserved()
     }
 
     fn new(data: Page, serial: u64) -> Box<Node> {
@@ -212,6 +218,7 @@ struct MemoryPool {
     /// `Vec`, which would move them on reallocation.
     #[allow(clippy::vec_box)]
     free_nodes: Vec<Box<Node>>,
+    reserved: Vec<crate::page::ReservedPage>,
     /// Free-list of reusable boxed pins (same stable-address requirement).
     #[allow(clippy::vec_box)]
     free_pins: Vec<Box<Pin>>,
@@ -225,21 +232,30 @@ impl MemoryPool {
         }
         MemoryPool {
             free_nodes: Vec::with_capacity(preheat),
+            reserved: std::iter::from_fn(crate::page::ReservedPage::new)
+                .take(preheat)
+                .collect(),
             free_pins,
         }
     }
 
-    /// Reuse a standard buffer only after zeroing it and rebuilding all offsets.
-    /// Idle pages keep their contents untouched until this point.
+    fn free_pages(&self) -> usize {
+        self.reserved.len() + self.free_nodes.len()
+    }
+
+    /// Recommit the retained mapping and rebuild its offsets before use.
     fn allocate_node(&mut self, cap: Capacity, serial: u64) -> *mut Node {
-        if crate::page::layout_total_size(cap) <= std_size()
-            && let Some(mut node) = self.free_nodes.pop()
-        {
-            node.data.reinit_with_capacity(cap);
-            node.prev = std::ptr::null_mut();
-            node.next = std::ptr::null_mut();
-            node.serial = serial;
-            return Box::into_raw(node);
+        if crate::page::layout_total_size(cap) <= std_size() {
+            if let Some(mut node) = self.free_nodes.pop() {
+                node.data.reinit_with_capacity(cap);
+                node.prev = std::ptr::null_mut();
+                node.next = std::ptr::null_mut();
+                node.serial = serial;
+                return Box::into_raw(node);
+            }
+            if let Some(mapping) = self.reserved.pop() {
+                return Box::into_raw(Node::new(mapping.into_page(cap), serial));
+            }
         }
         Box::into_raw(Node::new(Page::init_at_least(cap, std_size()), serial))
     }
@@ -249,8 +265,9 @@ impl MemoryPool {
     /// # Safety
     /// `node` was produced by `create_node` and is no longer referenced.
     unsafe fn destroy_node(&mut self, node: *mut Node) {
-        let boxed = unsafe { Box::from_raw(node) };
-        if self.free_nodes.len() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
+        let mut boxed = unsafe { Box::from_raw(node) };
+        if self.free_pages() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
+            boxed.data.release_to_pool();
             self.free_nodes.push(boxed);
         }
     }
@@ -341,6 +358,7 @@ pub struct PageList {
     pool: MemoryPool,
     pub(crate) pages: NodeList,
 
+    compression: compression::State,
     page_serial: u64,
     page_serial_epoch: u64,
     grow_hints: [Option<grow::GrowHint>; 3],
@@ -398,16 +416,116 @@ impl PageList {
         let mut pool = MemoryPool::init(PAGE_PREHEAT);
         let mut page_serial: u64 = 0;
         let (pages, page_size) = init_pages(&mut pool, &mut page_serial, cols, rows);
+        let list = Self::with_nodes(cols, rows, max_size, pool, pages, page_size, page_serial);
+        list.assert_integrity();
+        list
+    }
+
+    /// Install validated snapshot pages in chronological order. Page boundaries
+    /// are significant because image placements refer to page-local rows.
+    pub(crate) fn from_pages(
+        cols: u16,
+        rows: u16,
+        max_bytes: Option<usize>,
+        max_lines: Option<usize>,
+        pages: Vec<Page>,
+    ) -> Self {
+        let total_rows = pages
+            .iter()
+            .map(|p| usize::from(p.size.rows))
+            .sum::<usize>();
+        assert!(cols > 0 && rows > 0 && total_rows >= usize::from(rows));
+        // Readers index a row by the list's width, so every page must have it.
+        assert!(pages.iter().all(|p| p.size.cols == cols && p.size.rows > 0));
+        let page_size = pages.iter().map(Page::byte_len).sum();
+        let mut nodes = NodeList::empty();
+        // Builder.init preheats four pages. Standard mappings already
+        // supplied by the decoder consume that many of the reservations.
+        let used = pages.iter().filter(|p| p.byte_len() == std_size()).count();
+        let serial = pages.len() as u64;
+        for (i, page) in pages.into_iter().enumerate() {
+            let node = Box::into_raw(Node::new(page, i as u64));
+            // SAFETY: each new box transfers to exactly one list.
+            unsafe { nodes.append(node) };
+        }
+        let mut list = Self::with_nodes(
+            cols,
+            rows,
+            max_bytes,
+            MemoryPool::init(PAGE_PREHEAT.saturating_sub(used)),
+            nodes,
+            page_size,
+            serial,
+        );
+        list.explicit_max_lines = max_lines.unwrap_or(usize::MAX);
+        list.total_rows = total_rows;
+        // Builder.finish tracks the active start, which can be mid-page.
+        let top = list.active_top_left();
+        unsafe {
+            *list.viewport_pin = top;
+        }
+        list.assert_integrity();
+        list
+    }
+
+    /// Transfer one older page if it fits both limits (PageAllocation.prepend).
+    pub(crate) fn prepend_history(&mut self, page: Page, compress: bool) -> bool {
+        let rows = usize::from(page.size.rows);
+        let Some(total) = self.total_rows.checked_add(rows) else {
+            return false;
+        };
+        let Some(bytes) = self.page_size.checked_add(page.byte_len()) else {
+            return false;
+        };
+        if rows == 0
+            || page.size.cols != self.cols
+            || bytes > self.max_size()
+            || total - usize::from(self.rows) > self.max_lines()
+        {
+            return false;
+        }
+        let node = Box::into_raw(Node::new(page, self.page_serial));
+        self.page_serial += 1;
+        // SAFETY: the fresh node is detached and now belongs to self.
+        unsafe { self.pages.prepend(node) };
+        self.compression.mark();
+        self.total_rows = total;
+        self.page_size = bytes;
+        if self.viewport == Viewport::Pin
+            && let Some(offset) = &mut self.viewport_pin_row_offset
+        {
+            *offset += rows;
+        }
+        if compress && self.get_top_left(Tag::Viewport).node != node {
+            // SAFETY: this is the new exclusively owned history node.
+            unsafe {
+                (*node).data.compress();
+            }
+        }
+        self.assert_integrity();
+        true
+    }
+
+    fn with_nodes(
+        cols: u16,
+        rows: u16,
+        max_size: Option<usize>,
+        mut pool: MemoryPool,
+        pages: NodeList,
+        page_size: usize,
+        page_serial: u64,
+    ) -> Self {
         let min_max = min_max_size(cols, rows);
 
         let viewport_pin = pool.create_pin(Pin::at(pages.first));
         let tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
-        let result = PageList {
+        PageList {
             id: next_list_id(),
             pool,
             pages,
             page_serial,
+            compression: compression::State::default(),
             page_serial_epoch: 0,
             grow_hints: [None; 3],
             page_size,
@@ -424,9 +542,7 @@ impl PageList {
             integrity_checks_paused: false,
             cols,
             rows,
-        };
-        result.assert_integrity();
-        result
+        }
     }
 
     /// Differs from the ID of every other list, including clones of this one.
@@ -490,6 +606,9 @@ impl PageList {
         while !node.is_null() {
             unsafe {
                 actual_total += (*node).data.size.rows as usize;
+                if (*node).data.size.cols != self.cols {
+                    return Err(IntegrityError::PageWidthMismatch);
+                }
                 if (*node).serial() < self.page_serial_epoch {
                     return Err(IntegrityError::PageSerialInvalid);
                 }
@@ -594,7 +713,7 @@ impl PageList {
     }
 
     /// The explicitly-requested max scrollback size (bytes), i.e. the
-    /// `max_scrollback` the list was constructed with. `usize::MAX` means
+    /// `max_scrollback_bytes` the list was constructed with. `usize::MAX` means
     /// "unbounded". Port of reading `pages.explicit_max_size`.
     pub fn explicit_max_size(&self) -> usize {
         self.explicit_max_size
@@ -763,6 +882,7 @@ fn init_pages(
 #[cfg(feature = "slow_runtime_safety")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IntegrityError {
+    PageWidthMismatch,
     PageSerialInvalid,
     TotalRowsMismatch,
     TrackedPinInvalid,

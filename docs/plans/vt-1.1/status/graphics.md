@@ -1,4 +1,6 @@
-# Kitty graphics at vt-1.1.0
+# Graphics at vt-1.1.0
+
+## Kitty images
 
 The engine now handles chunked uploads, media limits, eviction, pending payloads, relative
 placements, animation and captured image geometry.
@@ -7,8 +9,22 @@ directory. A zero limit discards pending uploads. Output uses `kitty::render::re
 and the API adapter exposes `animation_tick`. The native app still needs to tick before
 rendering and schedule the returned delay.
 
+## Glyph protocol
+
+`Stream<TerminalHandler>::set_glyph_protocol(true)` enables APC 25a1. It defaults off as in
+the C library. The terminal owns the glossary across screens. RIS and disabling free it.
+The standard APC cap is 1 MiB. Decoded payloads and individual outline allocations are capped
+at 64 KiB. The glossary evicts the oldest of 1,024 entries and refreshes replacements.
+Register and clear requests trigger the existing full redraw path. The API adapter owns the
+option and Betamax access. Drawing the glyphs in the native app is outside this port.
+
 ## Verification
 
+- `cargo test -p qwertty-term-vt --lib glyph` groups the 54 upstream request, response,
+  glossary and execution tests by behavior, with additional framing and screen tests.
+  A local comparison of 9,323 opt-in commands against the 1.1.0 dynamic library found no
+  reply differences after matching signed zero and repeated numeric separators.
+  The comparison included 6,000 mutated base64 records and eviction past 1,024 entries.
 - All 261 graphics tests passed in debug and release, covering the 199 applicable upstream cases.
   The compositor matched Wuffs for 65,536 alpha pairs.
 - `cargo test -p vt-diff --release --features reference --test kitty_graphics` compares pixels,
@@ -26,6 +42,9 @@ displaying the old image on an intermediate chunk. The PR and issue were left un
 
 ## Decisions to justify
 
+- The Rust glossary exposes decoded outlines and a generation counter for renderer caches.
+  This extends the C interface without changing wire replies. The counter advances on
+  successful writes and clears. Failed writes still set the upstream redraw flag.
 - Rust API change matching `graphics_image.zig:81`: use `Limits::all_with_temp_dir(path)`
   in place of `Limits::ALL`. Set `Limits::temporary_directory` to enable temporary files,
   replacing the separate flag and storage path. Limits now clone a shared path and

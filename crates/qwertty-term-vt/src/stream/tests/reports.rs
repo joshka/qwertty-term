@@ -274,6 +274,50 @@ fn program_status_requires_callback_and_preserves_query_terminator() {
     assert_eq!(s.handler.take_output(), b"clear");
 }
 
+struct NotificationHost;
+impl Effects for NotificationHost {
+    fn supports(&self, kind: EffectKind) -> bool {
+        matches!(kind, EffectKind::KittyNotification | EffectKind::WritePty)
+    }
+    fn write_pty(&mut self, ctx: &mut TerminalHandler, bytes: &[u8]) {
+        ctx.output.extend_from_slice(b"reply:");
+        ctx.output.extend_from_slice(bytes);
+    }
+    fn kitty_notification(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        notification: &osc::KittyDesktopNotification,
+    ) {
+        ctx.output.extend_from_slice(&notification.metadata);
+        ctx.output.push(b'|');
+        ctx.output
+            .extend_from_slice(notification.payload.as_bytes());
+        ctx.output
+            .extend_from_slice(notification.terminator.as_str().as_bytes());
+    }
+}
+
+#[test]
+fn kitty_notifications_reach_only_a_registered_callback() {
+    let input =
+        b"\x1b]99;i=1:d=0;Hello\x07\x1b]99;x=\xff:p=body;w\xc3\xb6rld\x1b\\\x1b]99;i=1:p=?;\x1b\\";
+    let mut s = term(10, 4);
+    s.feed(input);
+    assert!(s.handler.take_output().is_empty());
+    assert!(s.handler.take_notification().is_none());
+    // A host with other callbacks only is not told, and nothing is sent.
+    s.handler.set_effects(Box::new(ReportHost));
+    s.feed(input);
+    assert!(s.handler.take_output().is_empty());
+    // Every sequence arrives as it was sent, a query too, without a reply.
+    s.handler.set_effects(Box::new(NotificationHost));
+    s.feed(input);
+    assert_eq!(
+        s.handler.take_output(),
+        b"i=1:d=0|Hello\x07x=\xff:p=body|w\xc3\xb6rld\x1b\\i=1:p=?|\x1b\\"
+    );
+}
+
 #[test]
 fn titles_that_are_not_utf8_are_ignored() {
     let mut s = term(10, 4);
@@ -298,4 +342,32 @@ fn resize_geometry_does_not_install_size_callback() {
     assert!(s.handler.take_output().is_empty());
     s.handler.resize(value).unwrap();
     assert_eq!(s.handler.take_output(), b"\x1b[48;9;12;180;120t");
+}
+
+struct TmuxHost;
+impl Effects for TmuxHost {
+    fn supports(&self, kind: EffectKind) -> bool {
+        kind == EffectKind::Tmux
+    }
+    fn tmux(&mut self, ctx: &mut TerminalHandler, notification: &crate::tmux::Notification) {
+        ctx.output
+            .extend_from_slice(format!("{notification:?};").as_bytes());
+    }
+}
+
+#[test]
+fn tmux_notifications_reach_only_a_registered_callback() {
+    let input = b"\x1bP1000p%output %1 hi\n\x1b\\";
+    let mut s = term(10, 4);
+    s.handler.set_effects(Box::new(ReportHost));
+    s.feed(input);
+    assert!(s.handler.take_output().is_empty());
+    assert!(s.handler.take_tmux_notifications().is_empty());
+    s.handler.set_effects(Box::new(TmuxHost));
+    s.feed(input);
+    assert_eq!(
+        s.handler.take_output(),
+        b"Enter;Output { pane_id: 1, data: [104, 105] };Exit;"
+    );
+    assert!(s.handler.take_tmux_notifications().is_empty());
 }

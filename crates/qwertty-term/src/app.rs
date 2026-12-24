@@ -337,6 +337,8 @@ struct Surface {
     /// renderer via `FrameOptions.hovered_cell`, which underlines every cell of
     /// a hovered link.
     hovered_cell: Option<(usize, usize)>,
+    /// Whether OSC 8 links work (`link-osc8`).
+    link_osc8: bool,
     /// This pane's selection-gesture state machine (click counting, word/line
     /// behaviors, drag threshold, autoscroll) — port of upstream
     /// `SelectionGesture.zig`. See [`crate::gesture`].
@@ -481,6 +483,17 @@ fn lock_or_recover(engine: &Mutex<Engine>) -> (std::sync::MutexGuard<'_, Engine>
         Ok(guard) => (guard, false),
         Err(poison) => (poison.into_inner(), true),
     }
+}
+
+/// What [`Surface::pump_tmux`] leaves for the controller to apply.
+#[derive(Default)]
+struct TmuxPump {
+    plan: Option<crate::tmux_reconcile::ReconcilePlan>,
+    /// tmux left control mode.
+    exit: bool,
+    focus: Option<SurfaceId>,
+    /// What a program in a pane copied, as [`crate::osc52::text`] takes it.
+    clipboard: Option<(u8, String)>,
 }
 
 /// What one [`Surface::pump`] observed this tick: whether the shell exited,
@@ -716,7 +729,8 @@ impl Surface {
         // `Enter` the DCS `1000p` seam emits — write its outgoing command bytes
         // back to this same pty (control mode is in-band), and surface its
         // reconcile plan / exit for the native tab layer.
-        let (tmux_plan, tmux_exit, tmux_focus) = self.pump_tmux(tmux_notifications);
+        let tmux = self.pump_tmux(tmux_notifications);
+        let clipboard = tmux.clipboard.or(clipboard);
         // Pair OSC 133 `C` (output start) with the following `D` (command end)
         // to time each command for `notify-on-command-finish`. Multiple
         // commands finishing in one ~16ms tick is vanishingly rare; keep the
@@ -762,9 +776,9 @@ impl Surface {
             clipboard: clipboard.and_then(|(kind, data)| crate::osc52::text(kind, &data)),
             command_finished,
             progress_report,
-            tmux_plan,
-            tmux_exit,
-            tmux_focus,
+            tmux_plan: tmux.plan,
+            tmux_exit: tmux.exit,
+            tmux_focus: tmux.focus,
         }
     }
 
@@ -774,20 +788,13 @@ impl Surface {
     /// command bytes back to this surface's own pty (control mode is in-band on
     /// the same pty), tears the session down on `Exit`, and returns the native
     /// reconcile plan + exit flag for the controller to apply after the
-    /// per-surface borrow drops. Returns `(None, false)` for an ordinary
+    /// per-surface borrow drops. Returns an empty result for an ordinary
     /// (non-tmux) pane, which drains an empty notification vec.
-    fn pump_tmux(
-        &mut self,
-        notifications: Vec<qwertty_term_vt::tmux::Notification>,
-    ) -> (
-        Option<crate::tmux_reconcile::ReconcilePlan>,
-        bool,
-        Option<SurfaceId>,
-    ) {
+    fn pump_tmux(&mut self, notifications: Vec<qwertty_term_vt::tmux::Notification>) -> TmuxPump {
         use qwertty_term_vt::tmux::Notification;
 
         if notifications.is_empty() {
-            return (None, false, None);
+            return TmuxPump::default();
         }
         // Lazily start a session on the first `Enter` (the only notification
         // emitted before a session exists). A stray notification with no session
@@ -806,6 +813,7 @@ impl Surface {
             // The Viewer folds it into its startup sequence, ahead of the first
             // `list-windows`, so the very first layout is already correct.
             let _ = session.set_client_size(self.cols, self.rows);
+            session.set_cell_size(self.font.cell_width, self.font.cell_height);
             self.tmux = Some(session);
             // Control mode is live on this surface: stop painting its grid. tmux's
             // `tmux%` prompt and any stray non-DCS `%…` bytes would otherwise paint
@@ -823,7 +831,7 @@ impl Surface {
             self.engine().set_tmux_suppress_print(true);
         }
         let Some(update) = self.tmux.as_mut().map(|s| s.ingest(notifications)) else {
-            return (None, false, None);
+            return TmuxPump::default();
         };
         // Write each command block back to the control pty (already newline-
         // terminated). This is the in-band request half of control mode.
@@ -840,6 +848,7 @@ impl Surface {
             }
         }
         let focus = update.focus;
+        let clipboard = self.tmux.as_mut().and_then(|s| s.take_clipboard());
         // On exit (or a defunct session) drop it so a later re-entry starts
         // fresh; the controller tears the native tabs down from `tmux_exit`.
         if update.exit || self.tmux.as_ref().is_some_and(|s| s.is_defunct()) {
@@ -848,7 +857,12 @@ impl Surface {
             // shell (which regains this pty as `tmux -CC` exits) repaints.
             self.engine().set_tmux_suppress_print(false);
         }
-        (update.plan, update.exit, focus)
+        TmuxPump {
+            plan: update.plan,
+            exit: update.exit,
+            focus,
+            clipboard,
+        }
     }
 
     /// Read access to this surface's live tmux control-mode session, if it is
@@ -1042,6 +1056,7 @@ impl Surface {
         let opts = FrameOptions {
             focused,
             hovered_cell: self.hovered_cell,
+            osc8_links: self.link_osc8,
             force_full_rebuild,
             ..FrameOptions::default()
         };
@@ -1916,6 +1931,8 @@ pub struct ControllerState {
     middle_click_action: crate::config::MiddleClickAction,
     /// Paste-protection settings (`clipboard-paste-protection` + `-bracketed-safe`).
     paste_protection: crate::paste::PasteProtection,
+    /// Whether OSC 8 links work (`link-osc8`).
+    link_osc8: bool,
     /// Whether programs may write to the clipboard (`clipboard-write`).
     clipboard_write: crate::osc52::ClipboardWrite,
     /// Whether the `clipboard-write = "ask"` alert is open. Writes made meanwhile are dropped, so
@@ -2205,15 +2222,17 @@ fn resolve_colors(
 /// The URL at viewport cell `(col, row)` in `snap` (R7 slice 3): the OSC8
 /// hyperlink URI if the cell carries one, otherwise a regex-detected URL on
 /// that row that covers the column. `None` if the cell isn't over a link.
+/// Without `osc8`, the OSC 8 hyperlink is ignored.
 fn url_at_cell(
     snap: &qwertty_term_vt::snapshot::SnapshotWindow,
     col: usize,
     row: usize,
+    osc8: bool,
 ) -> Option<String> {
     use qwertty_term_vt::page::hyperlink::LinkKey;
     let cells = &snap.window.get(row)?.cells;
     // OSC8 link: the cell carries the URI directly (via its `LinkKey`).
-    if let Some(key) = &cells.get(col)?.link {
+    if let Some(key) = cells.get(col)?.link.as_ref().filter(|_| osc8) {
         let uri = match key {
             LinkKey::Implicit(_, uri) | LinkKey::Explicit(_, uri) => uri,
         };
@@ -2307,6 +2326,7 @@ impl Controller {
             focus_follows_mouse: config.focus_follows_mouse,
             middle_click_action: config.middle_click_action(),
             paste_protection: config.paste_protection(),
+            link_osc8: config.link_osc8,
             clipboard_write: config.clipboard_write(),
             clipboard_alert_open: false,
             recorded_clipboard: None,
@@ -2900,6 +2920,30 @@ impl Controller {
             range: Option<crate::selection::ScreenRange>,
             focused: bool,
             is_split: bool,
+        }
+
+        // Phase 0: give each pane its cell size and move its animations on.
+        {
+            let mut state = self.0.borrow_mut();
+            let panes: Vec<_> = state
+                .tabs
+                .values()
+                .flat_map(|tab| &tab.surfaces)
+                .filter_map(|(sid, s)| {
+                    let cell = (s.font.cell_width, s.font.cell_height);
+                    Some((*sid, s.display_source()?, cell))
+                })
+                .collect();
+            for (sid, src, (width, height)) in panes {
+                if let Some(session) = state
+                    .tabs
+                    .get_mut(&src.control_tab)
+                    .and_then(|tab| tab.surfaces.get_mut(&src.control_surface))
+                    .and_then(|control| control.tmux.as_mut())
+                {
+                    session.prepare_pane(sid, width, height);
+                }
+            }
         }
 
         // Phase 1: snapshot each display pane's foreign terminal (immutable).
@@ -4508,6 +4552,7 @@ impl Controller {
         let mut state = self.0.borrow_mut();
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
+        state.link_osc8 = config.link_osc8;
         state.clipboard_write = config.clipboard_write();
         state.paste_protection = config.paste_protection();
         state.scroll_multiplier = crate::scroll::ScrollMultiplier {
@@ -4571,6 +4616,7 @@ impl Controller {
         for tab in state.tabs.values_mut() {
             for surface in tab.surfaces.values_mut() {
                 surface.selection_colors = selection_colors;
+                surface.link_osc8 = config.link_osc8;
                 surface.metric_modifiers = metric_modifiers.clone();
                 {
                     let (mut engine, _recovered) = lock_or_recover(&surface.engine);
@@ -5375,7 +5421,7 @@ impl Controller {
             let url = {
                 let engine = s.engine();
                 let snap = engine.snapshot_window(s.scrollback_offset);
-                url_at_cell(&snap, col, row)
+                url_at_cell(&snap, col, row, s.link_osc8)
             };
             if let Some(url) = url {
                 // An alert can swallow the button's release, and it runs its own event loop, which
@@ -6581,6 +6627,7 @@ impl Controller {
             dim_fill,
             mods,
             word_boundaries,
+            link_osc8,
             vt_toggles,
         ) = {
             let s = self.0.borrow();
@@ -6593,6 +6640,7 @@ impl Controller {
                 s.unfocused_dim_fill,
                 s.metric_modifiers.clone(),
                 s.word_boundaries.clone(),
+                s.link_osc8,
                 VtToggles {
                     title_report: s.title_report,
                     enquiry_response: s.enquiry_response.clone(),
@@ -6660,6 +6708,7 @@ impl Controller {
             last_mouse_cell: None,
             mouse_button_down: false,
             hovered_cell: None,
+            link_osc8,
             gesture: crate::gesture::SelectionGesture::new(),
             word_boundaries,
             selection_colors,
@@ -7480,11 +7529,10 @@ impl Controller {
         // `QWERTTY_TERM_SMOKE_TMUXLIFE=closeall` runs the "close every tmux tab"
         // scenario instead: the user closed their way out of tmux, so the control
         // surface must come back *usable* and `tmux -CC` must actually exit.
-        let closeall = std::env::var("QWERTTY_TERM_SMOKE_TMUXLIFE")
-            .map(|v| v == "closeall")
-            .unwrap_or(false);
-        if closeall {
-            return self.run_tmuxlife_closeall(step);
+        match std::env::var("QWERTTY_TERM_SMOKE_TMUXLIFE").as_deref() {
+            Ok("closeall") => return self.run_tmuxlife_closeall(step),
+            Ok("program") => return self.run_tmuxlife_program(step),
+            _ => {}
         }
         match step {
             0 => {
@@ -7583,6 +7631,49 @@ impl Controller {
         }
         // Chain the next step once tmux has round-tripped.
         true
+    }
+
+    /// `program` scenario: the pane runs a program that waits for a line, then shows a blue Kitty
+    /// image of 4x2 cells at the top left and copies "hello" with OSC 52.
+    fn run_tmuxlife_program(&self, step: usize) -> bool {
+        let pane = {
+            let state = self.0.borrow();
+            state.tabs.iter().find_map(|(tab, t)| {
+                let pane = t
+                    .surfaces
+                    .iter()
+                    .find(|(_, s)| s.display_source().is_some());
+                pane.map(|(surface, _)| (*tab, *surface))
+            })
+        };
+        let Some((tab, surface)) = pane else {
+            tmuxlife_fail("no tmux pane".to_string());
+        };
+        if step == 0 {
+            self.set_clipboard_recording();
+            let mut state = self.0.borrow_mut();
+            let source = state.tabs[&tab].surfaces[&surface].display_source();
+            if let Some(source) = source {
+                self.route_keys_to_tmux(&mut state, source, surface, b"\r");
+            }
+            return true;
+        }
+        let Some((pixels, width, cw, ch)) = self.surface_frame(tab, surface) else {
+            tmuxlife_fail("the tmux pane has no frame".to_string());
+        };
+        let blue =
+            crate::smoke::color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+        let expected = Some((0, 0, 4 * cw as usize, 2 * ch as usize));
+        if blue != expected {
+            tmuxlife_fail(format!(
+                "the image in the tmux pane is at {blue:?}, expected {expected:?}"
+            ));
+        }
+        if self.recorded_clipboard() != ["hello"] {
+            tmuxlife_fail("the program in the tmux pane did not copy its text once".to_string());
+        }
+        eprintln!("TMUXLIFE ok: a program in a tmux pane shows an image and copies text");
+        std::process::exit(0);
     }
 
     /// The visible text of the control surface (the one that ran `tmux -CC`),
@@ -12281,7 +12372,7 @@ impl AppDelegate {
             original,
             b"\x1b[2J\x1b[H\x1b]8;;example:target\x1b\\link\x1b]8;;\x1b\\",
         );
-        for super_ in [false, true] {
+        let click = |super_| {
             use qwertty_term_input::mouse::{Action, Button};
             let mods = qwertty_term_input::key_mods::Mods {
                 super_,
@@ -12299,12 +12390,29 @@ impl AppDelegate {
                     Some(pressed),
                 );
             }
-        }
+        };
+        click(false);
+        click(true);
         let links = controller.recorded_links();
         if links != ["example:target"] {
             fail(format!(
                 "cmd+click should reach the link check once; got {links:?}"
             ));
+        }
+        // Reloading the config turns OSC 8 links off and on.
+        for (link_osc8, expected) in [(false, 1), (true, 2)] {
+            controller.apply_config(&crate::config::Config {
+                link_osc8,
+                ..Default::default()
+            });
+            click(true);
+            let count = controller.recorded_links().len();
+            if count != expected {
+                fail(format!(
+                    "with link-osc8 = {link_osc8}, {count} clicks reached the link check, \
+                     expected {expected}"
+                ));
+            }
         }
 
         println!(
@@ -13092,11 +13200,11 @@ mod tests {
 
         // OSC8 cells (col 0-1) resolve to the OSC8 URI (not the visible text).
         assert_eq!(
-            url_at_cell(&snap, 0, 0).as_deref(),
+            url_at_cell(&snap, 0, 0, true).as_deref(),
             Some("https://osc8.test")
         );
         assert_eq!(
-            url_at_cell(&snap, 1, 0).as_deref(),
+            url_at_cell(&snap, 1, 0, true).as_deref(),
             Some("https://osc8.test")
         );
 
@@ -13104,12 +13212,19 @@ mod tests {
         // resolves to the detected URL span text.
         let http_col = 3 + "http:".len(); // a column inside "http://x.io"
         assert_eq!(
-            url_at_cell(&snap, http_col, 0).as_deref(),
+            url_at_cell(&snap, http_col, 0, true).as_deref(),
             Some("http://x.io")
         );
 
         // The separating space (col 2) is over neither link.
-        assert_eq!(url_at_cell(&snap, 2, 0), None);
+        assert_eq!(url_at_cell(&snap, 2, 0, true), None);
+
+        // With `link-osc8 = false` only the detected URL is left.
+        assert_eq!(url_at_cell(&snap, 0, 0, false), None);
+        assert_eq!(
+            url_at_cell(&snap, http_col, 0, false).as_deref(),
+            Some("http://x.io")
+        );
     }
 
     #[test]

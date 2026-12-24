@@ -106,6 +106,9 @@ pub struct FrameOptions {
     /// forced underline (R7). `None` disables the hover underline. The host
     /// supplies this from its mouse plumbing.
     pub hovered_cell: Option<(usize, usize)>,
+    /// Whether OSC 8 links get that underline. If not, their text is still searched for URLs.
+    /// Upstream `link-osc8`.
+    pub osc8_links: bool,
     /// Force a full cell rebuild this frame regardless of the snapshot's dirty
     /// signals. The host sets this when a purely host-side overlay that tints
     /// existing cells changed without moving the viewport or dirtying any engine
@@ -128,6 +131,7 @@ impl Default for FrameOptions {
             default_bg: Rgb::new(0x18, 0x18, 0x18),
             min_contrast: 1.0,
             hovered_cell: None,
+            osc8_links: true,
             force_full_rebuild: false,
         }
     }
@@ -207,10 +211,10 @@ pub struct Engine<B: GpuBackend = DefaultBackend> {
     /// viewport move, resize) the way upstream's `RenderState` compares against
     /// its own `self.screen`/`self.viewport_pin`/`self.rows`/`self.cols`.
     prev_frame_key: Option<crate::snapshot::FrameKey>,
-    /// The `hovered_cell` of the last frame. When it changes, the hover
+    /// The `hovered_cell` and `osc8_links` of the last frame. When it changes, the hover
     /// underline set changes (R7) but no row dirty bit fires, so a change here
     /// forces a full rebuild to add/remove the link underline.
-    prev_hovered_cell: Option<(usize, usize)>,
+    prev_hover: (Option<(usize, usize)>, bool),
     /// GPU textures for transmitted kitty images, keyed by image id. Content
     /// (not per-slot): textures are read-only after upload. Re-uploaded only
     /// when an id's `generation` changes (upstream's staleness protocol). R6
@@ -330,7 +334,7 @@ impl<B: GpuBackend> Engine<B> {
             screen_height: 0,
             run_cache: RunCache::new(),
             prev_frame_key: None,
-            prev_hovered_cell: None,
+            prev_hover: (None, true),
             images: HashMap::new(),
             image_instances: Vec::new(),
             pending_placements: Vec::new(),
@@ -455,8 +459,9 @@ impl<B: GpuBackend> Engine<B> {
         // combined with `rebuildCells`'s `grid_size_diff`.
         // A hover-cell change moves the OSC8 link underline (R7) without
         // dirtying any row, so force a full rebuild to re-evaluate it.
-        let hover_changed = opts.hovered_cell != self.prev_hovered_cell;
-        self.prev_hovered_cell = opts.hovered_cell;
+        let hover = (opts.hovered_cell, opts.osc8_links);
+        let hover_changed = hover != self.prev_hover;
+        self.prev_hover = hover;
         let full_rebuild = size_changed
             || signals.global_forces_full
             || hover_changed
@@ -481,7 +486,8 @@ impl<B: GpuBackend> Engine<B> {
         // R7: resolve which OSC8 hyperlink the mouse is hovering, if any, so
         // every visible cell sharing that link gets a forced underline. The
         // hovered cell's `LinkKey` identifies the link; cells match by value.
-        let hovered_link = opts.hovered_cell.and_then(|(hc, hr)| {
+        let osc8_cell = opts.hovered_cell.filter(|_| opts.osc8_links);
+        let hovered_link = osc8_cell.and_then(|(hc, hr)| {
             (hr < rows)
                 .then(|| snapshot.row(hr))
                 .and_then(|r| r.get(hc))

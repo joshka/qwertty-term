@@ -36,6 +36,7 @@ pub type Map = OffsetHashMap<Offset<Cell>, Id, 80>;
 
 /// A hyperlink ID as stored in a [`PageEntry`]. Port of `PageEntry.Id`.
 #[derive(Clone, Copy)]
+#[repr(u8)]
 pub enum EntryId {
     /// An explicit OSC8 `id=` string, stored in the page's string allocator.
     Explicit(OffsetSlice<u8>),

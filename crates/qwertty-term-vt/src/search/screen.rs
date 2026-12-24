@@ -12,6 +12,7 @@ use crate::pagelist::{Node, PageList, Pin};
 use crate::point::Tag;
 use crate::screen::Screen;
 
+use super::active::wrapped_pages_above;
 use super::{ActiveSearch, Direction, PageListSearch, SlidingWindow};
 
 /// Searches a screen, following its changes. Port of `ScreenSearch`.
@@ -49,8 +50,9 @@ struct HistorySearch {
     /// The page the history search started from. When the active area moves on, the pages between
     /// this one and its new start still need a search.
     start_pin: *mut Pin,
-    /// The page `start_pin` was in at the last feed or reload, so `tick` needn't follow the pin.
-    start: *mut Node,
+    /// The page that `searcher` began with, and its serial. It was in the active area, so the
+    /// active search found the matches that touch it, or `extend_history` did after it moved on.
+    origin: (*mut Node, u64),
 }
 
 /// Where the search is. Port of `ScreenSearch.State`.
@@ -211,8 +213,6 @@ impl ScreenSearch {
             self.state = State::Complete;
             return;
         };
-        // SAFETY: `reset_if_changed` made sure that the screen owns the search's pins.
-        history.start = unsafe { (*history.start_pin).node };
         if !history.searcher.feed(&screen.pages) {
             self.state = State::Complete;
             self.prune_history(&mut screen.pages);
@@ -236,8 +236,7 @@ impl ScreenSearch {
             return;
         };
         while let Some(hl) = history.searcher.next() {
-            // The active search covers its own first page.
-            if hl.chunks[0].node != history.start {
+            if !hl.ends_on(&[history.origin]) {
                 self.history_results.push(hl);
             }
         }
@@ -399,17 +398,24 @@ impl ScreenSearch {
             self.history = Some(HistorySearch {
                 searcher: PageListSearch::init(self.active.needle(), pages, first_active),
                 start_pin: pages.track_pin(Pin::at(first_active)),
-                start: first_active,
+                origin: (first_active, unsafe { (*first_active).serial }),
             });
             return;
         };
 
-        history.start = first_active;
         let start_pin = unsafe { &mut *history.start_pin };
         if start_pin.node == first_active {
             return;
         }
+        // The active search had the matches that cross onto the first of these pages from above, and
+        // still has the ones that cross onto the page it now starts with.
         let mut window = SlidingWindow::init(Direction::Forward, self.active.needle());
+        let above = unsafe { wrapped_pages_above(start_pin.node, self.active.needle().len()) };
+        for node in above.into_iter().rev() {
+            window.append(node);
+        }
+        let mut not_ours: Vec<_> = window.pages().collect();
+        not_ours.push((first_active, unsafe { (*first_active).serial }));
         loop {
             window.append(start_pin.node);
             if start_pin.node == first_active {
@@ -426,7 +432,7 @@ impl ScreenSearch {
 
         let mut results = Vec::new();
         while let Some(hl) = window.next() {
-            if hl.chunks[0].node != first_active {
+            if !hl.ends_on(&not_ours) {
                 results.push(hl);
             }
         }

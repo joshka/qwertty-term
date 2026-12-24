@@ -1,15 +1,17 @@
-//! Kitty clipboard protocol (OSC 5522) requests, and the reply when the
-//! embedder provides no clipboard.
+//! The Kitty clipboard protocol, OSC 5522.
 //!
-//! Port of `kitty/clipboard_command.zig`, and of the parts of
-//! `stream_terminal.zig` `kittyClipboard` that run without the `clipboard_read`
-//! and `clipboard_write` effects. Serving reads and writes, and password
-//! grants, are not ported.
+//! This module parses the metadata of a request (`kitty/clipboard_command.zig`
+//! at `vt-1.1.0`). [`write`] collects the data of a write, [`response`] encodes
+//! replies, and [`grants`] keeps the passwords that skip a permission prompt.
+//! The stream handler in `stream/clipboard.rs` connects them.
 
-use base64::Engine as _;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+pub(crate) mod grants;
+pub(crate) mod response;
+pub(crate) mod write;
 
-use crate::osc::{ClipboardOperation, ClipboardStatus, KittyClipboardProtocol};
+use crate::base64_stream::decode_strict;
+use crate::clipboard::Location;
+use crate::osc::ClipboardOperation;
 
 /// The most bytes kept from an id. Kitty's limit.
 pub const MAX_ID_LEN: usize = 512;
@@ -82,6 +84,19 @@ impl Metadata {
             name: decode_value(name, MAX_NAME_LEN).map_err(invalid)?,
         })
     }
+
+    /// The password, which only counts if the request also has a name.
+    pub(crate) fn usable_password(&self) -> &str {
+        if self.name.is_empty() { "" } else { &self.pw }
+    }
+
+    pub(crate) fn location(&self) -> Location {
+        if self.primary {
+            Location::Primary
+        } else {
+            Location::Standard
+        }
+    }
 }
 
 enum ValueError {
@@ -100,49 +115,24 @@ fn decode_value(value: &str, max_len: usize) -> Result<String, ValueError> {
     Ok(decoded)
 }
 
-/// Decode base64 that must be padded and hold UTF-8. Port of
-/// `simd/base64.zig` `decodeStrict`, which ignores non-zero trailing bits.
-fn decode_text(value: &str) -> Option<String> {
-    const STRICT: GeneralPurpose = GeneralPurpose::new(
-        &base64::alphabet::STANDARD,
-        GeneralPurposeConfig::new()
-            .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
-            .with_decode_allow_trailing_bits(true),
-    );
-    String::from_utf8(STRICT.decode(value).ok()?).ok()
+/// Decode base64 that must be padded and hold UTF-8.
+pub(crate) fn decode_text(value: &str) -> Option<String> {
+    String::from_utf8(decode_strict(value.as_bytes())?).ok()
 }
 
-/// The reply to a request when the embedder provides no clipboard: a read is
-/// denied and a write is unsupported. `None` means nothing is sent.
-pub fn refuse(osc: &KittyClipboardProtocol) -> Option<String> {
-    let meta = Metadata::parse(&osc.metadata).ok()?;
-    let (op, status) = match meta.op {
-        // A read whose payload can't be decoded is ignored.
-        ClipboardOperation::Read => {
-            decode_text(osc.payload.as_deref().unwrap_or(""))?;
-            ("read", ClipboardStatus::Eperm)
-        }
-        ClipboardOperation::Write => ("write", ClipboardStatus::Enosys),
-        // These belong to a write, which was already refused.
-        ClipboardOperation::Wdata | ClipboardOperation::Walias => return None,
-    };
-
-    let id = match meta.id.as_str() {
-        "" => String::new(),
-        id => format!(":id={id}"),
-    };
-    Some(format!(
-        "\x1b]5522;type={op}:status={}{id}{}",
-        status.as_str(),
-        osc.terminator.as_str()
-    ))
+/// The MIME types in a decoded payload, which are separated by whitespace.
+pub(crate) fn mime_types(payload: &str) -> impl Iterator<Item = &str> {
+    payload
+        .split([' ', '\t', '\n', '\r', '\x0b', '\x0c'])
+        .filter(|mime| !mime.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
+
     use super::*;
-    use crate::osc::Terminator;
-    use ClipboardOperation::{Read, Wdata, Write};
+    use ClipboardOperation::{Read, Wdata};
 
     fn parse(raw: &str) -> Metadata {
         Metadata::parse(raw).unwrap_or_else(|e| panic!("{raw:?}: {e:?}"))
@@ -244,46 +234,23 @@ mod tests {
         assert_eq!(parse(&format!("type=read:pw={}", encode(&pw))).pw, pw);
     }
 
-    fn refuse_with(metadata: &str, payload: Option<&str>) -> Option<String> {
-        refuse(&KittyClipboardProtocol {
-            metadata: metadata.to_string(),
-            payload: payload.map(str::to_string),
-            terminator: Terminator::St,
-        })
-    }
-
-    // Zig: "response: id echo and terminator".
+    // Zig: "payload: mime iterator".
     #[test]
-    fn refusal_echoes_id_and_terminator() {
-        let reply = refuse(&KittyClipboardProtocol {
-            metadata: "type=write:id=4*2".to_string(),
-            payload: None,
-            terminator: Terminator::Bel,
-        });
+    fn mime_types_are_separated_by_whitespace() {
+        let types = mime_types(" text/plain  text/html\n\x0btext/uri-list\t");
         assert_eq!(
-            reply.as_deref(),
-            Some("\x1b]5522;type=write:status=ENOSYS:id=42\x07")
+            types.collect::<Vec<_>>(),
+            ["text/plain", "text/html", "text/uri-list"]
         );
-        assert_eq!(parse("type=write").op, Write);
+        assert_eq!(mime_types(" \n").count(), 0);
     }
 
+    // Zig: "payload: invalid base64", "payload: decoded text must be valid utf8".
     #[test]
-    fn reads_are_denied_only_if_their_payload_decodes() {
-        let denied = Some("\x1b]5522;type=read:status=EPERM\x1b\\".to_string());
-        assert_eq!(refuse_with("type=read", None), denied);
-        assert_eq!(refuse_with("type=read", Some("Lg==")), denied);
-        // Zig: "payload: invalid base64", "payload: decoded text must be valid
-        // utf8".
+    fn payload_text_must_be_padded_base64_and_utf8() {
         for payload in ["!!!", "dGV4dC9wbGFpbg", "dGV4dC9w\nbGFpbg==", "/w=="] {
-            assert_eq!(refuse_with("type=read", Some(payload)), None, "{payload:?}");
+            assert_eq!(decode_text(payload), None, "{payload:?}");
         }
-    }
-
-    #[test]
-    fn write_data_and_invalid_metadata_get_no_reply() {
-        assert_eq!(refuse_with("type=wdata", None), None);
-        assert_eq!(refuse_with("type=walias", None), None);
-        assert_eq!(refuse_with("type=read:mime=!!!", None), None);
-        assert_eq!(refuse_with("bare", None), None);
+        assert_eq!(decode_text("Lg==").as_deref(), Some("."));
     }
 }

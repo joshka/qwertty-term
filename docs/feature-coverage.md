@@ -54,7 +54,7 @@ behavior is reachable only at its default.
 2. **Emoji do not render on Linux** at all (four independent causes — see Fonts).
 3. **Linux app chrome**: no splits (the *model* is portable and done — only a GTK view is
    missing), no IME/compose, no HiDPI scale.
-4. **Kitty images** work on Metal only — not Software, not OpenGL.
+4. **Kitty images** work on Metal and OpenGL — not Software.
 5. **Config breadth** (~200 keys upstream, 73 wired) — and each new key needs wiring twice
    now that a second apprt exists.
 
@@ -91,11 +91,10 @@ platform-free model code** the GTK app can consume today — Linux needs view la
       shipped OSC parsers (`src/osc/parsers/`) that this matrix previously left uncredited
 - [x] XTVERSION (`CSI > q`), XTSHIFTESCAPE, DECSCA, DECRQM; x11 color names; tabstops;
       hyperlink pages; pagelist reflow
-- [ ] **APC glyph protocol** (`apc/glyph.zig` + `glyph/`, ~2.2k Zig LoC — seam only:
-      `src/apc/mod.rs:19`, `src/stream.rs:3199`). The largest single unported VT feature and
-      most of the residual ~15%; depends on the font subsystem
+- [x] **APC glyph protocol** (opt in with `Stream::set_glyph_protocol`). The engine decodes
+      simple TrueType outlines, maintains session registrations and signals redraws.
 - [~] tmux control mode — engine parsers + DCS wiring done (slices 1–4); the native Viewer
-      **core landed** (slice 5a: `qwertty-term/src/tmux_viewer.rs` — session→windows→panes
+      **core landed** (slice 5a: `qwertty-term-vt/src/tmux/viewer.rs` — session→windows→panes
       tree, per-pane `Terminal`, `%output` routing, + `tmux_session.rs`/`tmux_reconcile.rs`).
       Remaining: the AppKit half (slice 5b, app-tails)
 - [x] OSC 21 kitty color protocol (set/reset/query, 8-bit `rgb:` replies) — the query
@@ -106,7 +105,7 @@ platform-free model code** the GTK app can consume today — Linux needs view la
       `enquiry-response` (`set_enquiry_response`), `osc-color-report-format`
       (`set_osc_color_report_format`), `image-storage-limit`
       (`Engine::set_kitty_graphics_size_limit`, which delegates), `scrollback-limit`
-      (`Options::max_scrollback`, construction-only per upstream), `vt-kam-allowed`
+      (`Options::max_scrollback_bytes`, construction-only per upstream), `vt-kam-allowed`
       (KAM mode 2 gates the key-input path in `encode_key_to_surface`/`send_text_to_surface`)
 
 ## Fonts & text shaping (`src/font`, ~70% macOS / ~55% Linux)
@@ -177,7 +176,7 @@ elsewhere):
 | -------- | ------------------------------------------------------------------------------------- |
 | Metal    | Complete; the only one with a windowed present path on macOS (IOSurface→CALayer)      |
 | Software | Partial — kitty images are a no-op, **color/emoji glyphs skipped**, no padding-extend |
-| OpenGL   | Near-complete for text (colour/emoji atlas upload works); **kitty images do not**     |
+| OpenGL   | Near-complete (colour/emoji atlas upload and kitty images work)                       |
 
 - [x] Metal backend, IOSurface-on-CALayer presentation, retina/contentsScale
 - [x] Upstream shaders verbatim; frozen wire structs; grayscale + color atlases
@@ -199,7 +198,8 @@ elsewhere):
       dirty-equality-proven. Follow-up perf note in #19: `Image.data`→`Arc` for copy-free)
 - [x] Link detection + hover underline + cmd-click open (R7 COMPLETE, T2): OSC8 hyperlinks
       **and** regex-detected URLs underline on hover; cmd(super)+click opens via `open`
-      (#181/#184/#189 OSC8, #194/#210 regex, #220 click). Deferred: `link-url` config key
+      (#181/#184/#189 OSC8, #194/#210 regex, #220 click). `link-osc8` turns OSC8 links off,
+      also on reload. Deferred: `link-url` config key
       (T3 wiring) + `link-previews` (hover-preview popups) — separate features, not started
 - [x] **OpenGL backend (GL 4.3 core, Linux)** — `impl GpuBackend for OpenGL`
       (`opengl/mod.rs:363`), upstream GLSL vendored verbatim, driving the same generic
@@ -208,11 +208,8 @@ elsewhere):
       (`tests/opengl_headless.rs`). Requires **desktop GL 4.3 core** — the shaders are
       `#version 430 core` and bind SSBOs — matching upstream's own floor (`OpenGL.zig:36-38`);
       no GLES path, no fallback
-- [ ] Kitty images on **OpenGL / Software** — Metal-only. Not a clean unimplemented path on
-      GL: every texture is created `GL_TEXTURE_RECTANGLE` (`opengl/texture.rs:5`) while
-      `image.f.glsl:3` declares `sampler2D`, so the image pipeline compiles and the generic
-      engine will happily encode image draws into a mismatched sampler. Treat kitty graphics
-      as **not done** on Linux
+- [x] Kitty images on **OpenGL**, checked in the GTK app by its text smoke
+- [ ] Kitty images on **Software**
 - [ ] `Backend` enum doc (`backend.rs:1-19`) still claims the crate "doesn't yet pick or link
       against any GPU API" with a `TODO(chunk:R2+ GPU backend)` — false since Metal/OpenGL
       landed
@@ -602,5 +599,5 @@ GL 4.5). Build floor is GTK 4.6 / libadwaita 1.0 (Debian bookworm = 4.8 / 1.2).
 - [x] `write_scrollback_file`/`write_screen_file`/`write_selection_file` actions
       (copy/paste/open the dumped path)
 - [ ] Inspector / debug overlay
-- [ ] `command-palette`, APC glyph protocol, animation
+- [ ] `command-palette`, drawing registered glyphs in the native app, animation
       (`resize-overlay` was listed here as `[ ]` a third time — it is done; see Window chrome)

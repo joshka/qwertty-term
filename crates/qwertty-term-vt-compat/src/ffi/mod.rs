@@ -19,7 +19,10 @@
 )]
 
 mod basic;
+mod clipboard;
 mod effects;
+#[cfg(feature = "extra")]
+pub(crate) mod extra;
 mod formatter;
 mod gesture;
 mod grid;
@@ -32,12 +35,14 @@ mod render;
 mod search;
 mod selection;
 mod signatures;
+mod snapshot;
 mod support;
 mod sys;
 mod terminal;
 mod types;
 
 pub use basic::*;
+pub use clipboard::*;
 pub use formatter::*;
 pub use gesture::*;
 pub use grid::*;
@@ -48,6 +53,7 @@ pub use parsers::*;
 pub use render::*;
 pub use search::*;
 pub use selection::*;
+pub use snapshot::*;
 pub use sys::*;
 pub use terminal::*;
 pub use types::*;

@@ -3,6 +3,7 @@
 //! a single feed contains multiple complete frames.
 
 use super::{ColorScheme, TerminalHandler};
+use crate::clipboard::{ClipboardRead, ClipboardWrite, ReadReply, WriteReply};
 use crate::osc;
 
 /// Effects whose presence may change the terminal's reply or behavior.
@@ -11,6 +12,7 @@ pub enum EffectKind {
     WritePty,
     Bell,
     DesktopNotification,
+    KittyNotification,
     Drop,
     Drag,
     ColorScheme,
@@ -29,6 +31,7 @@ pub enum EffectKind {
     Xtversion,
     RenderHold,
     UnknownSequence,
+    Tmux,
 }
 
 /// Reply fields for primary, secondary and tertiary device attributes.
@@ -114,8 +117,23 @@ pub trait Effects {
         false
     }
     fn write_pty(&mut self, ctx: &mut TerminalHandler, bytes: &[u8]) {}
+    /// Native drop registration, acceptance, data request or conclusion.
+    fn drop_event(&mut self, ctx: &mut TerminalHandler, event: &crate::dnd::DropEvent) {}
+    /// Native drag offer, image, data or cancellation.
+    fn drag_event(&mut self, ctx: &mut TerminalHandler, event: &crate::dnd::DragEvent) {}
     fn bell(&mut self, ctx: &mut TerminalHandler) {}
     fn desktop_notification(&mut self, ctx: &mut TerminalHandler, title: &[u8], body: &[u8]) {}
+    /// One OSC 99 sequence, as the program sent it.
+    ///
+    /// The host joins the chunks of a notification, decodes the payload, and
+    /// answers queries and reports itself: the engine sends no reply. libghostty
+    /// has no such callback; it parses the sequence and drops it.
+    fn kitty_notification(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        notification: &osc::KittyDesktopNotification,
+    ) {
+    }
     fn color_scheme(&mut self, ctx: &mut TerminalHandler) -> Option<ColorScheme> {
         None
     }
@@ -133,11 +151,32 @@ pub trait Effects {
     fn semantic_prompt(&mut self, ctx: &mut TerminalHandler, event: &SemanticPrompt<'_>) {}
     fn reset(&mut self, ctx: &mut TerminalHandler) {}
     fn resize_window(&mut self, ctx: &mut TerminalHandler, request: ResizeWindow) {}
+    /// Replace the clipboard. `None` means the write was denied.
+    fn clipboard_write(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        write: &ClipboardWrite<'_>,
+    ) -> Option<WriteReply> {
+        None
+    }
+    /// Read the clipboard and pass the answer to `reply`, which copies what it
+    /// needs. Only the first answer counts, and it is sent to the program after
+    /// this returns. No answer means the read was denied.
+    fn clipboard_read(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        read: &ClipboardRead<'_>,
+        reply: &mut dyn FnMut(ReadReply<'_>),
+    ) {
+    }
     fn xtversion(&mut self, ctx: &mut TerminalHandler, out: &mut Vec<u8>) {}
     /// A hold starts before the next byte is processed. It ends on mode
     /// reset, a full reset, or resize. Repeated sets and resets are silent.
     fn render_hold(&mut self, ctx: &mut TerminalHandler, held: bool) {}
     fn unknown_sequence(&mut self, ctx: &mut TerminalHandler, sequence: &UnknownSequence<'_>) {}
+    /// What tmux said in control mode. libghostty has no such callback; its
+    /// tmux support is only used by the application.
+    fn tmux(&mut self, ctx: &mut TerminalHandler, notification: &crate::tmux::Notification) {}
 }
 
 impl TerminalHandler {
@@ -161,8 +200,17 @@ impl TerminalHandler {
         f: impl FnOnce(&mut dyn Effects, &mut Self) -> R,
     ) -> Option<R> {
         let mut fx = self.effects.take()?;
+        // A host can also serve a drop from a bell or render callback.
+        // Drain its replies only once the callback object is available again.
+        let defer_dnd = self.terminal.dnd.is_some() && self.dnd_events.is_none();
+        if defer_dnd {
+            self.dnd_events = Some(Default::default());
+        }
         let result = f(&mut *fx, self);
         self.effects.get_or_insert(fx);
+        if defer_dnd {
+            self.drain_dnd();
+        }
         Some(result)
     }
 

@@ -6,6 +6,7 @@ use super::terminal::Wrapper;
 use super::*;
 use core::cell::Cell;
 use core::ffi::c_void;
+use qwertty_term_vt::clipboard::{ClipboardRead, ClipboardWrite, ReadReply, WriteReply};
 use qwertty_term_vt::osc::{self, ProgramState, ProgressState, PromptKind, Terminator};
 use qwertty_term_vt::stream::{
     Attributes, ColorScheme as EngineScheme, EffectKind, Effects, ResizeWindow, SemanticPrompt,
@@ -33,6 +34,8 @@ pub(super) struct Callbacks {
     resize_window: Cell<TerminalResizeWindowFn>,
     unknown_sequence: Cell<TerminalUnknownSequenceFn>,
     program_status: Cell<TerminalProgramStatusFn>,
+    clipboard_read: Cell<TerminalClipboardReadFn>,
+    clipboard_write: Cell<TerminalClipboardWriteFn>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +48,10 @@ impl Default for Userdata {
 }
 
 impl Callbacks {
+    pub(super) fn can_write_pty(&self) -> bool {
+        self.write_pty.get().is_some()
+    }
+
     /// Set the callback an option names, or return false if the option is not a callback here.
     ///
     /// # Safety
@@ -80,11 +87,9 @@ impl Callbacks {
                 O::RENDER_HOLD => store(&self.render_hold, value),
                 O::RESIZE_WINDOW => store(&self.resize_window, value),
                 O::UNKNOWN_SEQUENCE => store(&self.unknown_sequence, value),
-                // These cannot be called yet, so there is nothing to clear.
                 O::PROGRAM_STATUS => store(&self.program_status, value),
-                O::CLIPBOARD_READ | O::CLIPBOARD_WRITE => {
-                    return value.is_null();
-                }
+                O::CLIPBOARD_READ => store(&self.clipboard_read, value),
+                O::CLIPBOARD_WRITE => store(&self.clipboard_write, value),
                 _ => return false,
             }
         }
@@ -152,10 +157,33 @@ impl Effects for Bridge {
             EffectKind::ProgramStatus => {
                 unsafe { &*self.0 }.callbacks.program_status.get().is_some()
             }
-            EffectKind::ClipboardRead
-            | EffectKind::ClipboardWrite
-            | EffectKind::Drop
-            | EffectKind::Drag => false,
+            // SAFETY: As in `Bridge::call`.
+            EffectKind::ClipboardRead => {
+                unsafe { &*self.0 }.callbacks.clipboard_read.get().is_some()
+            }
+            // SAFETY: As in `Bridge::call`.
+            EffectKind::ClipboardWrite => unsafe { &*self.0 }
+                .callbacks
+                .clipboard_write
+                .get()
+                .is_some(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::Drop => unsafe { &*self.0 }.extras.drops.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::Drag => unsafe { &*self.0 }.extras.drags.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::Tmux => unsafe { &*self.0 }.extras.tmux.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::KittyNotification => unsafe { &*self.0 }.extras.notifications.get(),
+            #[cfg(not(feature = "extra"))]
+            EffectKind::Drop
+            | EffectKind::Drag
+            | EffectKind::Tmux
+            | EffectKind::KittyNotification => false,
             _ => true,
         }
     }
@@ -165,6 +193,67 @@ impl Effects for Bridge {
             ctx,
             |c| &c.write_pty,
             |f, t, u| unsafe { f(t, u, bytes.as_ptr(), bytes.len()) },
+        );
+    }
+
+    #[cfg(feature = "extra")]
+    fn drop_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DropEvent) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.drop_events };
+        events.borrow_mut().push(event.clone());
+    }
+
+    #[cfg(feature = "extra")]
+    fn drag_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DragEvent) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.drag_events };
+        events.borrow_mut().push(event.clone());
+    }
+
+    #[cfg(feature = "extra")]
+    fn kitty_notification(
+        &mut self,
+        _ctx: &mut TerminalHandler,
+        notification: &qwertty_term_vt::osc::KittyDesktopNotification,
+    ) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.notification_events };
+        events.borrow_mut().push(notification.clone());
+    }
+
+    #[cfg(feature = "extra")]
+    fn tmux(
+        &mut self,
+        _ctx: &mut TerminalHandler,
+        notification: &qwertty_term_vt::tmux::Notification,
+    ) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.tmux_events };
+        events.borrow_mut().push(notification.clone());
+    }
+
+    fn clipboard_write(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        write: &ClipboardWrite<'_>,
+    ) -> Option<WriteReply> {
+        self.call(
+            ctx,
+            |c| &c.clipboard_write,
+            |f, t, u| clipboard::with_write(write, |request| unsafe { f(t, u, request) }),
+        )?
+    }
+
+    fn clipboard_read(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        read: &ClipboardRead<'_>,
+        reply: &mut dyn FnMut(ReadReply<'_>),
+    ) {
+        self.call(
+            ctx,
+            |c| &c.clipboard_read,
+            |f, t, u| clipboard::with_read(read, reply, |request| unsafe { f(t, u, request) }),
         );
     }
 

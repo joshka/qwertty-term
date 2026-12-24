@@ -4,28 +4,17 @@
 use crate::osc::{Command, Terminator};
 
 /// Parse OSC 52. Port of `clipboard_operation.zig` `parse`.
-pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
-    if data.is_empty() {
-        return None;
-    }
-    if let Some(payload) = data.strip_prefix(';') {
-        return Some(Command::ClipboardContents {
-            kind: b'c',
-            data: payload.to_string(),
-            terminator,
-        });
-    }
-    if data.len() < 2 {
-        return None;
-    }
-    let kind = data.as_bytes()[0];
-    if data.as_bytes()[1] != b';' {
-        return None;
-    }
+///
+/// Any byte can name a clipboard, also one that isn't UTF-8.
+pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
+    let (kind, data) = match rest.strip_prefix(b";")? {
+        [b';', data @ ..] => (b'c', data),
+        [kind, b';', data @ ..] => (*kind, data),
+        _ => return None,
+    };
     Some(Command::ClipboardContents {
         kind,
-        data: data[2..].to_string(),
+        data: String::from_utf8_lossy(data).into_owned(),
         terminator,
     })
 }
@@ -50,6 +39,20 @@ mod tests {
             run("52;s;?"),
             Some(Command::ClipboardContents {
                 kind: b's',
+                data: "?".to_string(),
+                terminator: Terminator::St,
+            })
+        );
+    }
+
+    #[test]
+    fn name_that_is_not_utf8() {
+        let mut p = osc::Parser::with_allocator();
+        p.next_slice(b"52;\xff;?");
+        assert_eq!(
+            p.end(None),
+            Some(Command::ClipboardContents {
+                kind: 0xff,
                 data: "?".to_string(),
                 terminator: Terminator::St,
             })

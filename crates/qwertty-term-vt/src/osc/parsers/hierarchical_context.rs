@@ -2,7 +2,7 @@
 //! `osc/parsers/hierarchical_context.zig`.
 
 use crate::osc::Command;
-use crate::osc::support::read_semicolon_field;
+use crate::osc::support::read_semicolon_bytes;
 use crate::parse_int::parse_unsigned;
 
 const MAX_CONTEXT_ID_LEN: usize = 64;
@@ -75,7 +75,8 @@ impl ExitStatus {
 pub struct HierarchicalContext {
     pub action: ContextAction,
     pub id: String,
-    pub metadata: String,
+    /// The raw fields after the id. They need not be UTF-8.
+    pub metadata: Vec<u8>,
 }
 
 /// A string field whose value may contain `\x3b` (`;`) and `\x5c` (`\`)
@@ -83,38 +84,38 @@ pub struct HierarchicalContext {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnescapedString<'a> {
     /// The value as sent, still escaped.
-    pub raw: &'a str,
+    pub raw: &'a [u8],
 }
 
 impl<'a> UnescapedString<'a> {
-    /// The characters of the unescaped value. Other escapes are kept as sent.
-    pub fn chars(self) -> impl Iterator<Item = char> + 'a {
+    /// The unescaped bytes. Other escapes are kept as sent.
+    pub fn bytes(self) -> impl Iterator<Item = u8> + 'a {
         let mut rest = self.raw;
         std::iter::from_fn(move || {
-            for (escape, c) in [(r"\x3b", ';'), (r"\x5c", '\\')] {
+            for (escape, byte) in [(br"\x3b", b';'), (br"\x5c", b'\\')] {
                 if let Some(after) = rest.strip_prefix(escape) {
                     rest = after;
-                    return Some(c);
+                    return Some(byte);
                 }
             }
-            let c = rest.chars().next()?;
-            rest = &rest[c.len_utf8()..];
-            Some(c)
+            let (first, after) = rest.split_first()?;
+            rest = after;
+            Some(*first)
         })
     }
 }
 
 impl std::fmt::Display for UnescapedString<'_> {
-    /// Writes the unescaped value.
+    /// Writes the unescaped value, with invalid UTF-8 replaced.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use std::fmt::Write as _;
-        self.chars().try_for_each(|c| f.write_char(c))
+        let bytes: Vec<u8> = self.bytes().collect();
+        f.write_str(&String::from_utf8_lossy(&bytes))
     }
 }
 
 impl PartialEq<str> for UnescapedString<'_> {
     fn eq(&self, other: &str) -> bool {
-        self.chars().eq(other.chars())
+        self.bytes().eq(other.bytes())
     }
 }
 
@@ -125,14 +126,19 @@ impl PartialEq<&str> for UnescapedString<'_> {
 }
 
 impl HierarchicalContext {
+    /// A field that is only valid as text.
+    fn text(&self, key: &str) -> Option<&str> {
+        std::str::from_utf8(read_semicolon_bytes(&self.metadata, key)?).ok()
+    }
+
     fn string(&self, key: &str) -> Option<UnescapedString<'_>> {
-        read_semicolon_field(&self.metadata, key)
+        read_semicolon_bytes(&self.metadata, key)
             .filter(|v| !v.is_empty())
             .map(|raw| UnescapedString { raw })
     }
 
     pub fn r#type(&self) -> Option<ContextType> {
-        read_semicolon_field(&self.metadata, "type").and_then(ContextType::parse)
+        self.text("type").and_then(ContextType::parse)
     }
     pub fn user(&self) -> Option<UnescapedString<'_>> {
         self.string("user")
@@ -147,10 +153,10 @@ impl HierarchicalContext {
         self.string("bootid")
     }
     pub fn pid(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "pid").and_then(parse_unsigned)
+        self.text("pid").and_then(parse_unsigned)
     }
     pub fn pidfdid(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "pidfdid").and_then(parse_unsigned)
+        self.text("pidfdid").and_then(parse_unsigned)
     }
     pub fn comm(&self) -> Option<UnescapedString<'_>> {
         self.string("comm")
@@ -177,10 +183,10 @@ impl HierarchicalContext {
         self.string("container")
     }
     pub fn exit(&self) -> Option<ExitStatus> {
-        read_semicolon_field(&self.metadata, "exit").and_then(ExitStatus::parse)
+        self.text("exit").and_then(ExitStatus::parse)
     }
     pub fn status(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "status").and_then(parse_unsigned)
+        self.text("status").and_then(parse_unsigned)
     }
     pub fn signal(&self) -> Option<UnescapedString<'_>> {
         self.string("signal")
@@ -188,16 +194,16 @@ impl HierarchicalContext {
 }
 
 /// Parse OSC 3008. Port of `hierarchical_context.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
     if data.is_empty() {
         return None;
     }
 
-    let (action, prefix_len) = if let Some(r) = data.strip_prefix("start=") {
+    let (action, prefix_len) = if let Some(r) = data.strip_prefix(b"start=") {
         (ContextAction::Start, data.len() - r.len())
     } else {
-        let r = data.strip_prefix("end=")?;
+        let r = data.strip_prefix(b"end=")?;
         (ContextAction::End, data.len() - r.len())
     };
 
@@ -206,26 +212,29 @@ pub fn parse(rest: &str) -> Option<Command> {
         return None;
     }
 
-    let id_end = after_prefix.find(';').unwrap_or(after_prefix.len());
+    let id_end = after_prefix
+        .iter()
+        .position(|&b| b == b';')
+        .unwrap_or(after_prefix.len());
     let id = &after_prefix[..id_end];
 
     if id.is_empty() || id.len() > MAX_CONTEXT_ID_LEN {
         return None;
     }
-    if !id.bytes().all(|c| (0x20..=0x7e).contains(&c)) {
+    if !id.iter().all(|c| (0x20..=0x7e).contains(c)) {
         return None;
     }
 
     let metadata = if id_end < after_prefix.len() {
         &after_prefix[id_end + 1..]
     } else {
-        ""
+        b""
     };
 
     Some(Command::HierarchicalContext(HierarchicalContext {
         action,
-        id: id.to_string(),
-        metadata: metadata.to_string(),
+        id: String::from_utf8(id.to_vec()).ok()?,
+        metadata: metadata.to_vec(),
     }))
 }
 
@@ -255,7 +264,7 @@ mod tests {
         let s = signal("3008;start=abc123");
         assert_eq!(s.action, ContextAction::Start);
         assert_eq!(s.id, "abc123");
-        assert_eq!(s.metadata, "");
+        assert_eq!(s.metadata, b"");
     }
 
     // Zig: "OSC 3008: basic end command".
@@ -264,7 +273,7 @@ mod tests {
         let s = signal("3008;end=abc123");
         assert_eq!(s.action, ContextAction::End);
         assert_eq!(s.id, "abc123");
-        assert_eq!(s.metadata, "");
+        assert_eq!(s.metadata, b"");
     }
 
     // Zig: "OSC 3008: start with metadata fields".
@@ -450,5 +459,20 @@ mod tests {
         let s = signal(r"3008;start=myctx;cmdline=echo \x3b \x5c;cwd=\x5csystem07\x5cC$\x5c");
         assert_eq!(s.cmdline().unwrap(), r"echo ; \");
         assert_eq!(s.cwd().unwrap(), r"\system07\C$\");
+    }
+
+    // Not in Zig.
+    #[test]
+    fn values_keep_their_bytes() {
+        let mut p = osc::Parser::new();
+        p.next_slice(b"3008;start=x;cwd=\xff\\x3b;type=\xff;user=a");
+        let Some(Command::HierarchicalContext(s)) = p.end(None) else {
+            panic!("expected HierarchicalContext");
+        };
+        assert_eq!(s.metadata, b"cwd=\xff\\x3b;type=\xff;user=a");
+        assert!(s.cwd().unwrap().bytes().eq(*b"\xff;"));
+        assert_eq!(s.cwd().unwrap().to_string(), "\u{fffd};");
+        assert_eq!(s.r#type(), None);
+        assert_eq!(s.user().unwrap(), "a");
     }
 }

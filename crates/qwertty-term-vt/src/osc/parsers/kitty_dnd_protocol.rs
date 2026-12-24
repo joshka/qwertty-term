@@ -63,32 +63,35 @@ impl DndEventType {
 /// OSC 72 command payload. Port of `kitty_dnd_protocol.zig` `OSC`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KittyDndProtocol {
-    pub metadata: String,
-    pub payload: Option<String>,
+    pub metadata: Vec<u8>,
+    /// Raw bytes. A chunk boundary can fall inside a UTF-8 character.
+    pub payload: Option<Vec<u8>>,
     pub terminator: Terminator,
 }
 
 impl KittyDndProtocol {
     /// Read the event-type (`t`) metadata key.
     pub fn event_type(&self) -> Option<DndEventType> {
-        read_key_value(&self.metadata, ':', "t").and_then(DndEventType::init)
+        read_key_value(str::from_utf8(&self.metadata).ok()?, ':', "t").and_then(DndEventType::init)
     }
 
     /// Read an integer metadata key (`m`/`i`/`o`/`x`/`y`/`X`/`Y`).
     pub fn int_option(&self, key: &str) -> Option<i32> {
-        read_key_value(&self.metadata, ':', key)?.parse().ok()
+        read_key_value(str::from_utf8(&self.metadata).ok()?, ':', key)?
+            .parse()
+            .ok()
     }
 }
 
 /// Parse OSC 72. Port of `kitty_dnd_protocol.zig` `parse`.
-pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
-    let (metadata, payload) = match data.find(';') {
-        Some(sep) => (&data[..sep], Some(data[sep + 1..].to_string())),
+pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
+    let (metadata, payload) = match data.iter().position(|&b| b == b';') {
+        Some(sep) => (&data[..sep], Some(data[sep + 1..].to_vec())),
         None => (data, None),
     };
     Some(Command::KittyDndProtocol(KittyDndProtocol {
-        metadata: metadata.to_string(),
+        metadata: metadata.to_vec(),
         payload,
         terminator,
     }))
@@ -114,7 +117,7 @@ mod tests {
     #[test]
     fn osc_72_metadata_only_no_payload() {
         let d = run("72;t=a", 0x1b);
-        assert_eq!(d.metadata, "t=a");
+        assert_eq!(d.metadata, b"t=a");
         assert_eq!(d.payload, None);
     }
 
@@ -122,16 +125,16 @@ mod tests {
     #[test]
     fn osc_72_metadata_and_empty_payload() {
         let d = run("72;t=a;", 0x1b);
-        assert_eq!(d.metadata, "t=a");
-        assert_eq!(d.payload, Some(String::new()));
+        assert_eq!(d.metadata, b"t=a");
+        assert_eq!(d.payload, Some(Vec::new()));
     }
 
     // Zig: kitty_dnd_protocol.zig "OSC 72: metadata and non-empty payload".
     #[test]
     fn osc_72_metadata_and_non_empty_payload() {
         let d = run("72;t=a:i=5;text/plain text/uri-list", 0x1b);
-        assert_eq!(d.metadata, "t=a:i=5");
-        assert_eq!(d.payload, Some("text/plain text/uri-list".to_string()));
+        assert_eq!(d.metadata, b"t=a:i=5");
+        assert_eq!(d.payload, Some(b"text/plain text/uri-list".to_vec()));
     }
 
     // Zig: kitty_dnd_protocol.zig "OSC 72: readOption .t valid event types".

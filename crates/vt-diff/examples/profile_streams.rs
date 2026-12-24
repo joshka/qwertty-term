@@ -236,12 +236,25 @@ fn kitty_stream() -> Vec<u8> {
 }
 
 fn feed(stream: &[u8], iters: usize) {
+    // With `REF` set, run libghostty-vt instead, to compare with it.
+    #[cfg(feature = "reference")]
+    if std::env::var_os("REF").is_some() {
+        use vt_diff::Oracle;
+        for _ in 0..iters {
+            let (cols, rows) = geom();
+            let mut terminal = vt_diff::ReferenceTerminal::new(cols, rows);
+            for chunk in stream.chunks(64 * 1024) {
+                terminal.feed(chunk);
+            }
+        }
+        return;
+    }
     for _ in 0..iters {
         let (cols, rows) = geom();
         let terminal = Terminal::new(Options {
             cols,
             rows,
-            max_scrollback: 0,
+            max_scrollback_bytes: Some(0),
             colors: Default::default(),
             ..Options::default()
         });

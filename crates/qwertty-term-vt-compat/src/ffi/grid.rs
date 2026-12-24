@@ -255,7 +255,7 @@ impl Tracked {
     /// # Safety
     ///
     /// As [`Tracked::pages`].
-    unsafe fn untrack(&self) {
+    pub(super) unsafe fn untrack(&self) {
         // SAFETY: Upheld by the caller.
         if let Some(pages) = unsafe { self.pages() } {
             pages.untrack_pin(self.pin);

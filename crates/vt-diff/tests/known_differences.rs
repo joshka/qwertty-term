@@ -113,6 +113,24 @@ fn generated_options() {
     check_generated("generated-options", 5_000, generate::option_case);
 }
 
+/// Glyph registrations, with the protocol turned on.
+#[test]
+fn generated_glyphs() {
+    check_generated("generated-glyphs", 5_000, generate::glyph_case);
+}
+
+/// How many rows fit in the history, at 250 widths.
+#[test]
+fn generated_history() {
+    check_generated("generated-history", 1_250, generate::history_case);
+}
+
+/// Snapshots from either engine, restored in both, with output, resizes and new images in between.
+#[test]
+fn generated_restore() {
+    check_generated("generated-restore", 5_000, generate::restore_case);
+}
+
 /// A sweep of new cases, `VT_DIFF_SCALE` times as many as the default. The baseline does not
 /// list these, so this reports how many differ and what they look like.
 #[test]
@@ -135,8 +153,7 @@ fn writes(case: &Case) -> String {
                 }
                 out.push_str(&vt_diff::encode_escaped_stream(bytes));
             }
-            Step::Resize(cols, rows) => out.push_str(&format!("\\{{resize {cols}x{rows}}}")),
-            Step::Set(setting) => out.push_str(&setting.to_string()),
+            other => out.push_str(&other.to_string()),
         }
     }
     out

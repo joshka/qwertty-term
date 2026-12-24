@@ -36,6 +36,22 @@ impl State {
         // SAFETY: Upheld by the caller.
         unsafe { (*this).terminal = core::ptr::null_mut() };
     }
+
+    /// End a gesture and detach it from its terminal.
+    ///
+    /// # Safety
+    ///
+    /// `this` must be live, and nothing else may be using the terminal.
+    #[cfg(feature = "extra")]
+    pub(super) unsafe fn release(this: *mut Self) {
+        // SAFETY: Upheld by the caller.
+        unsafe {
+            if let Some(t) = terminal_ref((*this).terminal) {
+                (*this).gesture.reset(t);
+            }
+            Self::detach(this);
+        }
+    }
 }
 
 /// End a gesture and release its pin from the terminal that tracks it, which need not be the one

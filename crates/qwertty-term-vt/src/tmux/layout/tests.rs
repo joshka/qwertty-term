@@ -266,3 +266,32 @@ fn checksum_known_tmux_layout_bb62() {
     // From tmux docs: "bb62,159x48,0,0{79x48,0,0,79x48,80,0}".
     assert_eq!(checksum_str(b"159x48,0,0{79x48,0,0,79x48,80,0}"), "bb62");
 }
+
+// "syntax error zero width", "syntax error zero height" and "syntax error zero size child in split"
+#[test]
+fn syntax_error_zero_size() {
+    for s in [
+        "0x24,0,0,1",
+        "80x0,0,0,1",
+        "80x24,0,0{40x24,0,0,1,0x24,40,0,2}",
+        "80x24,0,0[80x12,0,0,1,80x0,0,13,2]",
+    ] {
+        assert_eq!(
+            Layout::parse(s.as_bytes()),
+            Err(ParseError::SyntaxError),
+            "{s}"
+        );
+    }
+}
+
+// "parseWithChecksum zero size with valid checksum"
+#[test]
+fn zero_size_with_valid_checksum() {
+    let layout = b"83x44,0,0[83x22,0,0,0,0x21,0,23,2]";
+    assert_eq!(&Checksum::calculate(layout).as_string(), b"52aa");
+    let s = [b"52aa,", &layout[..]].concat();
+    assert_eq!(
+        Layout::parse_with_checksum(&s),
+        Err(ParseError::SyntaxError)
+    );
+}

@@ -1,8 +1,7 @@
 //! SCREEN payloads, based on Ghostty vt-1.1.0's terminal/snapshot/screen.zig.
 //! The cursor pen and hyperlink are values, independent of page-local table IDs.
 
-use super::grid::{decode_link, decode_style};
-#[cfg(test)]
+use super::grid::{Row, decode_link, decode_style};
 use super::grid::{encode_link, encode_style};
 use super::{Error, Result};
 use crate::charsets::{Charset, CharsetArray, CharsetState, Slots};
@@ -13,6 +12,10 @@ use crate::screen::cursor::CursorStyle;
 use crate::screen::hyperlink::HyperlinkId;
 use crate::screen::semantic::{Click, ClickEvents, SemanticClick};
 use crate::screen::{ProtectedMode, Screen};
+use crate::screen::{
+    cursor,
+    kitty_key::{FlagStack, Flags},
+};
 
 /// DECSC state. The origin bit belongs to the saved cursor, not the active pen.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +87,6 @@ fn decode_charset(bits: u16) -> CharsetState {
     }
 }
 
-#[cfg(test)]
 fn encode_charset(state: CharsetState) -> [u8; 2] {
     let sets = state.charsets;
     let shift = state.single_shift.map_or(0, |slot| slot as u16 + 1);
@@ -241,7 +243,6 @@ impl ScreenHeader {
         })
     }
 
-    #[cfg(test)]
     fn validate(&self) -> Result<()> {
         if self.key > 1 || self.page_count == 0 {
             return Err(Error::Invalid("screen key or page count"));
@@ -262,7 +263,6 @@ impl ScreenHeader {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut out = Vec::with_capacity(54 + 23 * usize::from(self.saved_cursor.is_some()));
@@ -301,6 +301,69 @@ impl ScreenHeader {
         }
         encode_link(&mut out, self.cursor_hyperlink.as_ref())?;
         Ok(out)
+    }
+}
+impl ScreenHeader {
+    pub(super) fn restore(&self, s: &mut Screen, rows: &[Row]) -> Result<()> {
+        self.validate()?;
+        let max_x = s.pages.cols() - 1;
+        let max_y = s.pages.rows() - 1;
+        // Current coordinates refer to the physical page, which may be
+        // narrower after a lazy reflow. DECSC uses terminal dimensions.
+        let y = self.cursor_y.min(max_y);
+        let active = rows.len().saturating_sub(usize::from(s.pages.rows()));
+        let page_max_x = rows
+            .get(active + usize::from(y))
+            .map_or(max_x, |row| row.cols.saturating_sub(1).min(max_x));
+        s.end_hyperlink();
+        s.cursor_absolute(self.cursor_x.min(page_max_x), y);
+        s.cursor.cursor_style = self.cursor_style;
+        // Pending wrap can occur at any column after a margin change.
+        s.cursor.pending_wrap = self.pending_wrap;
+        s.cursor.protected = self.protected;
+        s.cursor.semantic_content = self.semantic_content;
+        s.cursor.semantic_content_clear_eol = self.semantic_content_clear_eol;
+        s.cursor.style = self.cursor_pen;
+        s.manual_style_update()
+            .map_err(|_| Error::Invalid("cursor pen"))?;
+        if let Some(link) = &self.cursor_hyperlink {
+            match link {
+                LinkKey::Explicit(id, uri) => s.start_hyperlink(uri, Some(id)),
+                LinkKey::Implicit(id, uri) => {
+                    s.cursor.hyperlink_implicit_id = *id;
+                    s.start_hyperlink(uri, None)
+                }
+            }
+            .map_err(|_| Error::Invalid("cursor hyperlink"))?;
+        }
+        s.cursor.hyperlink_implicit_id = self.hyperlink_implicit_id;
+        s.charset = self.charset;
+        s.protected_mode = self.protected_mode;
+        s.saved_cursor = self.saved_cursor.as_ref().map(|v| cursor::SavedCursor {
+            x: v.x.min(max_x),
+            y: v.y.min(max_y),
+            style: v.pen,
+            protected: v.protected,
+            pending_wrap: v.pending_wrap,
+            origin: v.origin,
+            charset: v.charset,
+        });
+        // Populate all eight slots, including ones below the current index.
+        // The fixed-size stack wraps, so finish at exactly the encoded index.
+        let mut stack = FlagStack::default();
+        let flags = self.kitty_keyboard_flags.map(Flags::from_int);
+        for &entry in &flags[1..] {
+            stack.push(entry);
+        }
+        for &entry in &flags[..=usize::from(self.kitty_keyboard_index)] {
+            stack.push(entry);
+        }
+        s.kitty_keyboard = stack;
+        s.semantic_prompt.click = self.semantic_click;
+        let retained = rows.len().saturating_sub(s.pages.total_rows());
+        s.semantic_prompt.seen = self.semantic_content != SemanticContent::Output
+            || rows[retained..].iter().any(Row::has_prompt);
+        Ok(())
     }
 }
 #[cfg(test)]

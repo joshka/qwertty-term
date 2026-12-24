@@ -11,7 +11,8 @@ pub(super) fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize
     Screen::init(Options {
         cols,
         rows,
-        max_scrollback,
+        max_scrollback_bytes: Some(max_scrollback),
+        ..Default::default()
     })
 }
 
@@ -447,6 +448,7 @@ fn clone_partial() {
 // narrower (mid-reflow) destination page must clamp the retained columns to the
 // owning page so the cloned selection's pins stay valid.
 #[test]
+#[cfg(not(feature = "slow_runtime_safety"))] // The page list never has such a page.
 fn clone_clamps_clipped_selection_to_mixed_width_pages() {
     use crate::pagelist::Pin;
     use crate::screen::selection::Selection;
@@ -497,6 +499,24 @@ fn clone_partial_cursor_out_of_bounds() {
     // Cursor is shifted since we cloned partial (out of bounds -> top-left).
     assert_eq!(s2.cursor.x, 0);
     assert_eq!(s2.cursor.y, 0);
+}
+
+/// A clone that keeps history but not the cursor puts the cursor at the top of
+/// the active area. 1.1.0 leaves its pin on the first history row instead.
+#[test]
+fn clone_with_history_but_not_the_cursor() {
+    let mut s = init(10, 3, 1000);
+    s.test_write_string("1\n2\n3\n4\n5\n6");
+    assert_eq!(s.cursor.y, 2);
+
+    // Five rows, so two are history in the clone. The cursor's row is left out.
+    let s2 = s.clone(Point::screen(0, 0), Some(Point::screen(0, 4)));
+    let pin = unsafe { *s2.cursor.page_pin };
+    let at = s2.pages.point_from_pin(Tag::Active, pin).expect("active");
+    assert_eq!((at.coord.x, at.coord.y), (0, 0));
+    assert_eq!((s2.cursor.x, s2.cursor.y), (0, 0));
+    let cell = unsafe { *s2.cursor.page_cell };
+    assert_eq!(cell.codepoint(), u32::from('3'));
 }
 
 // Port of `test "Screen: clone basic"`.
@@ -3025,4 +3045,24 @@ fn implicit_hyperlink_id_wraps() {
         link.id,
         HyperlinkId::Implicit(crate::page::size::OffsetInt::MAX)
     ));
+}
+
+/// The page grows until it can't, and then the link fails.
+#[test]
+fn a_link_that_cannot_be_stored_gives_its_number_back() {
+    let mut s = init(1, 20, 10_000);
+    let mut stored = 0;
+    loop {
+        assert_eq!(s.cursor.hyperlink_implicit_id, stored);
+        let uri = format!("http://example.com/{stored}");
+        if s.start_hyperlink(uri.as_bytes(), None).is_err() {
+            break;
+        }
+        // A cell in the history keeps using the link, or its room would be free again.
+        s.test_write_string("x\n");
+        stored += 1;
+        assert!(stored < 20_000, "the page never filled up");
+    }
+    assert!(stored > 0);
+    assert_eq!(s.cursor.hyperlink_implicit_id, stored);
 }

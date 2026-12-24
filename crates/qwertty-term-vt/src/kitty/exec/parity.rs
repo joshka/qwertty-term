@@ -680,7 +680,7 @@ fn placement_ending_on_bottom_row_does_not_create_scrollback() {
     let terminal = Terminal::new(Options {
         cols: 20,
         rows: 6,
-        max_scrollback: 100_000,
+        max_scrollback_bytes: Some(100_000),
         ..Options::default()
     });
     let mut stream = Stream::new(TerminalHandler::new(terminal));

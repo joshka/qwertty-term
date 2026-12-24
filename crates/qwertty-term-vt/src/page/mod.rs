@@ -20,7 +20,9 @@ pub mod size;
 pub mod style;
 
 mod page_impl;
+pub(crate) use page_impl::ReservedPage;
 
+pub(crate) use page_impl::MAX_CELL_REFS;
 pub use page_impl::{
     Amount, Capacity, Cell, CloneFromError, ContentTag, GRAPHEME_MAX_LEN, GraphemeError,
     HYPERLINK_CELL_MULTIPLIER, HyperlinkInsertId, InsertHyperlinkError, IntegrityError,

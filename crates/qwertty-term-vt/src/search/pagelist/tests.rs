@@ -1,9 +1,5 @@
 //! Inline tests ported 1:1 from `src/terminal/search/pagelist.zig` (commit `2da015cd6`).
 //!
-//! From vt-1.1.0, "compressed history match spanning page boundary remains compressed" and "feed
-//! discovers pages prepended after exhaustion" have no port, because `PageList` can't compress
-//! pages or add restored history.
-//!
 //! Zig `vtStream().nextSlice("...\r\n...")` maps to `print` + `carriage_return()` +
 //! `linefeed()`.
 
@@ -17,7 +13,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
     Terminal::new(TermOptions {
         cols,
         rows,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Default::default(),
         ..TermOptions::default()
     })
@@ -336,4 +332,63 @@ fn feed_with_pruned_page() {
     assert!(!search.feed(&p));
 
     search.deinit(&mut p);
+}
+
+#[test]
+fn compressed_history_match_spanning_page_boundary_remains_compressed() {
+    if !crate::compress::can_reclaim() {
+        return;
+    }
+    let mut t = term(80, 24);
+    t.screen_mut().pages.set_max_bytes(None);
+    let first = t.screen().pages.first_node();
+    let rows = unsafe { (*first).data.capacity.rows };
+    feed(&mut t, &"\r\n".repeat(usize::from(rows) - 1));
+    feed(&mut t, &"x".repeat(78));
+    feed(&mut t, "Test");
+    let second = t.screen().pages.last_node();
+    assert_ne!(first, second);
+    while t.screen().pages.last_node() == second {
+        feed(&mut t, "\r\n");
+    }
+    feed(&mut t, &"\r\n".repeat(24));
+    let pages = &mut t.screen_mut().pages;
+    pages.compress(crate::compress::CompressionMode::Full);
+    let stats = pages.memory_usage();
+    assert!(stats.compressed_pages >= 2);
+    let mut search = PageListSearch::init(b"Test", pages, pages.last_node());
+    let hit = (0..=stats.pages)
+        .find_map(|_| {
+            let result = search.next();
+            if result.is_none() {
+                search.feed(pages);
+            }
+            result
+        })
+        .unwrap()
+        .untracked();
+    assert_eq!(hit.start.node, first);
+    assert_eq!(hit.end.node, second);
+    search.deinit(pages);
+    assert_eq!(pages.memory_usage(), stats);
+}
+
+#[test]
+fn feed_discovers_prepended_pages_after_exhaustion() {
+    let mut t = term(10, 10);
+    feed(&mut t, "Fizz");
+    let pages = &mut t.screen_mut().pages;
+    let mut search = PageListSearch::init(b"Fizz", pages, pages.last_node());
+    assert!(search.next().is_some());
+    assert!(search.next().is_none());
+    assert!(!search.feed(pages));
+    assert!(pages.prepend_history(super::super::history_page(b"", b"Fizz", false), false));
+    assert!(search.feed(pages));
+    assert_eq!(
+        search.next().unwrap().untracked().start.node,
+        pages.first_node()
+    );
+    assert!(search.next().is_none());
+    assert!(!search.feed(pages));
+    search.deinit(pages);
 }

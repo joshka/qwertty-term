@@ -15,7 +15,8 @@ fn screen(cols: u16, rows: u16, max_scrollback: usize) -> Screen {
     Screen::init(ScreenOptions {
         cols,
         rows,
-        max_scrollback,
+        max_scrollback_bytes: Some(max_scrollback),
+        ..Default::default()
     })
 }
 
@@ -23,7 +24,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
     Terminal::new(TermOptions {
         cols,
         rows,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..TermOptions::default()
     })

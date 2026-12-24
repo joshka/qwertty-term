@@ -18,7 +18,7 @@ pub const MAX_ENCODED_PAYLOAD_BYTES: usize = 4096;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KittyDesktopNotification {
     /// The raw metadata.
-    pub metadata: String,
+    pub metadata: Vec<u8>,
     /// The raw payload. It is base64 if [`encoded`](Self::encoded) is true.
     pub payload: String,
     /// How the program ended the sequence, for responses.
@@ -99,7 +99,7 @@ pub enum NotificationUrgency {
 impl KittyDesktopNotification {
     fn values(&self, key: &'static str) -> impl Iterator<Item = &str> {
         // Allowed value bytes are all ASCII.
-        Values::with_allowed(self.metadata.as_bytes(), key, is_value_byte)
+        Values::with_allowed(&self.metadata, key, is_value_byte)
             .filter_map(|v| std::str::from_utf8(v).ok())
     }
 
@@ -248,7 +248,7 @@ pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
     }
     Some(Command::KittyDesktopNotification(
         KittyDesktopNotification {
-            metadata: String::from_utf8_lossy(metadata).into_owned(),
+            metadata: metadata.to_vec(),
             payload: payload.to_string(),
             terminator,
         },

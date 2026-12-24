@@ -9,15 +9,18 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use qwertty_term_vt::compress::CompressionMode;
 use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, Overscan, RenderState};
 use qwertty_term_vt::screen::selection::Selection;
-use qwertty_term_vt::snapshot_format::State as Snapshot;
+use qwertty_term_vt::snapshot_format::{
+    DecodeOptions, LiveDecoder, LiveProgress, State as Snapshot,
+};
 use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
-use crate::case::{Case, Engine, Step, WriteStop};
+use crate::case::{Case, Engine, Restore, Step, WriteStop};
 use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, Update, UpdateLog, row_text};
@@ -35,6 +38,8 @@ pub struct RustTerminal {
     /// What the callbacks were told, when [`Engine::run`] installs them.
     heard: Arc<Mutex<Heard>>,
     image_ids: Vec<u32>,
+    /// A live restore, and where it is in the snapshot.
+    restoring: Option<(LiveDecoder, Arc<[u8]>, usize)>,
 }
 
 #[derive(Default)]
@@ -108,7 +113,7 @@ impl RustTerminal {
         let mut terminal = Terminal::new(Options {
             cols,
             rows,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             colors: Default::default(),
             ..Options::default()
         });
@@ -121,7 +126,84 @@ impl RustTerminal {
             stream: Stream::new(handler),
             heard: Arc::default(),
             image_ids: Vec::new(),
+            restoring: None,
         }
+    }
+
+    fn note(&self, event: &str) {
+        Listener(self.heard.clone()).note(event);
+    }
+
+    /// Replace the terminal with one restored from a snapshot. A snapshot has no embedder options.
+    fn restore(&mut self, restore: &Restore) {
+        const MAX: usize = 64 << 20;
+        self.restoring = None;
+        let restored = if restore.live {
+            let options = DecodeOptions {
+                max_continuation_bytes: MAX,
+                compress_history: restore.compress,
+                ..DecodeOptions::default()
+            };
+            let mut rest = &restore.bytes[..];
+            LiveDecoder::ready(&mut rest, options).map(|(decoder, terminal, unfinished)| {
+                let at = restore.bytes.len() - rest.len();
+                self.restoring = Some((decoder, restore.bytes.clone(), at));
+                let mut stream = Stream::new(TerminalHandler::new(terminal));
+                stream.set_continuation_max_bytes(MAX);
+                stream.feed(&unfinished);
+                stream
+            })
+        } else {
+            Snapshot::decode(&restore.bytes).and_then(|state| state.resume(MAX))
+        };
+        let Ok(stream) = restored else {
+            return self.note("restore failed");
+        };
+        self.stream = stream;
+        self.stream.handler.set_title_reporting(true);
+        let listener = Listener(self.heard.clone());
+        self.stream.handler.set_effects(Box::new(listener));
+    }
+
+    /// Read more of a live restore, noting what came.
+    fn advance(&mut self, count: u32) {
+        for _ in 0..count {
+            let Some((decoder, bytes, at)) = &mut self.restoring else {
+                return;
+            };
+            let mut rest = &bytes[*at..];
+            let progress = decoder.advance(&mut rest, &mut self.stream.handler.terminal);
+            *at = bytes.len() - rest.len();
+            let line = match progress {
+                Ok(Some(LiveProgress::Page {
+                    key,
+                    rows,
+                    remaining,
+                })) => format!("page {key} rows {rows} remaining {remaining}"),
+                Ok(Some(LiveProgress::Image {
+                    key,
+                    image_id,
+                    frame,
+                    bytes,
+                })) => format!("image {key} {image_id} frame {frame} bytes {bytes}"),
+                Ok(None) => "restored".to_string(),
+                Err(_) => "restore failed".to_string(),
+            };
+            if line.starts_with("restore") {
+                self.restoring = None;
+            }
+            self.note(&line);
+        }
+    }
+
+    fn compress(&mut self, full: bool) {
+        let mode = if full {
+            CompressionMode::Full
+        } else {
+            CompressionMode::Incremental
+        };
+        let result = self.stream.handler.terminal.compress(mode);
+        self.note(&format!("compress {result:?}").to_lowercase());
     }
 
     /// Resize the grid.
@@ -289,10 +371,12 @@ impl Oracle for RustTerminal {
     }
 }
 
-impl Engine for RustTerminal {
-    fn run(case: &Case) -> State {
+impl RustTerminal {
+    /// Run every step, updating a render state after each.
+    fn steps(case: &Case) -> (Self, RustRender) {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
         terminal.image_ids = image_ids(case);
+        terminal.stream.set_continuation_max_bytes(64 << 20);
         let listener = Listener(terminal.heard.clone());
         terminal.stream.handler.set_effects(Box::new(listener));
         terminal.resize_with_cells(case.cols, case.rows);
@@ -305,9 +389,31 @@ impl Engine for RustTerminal {
                     terminal.resize_with_cells(*cols, *rows);
                 }
                 Step::Set(setting) => terminal.set(*setting),
+                Step::Restore(restore) => {
+                    terminal.restore(restore);
+                    render = RustRender {
+                        log: render.log,
+                        ..RustRender::default()
+                    };
+                }
+                Step::Advance(count) => terminal.advance(*count),
+                Step::Compress { full } => terminal.compress(*full),
             }
             render.update(&mut terminal);
         }
+        (terminal, render)
+    }
+}
+
+impl Engine for RustTerminal {
+    fn save(case: &Case) -> Vec<u8> {
+        let terminal = Self::steps(case).0;
+        let state = Snapshot::capture_stream(&terminal.stream).expect("unfinished input is kept");
+        state.encode().expect("a terminal can be saved")
+    }
+
+    fn run(case: &Case) -> State {
+        let (mut terminal, mut render) = Self::steps(case);
         let mut state = terminal.state();
         let snapshot = Snapshot::capture(terminal.terminal());
         crate::hidden::record(snapshot, &mut state);
@@ -340,9 +446,16 @@ impl RustTerminal {
         use qwertty_term_vt::terminal::ScreenKey;
         let size = value.map(|v| v as usize);
         let on = value.map(|v| v != 0);
-        if key == Key::KittyMaxBytes {
-            let protocol = qwertty_term_vt::apc::Protocol::Kitty;
-            return self.stream.set_apc_max_bytes(protocol, size);
+        if let Key::KittyMaxBytes | Key::ApcMaxBytes = key {
+            use qwertty_term_vt::apc::Protocol;
+            self.stream.set_apc_max_bytes(Protocol::Kitty, size);
+            if key == Key::ApcMaxBytes {
+                self.stream.set_apc_max_bytes(Protocol::Glyph, size);
+            }
+            return;
+        }
+        if key == Key::GlyphProtocol {
+            return self.stream.set_glyph_protocol(on.unwrap_or(false));
         }
         if key == Key::ChecksumReport {
             let handler = &mut self.stream.handler;
@@ -405,7 +518,9 @@ impl RustTerminal {
                     t.set_default_xt_checksum(bits as u8);
                 }
             }
-            Key::KittyMaxBytes | Key::ChecksumReport => unreachable!("handled above"),
+            Key::ApcMaxBytes | Key::KittyMaxBytes | Key::GlyphProtocol | Key::ChecksumReport => {
+                unreachable!("handled above")
+            }
         }
     }
 

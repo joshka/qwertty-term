@@ -1,10 +1,10 @@
 //! Ports of the `screen.zig` tests.
 //!
 //! The two "reloadActive partial history cleanup" tests have no port: they inject allocation
-//! failures, which abort in Rust. "feed after complete discovers prepended history pages" needs a
-//! way to add restored history, which `PageList` doesn't have.
+//! failures, which abort in Rust.
 
 use super::*;
+use crate::compress::CompressionMode;
 use crate::point::Point;
 use crate::stream::{Stream, TerminalHandler};
 use crate::terminal::{Options, Terminal};
@@ -20,7 +20,7 @@ impl Term {
         Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
             cols: 10,
             rows,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             ..Default::default()
         }))))
     }
@@ -608,6 +608,71 @@ fn wrapped_line_over_pages() {
     }
 }
 
+/// Not upstream: the active area starts on the first row of its page, and a change to that row
+/// completes a match that starts on the page above, after the history was searched.
+#[test]
+fn new_match_across_the_top_of_the_active_area() {
+    let mut t = Term::unlimited();
+    loop {
+        t.feed("aaaaaaaaaa");
+        let top = t.pages().get_top_left(Tag::Active);
+        if top.y == 0 && t.pages().total_pages() > 1 {
+            break;
+        }
+    }
+    let mut search = t.search("ab");
+    assert_eq!(search.matches_len(), 0);
+    // The page above can be compressed by the time the active area changes.
+    t.pages().compress(CompressionMode::Full);
+    assert!(t.pages().memory_usage().compressed_pages > 0);
+
+    for (row, expected) in [("\x1b[Hb", 1), ("\x1b[Ha", 0)] {
+        t.feed(row);
+        search.reload_active(t.screen());
+        search.search_all(t.screen());
+        let fresh = t.search("ab");
+        assert_eq!(fresh.matches_len(), expected);
+        assert_eq!(t.matches(&search), t.matches(&fresh));
+        fresh.deinit(t.screen());
+    }
+}
+
+/// Not upstream: the active area moves on to new pages at any point of the history search, in the
+/// middle of a wrapped line. Every match must still be found once.
+#[test]
+fn active_area_moves_during_the_history_search() {
+    let mut seed = 0x7A6E_51DE_u64;
+    let mut rand = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for round in 0..10 {
+        let mut t = Term::unlimited();
+        let mut search = ScreenSearch::new(t.screen(), b"abc");
+        for _ in 0..12 {
+            // Often enough to move on by a page.
+            t.feed(&"xabcabxabcc".repeat(rand(250) as usize));
+            if rand(4) == 0 {
+                t.feed("\r\n");
+            }
+            search.reload_active(t.screen());
+            for _ in 0..rand(3) {
+                search.tick();
+                if rand(2) == 0 {
+                    search.feed(t.screen());
+                }
+            }
+        }
+        search.reload_active(t.screen());
+        search.search_all(t.screen());
+        let fresh = t.search("abc");
+        assert_eq!(t.matches(&search), t.matches(&fresh), "round {round}");
+        fresh.deinit(t.screen());
+    }
+}
+
 /// Every place `needle` is on the screen, looking at each unwrapped line.
 fn naive_matches(t: &mut Term, needle: &str) -> Vec<(u16, u32, u16, u32)> {
     let mut result = Vec::new();
@@ -645,4 +710,29 @@ fn naive_matches(t: &mut Term, needle: &str) -> Vec<(u16, u32, u16, u32)> {
         }
     }
     result
+}
+
+#[test]
+fn feed_after_complete_discovers_prepended_history() {
+    let mut t = Term::unlimited();
+    t.feed("st\r\nTest\r\n");
+    t.grow_to_pages(2);
+    t.newlines(2);
+    t.feed("Test");
+    let mut search = t.search("Test");
+    assert_eq!(search.matches_len(), 2);
+    assert!(search.select(t.screen(), Select::Prev));
+    let selected = search.selected_match().unwrap().untracked().start;
+    assert!(t.pages().prepend_history(
+        super::super::history_page(b"Test", b"xxxxxxxxTe", true),
+        true
+    ));
+    search.feed(t.screen());
+    search.search_all(t.screen());
+    assert_eq!(search.matches_len(), 4);
+    assert_eq!(
+        search.selected_match().unwrap().untracked().start.node,
+        selected.node
+    );
+    search.deinit(t.screen());
 }

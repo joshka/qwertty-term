@@ -5,13 +5,13 @@ use super::*;
 use std::collections::hash_map::Entry;
 
 #[derive(Hash, PartialEq, Eq)]
-enum Link<'a> {
+pub(super) enum Link<'a> {
     Implicit(u32, &'a [u8]),
     Explicit(&'a [u8], &'a [u8]),
 }
 
 #[derive(Default)]
-struct Encoder<'a> {
+pub(super) struct Encoder<'a> {
     styles: HashMap<[u8; 16], u16>,
     links: HashMap<Link<'a>, u16>,
     style_data: Vec<u8>,
@@ -78,7 +78,7 @@ impl<'a> Encoder<'a> {
         Ok(bits)
     }
 
-    fn row(&mut self, row: &'a Row, y: u16) -> Result<()> {
+    pub(super) fn row(&mut self, row: &'a Row, y: u16) -> Result<()> {
         if row.cells.len() > usize::from(row.cols) {
             return Err(Error::Invalid("row cell count"));
         }
@@ -142,7 +142,7 @@ impl<'a> Encoder<'a> {
         Ok(())
     }
 
-    fn finish(self, cols: u16, rows: u16) -> Result<Vec<u8>> {
+    pub(super) fn capacity(&self, cols: u16, rows: u16) -> Result<page::Capacity> {
         let mut cap = page::Capacity::new(cols, rows);
         cap.styles =
             u16::try_from(StyleSet::capacity_for_count(self.styles.len())).unwrap_or(u16::MAX);
@@ -165,6 +165,10 @@ impl<'a> Encoder<'a> {
         {
             return Err(Error::Invalid("page capacity"));
         }
+        Ok(cap)
+    }
+    fn finish(self, cols: u16, rows: u16) -> Result<Vec<u8>> {
+        let cap = self.capacity(cols, rows)?;
         let mut out = Vec::new();
         Header {
             cap,

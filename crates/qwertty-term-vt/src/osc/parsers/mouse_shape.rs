@@ -4,10 +4,10 @@
 use crate::osc::Command;
 
 /// Parse OSC 22. Port of `mouse_shape.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let value = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let value = rest.strip_prefix(b";")?;
     Some(Command::MouseShape {
-        value: value.to_string(),
+        value: value.to_vec(),
     })
 }
 
@@ -26,7 +26,7 @@ mod tests {
         assert_eq!(
             p.end(None),
             Some(Command::MouseShape {
-                value: "pointer".to_string()
+                value: b"pointer".to_vec()
             })
         );
     }

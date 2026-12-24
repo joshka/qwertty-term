@@ -387,7 +387,7 @@ fn term(cols: u16, rows: u16) -> Stream<TerminalHandler> {
     let t = Terminal::new(Options {
         cols,
         rows,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..Options::default()
     });
@@ -2576,7 +2576,36 @@ fn suppress_print_drops_ground_text_but_keeps_control_sequences() {
     assert_eq!(s.terminal().plain_string().trim_end(), "after");
 }
 
+#[test]
+fn feed_separate_keeps_a_partial_sequence() {
+    let mut s = term(20, 3);
+    s.feed(b"\x1b[3");
+    s.feed_separate(b"ab\x1b[4");
+    s.feed(b"1mX\xe5\xad");
+    s.feed_separate(b"c");
+    s.feed(b"\x97");
+    assert_eq!(s.terminal().plain_string(), "abXc\u{5b57}");
+}
+
 mod basic;
 mod controls;
 mod dec;
 mod reports;
+
+/// The three-byte decoder accepts exactly what the standard library does.
+#[test]
+fn three_byte_decoder_matches_std() {
+    for b0 in 0xC0..=0xFF {
+        for b1 in 0x40..=0xFF {
+            for b2 in 0x40..=0xFF {
+                let seq = [b0, b1, b2];
+                let mut chars = std::str::from_utf8(&seq).unwrap_or("").chars();
+                let expected = match (chars.next(), chars.next()) {
+                    (Some(c), None) => Some(u32::from(c)),
+                    _ => None,
+                };
+                assert_eq!(decode_three_bytes(seq), expected, "{seq:x?}");
+            }
+        }
+    }
+}

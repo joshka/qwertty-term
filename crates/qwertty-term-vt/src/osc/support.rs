@@ -52,14 +52,17 @@ pub fn read_key_value<'a>(metadata: &'a str, sep: char, key: &str) -> Option<&'a
 /// past non-matching fields). Port of the shared shape in
 /// `context_signal.zig` `Field.read` (`context_signal.zig:137-195`) and
 /// `semantic_prompt.zig` `Option.read` (`semantic_prompt.zig:147-232`).
-pub fn read_semicolon_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
-    std::str::from_utf8(read_semicolon_bytes(raw.as_bytes(), key)?).ok()
-}
-
-/// Like [`read_semicolon_field`], for values that need not be UTF-8.
+///
+/// Values need not be UTF-8.
 pub fn read_semicolon_bytes<'a>(raw: &'a [u8], key: &str) -> Option<&'a [u8]> {
     raw.split(|b| *b == b';')
         .find_map(|field| field.strip_prefix(key.as_bytes())?.strip_prefix(b"="))
+}
+
+/// [`read_semicolon_bytes`] on text, so the ported tests can compare strings.
+#[cfg(test)]
+pub fn read_semicolon_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+    std::str::from_utf8(read_semicolon_bytes(raw.as_bytes(), key)?).ok()
 }
 
 #[cfg(test)]

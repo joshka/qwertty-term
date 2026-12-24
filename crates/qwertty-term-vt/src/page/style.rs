@@ -37,6 +37,7 @@ pub enum Underline {
 
 /// A source-tracked SGR color. Port of `style.zig` `Style.Color`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
 pub enum Color {
     #[default]
     None,
@@ -165,9 +166,17 @@ impl Style {
     /// Apply a single SGR attribute. Port of `Style.withAttribute`.
     #[must_use]
     pub fn with_attribute(mut self, attr: Attribute<'_>) -> Self {
+        self.apply(attr);
+        self
+    }
+
+    /// Apply a single SGR attribute in place. Copying the style for every
+    /// attribute is slow, because each copy reads what was just written.
+    #[inline]
+    pub(crate) fn apply(&mut self, attr: Attribute<'_>) {
         match attr {
             Attribute::Unknown(_) => {}
-            Attribute::Unset => return Self::default(),
+            Attribute::Unset => *self = Self::default(),
             Attribute::Bold => self.flags.bold = true,
             Attribute::ResetBold => {
                 self.flags.bold = false;
@@ -208,7 +217,6 @@ impl Style {
             Attribute::ResetFg => self.fg_color = Color::None,
             Attribute::ResetBg => self.bg_color = Color::None,
         }
-        self
     }
 
     /// True if this is the default style. Port of `Style.default`.

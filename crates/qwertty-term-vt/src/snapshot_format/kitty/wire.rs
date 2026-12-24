@@ -10,7 +10,6 @@ pub(super) fn take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8]> {
 
 pub(super) trait Wire: Sized {
     fn read(input: &mut &[u8]) -> Result<Self>;
-    #[cfg(test)]
     fn write(&self, out: &mut Vec<u8>);
 }
 
@@ -22,7 +21,6 @@ macro_rules! integer {
                 *input = rest;
                 Ok(Self::from_le_bytes(*bytes))
             }
-            #[cfg(test)]
             fn write(&self, out: &mut Vec<u8>) {
                 out.extend_from_slice(&self.to_le_bytes());
             }
@@ -44,7 +42,6 @@ macro_rules! fields {
             fn read(input:&mut &[u8]) -> Result<Self> {
                 Ok(Self { $($field: <$ty>::read(input)?,)+ })
             }
-            #[cfg(test)]
             fn write(&self,out:&mut Vec<u8>) { $(self.$field.write(out);)+ }
         }
     };

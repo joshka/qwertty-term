@@ -208,6 +208,10 @@ pub struct Config {
     /// [`Config::click_repeat_interval`].
     #[serde(rename = "click-repeat-interval")]
     pub click_repeat_interval: u32,
+    /// Whether OSC 8 links are underlined and open (upstream `link-osc8`). URLs in the text are
+    /// separate and always work.
+    #[serde(rename = "link-osc8")]
+    pub link_osc8: bool,
     /// Whether programs may write to the clipboard with OSC 52: `allow` (the default), `ask` or
     /// `deny` (upstream `clipboard-write`). Read with [`Config::clipboard_write`].
     #[serde(rename = "clipboard-write")]
@@ -464,6 +468,7 @@ impl Default for Config {
             selection_word_chars: None,
             click_repeat_interval: 0,
             // All clipboard-hardening keys default on (upstream defaults).
+            link_osc8: true,
             clipboard_write: None,
             clipboard_paste_protection: true,
             clipboard_paste_bracketed_safe: true,
@@ -1233,6 +1238,10 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # focus-follows-mouse = false
 # middle-click-action = "primary-paste"
 
+# Links that programs make with OSC 8 (default true). When false, they aren't
+# underlined and don't open. URLs in the text itself still do.
+# link-osc8 = true
+
 # Whether programs may write to the clipboard (OSC 52): "allow", "ask" or "deny".
 # Programs can never read it.
 # clipboard-write = "allow"
@@ -1601,6 +1610,7 @@ mod tests {
     fn default_config_is_empty() {
         let config = Config::default();
         assert!(!config.copy_on_select);
+        assert!(config.link_osc8);
         assert_eq!(config.theme, None);
         assert_eq!(config.font_size, None);
         assert_eq!(config.font_family, None);
@@ -2244,11 +2254,13 @@ mod tests {
         let toml = r#"
             theme = "Nord"
             copy-on-select = true
+            link-osc8 = false
             font-size = 16.5
             font-family = "JetBrainsMono Nerd Font Mono"
         "#;
         let config = parse(toml).unwrap();
         assert_eq!(config.theme.as_deref(), Some("Nord"));
+        assert!(!config.link_osc8);
         assert!(config.copy_on_select);
         assert_eq!(config.font_size, Some(16.5));
         assert_eq!(

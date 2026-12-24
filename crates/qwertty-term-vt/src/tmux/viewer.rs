@@ -1,63 +1,40 @@
-//! Headless tmux control-mode Viewer model (ADR 004 slice 5a / ADR 006).
+//! Headless tmux control mode viewer. Port of `terminal/tmux/viewer.zig` (Ghostty 1.1.0), extended
+//! with the commands that an app needs (ADR 004 and ADR 006).
 //!
-//! Port of the *pure, AppKit-free* core of Ghostty's
-//! `src/terminal/tmux/viewer.zig` (`2da015cd6`, ~2,283 LoC). A [`Viewer`] is a
-//! tmux control-mode client: it consumes the engine's decoded
-//! [`Notification`](qwertty_term_vt::tmux::Notification) stream (drained from
-//! `stream::TerminalHandler::take_tmux_notifications`), maintains the tmux
-//! **session → windows → panes** tree, owns a per-tmux-pane
-//! [`Terminal`](qwertty_term_vt::terminal::Terminal), routes `%output` bytes to
-//! the right pane, and emits [`Action`]s telling the caller what to do next
-//! (send a command to tmux, re-render surfaces, or tear down).
+//! A [`Viewer`] is a tmux control mode client. It consumes [`Notification`]s, keeps the session's
+//! windows and panes with a [`Terminal`] for each pane, and returns [`Action`]s that say what to do
+//! next. It has no UI: read the windows and panes from [`Viewer::windows`], [`Viewer::pane`] and
+//! [`Viewer::pane_rects`].
 //!
-//! This is the **testable core** of the native Viewer. It contains no AppKit,
-//! no `NSWindow`, no focus/resize wiring — that native half (slice 5b+) reads
-//! this model through its query accessors ([`Viewer::windows`],
-//! [`Viewer::pane`], [`Viewer::pane_rects`]) and maps tmux windows/panes to
-//! native tabs/splits. See ADR 006 for the tab/split UX mapping (PROPOSED) and
-//! the full slice breakdown.
+//! Create one on [`Notification::Enter`], pass every notification to [`Viewer::next`], and drop it
+//! after [`Action::Exit`].
 //!
-//! ## Lifecycle
+//! ## Differences from upstream
 //!
-//! The Viewer is created on [`Notification::Enter`] (the DCS `\ePtmux;` seam)
-//! and destroyed on [`Notification::Exit`] / when it becomes defunct, exactly
-//! as upstream's `stream_handler.zig` owns a `?*Viewer` keyed on the tmux
-//! enter/exit notifications. Between those, every notification is fed to
-//! [`Viewer::next`], which returns the actions to apply before the next input.
-//!
-//! ## Faithful vs deferred (slice 5a vs 5b)
-//!
-//! The notification **reducer**, the **command-queue** correlation state
-//! machine (`%begin`/`%end` block ↔ the command that triggered it), window/pane
-//! **tree** maintenance, **layout** application (pane geometry), and live
-//! **`%output`** routing are ported faithfully and unit-tested here.
-//!
-//! Applying a captured pane's *content* and *terminal state* to its
-//! `Terminal` is only partially done in 5a, to stay within the engine's public
-//! API (no engine-internal edits):
-//!
-//! - **`%output`** (the live path) is fed straight into the pane's stream —
-//!   faithful and the important case.
-//! - **`capture-pane` visible** content is fed into the pane's (primary) stream
-//!   so the initial screen is populated and queryable.
-//! - **`capture-pane` history** (scrollback) and **alternate-screen** captures
-//!   are correlated by the state machine but not yet written into the
-//!   `Terminal` — that needs a screen-history / alternate-screen write path
-//!   that is not part of the engine's public surface today (slice 5b).
-//! - **`list-panes` state** (cursor position/shape, terminal modes, scroll
-//!   region, tab stops) is parsed into a queryable [`PaneState`] but not yet
-//!   applied to the `Terminal`'s cursor/modes (slice 5b).
-//!
-//! These deferrals are behavioural refinements of an *already-correct* control
-//! flow; the divergences are documented so slice 5b can close them.
+//! - It resizes the terminals of existing panes when the layout changes, declares the client's
+//!   size, tracks the active pane, and sends input and window commands.
+//! - It decodes the escapes in `%output`. Upstream passes them to the terminal as they are.
+//! - For a pane on its alternate screen, tmux's plain `capture-pane` returns the alternate screen,
+//!   and `-a` returns the primary one. Upstream has them the other way around.
+//! - For a pane without history, tmux returns the first visible line as history. That line is
+//!   dropped.
+//! - It starts every captured line in the first column. tmux separates them with only a line feed,
+//!   which upstream passes on, so each line starts where the previous one ended.
+//! - It asks for the state of the panes in every window. Upstream only gets the current window's.
+//! - A pane whose state can't be parsed keeps its content. Upstream ends the session.
 
 use std::collections::VecDeque;
 
-use qwertty_term_vt::stream::{Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{Colors, Options, Terminal};
-use qwertty_term_vt::tmux::Notification;
-use qwertty_term_vt::tmux::layout::{Content, Layout};
-use qwertty_term_vt::tmux::output::{self, Value, Variable};
+use crate::csi::EraseDisplay;
+use crate::kitty::image::decode_png;
+use crate::modes::Mode;
+use crate::page::size::CellCountInt;
+use crate::screen::cursor::CursorStyle;
+use crate::stream::{Stream, TerminalHandler};
+use crate::terminal::{CellSize, Colors, Options, ScreenKey, Terminal, TerminalResize};
+use crate::tmux::control::{Notification, unescape_output};
+use crate::tmux::layout::{Content, Layout};
+use crate::tmux::output::{self, Value, Variable};
 
 #[cfg(test)]
 mod tests;
@@ -95,7 +72,6 @@ const LIST_PANES_VARS: &[Variable] = &[
     Variable::KeypadCursorFlag,
     Variable::OriginFlag,
     Variable::MouseAllFlag,
-    Variable::MouseAnyFlag,
     Variable::MouseButtonFlag,
     Variable::MouseStandardFlag,
     Variable::MouseUtf8Flag,
@@ -135,6 +111,10 @@ pub enum Action {
     /// (via [`Viewer::windows`]) against its native surfaces. Window IDs are
     /// stable for a Viewer's lifetime, matching tmux. Port of `Action.windows`.
     WindowsChanged,
+
+    /// The session's current window changed, for example by `select-window` in another client. The
+    /// window may not be in [`Viewer::windows`] yet. Port of `Action.active_window`.
+    ActiveWindow(usize),
 }
 
 /// A command the Viewer has sent to tmux and is waiting for a `%begin`/`%end`
@@ -245,7 +225,7 @@ impl Command {
                 format!("capture-pane -p -e -q {alt}-t %{id}\n").into_bytes()
             }
             Command::PaneState => {
-                let mut cmd = b"list-panes -F '".to_vec();
+                let mut cmd = b"list-panes -s -F '".to_vec();
                 cmd.extend_from_slice(&output::format(LIST_PANES_VARS, LIST_PANES_DELIM));
                 cmd.extend_from_slice(b"'\n");
                 cmd
@@ -342,10 +322,7 @@ pub struct PaneRect {
     pub height: usize,
 }
 
-/// Parsed `list-panes` state for a pane. A queryable snapshot; applying these
-/// to the pane's `Terminal` cursor/modes is slice 5b (see the module docs).
-/// Only the fields the native layer needs first are surfaced; the full
-/// `list-panes` line is still parsed so the response is consumed positionally.
+/// What `list-panes` last said about a pane. The rest of its state is only in the pane's terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PaneState {
     pub cursor_x: usize,
@@ -367,24 +344,169 @@ pub struct Pane {
     stream: Stream<TerminalHandler>,
     /// The most recent parsed `list-panes` state, if any.
     state: Option<PaneState>,
+    /// What was captured of a new pane, until its state arrives.
+    capture: Option<Capture>,
+    /// A cell in pixels, if the host has set it. Images need it.
+    cell_size: Option<CellSize>,
+}
+
+/// The captured contents of a pane, kept until we know which screen they belong to.
+#[derive(Default)]
+struct Capture {
+    history: Vec<u8>,
+    /// The screen in use.
+    visible: Vec<u8>,
+    /// The primary screen, if the pane is on its alternate screen.
+    saved: Vec<u8>,
+    /// The output after `visible`.
+    output: Vec<u8>,
 }
 
 impl Pane {
-    fn new(width: usize, height: usize, colors: &Colors) -> Pane {
+    fn new(id: usize, cols: CellCountInt, rows: CellCountInt, colors: &Colors) -> Pane {
+        // The app's palette, so that tmux panes look like any other.
+        let mut handler = TerminalHandler::new(new_terminal(cols, rows, colors));
+        // tmux answers the program's queries.
+        handler.set_write_pty_enabled(false);
         Pane {
-            // placeholder id; set by the caller.
-            id: 0,
-            stream: Stream::new(TerminalHandler::new(Terminal::new(Options {
-                cols: clamp_cells(width),
-                rows: clamp_cells(height),
-                // Seed the pane terminal with the app's configured palette/theme
-                // so tmux panes match ordinary shell panes instead of rendering
-                // on the engine default background (ADR 006 theme fix).
-                colors: colors.clone(),
-                ..Default::default()
-            }))),
+            id,
+            stream: Stream::new(handler),
             state: None,
+            capture: Some(Capture::default()),
+            cell_size: None,
         }
+    }
+
+    /// Set the size of a cell in pixels, for a pane that isn't drawn at the size given to
+    /// [`Viewer::set_cell_size`]. Upstream's viewer has no cell size, so it draws no images.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        let cell_size = Some(CellSize { width, height });
+        if self.cell_size != cell_size {
+            self.cell_size = cell_size;
+            let t = self.stream.terminal_mut();
+            t.width_px = u32::from(t.cols).saturating_mul(width);
+            t.height_px = u32::from(t.rows).saturating_mul(height);
+        }
+    }
+
+    /// Handle output that is no longer escaped. Returns what the program copied with OSC 52.
+    fn write(&mut self, data: &[u8]) -> Option<(u8, String)> {
+        self.stream.feed(data);
+        if let Some(capture) = &mut self.capture {
+            capture.output.extend_from_slice(data);
+        }
+        self.stream.handler.take_clipboard()
+    }
+
+    /// Port of `receivedPaneHistory`.
+    fn captured_history(&mut self, content: &[u8]) {
+        restore_history(&mut self.stream, content);
+        if let Some(capture) = &mut self.capture {
+            capture.history = content.to_vec();
+        }
+    }
+
+    /// Port of `receivedPaneVisible`.
+    fn captured_visible(&mut self, content: &[u8]) {
+        if let Some(capture) = &mut self.capture {
+            // tmux returns the first visible line as the history of a pane without any.
+            let first = content.split(|&b| b == b'\n').next().unwrap_or_default();
+            if !capture.history.is_empty() && capture.history == trim_ascii_ws(first) {
+                capture.history.clear();
+                clear_terminal(&mut self.stream);
+            }
+            capture.visible = content.to_vec();
+            capture.output.clear();
+        }
+        restore_screen(&mut self.stream, ScreenKey::Primary, content);
+    }
+
+    fn captured_saved(&mut self, content: &[u8]) {
+        if let Some(capture) = &mut self.capture {
+            capture.saved = content.to_vec();
+        }
+    }
+
+    /// Apply a line of `list-panes` output. Port of the loop body of `receivedPaneState`.
+    fn restore_state(&mut self, values: &[Value]) {
+        let state = PaneState {
+            cursor_x: usize_at(values, 1),
+            cursor_y: usize_at(values, 2),
+            cursor_visible: bool_at(values, 3),
+            cursor_shape: str_at(values, 4),
+            alternate_on: bool_at(values, 7),
+        };
+        // For a new pane on its alternate screen, that is what was captured as visible.
+        if let Some(capture) = self.capture.take()
+            && state.alternate_on
+        {
+            let stream = &mut self.stream;
+            clear_terminal(stream);
+            restore_history(stream, &capture.history);
+            restore_screen(stream, ScreenKey::Primary, &capture.saved);
+            // The program restores this cursor when it leaves the alternate screen.
+            let t = stream.terminal_mut();
+            set_cursor(t, usize_at(values, 8), usize_at(values, 9));
+            t.save_cursor();
+            restore_screen(stream, ScreenKey::Alternate, &capture.visible);
+            stream.feed_separate(&capture.output);
+            // `write` already returned what this output copied.
+            stream.handler.take_clipboard();
+        }
+
+        let t = self.stream.terminal_mut();
+        t.switch_screen(if state.alternate_on {
+            ScreenKey::Alternate
+        } else {
+            ScreenKey::Primary
+        });
+        set_cursor(t, state.cursor_x, state.cursor_y);
+        let style = &mut t.screen_mut().cursor.cursor_style;
+        match state.cursor_shape.as_str() {
+            "block" => *style = CursorStyle::Block,
+            "underline" => *style = CursorStyle::Underline,
+            "bar" => *style = CursorStyle::Bar,
+            // "default", or unknown.
+            _ => {}
+        }
+
+        for (index, mode) in [
+            (3, Mode::CursorVisible),
+            (6, Mode::CursorBlinking),
+            (10, Mode::Insert),
+            (11, Mode::Wraparound),
+            (12, Mode::KeypadKeys),
+            (13, Mode::CursorKeys),
+            (14, Mode::Origin),
+            (15, Mode::MouseEventAny),
+            (16, Mode::MouseEventButton),
+            (17, Mode::MouseEventNormal),
+            (18, Mode::MouseFormatUtf8),
+            (19, Mode::MouseFormatSgr),
+            (20, Mode::FocusEvent),
+            (21, Mode::BracketedPaste),
+        ] {
+            t.modes.set(mode, bool_at(values, index));
+        }
+
+        let cells = |i| CellCountInt::try_from(usize_at(values, i));
+        if let (Ok(top), Ok(bottom)) = (cells(22), cells(23))
+            && top < bottom
+            && bottom < t.rows
+        {
+            t.scrolling_region.top = top;
+            t.scrolling_region.bottom = bottom;
+        }
+
+        t.tabstops.reset(0);
+        for tab in str_at(values, 24).split(',') {
+            if let Ok(col) = tab.parse::<usize>()
+                && col < usize::from(t.cols)
+            {
+                t.tabstops.set(col);
+            }
+        }
+        self.state = Some(state);
     }
 
     /// The engine terminal for this pane (for the renderer / snapshotting).
@@ -403,14 +525,16 @@ impl Pane {
     /// window resize changes it, the terminal must follow so its content reflows
     /// to the new geometry — otherwise it stays frozen at its create-time size
     /// (the "contents don't resize" bug). No-op if unchanged.
-    fn resize(&mut self, width: usize, height: usize) {
-        let (w, h) = (clamp_cells(width), clamp_cells(height));
+    fn resize(&mut self, cols: CellCountInt, rows: CellCountInt) {
         let t = self.stream.terminal_mut();
-        let pages = &t.screen().pages;
-        if pages.cols() == w && pages.rows() == h {
-            return;
+        if (t.cols, t.rows) != (cols, rows) {
+            // tmux never sends a zero dimension, the only error.
+            let _ = t.resize_with(TerminalResize {
+                cols,
+                rows,
+                cell_size_px: self.cell_size,
+            });
         }
-        t.resize(w, h);
     }
 
     /// The most recent parsed `list-panes` state, if captured.
@@ -463,6 +587,10 @@ pub struct Viewer {
     /// (avoids redundant traffic and a resize<->%layout-change loop).
     client_size: Option<(usize, usize)>,
     last_refresh: Option<(usize, usize)>,
+    /// A cell in pixels, for new panes.
+    cell_size: Option<CellSize>,
+    /// The last text that a program in a pane copied with OSC 52.
+    clipboard: Option<(u8, String)>,
 }
 
 impl Default for Viewer {
@@ -487,6 +615,8 @@ impl Viewer {
             active_pane: None,
             client_size: None,
             last_refresh: None,
+            cell_size: None,
+            clipboard: None,
         }
     }
 
@@ -527,6 +657,21 @@ impl Viewer {
     /// to push a change.
     pub fn set_client_size(&mut self, width: usize, height: usize) {
         self.client_size = Some((width, height));
+    }
+
+    /// Set the size of a cell in pixels, for every pane and for those still to come.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.cell_size = Some(CellSize { width, height });
+        for pane in &mut self.panes {
+            pane.set_cell_size(width, height);
+        }
+    }
+
+    /// Take the last text that a program in any pane copied with OSC 52: the clipboard's kind and
+    /// the data, still in base64. tmux doesn't handle it for a control client, and upstream's
+    /// viewer ignores it.
+    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
+        self.clipboard.take()
     }
 
     /// Push a new control-client size to tmux (`refresh-client -C`). Returns the
@@ -654,12 +799,13 @@ impl Viewer {
             Notification::Enter => {}
             Notification::Exit => return self.defunct(),
 
-            Notification::BlockEnd(content) => {
-                self.received_command_output(&mut actions, &content);
-                command_consumed = true;
-            }
-            Notification::BlockErr(content) => {
-                self.received_command_output(&mut actions, &content);
+            Notification::BlockEnd(content) | Notification::BlockErr(content) => {
+                if self
+                    .received_command_output(&mut actions, &content)
+                    .is_err()
+                {
+                    return self.defunct();
+                }
                 command_consumed = true;
             }
 
@@ -675,7 +821,12 @@ impl Viewer {
             Notification::LayoutChange {
                 window_id, layout, ..
             } => {
-                self.layout_changed(&mut actions, window_id, &layout);
+                if self
+                    .layout_changed(&mut actions, window_id, &layout)
+                    .is_err()
+                {
+                    return self.defunct();
+                }
             }
 
             Notification::WindowAdd { .. } => {
@@ -688,6 +839,16 @@ impl Viewer {
                 // Ctrl-D'd → `%unlinked-window-close`). Refresh the window list
                 // so the reconcile drops the vanished window's tab (I3 / gap 3).
                 self.command_queue.push_back(Command::ListWindows);
+            }
+
+            // tmux tells every client about every session.
+            Notification::SessionWindowChanged {
+                session_id,
+                window_id,
+            } => {
+                if session_id == self.session_id {
+                    actions.push(Action::ActiveWindow(window_id));
+                }
             }
 
             // The active pane changed (ADR 006 slice 5e — focus sync). Unlike
@@ -885,14 +1046,18 @@ impl Viewer {
 
     // ---- command responses -------------------------------------------------
 
-    fn received_command_output(&mut self, actions: &mut Vec<Action>, content: &[u8]) {
+    fn received_command_output(
+        &mut self,
+        actions: &mut Vec<Action>,
+        content: &[u8],
+    ) -> Result<(), InvalidLayout> {
         let Some(command) = self.command_queue.pop_front() else {
             // Unexpected block output with no pending command; ignore.
-            return;
+            return Ok(());
         };
 
         match command {
-            Command::ListWindows => self.received_list_windows(actions, content),
+            Command::ListWindows => self.received_list_windows(actions, content)?,
             Command::PaneState => self.received_pane_state(content),
             Command::PaneHistory { id, alternate } => {
                 self.received_pane_history(id, alternate, content)
@@ -914,17 +1079,8 @@ impl Viewer {
             | Command::SelectPane { .. }
             | Command::ResizePane { .. }
             | Command::RefreshClient { .. } => {}
-            // Window-removing writes (kill-pane / kill-window): tmux signals the
-            // removal of the *last* pane of a window (or a whole window) with
-            // `%window-close` / `%unlinked-window-close`, which the control-mode
-            // decoder does NOT surface as a notification (verified against tmux
-            // 3.7b: a non-last window close emits only `%unlinked-window-close`
-            // + `%session-window-changed`, both undecoded). So a native tab would
-            // linger after its tmux window is gone. Because *we* initiated this
-            // write, we can close the loop app-side: queue a `list-windows`
-            // refresh so the reconcile drops the now-missing window's tab (I1/I3).
-            // A kill-pane that only removed a non-last pane already got a
-            // `%layout-change`; the extra refresh is an idempotent no-op there.
+            // tmux also reports a closed window, which refreshes the list too. Asking for it here
+            // doesn't depend on that, and changes nothing if the pane wasn't the window's last.
             Command::KillPane { .. } | Command::KillWindow { .. } => {
                 self.command_queue.push_back(Command::ListWindows);
             }
@@ -933,6 +1089,7 @@ impl Viewer {
             // `%exit` drives teardown (`Notification::Exit`).
             Command::DetachClient => {}
         }
+        Ok(())
     }
 
     fn received_tmux_version(&mut self, content: &[u8]) {
@@ -950,171 +1107,113 @@ impl Viewer {
         }
     }
 
-    fn received_list_windows(&mut self, actions: &mut Vec<Action>, content: &[u8]) {
+    fn received_list_windows(
+        &mut self,
+        actions: &mut Vec<Action>,
+        content: &[u8],
+    ) -> Result<(), InvalidLayout> {
         let mut windows: Vec<Window> = Vec::new();
         for line_raw in content.split(|&b| b == b'\n') {
             let line = trim_ascii_ws(line_raw);
             if line.is_empty() {
                 continue;
             }
-            let values = match output::parse_format(LIST_WINDOWS_VARS, line, LIST_WINDOWS_DELIM) {
-                Ok(v) => v,
-                // A malformed line aborts the whole refresh (upstream returns
-                // the error); keep the prior window state.
-                Err(_) => return,
-            };
-            let (
-                Some(&Value::Usize(window_id)),
-                Some(&Value::Usize(width)),
-                Some(&Value::Usize(height)),
-            ) = (values.get(1), values.get(2), values.get(3))
+            let values = output::parse_format(LIST_WINDOWS_VARS, line, LIST_WINDOWS_DELIM)
+                .map_err(|_| InvalidLayout)?;
+            let [
+                _,
+                Value::Usize(id),
+                Value::Usize(width),
+                Value::Usize(height),
+                Value::Str(layout),
+            ] = &values[..]
             else {
-                return;
-            };
-            let Some(Value::Str(layout_str)) = values.get(4) else {
-                return;
-            };
-            let layout = match Layout::parse_with_checksum(layout_str) {
-                Ok(l) => l,
-                Err(_) => return,
+                return Err(InvalidLayout);
             };
             windows.push(Window {
-                id: window_id,
-                width,
-                height,
-                layout,
+                id: *id,
+                width: *width,
+                height: *height,
+                layout: Layout::parse_with_checksum(layout).map_err(|_| InvalidLayout)?,
             });
         }
-
-        // Signal the caller, then sync panes against the new window set.
+        self.sync_layouts(windows)?;
         actions.push(Action::WindowsChanged);
-        self.sync_layouts(windows);
+        Ok(())
     }
 
     fn received_pane_state(&mut self, content: &[u8]) {
-        for line_raw in content.split(|&b| b == b'\n') {
-            let line = trim_ascii_ws(line_raw);
-            if line.is_empty() {
-                continue;
+        for line in content.split(|&b| b == b'\n').map(trim_ascii_ws) {
+            if let Ok(values) = output::parse_format(LIST_PANES_VARS, line, LIST_PANES_DELIM)
+                && let Some(pane) = self.pane_mut(usize_at(&values, 0))
+            {
+                pane.restore_state(&values);
             }
-            let Ok(values) = output::parse_format(LIST_PANES_VARS, line, LIST_PANES_DELIM) else {
-                // Malformed line; skip it (non-fatal for the rest).
-                continue;
-            };
-            let Some(&Value::Usize(pane_id)) = values.first() else {
-                continue;
-            };
-            let state = PaneState {
-                cursor_x: usize_at(&values, 1),
-                cursor_y: usize_at(&values, 2),
-                cursor_visible: bool_at(&values, 3),
-                cursor_shape: str_at(&values, 4),
-                alternate_on: bool_at(&values, 7),
-            };
-            if let Some(pane) = self.panes.iter_mut().find(|p| p.id == pane_id) {
-                // Apply the cursor state on attach: the capture sets the pane's
-                // content but not its cursor, so without this the cursor sits
-                // wherever the captured text ended (usually the wrong cell) until
-                // live %output refines it. Primary screen only — the alternate
-                // screen isn't populated yet (slice 5b), so leave it be.
-                if !state.alternate_on {
-                    // DECSCUSR shape: block=2, underline=4, bar=6, default=0.
-                    let shape = match state.cursor_shape.as_str() {
-                        "block" => 2,
-                        "underline" => 4,
-                        "bar" => 6,
-                        _ => 0,
-                    };
-                    let vis = if state.cursor_visible {
-                        "\x1b[?25h"
-                    } else {
-                        "\x1b[?25l"
-                    };
-                    let seq = format!(
-                        "\x1b[{};{}H\x1b[{} q{}",
-                        state.cursor_y + 1,
-                        state.cursor_x + 1,
-                        shape,
-                        vis,
-                    );
-                    pane.stream.feed(seq.as_bytes());
-                }
-                pane.state = Some(state);
-            }
+        }
+        // This was the last command for every pane captured so far. If one is missing, then it
+        // keeps what was applied already.
+        for pane in &mut self.panes {
+            pane.capture = None;
         }
     }
 
     fn received_pane_history(&mut self, id: usize, alternate: bool, content: &[u8]) {
-        // Primary-screen scrollback: feed the captured history (the region ABOVE
-        // the visible area — `capture-pane -S - -E -1`) into the pane stream so
-        // it builds the pane's scrollback. It is queued before the visible
-        // capture, so the visible content, fed next, lands as the active area —
-        // no duplication. Without this, attaching to a session shows no
-        // pre-existing scrollback (you could only scroll into %output-fed lines).
-        // The alternate screen has no scrollback; its history is a no-op.
-        if alternate {
-            return;
-        }
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
-            pane.stream.feed(content);
+        // The alternate screen has no history.
+        if !alternate && let Some(pane) = self.pane_mut(id) {
+            pane.captured_history(content);
         }
     }
 
     fn received_pane_visible(&mut self, id: usize, alternate: bool, content: &[u8]) {
-        // Only the primary-screen visible capture is applied in 5a. The
-        // alternate screen needs an explicit screen switch (slice 5b).
-        if alternate {
-            return;
-        }
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
-            pane.stream.feed(content);
+        if let Some(pane) = self.pane_mut(id) {
+            if alternate {
+                pane.captured_saved(content);
+            } else {
+                pane.captured_visible(content);
+            }
         }
     }
 
     fn received_output(&mut self, id: usize, data: &[u8]) {
-        // The live path: route the pane's bytes straight into its terminal.
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.id == id) {
-            pane.stream.feed(data);
+        if let Some(pane) = self.pane_mut(id)
+            && let Some(copied) = pane.write(&unescape_output(data))
+        {
+            self.clipboard = Some(copied);
         }
-        // Output for an untracked pane is dropped (matches upstream).
     }
 
     // ---- layout / pane syncing ---------------------------------------------
 
-    fn layout_changed(&mut self, actions: &mut Vec<Action>, window_id: usize, layout_str: &[u8]) {
-        if !self.windows.iter().any(|w| w.id == window_id) {
+    fn layout_changed(
+        &mut self,
+        actions: &mut Vec<Action>,
+        window_id: usize,
+        layout: &[u8],
+    ) -> Result<(), InvalidLayout> {
+        let mut windows = self.windows.clone();
+        let Some(window) = windows.iter_mut().find(|w| w.id == window_id) else {
             // Layout change for a window we don't know about; ignore.
-            return;
-        }
-        let layout = match Layout::parse_with_checksum(layout_str) {
-            Ok(l) => l,
-            // Upstream becomes defunct on a parse failure here.
-            Err(_) => {
-                self.state = State::Defunct;
-                actions.push(Action::Exit);
-                return;
-            }
+            return Ok(());
         };
-        if let Some(window) = self.windows.iter_mut().find(|w| w.id == window_id) {
-            window.layout = layout;
-        }
-
-        // The window set is unchanged (same ids), but panes may be added/removed.
+        window.layout = Layout::parse_with_checksum(layout).map_err(|_| InvalidLayout)?;
+        self.sync_layouts(windows)?;
         actions.push(Action::WindowsChanged);
-        let windows = self.windows.clone();
-        self.sync_layouts(windows);
+        Ok(())
     }
 
     /// Rebuild the pane set from the given windows' layouts: reuse existing
     /// panes (preserving their terminals), create panes for new ids, drop
     /// removed ones, and queue capture commands for the additions. Port of
     /// `syncLayouts` + `initLayout`.
-    fn sync_layouts(&mut self, windows: Vec<Window>) {
+    ///
+    /// Any program in the terminal can send a layout, so a pane may have a size that no terminal
+    /// can have. That is an error, and ends the session.
+    fn sync_layouts(&mut self, windows: Vec<Window>) -> Result<(), InvalidLayout> {
         // Collect the (id, width, height) of every pane leaf across all windows,
         // in layout order, de-duplicated (first occurrence wins).
-        let mut leaves: Vec<(usize, usize, usize)> = Vec::new();
+        let mut leaves = Vec::new();
         for w in &windows {
-            collect_leaves(&w.layout, &mut leaves);
+            collect_leaves(&w.layout, &mut leaves)?;
         }
 
         // Which ids are new (not currently tracked)?
@@ -1137,8 +1236,10 @@ impl Viewer {
                 pane.resize(*width, *height);
                 rebuilt.push(pane);
             } else {
-                let mut pane = Pane::new(*width, *height, &self.colors);
-                pane.id = *id;
+                let mut pane = Pane::new(*id, *width, *height, &self.colors);
+                if let Some(cell) = self.cell_size {
+                    pane.set_cell_size(cell.width, cell.height);
+                }
                 rebuilt.push(pane);
             }
         }
@@ -1169,6 +1270,7 @@ impl Viewer {
         }
 
         self.windows = windows;
+        Ok(())
     }
 
     /// Handle `%session-changed` in steady state: completely reset, emit an
@@ -1208,21 +1310,30 @@ impl Viewer {
     }
 }
 
-/// Recursively collect every pane leaf's (id, width, height), first-occurrence
-/// wins. Port of `initLayout`'s recursion (geometry-only).
-fn collect_leaves(layout: &Layout, out: &mut Vec<(usize, usize, usize)>) {
+/// tmux sent windows that can't be parsed, or a pane that doesn't fit a terminal.
+struct InvalidLayout;
+
+/// A pane's ID, width and height.
+type Leaf = (usize, CellCountInt, CellCountInt);
+
+/// Collect every pane once. Port of the recursion in `initLayout`.
+fn collect_leaves(layout: &Layout, out: &mut Vec<Leaf>) -> Result<(), InvalidLayout> {
     match &layout.content {
         Content::Pane(id) => {
-            if !out.iter().any(|(existing, _, _)| existing == id) {
-                out.push((*id, layout.width, layout.height));
+            // Parsing already rejected zero.
+            let cells = |n| CellCountInt::try_from(n).map_err(|_| InvalidLayout);
+            let leaf = (*id, cells(layout.width)?, cells(layout.height)?);
+            if !out.iter().any(|(existing, ..)| existing == id) {
+                out.push(leaf);
             }
         }
         Content::Horizontal(children) | Content::Vertical(children) => {
             for child in children {
-                collect_leaves(child, out);
+                collect_leaves(child, out)?;
             }
         }
     }
+    Ok(())
 }
 
 /// Recursively collect every pane leaf's absolute rect.
@@ -1243,11 +1354,73 @@ fn collect_pane_rects(layout: &Layout, out: &mut Vec<PaneRect>) {
     }
 }
 
-/// Clamp a layout dimension (cells, `usize`) into the engine's `CellCountInt`
-/// (`u16`), keeping at least 1 (a zero-dimension terminal is invalid). tmux
-/// dimensions are small in practice; this guards adversarial input.
-fn clamp_cells(n: usize) -> u16 {
-    n.clamp(1, u16::MAX as usize) as u16
+/// Start over with an empty terminal.
+fn clear_terminal(stream: &mut Stream<TerminalHandler>) {
+    let t = stream.terminal_mut();
+    let (width_px, height_px) = (t.width_px, t.height_px);
+    *t = new_terminal(t.cols, t.rows, &t.colors);
+    t.width_px = width_px;
+    t.height_px = height_px;
+}
+
+fn new_terminal(cols: CellCountInt, rows: CellCountInt, colors: &Colors) -> Terminal {
+    let mut t = Terminal::new(Options {
+        cols,
+        rows,
+        colors: colors.clone(),
+        ..Default::default()
+    });
+    // Images from files and shared memory stay off: tmux can be running on another machine.
+    t.screen_mut().kitty_images.png_decoder = Some(decode_png);
+    t
+}
+
+/// Write lines into the scrollback, leaving the primary screen empty.
+fn restore_history(stream: &mut Stream<TerminalHandler>, content: &[u8]) {
+    stream.terminal_mut().switch_screen(ScreenKey::Primary);
+    feed_capture(stream, content);
+    let t = stream.terminal_mut();
+    if !content.is_empty() {
+        t.carriage_return();
+        for _ in 0..t.rows {
+            t.index();
+        }
+    }
+    t.set_cursor_pos(1, 1);
+}
+
+/// Switch to a screen and replace its contents.
+fn restore_screen(stream: &mut Stream<TerminalHandler>, key: ScreenKey, content: &[u8]) {
+    let t = stream.terminal_mut();
+    t.switch_screen(key);
+    t.erase_display(EraseDisplay::Complete, false);
+    t.set_cursor_pos(1, 1);
+    feed_capture(stream, content);
+}
+
+/// Write captured lines at the cursor, and don't leave their colors set. tmux separates them with
+/// a line feed only, which on its own doesn't go back to the first column.
+fn feed_capture(stream: &mut Stream<TerminalHandler>, content: &[u8]) {
+    let mut lines = Vec::with_capacity(content.len());
+    for &byte in content {
+        if byte == b'\n' {
+            lines.push(b'\r');
+        }
+        lines.push(byte);
+    }
+    lines.extend_from_slice(b"\x1b[m");
+    stream.feed_separate(&lines);
+}
+
+/// Move the cursor, if tmux gave a position on the screen. It sends the largest `u32` if there is
+/// none, and the number of columns if the next character wraps.
+fn set_cursor(t: &mut Terminal, x: usize, y: usize) {
+    let (cols, rows) = (usize::from(t.cols), usize::from(t.rows));
+    if x <= cols && y < rows {
+        let screen = t.screen_mut();
+        screen.cursor_absolute(x.min(cols - 1) as CellCountInt, y as CellCountInt);
+        screen.cursor.pending_wrap = x == cols;
+    }
 }
 
 /// Trim leading/trailing ASCII whitespace (space, tab, CR, LF) — mirrors

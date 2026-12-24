@@ -1,0 +1,5 @@
+# Cases that differ from the reference. Lines should only ever be removed.
+# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
+# aspect	lane	fingerprint	case
+dirty	output	90f2552d5392abb4	655
+dirty	output	7ce1bfc29349a960	683

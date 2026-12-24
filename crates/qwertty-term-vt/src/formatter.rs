@@ -307,6 +307,8 @@ impl PinMap {
 pub struct Output {
     bytes: Vec<u8>,
     pin_map: Option<PinMap>,
+    /// Some of the bytes that a program sent aren't UTF-8. All other text is encoded here.
+    invalid_utf8: bool,
 }
 
 impl Output {
@@ -320,6 +322,7 @@ impl Output {
         Output {
             bytes: Vec::new(),
             pin_map: Some(PinMap::default()),
+            invalid_utf8: false,
         }
     }
 
@@ -339,8 +342,20 @@ impl Output {
     }
 
     fn into_string(self) -> String {
-        String::from_utf8(self.bytes)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+        if self.invalid_utf8 {
+            return String::from_utf8_lossy(&self.bytes).into_owned();
+        }
+        debug_assert!(std::str::from_utf8(&self.bytes).is_ok());
+        // SAFETY: `write_codepoint` and `write_text` only write whole characters, `emit!` writes
+        // strings, and the literals are ASCII. Everything else goes through `put_raw`, which found
+        // no invalid bytes. Checking all of it again takes a third of the time for wide text.
+        unsafe { String::from_utf8_unchecked(self.bytes) }
+    }
+
+    /// Write bytes that a program sent, which can be anything.
+    fn put_raw(&mut self, bytes: &[u8]) {
+        self.invalid_utf8 |= std::str::from_utf8(bytes).is_err();
+        self.bytes.extend_from_slice(bytes);
     }
 
     /// Map every byte written since the last mapped one to `pin`.
@@ -713,7 +728,23 @@ impl<'a> PageFormatter<'a> {
         let mut consumed = run.cells.len();
         out.bytes.reserve(run.cells.len());
 
-        for (i, cell) in run.cells.iter().enumerate() {
+        // Most cells are text in the current style. Only the others need the checks below.
+        let fast = EMIT != HTML && out.pin_map.is_none() && !(LINKS && run.link.is_some());
+        let fast_style = styled.then_some(run.style_id);
+        let spaces = styled || !self.opts.trim;
+
+        let mut next = 0;
+        while next < run.cells.len() {
+            if fast && pending == 0 {
+                next += write_text(&mut out.bytes, &run.cells[next..], fast_style, spaces);
+                if next == run.cells.len() {
+                    break;
+                }
+            }
+            let i = next;
+            let cell = &run.cells[i];
+            next += 1;
+
             if matches!(cell.wide(), Wide::SpacerHead | Wide::SpacerTail) {
                 continue;
             }
@@ -934,7 +965,7 @@ impl<'a> PageFormatter<'a> {
             (entry_id, entry.uri.slice(base))
         };
         if EMIT == VT {
-            write_link_vt(&mut out.bytes, entry_id, uri);
+            write_link_vt(out, entry_id, uri);
         } else {
             write_link_html(&mut out.bytes, uri);
         }
@@ -987,6 +1018,40 @@ fn same_background(a: &Cell, b: &Cell) -> bool {
         }
 }
 
+/// Write cells for as long as they are visible text without a link or grapheme cluster, and have
+/// this style if there is one. Spaces count if `spaces` is set. Returns how many cells that was.
+fn write_text(out: &mut Vec<u8>, cells: &[Cell], style_id: Option<u32>, spaces: bool) -> usize {
+    let first = u32::from(' ') + u32::from(!spaces);
+    let (mask, expected) = Cell::plain_text_bits(style_id);
+    out.reserve(cells.len() * 4);
+    let mut len = out.len();
+    let mut consumed = cells.len();
+    for (i, cell) in cells.iter().enumerate() {
+        if cell.cval() & mask != expected {
+            consumed = i;
+            break;
+        }
+        if cell.is_spacer() {
+            continue;
+        }
+        let cp = cell.codepoint();
+        if cp < first {
+            consumed = i;
+            break;
+        }
+        let c = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
+        let mut bytes = [0; 4];
+        let char_len = c.encode_utf8(&mut bytes).len();
+        // SAFETY: there is room for 4 bytes for each cell, and `len` grew by at most that for each
+        // one before.
+        unsafe { out.as_mut_ptr().add(len).cast::<[u8; 4]>().write(bytes) };
+        len += char_len;
+    }
+    // SAFETY: all bytes up to `len` were written.
+    unsafe { out.set_len(len) };
+    consumed
+}
+
 /// Port of `PageFormatter.writeCodepoint`.
 #[inline]
 fn write_codepoint<const EMIT: u8>(out: &mut Vec<u8>, cp: u32) {
@@ -1006,20 +1071,25 @@ fn write_codepoint<const EMIT: u8>(out: &mut Vec<u8>, cp: u32) {
         out.push(cp as u8);
     } else {
         let c = char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER);
-        out.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+        let mut bytes = [0; 4];
+        let len = out.len() + c.encode_utf8(&mut bytes).len();
+        // Copying a fixed size and cutting it is much faster than a call to `memcpy` for 2 to 4
+        // bytes.
+        out.extend_from_slice(&bytes);
+        out.truncate(len);
     }
 }
 
 /// Write an OSC 8 sequence that opens a hyperlink.
-fn write_link_vt(out: &mut Vec<u8>, id: Option<&[u8]>, uri: &[u8]) {
-    out.extend_from_slice(b"\x1b]8;");
+fn write_link_vt(out: &mut Output, id: Option<&[u8]>, uri: &[u8]) {
+    out.bytes.extend_from_slice(b"\x1b]8;");
     if let Some(id) = id {
-        out.extend_from_slice(b"id=");
-        out.extend_from_slice(id);
+        out.bytes.extend_from_slice(b"id=");
+        out.put_raw(id);
     }
-    out.push(b';');
-    out.extend_from_slice(uri);
-    out.extend_from_slice(b"\x1b\\");
+    out.bytes.push(b';');
+    out.put_raw(uri);
+    out.bytes.extend_from_slice(b"\x1b\\");
 }
 
 /// Write an `<a>` tag. A URI that isn't allowed as a link target is replaced by
@@ -1332,9 +1402,8 @@ impl<'a> ScreenFormatter<'a> {
         if self.extra.cursor {
             self.write_cursor(out);
         }
-        let out = &mut out.bytes;
         if self.extra.style {
-            write_style_vt(out, &cursor.style, None);
+            write_style_vt(&mut out.bytes, &cursor.style, None);
         }
         if self.extra.hyperlink
             && let Some(link) = &cursor.hyperlink
@@ -1342,16 +1411,16 @@ impl<'a> ScreenFormatter<'a> {
             write_link_vt(out, link.explicit_id(), &link.uri);
         }
         if self.extra.protection && cursor.protected {
-            out.extend_from_slice(b"\x1b[1\"q");
+            out.bytes.extend_from_slice(b"\x1b[1\"q");
         }
         if self.extra.kitty_keyboard {
             let flags = self.screen.kitty_keyboard.current().int();
             if flags != 0 {
-                emit!(*out, "\x1b[={flags};1u");
+                emit!(out.bytes, "\x1b[={flags};1u");
             }
         }
         if self.extra.charsets {
-            write_charsets(out, &self.screen.charset);
+            write_charsets(&mut out.bytes, &self.screen.charset);
         }
     }
 
@@ -1503,7 +1572,7 @@ impl<'a> TerminalFormatter<'a> {
             }
             if extra.pwd && !t.pwd.is_empty() {
                 out.bytes.extend_from_slice(b"\x1b]7;");
-                out.bytes.extend_from_slice(&t.pwd);
+                out.put_raw(&t.pwd);
                 // 1.1.0 also prints the terminator of its stored string. Parsers ignore a NUL here.
                 out.bytes.push(0);
                 out.bytes.extend_from_slice(b"\x1b\\");

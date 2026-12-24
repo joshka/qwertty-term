@@ -140,7 +140,7 @@ impl ProgramStatusKind {
 pub struct ProgramStatusReport {
     pub state: ProgramState,
     /// Everything after `7501;`, already validated.
-    data: String,
+    data: Vec<u8>,
 }
 
 impl ProgramStatusReport {
@@ -148,13 +148,13 @@ impl ProgramStatusReport {
     pub fn clear() -> Self {
         Self {
             state: ProgramState::Clear,
-            data: String::new(),
+            data: Vec::new(),
         }
     }
 
     fn last(&self, key: &'static str) -> Option<&str> {
         // Allowed value bytes are all ASCII.
-        std::str::from_utf8(last_value(key, self.data.as_bytes())?).ok()
+        std::str::from_utf8(last_value(key, &self.data)?).ok()
     }
 
     /// The record this report is about. Without it, the report is about the
@@ -234,7 +234,7 @@ pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
     Some(Command::ProgramStatus(ProgramStatus::Report(
         ProgramStatusReport {
             state,
-            data: String::from_utf8_lossy(data).into_owned(),
+            data: data.to_vec(),
         },
     )))
 }

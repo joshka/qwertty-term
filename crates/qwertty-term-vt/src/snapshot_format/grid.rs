@@ -8,19 +8,16 @@ use crate::color::Rgb;
 use crate::page::hyperlink::{HyperlinkSet, LinkKey};
 use crate::page::style::{Style, StyleSet};
 use crate::page::{self, ContentTag, SemanticContent, SemanticPrompt, Wide};
-use crate::pagelist::Direction;
-use crate::point::{Point, Tag};
 use crate::screen::Screen;
 
-#[cfg(test)]
 mod encode;
-#[cfg(test)]
 pub(super) use encode::encode;
 mod packing;
+mod restore;
+pub(super) use restore::{Budget, native, prepend};
 mod tables;
 use packing::Packing;
 pub(super) use tables::{decode_link, decode_style};
-#[cfg(test)]
 pub(super) use tables::{encode_link, encode_style};
 
 /// A blank codepoint (NUL) is distinct from a printed space and from a
@@ -75,6 +72,15 @@ impl Row {
         }
     }
 
+    /// Whether the row or any of its cells is marked as a shell prompt.
+    pub(super) fn has_prompt(&self) -> bool {
+        self.semantic_prompt != SemanticPrompt::None
+            || self
+                .cells
+                .iter()
+                .any(|cell| cell.semantic_content == SemanticContent::Prompt)
+    }
+
     fn valid_width(&self, x: usize) -> bool {
         match self.cells[x].wide {
             Wide::Narrow => true,
@@ -88,79 +94,83 @@ impl Row {
     }
 }
 
-pub(super) fn capture(screen: &Screen) -> Vec<Row> {
-    let mut iter = screen.pages.row_iterator(
-        Direction::RightDown,
-        Point::new(Tag::Screen, Default::default()),
-        None,
-    );
+pub(super) fn capture(screen: &Screen) -> (Vec<Row>, Vec<u16>) {
+    let mut node = screen.pages.head_node();
+    let mut lengths = Vec::new();
     let mut rows = Vec::new();
-    let mut links = HashMap::new();
-    // SAFETY: the immutable screen keeps each pin, row and its page tables
-    // alive. No references into a page escape this walk.
+    // SAFETY: the borrowed screen owns this entire list. The guard keeps a
+    // decompressed page alive through its last row. Only owned values escape.
     unsafe {
-        while let Some(pin) = iter.next() {
-            let (row, _) = pin.row_and_cell();
-            let page = screen.pages.node_data(pin.node);
-            let cols = page.size.cols;
-            let slice = &*page.get_cells(row);
-            let count = slice
-                .iter()
-                .rposition(|c| !c.is_zero())
-                .map_or(0, |x| x + 1);
-            let mut cells = Vec::with_capacity(count);
-            for c in &slice[..count] {
-                let content = match c.content_tag() {
-                    ContentTag::Codepoint | ContentTag::CodepointGrapheme => Content::Codepoint(
-                        char::from_u32(c.codepoint()).unwrap_or(char::REPLACEMENT_CHARACTER),
-                    ),
-                    ContentTag::BgColorPalette => Content::Palette(c.color_palette()),
-                    ContentTag::BgColorRgb => {
-                        let (r, g, b) = c.color_rgb();
-                        Content::Rgb(Rgb::new(r, g, b))
+        while !node.is_null() {
+            let page = (*node).preserved_page();
+            lengths.push(page.size.rows);
+            let mut links = HashMap::new();
+            for y in 0..usize::from(page.size.rows) {
+                let row = page.get_row(y);
+                let cols = page.size.cols;
+                let slice = &*page.get_cells(row);
+                let count = slice
+                    .iter()
+                    .rposition(|c| !c.is_zero())
+                    .map_or(0, |x| x + 1);
+                let mut cells = Vec::with_capacity(count);
+                for c in &slice[..count] {
+                    let content = match c.content_tag() {
+                        ContentTag::Codepoint | ContentTag::CodepointGrapheme => {
+                            Content::Codepoint(
+                                char::from_u32(c.codepoint())
+                                    .unwrap_or(char::REPLACEMENT_CHARACTER),
+                            )
+                        }
+                        ContentTag::BgColorPalette => Content::Palette(c.color_palette()),
+                        ContentTag::BgColorRgb => {
+                            let (r, g, b) = c.color_rgb();
+                            Content::Rgb(Rgb::new(r, g, b))
+                        }
+                    };
+                    let mut graphemes = Vec::new();
+                    if c.content_tag() == ContentTag::CodepointGrapheme
+                        && let Some(slice) = page.lookup_grapheme(c)
+                    {
+                        graphemes.extend((&*slice).iter().copied().filter_map(char::from_u32));
                     }
-                };
-                let mut graphemes = Vec::new();
-                if c.content_tag() == ContentTag::CodepointGrapheme
-                    && let Some(slice) = page.lookup_grapheme(c)
-                {
-                    graphemes.extend((&*slice).iter().copied().filter_map(char::from_u32));
+                    let style = if c.style_id() == 0 {
+                        Style::default()
+                    } else {
+                        *page.style_by_id(c.style_id())
+                    };
+                    let link = if c.hyperlink() {
+                        page.lookup_hyperlink(c).and_then(|id| {
+                            links
+                                .entry(id)
+                                .or_insert_with(|| page.hyperlink_key(c).map(Arc::new))
+                                .clone()
+                        })
+                    } else {
+                        None
+                    };
+                    cells.push(Cell {
+                        content,
+                        wide: c.wide(),
+                        protected: c.protected(),
+                        semantic_content: c.semantic_content(),
+                        style,
+                        link,
+                        graphemes,
+                    });
                 }
-                let style = if c.style_id() == 0 {
-                    Style::default()
-                } else {
-                    *page.style_by_id(c.style_id())
-                };
-                let link = if c.hyperlink() {
-                    page.lookup_hyperlink(c).and_then(|id| {
-                        links
-                            .entry((pin.node, id))
-                            .or_insert_with(|| page.hyperlink_key(c).map(Arc::new))
-                            .clone()
-                    })
-                } else {
-                    None
-                };
-                cells.push(Cell {
-                    content,
-                    wide: c.wide(),
-                    protected: c.protected(),
-                    semantic_content: c.semantic_content(),
-                    style,
-                    link,
-                    graphemes,
+                rows.push(Row {
+                    cols,
+                    wrap: (*row).wrap(),
+                    wrap_continuation: (*row).wrap_continuation(),
+                    semantic_prompt: (*row).semantic_prompt(),
+                    cells,
                 });
             }
-            rows.push(Row {
-                cols,
-                wrap: (*row).wrap(),
-                wrap_continuation: (*row).wrap_continuation(),
-                semantic_prompt: (*row).semantic_prompt(),
-                cells,
-            });
+            node = (*node).next;
         }
     }
-    rows
+    (rows, lengths)
 }
 
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8]> {
@@ -284,7 +294,7 @@ impl Tables {
         }
     }
 
-    fn row(&mut self, input: &mut &[u8], cols: u16) -> Result<Row> {
+    fn row(&mut self, input: &mut &[u8], cols: u16, budget: &mut usize) -> Result<Row> {
         let flags = take(input, 1)?[0];
         let count = u16le(input)?;
         if count > cols {
@@ -292,6 +302,7 @@ impl Tables {
         }
         let width = 1 << ((flags >> 4) & 3);
         let data = take(input, usize::from(count) * width)?;
+        super::charge(budget, usize::from(count) * size_of::<Cell>())?;
         let cells = data
             .chunks_exact(width)
             .map(|bytes| {
@@ -393,7 +404,6 @@ impl Header {
         Ok(Self { cap, styles, links })
     }
 
-    #[cfg(test)]
     fn write(&self, out: &mut Vec<u8>) {
         let cap = self.cap;
         for field in [
@@ -411,7 +421,12 @@ impl Header {
     }
 }
 
-pub(super) fn decode(mut input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
+#[cfg(test)]
+pub(super) fn decode(input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
+    decode_page(input).map(|(_, rows)| rows)
+}
+
+pub(super) fn decode_page(mut input: &[u8]) -> Result<(page::Capacity, Vec<Row>)> {
     let Header { cap, styles, links } = Header::read(&mut input)?;
     let (cols, rows) = (cap.cols, cap.rows);
     if cols == 0 || rows == 0 {
@@ -421,16 +436,19 @@ pub(super) fn decode(mut input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
     if page::layout_total_size(cap) > page::size::MAX_PAGE_SIZE {
         return Err(Error::Invalid("page size"));
     }
+    let mut limit = super::MAX_PAGE_BYTES;
+    let budget = &mut limit;
+    super::charge(budget, input.len() + usize::from(rows) * size_of::<Row>())?;
     let mut tables = Tables::read(&mut input, cap, styles, links)?;
     let mut result = Vec::new();
     for _ in 0..rows {
-        result.push(tables.row(&mut input, cols)?);
+        result.push(tables.row(&mut input, cols, budget)?);
     }
     read_graphemes(&mut input, &mut result, cap.grapheme_bytes)?;
     if !input.is_empty() {
         return Err(Error::Invalid("trailing page bytes"));
     }
-    Ok(result)
+    Ok((cap, result))
 }
 
 #[cfg(test)]

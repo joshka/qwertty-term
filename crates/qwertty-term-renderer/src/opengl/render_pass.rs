@@ -22,7 +22,7 @@
 //!   per-cell background array) lands at `layout(binding = 1, std430)` — the
 //!   `bg_cells` SSBO `cell_bg.f.glsl` / `cell_text.v.glsl` read.
 //! - `textures[i]` → texture unit `i` (`sampler2DRect atlas_grayscale` at
-//!   binding 0, `atlas_color` at binding 1).
+//!   binding 0, `atlas_color` at binding 1; `sampler2D image` at binding 0).
 
 use std::rc::Rc;
 
@@ -80,11 +80,11 @@ impl RenderPass {
                 gl.bind_buffer_base(glow::UNIFORM_BUFFER, 1, Some(*ubo));
             }
 
-            // Textures → units 0.. (atlas grayscale/color, GL_TEXTURE_RECTANGLE).
+            // Textures → units 0.. (atlas grayscale/color, or an image).
             for (i, tex) in step.textures.iter().enumerate() {
                 if let Some(tex) = tex {
                     gl.active_texture(glow::TEXTURE0 + i as u32);
-                    gl.bind_texture(glow::TEXTURE_RECTANGLE, Some(tex.texture()));
+                    gl.bind_texture(tex.target(), Some(tex.texture()));
                 }
             }
 

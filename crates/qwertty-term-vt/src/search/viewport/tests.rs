@@ -14,7 +14,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
     Terminal::new(TermOptions {
         cols,
         rows,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Default::default(),
         ..TermOptions::default()
     })
@@ -183,7 +183,7 @@ fn a_changed_page_next_to_the_viewport_is_searched_again() {
     let mut t = Terminal::new(TermOptions {
         cols: 10,
         rows: 2,
-        max_scrollback: usize::MAX,
+        max_scrollback_bytes: Some(usize::MAX),
         ..TermOptions::default()
     });
     while t.screen().pages.total_pages() < 4 {

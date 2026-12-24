@@ -56,10 +56,10 @@ a busy machine.
 | ------------- | -----: | ----: | ----: |
 | ascii         |   28.8 |  15.0 |  14.5 |
 | utf8          |   73.6 |  50.8 |  43.1 |
-| sgr           |  165.9 | 126.7 |  99.5 |
-| dense         |  116.4 |  60.9 |  46.9 |
-| cursor        |  116.6 |  85.5 |  74.7 |
-| cjk           |   38.4 |  40.2 |  22.9 |
+| sgr           |  165.9 | 114.0 |  99.5 |
+| dense         |  116.4 |  57.0 |  46.9 |
+| cursor        |  116.6 |  73.4 |  74.7 |
+| cjk           |   38.4 |  26.8 |  22.9 |
 | cjk-mixed     |        |  57.4 |  34.8 |
 | clustered     |        |  66.0 |  38.0 |
 | erase         |   39.9 |  17.7 |  20.8 |
@@ -71,19 +71,46 @@ a busy machine.
 byte, so `héllo` took three print calls. 1.1.0 decodes everything up to the next ESC at once. The
 stream now decodes ASCII runs shorter than 16 bytes together with the text next to them.
 
-Ideas for the rest of the gap, largest first by profile. None is started:
+### Speed work left for later
 
-- `sgr`, `dense`: `Emitted::from_action` copies each CSI sequence with all its parameters out of the
-  parser before dispatch. Lending the parser's own buffers would avoid that. It needs the parser and
-  the handler borrowed apart from each other.
-- `sgr`, `dense`: `Style` is a struct of enums that is packed again for each hash. 1.1.0 keeps it as
-  128 packed bits. Only comparing it as bits did not help.
-- `cjk`: 1.1.0 decodes UTF-8 with SIMD. A loop for three-byte sequences would be the first step.
-- `cjk`, `clustered`: every codepoint looks up its properties in three tables, and some do it twice.
+CJK text, control sequences and scrolling were sped up after the first comparison, and the table has
+the new counts for `sgr`, `dense`, `cursor` and `cjk`. Two gaps to 1.1.0 are left on purpose until
+the last pull request is in. The times are cycles per byte on a busy machine, so they are rough.
+
+| Stream    | Instructions, ours | 1.1.0 | Cycles, ours | 1.1.0 |
+| --------- | -----------------: | ----: | -----------: | ----: |
+| sgr       |              114.0 | 100.4 |         21.3 |  19.2 |
+| dense     |               57.0 |  48.2 |         10.9 |   8.9 |
+| cjk-mixed |               57.5 |  36.1 |          9.5 |   7.4 |
+| clustered |               65.2 |  39.1 |         10.8 |   7.0 |
+
+**Styles (`sgr`, `dense`).** `Style` is a struct of enums and bools, and 1.1.0 keeps it as 128 packed
+bits. Each new style is packed to hash it, and then compared with the stored one field by field. In
+the profile of `dense`, `Style::bits` takes 1.7 cycles per byte, the comparison 0.6 and
+`RefCountedSet::lookup` 0.6.
+
+- Idea: store the packed value in the style set and leave the public `Style` as it is. Make the
+  set's item a 16-byte wrapper around `Style::bits`, pack the cursor's style once in
+  `manual_style_update`, and hash and compare that integer. Readers get a `Style` back with
+  `Style::from_bits`. None of this has been tried.
+- Keep `Style::hash` giving the same numbers, because it is Zig's hash.
+- It changes the size of the items and so the layout of a page, which is page memory: it needs a
+  review, and the capacity and `row-ids` comparisons have to pass.
+- Tried without success: adding `#[inline]` to the `Style` methods added about 10% more
+  instructions, and one codegen unit with LTO made no clear difference.
+
+**Mixed widths and clustering (`cjk-mixed`, `clustered`).** The cause is not known. Neither gained
+from the CJK work, which only helps runs of three-byte sequences and of at least eight ideographs.
+Start with a profile. Two suspects are the property lookups, which read three tables for every
+codepoint and sometimes do it twice, and the UTF-8 decoder, which 1.1.0 runs with SIMD.
+
+To repeat the counts, build the `profile_streams` example of `vt-diff` with the `reference` feature
+and run it under `/usr/bin/time -l` with one and with five passes. The difference between the two
+runs leaves out the startup. Setting `REF` runs 1.1.0 instead of ours.
 
 ## Next
 
-Timings from the proof lane on a quiet machine. The table above only counts instructions.
+Nothing before the last pull request. The proof lane does the final timing on a quiet machine.
 
 The 1.1 tests without a port are the ones that make Zig's allocator fail, the ones that pass a value
 the terminal owns back to its own setter (Rust does not allow that call), and `promptClickMove`.
@@ -113,12 +140,6 @@ Nothing.
 - The rest of the pin API, such as `Screen::select`, `PageList::track_pin` and the snapshot's use of
   the public field `Screen.selection`, still consists of safe functions that trust the pin. That is
   older than this work, and it stays until pins become a checked type.
-- The unlanded changes `tuwtyutr` and `zorkqzsv` are the same diff, a tighter loop for writing wide
-  cells. That loop had already landed, and the 1.1 fill has replaced it at the same cost. Both can
-  be abandoned.
-- `Options::max_scrollback` stays a byte count, where Zig has a byte and a line limit that can both
-  be absent. `set_scrollback_max_bytes` and `set_scrollback_max_lines` cover the rest. Changing the
-  option would break every caller, so do it with the next breaking release.
 - `promptClickMove` is not ported. No C function needs it, only the app does.
 - A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
   1.1.0 has the same limit.

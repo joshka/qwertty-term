@@ -2,13 +2,11 @@
 //!
 //! Port of `src/renderer/opengl/Texture.zig` (commit `2da015cd6`).
 //!
-//! Every texture is created as `GL_TEXTURE_RECTANGLE` with nearest filtering
-//! and clamp-to-edge wrapping — the glyph-atlas configuration upstream's
-//! `initAtlasTexture` uses (`OpenGL.zig:322-347`; the atlas is sampled as a
-//! `sampler2DRect` with pixel coordinates in `cell_text.f.glsl`). The
-//! first-pixels path only ever creates the grayscale + color atlases, both
-//! rectangle textures. Kitty image textures (2D `sampler2D`) are a follow-up,
-//! matching the Software backend's deferral.
+//! The glyph atlases are `GL_TEXTURE_RECTANGLE` with nearest filtering, as in
+//! upstream's `initAtlasTexture` (`cell_text.f.glsl` samples them with pixel
+//! coordinates). Kitty images are `GL_TEXTURE_2D` with linear filtering, as in
+//! upstream's `imageTextureOptions` (`image.f.glsl` samples a `sampler2D`).
+//! Both clamp to the edge.
 
 use std::rc::Rc;
 
@@ -21,6 +19,8 @@ use crate::gpu::{GpuTexture, TextureFormat};
 pub struct Texture {
     state: Rc<GlState>,
     texture: glow::Texture,
+    /// `GL_TEXTURE_RECTANGLE` or `GL_TEXTURE_2D`.
+    target: u32,
     width: usize,
     height: usize,
     /// Bytes per pixel for `replace_region` bounds/uploads.
@@ -32,8 +32,8 @@ pub struct Texture {
 
 impl Texture {
     /// Initialize a texture, optionally uploading `data` (`width * height *
-    /// bpp` bytes). Port of `Texture.init` with `initAtlasTexture`'s
-    /// rectangle/nearest/clamp options.
+    /// bpp` bytes). Port of `Texture.init`, with the options that upstream uses
+    /// for this format.
     pub(super) fn new(
         state: Rc<GlState>,
         texture_format: TextureFormat,
@@ -42,6 +42,7 @@ impl Texture {
         data: Option<&[u8]>,
     ) -> Result<Self, GlError> {
         let (internal_format, format) = gl_formats(texture_format);
+        let (target, filter) = gl_target(texture_format);
         let bpp = texture_format.bytes_per_pixel();
         if let Some(d) = data {
             assert_eq!(
@@ -60,30 +61,14 @@ impl Texture {
             let texture = gl
                 .create_texture()
                 .map_err(|e| GlError::GlFailed(format!("glGenTextures: {e}")))?;
-            gl.bind_texture(glow::TEXTURE_RECTANGLE, Some(texture));
-            gl.tex_parameter_i32(
-                glow::TEXTURE_RECTANGLE,
-                glow::TEXTURE_WRAP_S,
-                glow::CLAMP_TO_EDGE as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_RECTANGLE,
-                glow::TEXTURE_WRAP_T,
-                glow::CLAMP_TO_EDGE as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_RECTANGLE,
-                glow::TEXTURE_MIN_FILTER,
-                glow::NEAREST as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_RECTANGLE,
-                glow::TEXTURE_MAG_FILTER,
-                glow::NEAREST as i32,
-            );
+            gl.bind_texture(target, Some(texture));
+            gl.tex_parameter_i32(target, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(target, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(target, glow::TEXTURE_MIN_FILTER, filter as i32);
+            gl.tex_parameter_i32(target, glow::TEXTURE_MAG_FILTER, filter as i32);
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             gl.tex_image_2d(
-                glow::TEXTURE_RECTANGLE,
+                target,
                 0,
                 internal_format as i32,
                 width as i32,
@@ -93,13 +78,14 @@ impl Texture {
                 glow::UNSIGNED_BYTE,
                 glow::PixelUnpackData::Slice(data),
             );
-            gl.bind_texture(glow::TEXTURE_RECTANGLE, None);
+            gl.bind_texture(target, None);
             texture
         };
 
         Ok(Self {
             state,
             texture,
+            target,
             width,
             height,
             bpp,
@@ -110,6 +96,11 @@ impl Texture {
     /// The underlying GL texture name (bound by [`super::RenderPass`]).
     pub(super) fn texture(&self) -> glow::Texture {
         self.texture
+    }
+
+    /// What to bind the texture to.
+    pub(super) fn target(&self) -> u32 {
+        self.target
     }
 }
 
@@ -150,10 +141,10 @@ impl GpuTexture for Texture {
         // SAFETY: current context; `data` holds `height` tightly-packed rows of
         // `width*bpp` bytes (asserted), `UNPACK_ALIGNMENT = 1`.
         unsafe {
-            gl.bind_texture(glow::TEXTURE_RECTANGLE, Some(self.texture));
+            gl.bind_texture(self.target, Some(self.texture));
             gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
             gl.tex_sub_image_2d(
-                glow::TEXTURE_RECTANGLE,
+                self.target,
                 0,
                 x as i32,
                 y as i32,
@@ -163,7 +154,7 @@ impl GpuTexture for Texture {
                 glow::UNSIGNED_BYTE,
                 glow::PixelUnpackData::Slice(Some(&data[..width * height * self.bpp])),
             );
-            gl.bind_texture(glow::TEXTURE_RECTANGLE, None);
+            gl.bind_texture(self.target, None);
         }
         Ok(())
     }
@@ -183,6 +174,16 @@ impl std::fmt::Debug for Texture {
             .field("height", &self.height)
             .field("bpp", &self.bpp)
             .finish_non_exhaustive()
+    }
+}
+
+/// The GL target and filter for a texture of this format. Only Kitty images use RGBA.
+fn gl_target(format: TextureFormat) -> (u32, u32) {
+    match format {
+        TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => {
+            (glow::TEXTURE_2D, glow::LINEAR)
+        }
+        _ => (glow::TEXTURE_RECTANGLE, glow::NEAREST),
     }
 }
 

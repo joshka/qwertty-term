@@ -5,6 +5,8 @@
 //! `list-panes` state parsing.
 
 use super::*;
+use crate::point::Tag;
+use crate::tmux::control::ControlParser;
 
 // ---- notification builders -------------------------------------------------
 
@@ -192,7 +194,7 @@ fn initial_flow_builds_tree_and_routes_output() {
     assert!(bytes_contains(&command_bytes(&a).unwrap(), b"list-panes"));
 
     // Respond to list-panes for pane 0; state is parsed and stored.
-    let panes_line = "%0;5;7;1;block;;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;";
+    let panes_line = "%0;5;7;1;block;;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;0;";
     let a = v.next(block_end(panes_line));
     // Queue is now empty: no further command.
     assert!(!has_command(&a));
@@ -392,11 +394,86 @@ fn layout_change_resizes_existing_pane_terminal() {
     );
 }
 
+/// The size in pixels at which a pane draws each of its images.
+fn drawn(v: &Viewer, pane: usize) -> Vec<(u32, u32)> {
+    let window = v.pane(pane).unwrap().terminal().snapshot_window(0);
+    let size = |p: &crate::kitty::render::RenderImagePlacement| (p.dest_width, p.dest_height);
+    window.kitty_placements.iter().map(size).collect()
+}
+
+/// A red pixel, scaled to 4x2 cells.
+const IMAGE: &str = "\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2;/wAA\x1b\\";
+
+#[test]
+fn panes_draw_images_at_their_cell_size() {
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.next(output(0, IMAGE));
+    assert_eq!(drawn(&v, 0), [], "no cell size yet");
+
+    v.set_cell_size(10, 20);
+    assert_eq!(drawn(&v, 0), [(40, 40)]);
+    v.next(layout_change(0, &checksummed("40x30,0,0,0")));
+    assert_eq!(drawn(&v, 0), [(40, 40)], "after a resize");
+
+    // Zoom one pane.
+    v.pane_mut(0).unwrap().set_cell_size(12, 24);
+    assert_eq!(drawn(&v, 0), [(48, 48)]);
+    v.next(layout_change(0, &checksummed("50x30,0,0,0")));
+    assert_eq!(drawn(&v, 0), [(48, 48)], "a resize keeps the zoom");
+}
+
+#[test]
+fn a_new_pane_has_the_cell_size() {
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.set_cell_size(10, 20);
+    v.next(layout_change(
+        0,
+        &checksummed("83x44,0,0{41x44,0,0,0,41x44,42,0,7}"),
+    ));
+    v.next(output(7, IMAGE));
+    assert_eq!(drawn(&v, 7), [(40, 40)]);
+
+    // A pane on its alternate screen starts over with an empty terminal.
+    let pane = v.pane_mut(7).unwrap();
+    clear_terminal(&mut pane.stream);
+    v.next(output(7, IMAGE));
+    assert_eq!(drawn(&v, 7), [(40, 40)], "after starting over");
+}
+
+#[test]
+fn panes_accept_png_but_no_files() {
+    use base64::Engine as _;
+    let base64 = |data: &[u8]| base64::engine::general_purpose::STANDARD.encode(data);
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[1, 2, 3, 255]).unwrap();
+    writer.finish().unwrap();
+    let path = std::env::temp_dir().join(format!("qt-tmux-{}.png", std::process::id()));
+    std::fs::write(&path, &png).unwrap();
+
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v.set_cell_size(10, 20);
+    let name = base64(path.to_str().unwrap().as_bytes());
+    v.next(output(0, &format!("\x1b_Ga=T,f=100,t=f,i=1;{name}\x1b\\")));
+    assert_eq!(drawn(&v, 0), [], "tmux can be on another machine");
+    v.next(output(
+        0,
+        &format!("\x1b_Ga=T,f=100,i=2;{}\x1b\\", base64(&png)),
+    ));
+    assert_eq!(drawn(&v, 0), [(1, 1)]);
+    std::fs::remove_file(path).unwrap();
+}
+
 // ---- send-keys (ADR 006 slice 5d input) ------------------------------------
 
 /// A full checksummed layout string for `body` (mirrors the smoke helper).
 fn checksummed(body: &str) -> String {
-    let c = qwertty_term_vt::tmux::Checksum::calculate(body.as_bytes()).as_string();
+    let c = crate::tmux::Checksum::calculate(body.as_bytes()).as_string();
     format!("{},{}", String::from_utf8_lossy(&c), body)
 }
 
@@ -708,4 +785,325 @@ fn select_pane_is_idempotent_and_guarded() {
         v.select_pane(1).is_empty(),
         "selecting the already-active pane must emit nothing"
     );
+}
+
+// ---- tests from Ghostty 1.1.0 ----------------------------------------------
+
+const TABS: &str = "8,16,24,32,40,48,56,64,72,80,88,96,104,112,120,128,136,144,152,160";
+
+/// Answer the four captures of a pane, in the order they are sent.
+fn capture(v: &mut Viewer, history: &str, visible: &str, saved: &str) {
+    for content in [history, visible, "", saved] {
+        v.next(block_end(content));
+    }
+}
+
+fn term(v: &Viewer, id: usize) -> &Terminal {
+    v.pane(id).unwrap().terminal()
+}
+
+fn text(v: &Viewer, id: usize, tag: Tag) -> String {
+    term(v, id).screen().dump_string(tag, false)
+}
+
+fn assert_defunct(v: &mut Viewer, notification: Notification) {
+    assert_eq!(v.next(notification), [Action::Exit]);
+    assert!(v.is_defunct());
+}
+
+/// Port of "initial flow": what was captured as history isn't in the active area.
+#[test]
+fn history_goes_above_the_active_area() {
+    let mut v = viewer_with_window("027b,83x44,0,0[83x20,0,0,0,83x23,0,21,1]");
+    v.next(block_end("Hello, world!"));
+    assert_eq!(text(&v, 0, Tag::History), "Hello, world!");
+    assert_eq!(text(&v, 0, Tag::Active), "");
+}
+
+/// Port of "layout change with zero width pane becomes defunct".
+#[test]
+fn layout_change_with_zero_width_pane_becomes_defunct() {
+    let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+    drain_to_idle(&mut v);
+    let layout = "52aa,83x44,0,0[83x22,0,0,0,0x21,0,23,2]";
+    assert_defunct(&mut v, layout_change(0, layout));
+    assert!(v.pane(2).is_none());
+}
+
+/// Port of "layout change with oversized pane becomes defunct".
+#[test]
+fn layout_change_with_oversized_pane_becomes_defunct() {
+    let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+    drain_to_idle(&mut v);
+    let layout = "3afd,83x44,0,0[83x22,0,0,0,70000x21,0,23,2]";
+    assert_defunct(&mut v, layout_change(0, layout));
+    assert!(v.pane(2).is_none());
+}
+
+/// Port of "session_window_changed emits active_window for this session".
+#[test]
+fn session_window_changed_emits_active_window_for_this_session() {
+    let mut v = Viewer::new(Colors::default());
+    v.next(block_end(""));
+    v.next(session_changed(1));
+    let changed = |session_id, window_id| Notification::SessionWindowChanged {
+        session_id,
+        window_id,
+    };
+    assert_eq!(v.next(changed(1, 9)), [Action::ActiveWindow(9)]);
+    assert_eq!(v.next(changed(2, 4)), []);
+    assert_eq!(v.next(window_pane_changed(9, 1)), []);
+}
+
+/// Port of "window_close queues list_windows".
+#[test]
+fn window_close_queues_list_windows() {
+    let mut v = Viewer::new(Colors::default());
+    v.next(block_end(""));
+    v.next(session_changed(1));
+    assert_eq!(v.command_queue.len(), 2);
+    assert_eq!(v.next(Notification::WindowClose { id: 3 }), []);
+    assert_eq!(v.command_queue.len(), 3);
+    let list_windows = |c: &&Command| matches!(c, Command::ListWindows);
+    assert_eq!(v.command_queue.iter().filter(list_windows).count(), 2);
+}
+
+/// Port of "list-windows parse failure frees earlier windows".
+#[test]
+fn list_windows_parse_failure_becomes_defunct() {
+    let mut v = Viewer::new(Colors::default());
+    v.next(block_end(""));
+    v.next(session_changed(1));
+    v.next(block_end("3.5a"));
+    assert_defunct(
+        &mut v,
+        block_end("$0 @0 83 44 b7dd,83x44,0,0,0\nnot a window"),
+    );
+    assert!(v.windows().is_empty());
+}
+
+/// Port of "two pane flow with pane state". Upstream gives pane 4 a single line of history, equal
+/// to its first visible line, which we take for no history. Here it has two.
+#[test]
+fn two_pane_flow_with_pane_state() {
+    let mut v = viewer_with_window("ca97,165x79,0,0[165x40,0,0,0,165x38,0,41,4]");
+    for id in [0, 4] {
+        capture(&mut v, "prompt %\nprompt %", "prompt %", "");
+        assert_eq!(text(&v, id, Tag::History), "prompt %\nprompt %");
+        assert_eq!(text(&v, id, Tag::Active), "prompt %");
+    }
+    v.next(block_end(&format!(
+        "%0;42;0;1;;;;0;4294967295;4294967295;0;1;0;0;0;0;1;0;0;1;;;0;39;{TABS}\n\
+         %4;10;5;1;;;;0;4294967295;4294967295;0;1;0;0;0;0;0;0;0;0;;;0;37;{TABS}"
+    )));
+    for (id, x, y, mouse) in [(0, 42, 0, true), (4, 10, 5, false)] {
+        let t = term(&v, id);
+        assert_eq!((t.screen().cursor.x, t.screen().cursor.y), (x, y));
+        for (mode, expected) in [
+            (Mode::CursorVisible, true),
+            (Mode::Wraparound, true),
+            (Mode::Insert, false),
+            (Mode::Origin, false),
+            (Mode::KeypadKeys, false),
+            (Mode::CursorKeys, false),
+            (Mode::MouseEventButton, mouse),
+            (Mode::MouseEventNormal, false),
+            (Mode::MouseFormatSgr, mouse),
+        ] {
+            assert_eq!(t.modes.get(mode), expected, "pane {id}: {mode:?}");
+        }
+        assert_eq!(text(&v, id, Tag::History), "prompt %\nprompt %");
+        assert_eq!(text(&v, id, Tag::Active), "prompt %");
+    }
+}
+
+/// Port of "tmux output state unsplit CSI" and "tmux output state split CSI".
+#[test]
+fn output_can_split_a_sequence() {
+    for parts in [&["\x1b[32mX"][..], &["\x1b[32", "mX"]] {
+        let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+        drain_to_idle(&mut v);
+        for part in parts {
+            v.next(output(0, part));
+        }
+        assert_eq!(text(&v, 0, Tag::Active), "X");
+    }
+}
+
+#[test]
+fn programs_in_panes_can_copy() {
+    let copy = |data: &str| output(0, &format!("\x1b]52;c;{data}\x07"));
+    let copied = |data: &str| Some((b'c', data.to_string()));
+
+    // A new pane on its alternate screen handles its first output again once its state arrives.
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    capture(&mut v, "", "", "");
+    v.next(copy("b25l"));
+    assert_eq!(v.take_clipboard(), copied("b25l"));
+    v.next(block_end(&format!(
+        "%0;0;0;1;;;;1;0;0;0;1;0;0;0;0;0;0;0;0;;;0;43;{TABS}"
+    )));
+    assert!(v.pane(0).unwrap().state().unwrap().alternate_on);
+    v.next(output(0, "more"));
+    assert_eq!(v.take_clipboard(), None, "copied twice");
+
+    // The last one counts.
+    v.next(copy("b25l"));
+    v.next(copy("dHdv"));
+    assert_eq!(v.take_clipboard(), copied("dHdv"));
+    assert_eq!(v.take_clipboard(), None);
+}
+
+/// Port of "pane state ignores out of bounds scroll region".
+#[test]
+fn pane_state_ignores_out_of_bounds_scroll_region() {
+    let mut v = viewer_with_window("b25d,80x24,0,0,0");
+    capture(&mut v, "", "", "");
+    v.next(block_end(
+        "%0;0;5;1;;;0;0;4294967295;4294967295;0;1;0;0;0;0;0;0;0;0;0;0;0;60000;",
+    ));
+    let region = &term(&v, 0).scrolling_region;
+    assert_eq!(term(&v, 0).screen().cursor.y, 5);
+    assert_eq!((region.top, region.bottom), (0, 23));
+
+    // Vertical tabs act as linefeeds and must scroll within the screen.
+    v.next(output(0, &"\x0b".repeat(30)));
+    assert_eq!(term(&v, 0).screen().cursor.y, 23);
+}
+
+/// Port of "tmux raw startup selects primary screen" and "… alternate screen".
+#[test]
+fn raw_startup_selects_the_screen() {
+    for (alternate_on, key) in [(0, ScreenKey::Primary), (1, ScreenKey::Alternate)] {
+        let mut input = String::from("%begin 1 1 0\n%end 1 1 0\n%session-changed $42 main\n");
+        let state = format!(
+            "%42;0;0;1;block;default;0;{alternate_on};0;0;0;1;0;0;0;0;0;0;0;0;0;0;0;23;\
+             8,16,24,32,40,48,56,64,72\n"
+        );
+        let window = "$42 @0 80 24 d962,80x24,0,0,42\n";
+        for (i, body) in ["3.5a\n", window, "", "", "", "", &state]
+            .iter()
+            .enumerate()
+        {
+            let n = i + 2;
+            input += &format!("%begin {n} {n} 0\n{body}%end {n} {n} 0\n");
+        }
+        input += "%output %42 hello\n";
+
+        let mut parser = ControlParser::new();
+        let mut v = Viewer::new(Colors::default());
+        let mut commands = Vec::new();
+        for byte in input.bytes() {
+            if let Some(notification) = parser.put(byte).unwrap() {
+                for action in v.next(notification) {
+                    match action {
+                        Action::Command(c) => commands.push(String::from_utf8(c).unwrap()),
+                        Action::Exit => panic!("unexpected exit"),
+                        Action::WindowsChanged | Action::ActiveWindow(_) => {}
+                    }
+                }
+            }
+        }
+        let expected = [
+            "display-message",
+            "list-windows",
+            "capture-pane -p -e -q -S - -E -1 -t %42\n",
+            "capture-pane -p -e -q -t %42\n",
+            "capture-pane -p -e -q -a -S - -E -1 -t %42\n",
+            "capture-pane -p -e -q -a -t %42\n",
+            "list-panes",
+        ];
+        assert_eq!(commands.len(), expected.len(), "{commands:?}");
+        for (command, expected) in commands.iter().zip(expected) {
+            assert!(command.starts_with(expected), "{command:?}");
+        }
+        assert_eq!(v.session_id(), 42);
+        assert_eq!(v.tmux_version(), b"3.5a");
+        assert_eq!((v.windows().len(), v.pane_count()), (1, 1));
+        assert!(v.command_queue.is_empty());
+        assert_eq!(term(&v, 42).screens.active_key(), key);
+        assert_eq!(text(&v, 42, Tag::Active), "hello");
+        // The other screen has nothing. Upstream also creates the alternate one if it isn't used.
+        let other = match key {
+            ScreenKey::Primary => ScreenKey::Alternate,
+            ScreenKey::Alternate => ScreenKey::Primary,
+        };
+        if let Some(screen) = term(&v, 42).screens.get(other) {
+            assert_eq!(screen.dump_string(Tag::Screen, false), "");
+        }
+    }
+}
+
+// ---- pane state beyond upstream --------------------------------------------
+
+/// tmux returns the first visible line as the history of a pane that has none.
+#[test]
+fn a_pane_without_history_gets_none() {
+    let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+    capture(&mut v, "$ ls", "$ ls\nfile", "");
+    assert_eq!(term(&v, 0).scrollback_len(), 0);
+    assert_eq!(text(&v, 0, Tag::Active), "$ ls\nfile");
+}
+
+/// A pane running a full screen program: the plain capture is the alternate screen, and `-a` is
+/// the shell under it. Leaving the program must bring the shell back.
+#[test]
+fn an_alternate_screen_pane_restores_both_screens() {
+    let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+    capture(&mut v, "old", "editor", "$ vim");
+    // Output that arrives before the state belongs to the editor.
+    v.next(output(0, "\\015\\012more"));
+    v.next(block_end(
+        "%0;4;1;1;;;;1;5;0;0;1;0;0;0;0;0;0;0;0;;;0;43;8,16",
+    ));
+    assert_eq!(term(&v, 0).screens.active_key(), ScreenKey::Alternate);
+    assert_eq!(text(&v, 0, Tag::Active), "editor\nmore");
+
+    v.next(output(0, "\\033[?1049l"));
+    assert_eq!(term(&v, 0).screens.active_key(), ScreenKey::Primary);
+    assert_eq!(text(&v, 0, Tag::History), "old");
+    assert_eq!(text(&v, 0, Tag::Active), "$ vim");
+    let cursor = &term(&v, 0).screen().cursor;
+    assert_eq!((cursor.x, cursor.y), (5, 0));
+}
+
+/// tmux reports a cursor past the last column if the next character wraps.
+#[test]
+fn a_cursor_past_the_last_column_wraps_next() {
+    let mut v = viewer_with_window("b25d,80x24,0,0,0");
+    capture(&mut v, "", &"x".repeat(80), "");
+    v.next(block_end(
+        "%0;80;0;1;;;;0;4294967295;4294967295;0;1;0;0;0;0;0;0;0;0;;;0;23;8",
+    ));
+    v.next(output(0, "y"));
+    assert_eq!(text(&v, 0, Tag::Active), format!("{}\ny", "x".repeat(80)));
+}
+
+/// The state of one pane that can't be parsed doesn't affect the others.
+#[test]
+fn a_malformed_pane_state_is_skipped() {
+    let mut v = viewer_with_window("b25d,80x24,0,0,0");
+    capture(&mut v, "", "text", "");
+    v.next(block_end(
+        "%9;what\n%0;2;3;0;bar;;;0;0;0;0;1;0;0;0;0;0;0;0;0;1;1;2;9;4,12",
+    ));
+    let t = term(&v, 0);
+    assert_eq!((t.screen().cursor.x, t.screen().cursor.y), (2, 3));
+    assert_eq!(t.screen().cursor.cursor_style, CursorStyle::Bar);
+    assert!(!t.modes.get(Mode::CursorVisible));
+    assert!(t.modes.get(Mode::FocusEvent) && t.modes.get(Mode::BracketedPaste));
+    assert_eq!((t.scrolling_region.top, t.scrolling_region.bottom), (2, 9));
+    let tabs: Vec<_> = (0..80).filter(|&c| t.tabstops.get(c)).collect();
+    assert_eq!(tabs, [4, 12]);
+    assert_eq!(text(&v, 0, Tag::Active), "text");
+}
+
+/// tmux answers the program's queries, so a pane must not collect replies.
+#[test]
+fn a_pane_does_not_answer_queries() {
+    let mut v = viewer_with_window("b7dd,83x44,0,0,0");
+    drain_to_idle(&mut v);
+    v.next(output(0, "\\033[6n\\033[c"));
+    let pane = v.pane_mut(0).unwrap();
+    assert!(pane.stream.handler.output.is_empty());
 }

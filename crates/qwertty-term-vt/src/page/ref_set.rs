@@ -818,6 +818,28 @@ where
     }
 }
 
+impl<T: Copy, C> RefCountedSet<T, u16, C> {
+    /// Copy the offset bookkeeping for a second backing with the same layout.
+    pub(super) fn with_context(&self, context: C) -> Self {
+        Self { context, ..*self }
+    }
+
+    /// # Safety
+    /// Both bases must have this layout. The destination is a raw scratch
+    /// copy. Rewrite each slot including tail padding and inactive payloads.
+    pub(super) unsafe fn normalize(&self, src: *mut u8, dst: *mut u8, write: impl Fn(&T, *mut u8)) {
+        for i in 0..self.layout.cap {
+            unsafe {
+                let item = &*self.items.ptr(src).add(i);
+                let out = self.items.ptr(dst).add(i);
+                out.write_bytes(0, 1);
+                (&raw mut (*out).meta).write(item.meta);
+                write(&item.value, out.cast());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -27,6 +27,16 @@ pub enum ClipboardOperation {
 }
 
 impl ClipboardOperation {
+    /// The name used by the protocol.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClipboardOperation::Read => "read",
+            ClipboardOperation::Walias => "walias",
+            ClipboardOperation::Wdata => "wdata",
+            ClipboardOperation::Write => "write",
+        }
+    }
+
     pub(crate) fn init(s: &str) -> Option<ClipboardOperation> {
         match s {
             "read" => Some(ClipboardOperation::Read),

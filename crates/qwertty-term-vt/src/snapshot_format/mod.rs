@@ -4,9 +4,33 @@
 
 mod record;
 
+// A few wire bytes can describe a huge sparse page. Account for its decoded rows
+// and cells before materializing them. `grid::Budget` bounds native memory.
+const MAX_PAGE_BYTES: usize = 256 * 1024 * 1024;
+
+// A record's bytes are only stored as they arrive, so this just stops an endless
+// one. It has to fit the pixels of the largest Kitty image, 400 MiB. Tests can't
+// send that much.
+const MAX_RECORD_BYTES: usize = if cfg!(test) { 8 << 20 } else { 512 << 20 };
+
+// `LiveDecoder` holds everything up to READY.
+const MAX_READY_BYTES: usize = if cfg!(test) {
+    4 << 20
+} else {
+    MAX_RECORD_BYTES
+};
+
+fn charge(budget: &mut usize, n: usize) -> Result<()> {
+    *budget = budget.checked_sub(n).ok_or(Error::LimitExceeded)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Truncated,
+    Io,
+    LimitExceeded,
+    ContinuationTooLong,
     Checksum,
     UnexpectedTag { expected: u16, actual: u16 },
     Invalid(&'static str),
@@ -15,6 +39,9 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Io => f.write_str("snapshot read failed"),
+            Self::LimitExceeded => f.write_str("snapshot limit exceeded"),
+            Self::ContinuationTooLong => f.write_str("continuation exceeds configured limit"),
             Self::Truncated => f.write_str("truncated snapshot"),
             Self::Checksum => f.write_str("snapshot record checksum mismatch"),
             Self::UnexpectedTag { expected, actual } => {
@@ -37,6 +64,8 @@ fn fixture(hex: &str) -> Vec<u8> {
 }
 
 mod continuation;
+pub use continuation::ContinuationError;
+pub(crate) use continuation::Tracker;
 pub mod kitty;
 mod terminal;
 pub use terminal::Header;
@@ -48,8 +77,6 @@ pub use screen::{SavedCursor, ScreenHeader};
 mod decode;
 pub use decode::{Decoder, Progress};
 
-use crate::pagelist::Direction;
-use crate::point::{Point, Tag};
 use crate::terminal::{ScreenKey, Terminal};
 use kitty::Graphics;
 
@@ -96,23 +123,12 @@ impl State {
                 continue;
             };
             let header = ScreenHeader::capture(s, key as u16);
-            let mut iter = s.pages.page_iterator(
-                Direction::RightDown,
-                Point::new(Tag::Screen, Default::default()),
-                None,
-            );
-            let mut history = Vec::new();
-            // SAFETY: the shared screen keeps every page alive for the walk.
-            unsafe {
-                while let Some(chunk) = iter.next() {
-                    history.push(chunk.rows().len() as u16);
-                }
-            }
+            let (rows, mut history) = grid::capture(s);
             let active = history.split_off(history.len() - usize::from(header.page_count));
             history.reverse();
             screens.push(Screen {
                 header,
-                rows: grid::capture(s),
+                rows,
                 graphics: Graphics::capture(s, key as u16, history.len()),
                 history,
                 active,
@@ -145,5 +161,8 @@ impl State {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 mod encode;
+
+mod live;
+mod restore;
+pub use live::{DecodeOptions, LiveDecoder, LiveProgress};

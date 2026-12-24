@@ -63,6 +63,17 @@ fn make_grid(face: Face) -> Grid {
 /// Render one offscreen frame with `feed` scripted into a `cols`-wide terminal
 /// and the given `hovered_cell`, returning the read-back pixels.
 fn render(cols: u16, feed: &[u8], hovered_cell: Option<(usize, usize)>) -> Option<Frame> {
+    render_with(
+        cols,
+        feed,
+        FrameOptions {
+            hovered_cell,
+            ..FrameOptions::default()
+        },
+    )
+}
+
+fn render_with(cols: u16, feed: &[u8], opts: FrameOptions) -> Option<Frame> {
     let backend = match Metal::new() {
         Ok(b) => b,
         Err(e) => {
@@ -86,10 +97,6 @@ fn render(cols: u16, feed: &[u8], hovered_cell: Option<(usize, usize)>) -> Optio
 
     let snapshot = FullSnapshot::capture(&term, 0);
     let mut engine = Engine::with_backend(backend, cw, ch).expect("engine");
-    let opts = FrameOptions {
-        hovered_cell,
-        ..FrameOptions::default()
-    };
     engine.update_frame(&snapshot, &mut grid, opts);
     engine.sync_atlas(&grid).expect("sync atlas");
     let pixels = engine.draw_frame().expect("draw frame");
@@ -166,4 +173,29 @@ fn hovered_regex_url_underlines_the_whole_span() {
         outside == 0,
         "non-URL cell (col 0 'x') must not change on hover ({outside})"
     );
+}
+
+#[test]
+fn disabled_osc8_links_have_no_underline() {
+    let off = FrameOptions {
+        osc8_links: false,
+        ..FrameOptions::default()
+    };
+    let hover = |col| FrameOptions {
+        hovered_cell: Some((col, 0)),
+        ..off
+    };
+    let Some(plain) = render_with(10, OSC8_SESSION, off) else {
+        return; // skipped (no Metal)
+    };
+    let hovered = render_with(10, OSC8_SESSION, hover(1)).expect("second render");
+    for col in 0..3 {
+        assert_eq!(hovered.cell_diff_count(&plain, col, 0), 0, "column {col}");
+    }
+
+    // A URL in the text of an OSC 8 link still counts as a URL.
+    const URL_TEXT: &[u8] = b"\x1b]8;;http://b.test\x1b\\http://a.test\x1b]8;;\x1b\\";
+    let plain = render_with(20, URL_TEXT, off).expect("third render");
+    let hovered = render_with(20, URL_TEXT, hover(1)).expect("fourth render");
+    assert!(hovered.cell_diff_count(&plain, 12, 0) > 8);
 }

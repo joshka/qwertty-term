@@ -72,6 +72,7 @@ impl PageList {
         pull_scrollback: bool,
         blank: Option<ResizeBlank>,
     ) {
+        self.compression.restart();
         self.invalidate_viewport_offset();
         if let Some(cols) = opts.cols.filter(|&cols| cols != self.cols) {
             self.min_max_lines = super::initial_capacity(cols).rows as usize;
@@ -277,12 +278,12 @@ impl PageList {
 
         // Slow path: allocate wider page(s) and copy rows.
         let mut cap = match (unsafe { &(*node).data }).capacity.adjust_cols(cols) {
-            Ok(c) => c,
+            Ok(c) => c.limit_rows(),
             Err(_) => {
                 let mut cap = unsafe { (*node).data.capacity };
                 cap.cols = cols;
                 cap.rows = unsafe { (*node).data.size.rows }.min(cap.rows);
-                cap
+                cap.limit_rows()
             }
         };
 
@@ -410,6 +411,7 @@ impl PageList {
     /// Reset to an empty state, preserving tracked-pin pointer stability. Port of
     /// `reset`.
     pub fn reset(&mut self) {
+        self.compression.reset();
         self.page_serial_epoch = self.page_serial;
         self.grow_hints = [None; 3];
 
@@ -423,6 +425,12 @@ impl PageList {
         self.pages = NodeList::empty();
         self.page_size = 0;
 
+        // Keep just enough mappings for the new active area (PageList.reset).
+        let count = usize::from(self.rows.div_ceil(super::initial_capacity(self.cols).rows));
+        self.pool.free_nodes.truncate(count);
+        self.pool
+            .reserved
+            .truncate(count - self.pool.free_nodes.len());
         let (pages, page_size) =
             super::init_pages(&mut self.pool, &mut self.page_serial, self.cols, self.rows);
         self.pages = pages;
@@ -459,6 +467,7 @@ impl PageList {
 
     /// Physically erase rows in `[tl, bl]`. Port of `eraseRows`.
     fn erase_rows(&mut self, tl_pt: Point, bl_pt: Option<Point>) {
+        self.compression.mark();
         let mut erased = 0usize;
         let mut it = self.page_iterator(Direction::RightDown, tl_pt, bl_pt);
         while let Some(chunk) = unsafe { it.next() } {
@@ -470,6 +479,8 @@ impl PageList {
                         self.invalidate_node_layout(chunk.node);
                         (*chunk.node).data.reinit();
                         (*chunk.node).data.size.rows = 0;
+                        // Reinitializing restores the capacity's width.
+                        (*chunk.node).data.size.cols = self.cols;
                         break;
                     }
                     erased += (*chunk.node).data.size.rows as usize;
@@ -589,6 +600,7 @@ impl PageList {
 
     /// Fast-path erase of exactly one row, shifting following rows up. Port of `eraseRow`.
     pub fn erase_row(&mut self, pt: Point) {
+        self.compression.mark();
         let pn = self.pin(pt).unwrap();
         let mut node = pn.node;
         unsafe {
@@ -637,6 +649,7 @@ impl PageList {
     /// Erase one row, shifting only `limit` following rows up (leaving a blank).
     /// Port of `eraseRowBounded`.
     pub fn erase_row_bounded(&mut self, pt: Point, limit: usize) {
+        self.compression.mark();
         let pn = self.pin(pt).unwrap();
         let mut node = pn.node;
         unsafe {
@@ -803,6 +816,7 @@ impl PageList {
             }
 
             self.invalidate_node_layout(original_node);
+            self.compression.mark();
             for &tracked in &self.tracked_pins {
                 if (*tracked).node != original_node || (*tracked).y < p.y {
                     continue;
@@ -863,6 +877,7 @@ impl PageList {
             self.pages.insert_before(node, new_node);
             self.pages.remove(node);
             self.destroy_node(node);
+            self.compression.mark();
             (*new_node).data.assert_integrity();
             self.assert_integrity();
             Some(new_node)
@@ -880,7 +895,13 @@ impl PageList {
         bot: Option<Point>,
         mut remap: Option<&mut Vec<(*mut Pin, *mut Pin)>>,
     ) -> PageList {
-        let mut pool = MemoryPool::init(super::PAGE_PREHEAT);
+        let mut chunks = self.page_iterator(Direction::RightDown, top, bot);
+        let mut count = 0;
+        // SAFETY: the source list stays borrowed throughout the clone.
+        while unsafe { chunks.next() }.is_some() {
+            count += 1;
+        }
+        let mut pool = MemoryPool::init(count);
         let viewport_pin = pool.create_pin(Pin::default());
         let mut tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
@@ -941,6 +962,7 @@ impl PageList {
         unsafe { *viewport_pin = Pin::at(page_list.first) };
 
         let mut result = PageList {
+            compression: Default::default(),
             id: super::next_list_id(),
             pool,
             pages: page_list,
@@ -1145,13 +1167,15 @@ mod tests {
     }
 
     #[test]
-    fn clone_pads_at_page_width() {
-        let mut s = PageList::init(2, 3, None);
-        // A restored page can be narrower than the list's desired width.
-        s.cols = 4;
-        let copy = s.clone(Point::active(0, 2), None, None);
-        assert_eq!(copy.total_rows(), 3);
-        assert_eq!(unsafe { (*copy.last_node()).data.size.cols }, 2);
+    fn erasing_the_only_page_keeps_the_width() {
+        let mut s = PageList::init(80, 5, Some(0));
+        s.resize(Resize {
+            cols: Some(40),
+            reflow: false,
+            ..Default::default()
+        });
+        s.erase_active(4);
+        assert_eq!(unsafe { (*s.first_node()).data.size.cols }, 40);
     }
 
     #[test]

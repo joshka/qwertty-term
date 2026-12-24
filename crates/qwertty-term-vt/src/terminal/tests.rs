@@ -6,9 +6,8 @@
 //! DECCOLM, semantic prompt/OSC133, and printSlice/printAttributes groups.
 //! "print kitty unicode placeholder" is now ported (`print_kitty_unicode_placeholder`
 //! below) — the print path sets `Row::kitty_virtual_placeholder` (see
-//! `crate::terminal::print::print_cell`). One test remains genuinely blocked:
-//! "glyph APC stores session glossary entries" (the `glyph`/APC protocol module
-//! doesn't exist in this crate at all yet).
+//! `crate::terminal::print::print_cell`). The session glossary tests live in
+//! `apc/glyph/tests.rs`.
 
 use super::*;
 
@@ -16,7 +15,7 @@ fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
     Terminal::new(Options {
         cols,
         rows,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Colors::default(),
         ..Options::default()
     })
@@ -2033,7 +2032,7 @@ fn print_writes_to_bottom_if_scrolled() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 2,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -3133,7 +3132,7 @@ fn insert_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
     let mut t = Terminal::new(Options {
         cols: 10,
         rows: 5,
-        max_scrollback: 1024,
+        max_scrollback_bytes: Some(1024),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -3363,7 +3362,7 @@ fn scroll_up_simple_full() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 5,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -3622,7 +3621,7 @@ fn scroll_up_creates_scrollback_in_primary_screen() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 5,
-        max_scrollback: 10,
+        max_scrollback_bytes: Some(10),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -3742,7 +3741,7 @@ fn scroll_up_with_max_scrollback_zero_and_left_right_margin() {
     let mut t = Terminal::new(Options {
         cols: 10,
         rows: 5,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -4392,7 +4391,7 @@ fn index_bottom_of_primary_screen_background_sgr() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 5,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -4588,7 +4587,7 @@ fn index_bottom_of_scroll_region_creates_scrollback() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 5,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -4634,7 +4633,7 @@ fn index_bottom_of_scroll_region_blank_line_preserves_sgr() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 5,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
     });
@@ -5037,7 +5036,7 @@ fn delete_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
     let mut t = Terminal::new(Options {
         cols: 10,
         rows: 5,
-        max_scrollback: 1024,
+        max_scrollback_bytes: Some(1024),
         colors: Colors::default(),
         ..Options::default()
     });

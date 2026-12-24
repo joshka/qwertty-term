@@ -6,6 +6,7 @@ use crate::color::{DynamicPalette, DynamicRgb, Rgb};
 use crate::modes::{Mode, mode_from_int};
 use crate::osc::Redraw;
 use crate::screen::cursor::CursorStyle;
+use crate::terminal::{Colors, Options};
 use crate::terminal::{
     MouseEvent, MouseFormat, MouseShape, MouseShiftCapture, ScreenKey, ScrollingRegion,
     StatusDisplay, Terminal,
@@ -305,7 +306,6 @@ impl Header {
         })
     }
 
-    #[cfg(test)]
     fn validate(&self) -> Result<()> {
         let r = self.scrolling_region;
         if r.top > r.bottom || r.bottom >= self.rows || r.left > r.right || r.right >= self.cols {
@@ -338,7 +338,6 @@ impl Header {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut out = Vec::new();
@@ -397,12 +396,10 @@ impl Header {
     }
 }
 
-#[cfg(test)]
 fn put_rgb(out: &mut Vec<u8>, rgb: Rgb) {
     out.extend([rgb.r, rgb.g, rgb.b]);
 }
 
-#[cfg(test)]
 fn put_bits(out: &mut Vec<u8>, count: usize, bit: impl Fn(usize) -> bool) {
     for start in (0..count).step_by(8) {
         let mut byte = 0;
@@ -478,5 +475,68 @@ impl<'a> Input<'a> {
     }
 }
 
+impl Header {
+    pub(super) fn restore(&self) -> Result<Terminal> {
+        self.validate()?;
+        let limit = |n: u64| n.min((usize::MAX - 1) as u64) as usize;
+        let mut t = Terminal::new(Options {
+            cols: self.cols,
+            rows: self.rows,
+            max_scrollback_bytes: self.max_scrollback_bytes.map(limit),
+            max_scrollback_lines: self.max_scrollback_rows.map(limit),
+            default_cursor_blink: self.cursor_default_blink,
+            default_cursor_style: self.cursor_default_style,
+            default_xt_checksum: 0,
+            colors: Colors {
+                background: self.background,
+                foreground: self.foreground,
+                cursor: self.cursor_color,
+                palette: self.palette.clone(),
+            },
+        });
+        if self.screen_count == 2 {
+            t.screens.get_init(
+                ScreenKey::Alternate,
+                crate::screen::Options {
+                    cols: self.cols,
+                    rows: self.rows,
+                    max_scrollback_bytes: Some(0),
+                    max_scrollback_lines: None,
+                },
+            );
+            if self.active == 1 {
+                t.screens.switch_to(ScreenKey::Alternate);
+            }
+        }
+        t.cursor.is_default = self.cursor_is_default;
+        t.width_px = self.width_px;
+        t.height_px = self.height_px;
+        t.scrolling_region = self.scrolling_region;
+        t.status_display = self.status_display;
+        t.previous_char = self.previous_codepoint;
+        for (bit, mode) in modes() {
+            t.modes.set_default(mode, self.default_modes & bit != 0);
+            t.modes.set(mode, self.saved_modes & bit != 0);
+            t.modes.save(mode);
+            t.modes.set(mode, self.current_modes & bit != 0);
+        }
+        t.flags.shell_redraws_prompt = self.shell_redraw;
+        t.flags.modify_other_keys_2 = self.modify_other_keys_2;
+        t.flags.mouse_event = self.mouse_event;
+        t.flags.mouse_format = self.mouse_format;
+        t.flags.mouse_shift_capture = self.mouse_shift_capture;
+        t.flags.password_input = self.password_input;
+        t.mouse_shape = self.mouse_shape;
+        t.set_pwd(&self.pwd);
+        t.set_title(&self.title);
+        t.tabstops.reset(0);
+        for (i, &enabled) in self.tabstops.iter().enumerate() {
+            if enabled {
+                t.tabstops.set(i);
+            }
+        }
+        Ok(t)
+    }
+}
 #[cfg(test)]
 mod tests;

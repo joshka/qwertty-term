@@ -7,25 +7,26 @@
   `HierarchicalContext` and unescaped, terminators on OSC 52.
 - `apc/`: unknown sequences are captured when `unknown_max_bytes` is set. Kitty graphics bytes go
   straight to the parser, so keys are bounded and payloads over 1 MiB work.
-- Links, working directories, notifications and OSC 133 values are kept as raw bytes, as upstream.
-- OSC 5522 without clipboard callbacks: a read gets `EPERM` and a write gets `ENOSYS`.
+- Links, working directories, notifications, OSC 133 values, ConEmu strings (OSC 9), mouse shape
+  names (OSC 22), OSC 99 and OSC 3008 metadata, and OSC 7501 reports are kept as raw bytes, as
+  upstream.
+- Clipboard: OSC 52 and OSC 5522 reads and writes through the `clipboard_read` and
+  `clipboard_write` callbacks, passwords that skip the permission prompt, a size limit, and
+  `TerminalHandler::paste` with Kitty paste events (`clipboard.rs`, `paste.rs`,
+  `kitty/clipboard/`, `stream/clipboard.rs`). Without a callback, OSC 52 is ignored, and OSC 5522
+  replies `EPERM` to a read and `ENOSYS` to a write.
+- OSC 99 notifications reach the optional `kitty_notification` callback, which Josh asked for. 1.1.0
+  has none: it parses the notification and drops it. The engine passes on each sequence as sent and
+  never replies. Joining chunks and answering queries are up to the embedder.
+- OSC 7501 reports, queries and the clear on a full reset reach the `program_status` callback.
 
 Everything in this lane that can change Betamax's output or replies is done. The corpus cases are
 `replies_1_1/osc_*`.
 
-## Next, after Betamax matches
+## Next
 
-None of these can reach Betamax, which registers no clipboard, notification or drag callback and
-leaves the glyph protocol off, as it is by default.
-
-- Clipboard callbacks: serving OSC 52 and OSC 5522 reads and writes, password grants, and paste
-  events (`clipboard.zig`, `paste.zig`, `kitty/clipboard_{write,response,grants}.zig`).
-- Callbacks for OSC 99 and OSC 7501. Both are parsed. The stream lane has the hooks.
-- Drag and drop (`dnd.zig`, `kitty/dnd*.zig`).
-- The glyph protocol (`apc/glyph/`). It has never been ported.
-- tmux (`tmux/`): `%output` parsing, zero-sized panes, oversized ids and restoring pane state.
-
-`ledger/protocols.tests.tsv` lists the upstream tests for each of these.
+Nothing. The api lane adds the libghostty-rs side of the clipboard, and proof adds it to the
+comparison. Drag and drop moved to stream, the glyph protocol to graphics, and tmux to output.
 
 ## Decisions to justify
 
@@ -33,9 +34,19 @@ leaves the glyph protocol off, as it is by default.
 - Three upstream tests are left out: "fixed tier does not allocate", "allocation failure falls back
   to fixed buffer" and "allocation failure while growing truncates". `Vec` does not report
   allocation failure, so there is nothing to test.
-- The app also refuses OSC 5522 now. Before, it sent no reply. This lasts until it has clipboard
-  callbacks; `kitty_clipboard` in `stream.rs` is the only caller to change.
+- The app refuses OSC 5522, where it used to send no reply. It still takes OSC 52 writes from
+  `take_clipboard`. It gets the rest by registering the clipboard callbacks.
+- A reply to a clipboard read is sent after the callback returns, not from inside the reply call as
+  in 1.1.0. The bytes and their order are the same. It keeps `write_pty` from running while the
+  embedder's callback is still borrowed.
+- `qwertty-term-vt` now depends on `qwertty-term-input`, so that the rule for unsafe pastes exists
+  once, and on `getrandom` for one-time passwords. On platforms other than Unix and Windows, an
+  embedder has to call `set_random_source`, or paste events fail.
+- Upstream tests about failed allocations, and about freeing a write on exit, are left out. Rust
+  handles both.
+- OSC 66 text that is not UTF-8 is rejected by the standalone OSC parser. 1.1.0 accepts it.
 - The app still gets notifications as text (`take_notification`), with invalid UTF-8 replaced,
   because it only displays them. Callbacks get the raw bytes.
-- ConEmu strings (OSC 9;2 and similar), OSC 3008 and OSC 22 still replace invalid UTF-8. Nothing
-  reads the first two, and mouse shape names are ASCII.
+- API breaks since `main` that need a release note: `osc::Command` now has bytes instead of text in
+  `MouseShape` and the `Conemu*` strings, and `HierarchicalContext::metadata` (OSC 3008, once
+  `ContextSignal`) is bytes too. `stream::Handler::clipboard` has a `terminator` argument.

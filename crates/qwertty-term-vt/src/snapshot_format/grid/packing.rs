@@ -20,7 +20,6 @@ impl<const CHUNK: usize> Packing<CHUNK> {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn bytes(&self) -> usize {
         self.free.len() * 64 * CHUNK
     }
@@ -88,7 +87,6 @@ impl Packing<32> {
     }
 }
 
-#[cfg(test)]
 impl<const CHUNK: usize> Default for Packing<CHUNK> {
     fn default() -> Self {
         Self::new(u32::MAX)

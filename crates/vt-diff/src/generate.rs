@@ -283,6 +283,259 @@ fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> T {
     items[rng.below(items.len() as u32) as usize]
 }
 
+/// Case `index` of the history sweep: enough lines to fill every page that the limit allows, at
+/// each width in turn. How many rows then remain depends on the exact size of a page, and lines
+/// with styles, links or clusters make a page hold fewer.
+pub fn history_case(index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0x4157_0000);
+    let rng = &mut rng;
+    let cols = 1 + (index % 250) as u16;
+    let rows = 1 + rng.below(40) as u16;
+    let kind = index / 250 % 5;
+    // At least two pages are always kept, so the smallest limits all mean that.
+    let limit = pick(rng, &[1, 10_000, 10_000, 600_000, 1_100_000]);
+    let pages = if limit < 600_000 { 3 } else { 5 };
+    let lines = (pages * 32_000 / (u32::from(cols) + 1)).min(12_000);
+    let mut out = Vec::new();
+    for i in 0..lines {
+        let text = match kind {
+            0 => "same text here".to_string(),
+            1 => format!(
+                "{i} \x1b[38;2;{};{};3mown style\x1b[m",
+                i % 256,
+                i / 256 % 256
+            ),
+            2 => format!(
+                "\x1b]8;;http://example.com/{}\x1b\\link\x1b]8;;\x1b\\",
+                i % 700
+            ),
+            3 => format!("{i} e\u{301}\u{302} \u{1f469}\u{200d}\u{1f4bb} 世界"),
+            _ => format!("{i} {}", "wraps ".repeat(rng.below(60) as usize)),
+        };
+        out.extend_from_slice(text.as_bytes());
+        out.extend_from_slice(b"\r\n");
+    }
+    let mut steps = vec![Step::Feed(out)];
+    if index.is_multiple_of(4) {
+        // One page at a time, until well after everything is compressed.
+        steps.extend((0..16).map(|_| Step::Compress { full: false }));
+    }
+    Case {
+        cols,
+        rows,
+        scrollback: limit,
+        steps,
+    }
+}
+
+/// Base64 of a simple TrueType outline, now and then with a mistake in it.
+fn outline(rng: &mut Rng) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let contours = rng.below(4) as u16;
+    let mut data = contours.to_be_bytes().to_vec();
+    data.extend((0..8).map(|_| rng.below(256) as u8));
+    let mut points = 0;
+    for _ in 0..contours {
+        points += 1 + rng.below(5) as u16;
+        data.extend((points - 1).to_be_bytes());
+    }
+    data.extend([0, 0]);
+    // X and Y each take no, one or two bytes per point, depending on its flags.
+    let (mut left, mut coordinates) = (u32::from(points), 0);
+    while left > 0 {
+        let flag = rng.below(64) as u8;
+        let repeated = if flag & 8 != 0 { rng.below(left) } else { 0 };
+        data.push(flag);
+        if flag & 8 != 0 {
+            data.push(repeated as u8);
+        }
+        let size = |short: u8, same: u8| match (flag & short != 0, flag & same != 0) {
+            (true, _) => 1,
+            (false, true) => 0,
+            (false, false) => 2,
+        };
+        coordinates += (size(2, 16) + size(4, 32)) * (1 + repeated);
+        left -= 1 + repeated;
+    }
+    data.extend((0..coordinates).map(|_| rng.below(256) as u8));
+    match rng.below(12) {
+        0 => data.truncate(rng.below(data.len() as u32 + 1) as usize),
+        1 => {
+            let at = rng.below(data.len() as u32) as usize;
+            data[at] = rng.below(256) as u8;
+        }
+        2 => data[0] = 0xff,
+        3 => data.push(0),
+        _ => {}
+    }
+    let mut text = String::new();
+    for chunk in data.chunks(3) {
+        let bits = (0..3).fold(0, |bits, i| {
+            bits << 8 | u32::from(chunk.get(i).copied().unwrap_or(0))
+        });
+        for i in 0..4 {
+            text.push(if i <= chunk.len() {
+                char::from(ALPHABET[(bits >> (18 - 6 * i) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    match rng.below(20) {
+        0 => text.truncate(text.trim_end_matches('=').len()),
+        1 => text.insert(rng.below(text.len() as u32 + 1) as usize, '!'),
+        _ => {}
+    }
+    text
+}
+
+/// One glyph protocol command.
+fn glyph_op(rng: &mut Rng) -> Vec<u8> {
+    const CODEPOINTS: [&str; 20] = [
+        "e000", "e000", "e0a0", "E0A0", "f8ff", "f0000", "ffffd", "100000", "10fffd", "+e0a0",
+        "e_0a0", "41", "dfff", "f900", "ffffe", "10fffe", "-0", "1fffff", "200000", "oops",
+    ];
+    const OPTIONS: [&str; 44] = [
+        "reply=0",
+        "reply=1",
+        "reply=2",
+        "reply=3",
+        "reply=",
+        "fmt=glyf",
+        "fmt=colrv0",
+        "fmt=",
+        "upm=1000",
+        "upm=0",
+        "upm=x",
+        "upm=4294967296",
+        "aw=600",
+        "aw=0",
+        "aw=-1",
+        "lh=1_200",
+        "lh=0",
+        "width=1",
+        "width=2",
+        "width=3",
+        "size=height",
+        "size=advance",
+        "size=contain",
+        "size=cover",
+        "size=stretch",
+        "size=none",
+        "align=start,end",
+        "align=center",
+        "align=end,baseline",
+        "align=baseline,start",
+        "align=start,end,end",
+        "align=",
+        "pad=0,0,0,0",
+        "pad=0.1,.2,0.3,1e-1",
+        "pad=0.5,0,0.5,0",
+        "pad=0,0,0",
+        "pad=0,0,0,0,0",
+        "pad=-1,0,0,0",
+        "pad=nan,0,0,0",
+        "pad=1.5,0,0,0",
+        "cp=e001",
+        "unknown=1",
+        "",
+        "x",
+    ];
+    let cp = pick(rng, &CODEPOINTS);
+    let mut out = match rng.below(12) {
+        0 => "s".to_string(),
+        1..=3 => format!("q;cp={cp}"),
+        4 => pick(
+            rng,
+            &[
+                "c", "c;", "c;cp", "c;x=1", "q", "q;", "r", "r;", "x", "sx", "",
+            ],
+        )
+        .into(),
+        5 => format!("c;cp={cp}"),
+        _ => {
+            let mut out = format!("r;cp={cp}");
+            for _ in 0..rng.below(4) {
+                out.push(';');
+                out.push_str(pick(rng, &OPTIONS));
+            }
+            out.push(';');
+            out + &outline(rng)
+        }
+    };
+    if !out.starts_with('r') && rng.below(6) == 0 {
+        out.push(';');
+        out.push_str(pick(rng, &OPTIONS));
+    }
+    let start = pick(
+        rng,
+        &[
+            "\x1b_25a1;",
+            "\x1b_25a1;",
+            "\x1b_25a1;",
+            "\x1b_25A1;",
+            "\x1b_25a1",
+        ],
+    );
+    let start = if rng.below(8) > 0 {
+        "\x1b_25a1;"
+    } else {
+        start
+    };
+    let end = pick(
+        rng,
+        &["\x1b\\", "\x1b\\", "\x1b\\", "\x1b\\", "\x18", "\x07\x1b\\"],
+    );
+    format!("{start}{out}{end}").into_bytes()
+}
+
+/// Case `index` of the glyph sweep: registrations and queries between other output, with text that
+/// uses the glyphs, resets, and the protocol turned off and on.
+pub fn glyph_case(index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0x0025_a100);
+    let rng = &mut rng;
+    let on = |value| {
+        Step::Set(Setting {
+            key: Key::GlyphProtocol,
+            value,
+        })
+    };
+    let mut case = wide_case(index ^ 0x2000_0000);
+    let mut steps = Vec::new();
+    if rng.below(12) > 0 {
+        steps.push(on(Some(1)));
+    }
+    for step in std::mem::take(&mut case.steps) {
+        for _ in 0..rng.below(4) {
+            match rng.below(16) {
+                0 => {
+                    let key = pick(
+                        rng,
+                        &[Key::GlyphProtocol, Key::GlyphProtocol, Key::ApcMaxBytes],
+                    );
+                    let value = (rng.below(4) > 0).then(|| pick(rng, key.samples()));
+                    steps.push(Step::Set(Setting { key, value }));
+                }
+                1 => steps.push(Step::Feed(
+                    pick(rng, &["\x1bc", "\x1b[!p", "\x1b[?1049h", "\x1b[?1049l"]).into(),
+                )),
+                2..=4 => steps.push(Step::Feed("a\u{e000}\u{e0a0}\u{f0000}b".into())),
+                5 => {
+                    // The protocol is switched in the middle of a command.
+                    let mut first = glyph_op(rng);
+                    let rest = first.split_off(rng.below(first.len() as u32) as usize);
+                    let value = Some(u64::from(rng.below(2)));
+                    steps.extend([Step::Feed(first), on(value), Step::Feed(rest)]);
+                }
+                _ => steps.push(Step::Feed(glyph_op(rng))),
+            }
+        }
+        steps.push(step);
+    }
+    case.steps = steps;
+    case
+}
+
 /// Append one operation that the original vocabulary does not have.
 fn wide_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
     const MODES: [u32; 32] = [
@@ -503,6 +756,152 @@ fn wide_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
     out.extend_from_slice(text.as_bytes());
 }
 
+/// A command for images 1 to 3, some with animation frames.
+#[cfg(feature = "reference")]
+fn image_op(rng: &mut Rng) -> String {
+    let id = rng.param(3);
+    let pixel = pick(rng, &["AAAAAA==", "/////w==", "AQIDBA=="]);
+    let text = match rng.below(12) {
+        0..=3 => format!(
+            "a=T,f=32,s=1,v=1,i={id},p={},c=2,r=2,q=1;{pixel}",
+            rng.below(3)
+        ),
+        4 => format!("a=t,f=32,s=1,v=1,i={id};{pixel}"),
+        5 => format!("a=T,f=24,s=1,v=1,i={id},U=1,c=2,r=1;AQID"),
+        6..=7 => format!("a=f,f=32,s=1,v=1,i={id},z={};{pixel}", rng.below(80)),
+        8 => format!("a=a,i={id},s={},c={}", rng.param(3), rng.below(4)),
+        9 => format!("a=p,i={id},p={},C=1,H=1,V=1", rng.below(4)),
+        10 => format!("a=d,d={},i={id}", pick(rng, &["i", "I"])),
+        _ => format!("a=t,f=32,s=1,v=1,i={id},m=1;{}", &pixel[..4]),
+    };
+    format!("\x1b_G{text}\x1b\\")
+}
+
+/// Case `index` of the restore sweep: a terminal with history and images, a snapshot of it from one
+/// engine or the other, and then output, resizes, new images and compression while it is restored.
+#[cfg(feature = "reference")]
+pub fn restore_case(index: u32) -> Case {
+    use crate::case::{Engine, Restore};
+    let mut rng = Rng::new(seed(index) ^ 0x5A4E_D000);
+    let rng = &mut rng;
+    let mut case = wide_case(index ^ 0x2000_0000);
+    let (mut cols, mut rows) = (case.cols, case.rows);
+    for step in &case.steps {
+        if let Step::Resize(c, r) = step {
+            (cols, rows) = (*c, *r);
+        }
+    }
+    if rng.below(3) > 0 {
+        // Several pages of history, with images in it.
+        // Far above what this fills. 1.1.0 makes larger pages than the Rust engine when it restores,
+        // so near the limit it drops history that the Rust engine keeps.
+        case.scrollback = 10_000_000;
+        for part in 0..rng.param(4) {
+            let mut out = image_op(rng).into_bytes();
+            for i in 0..rng.param(700) {
+                let text = match rng.below(12) {
+                    0 => format!("\x1b[3{}m{part} {i}\x1b[m", i % 8),
+                    1 => format!(
+                        "\x1b]8;;http://example.com/{}\x1b\\link\x1b]8;;\x1b\\",
+                        i % 9
+                    ),
+                    2 => "e\u{301}\u{302} 世界".to_string(),
+                    3 => "wraps ".repeat(rng.below(30) as usize),
+                    _ => format!("line {part} {i}"),
+                };
+                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            let at = rng.below(case.steps.len() as u32 + 1) as usize;
+            case.steps.insert(at, Step::Feed(out));
+        }
+    }
+    for _ in 0..rng.below(4) {
+        case.steps.push(Step::Feed(image_op(rng).into()));
+    }
+    if rng.below(5) == 0 {
+        case.steps.push(Step::Compress { full: true });
+    }
+    if rng.below(3) == 0 {
+        // Input that stops partway.
+        let cut = pick(
+            rng,
+            &[
+                "\x1b",
+                "\x1b[3",
+                "\x1b[1;31",
+                "\x1b]2;ti",
+                "\x1bP$q",
+                "\x1b_Ga=q,i=1;AA",
+                "\u{e7}",
+                "é\x1b]8;;http",
+            ],
+        );
+        let cut = match cut {
+            "\u{e7}" => b"\xe4\xb8".to_vec(),
+            text => text.into(),
+        };
+        case.steps.push(Step::Feed(cut));
+    }
+    let bytes = if index.is_multiple_of(2) {
+        crate::ReferenceTerminal::save(&case)
+    } else {
+        crate::RustTerminal::save(&case)
+    };
+    let live = rng.below(5) > 0;
+    case.steps.push(Step::Restore(Restore {
+        bytes: bytes.into(),
+        live,
+        compress: live && rng.below(4) == 0,
+    }));
+    if live && index % 4 == 1 {
+        // Place every image again before its older placement comes with the history.
+        for (id, placement) in [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 2)] {
+            let text = format!("\x1b_Ga=p,i={id},p={placement},C=1,q=2\x1b\\");
+            case.steps.push(Step::Feed(text.into()));
+        }
+    }
+    for _ in 0..rng.below(24) {
+        let step = match rng.below(40) {
+            0..=13 => Step::Advance(1 + rng.below(3) / 2),
+            14..=15 => {
+                rows = 1 + rng.below(2 * u32::from(case.rows)) as u16;
+                if rng.below(3) == 0 {
+                    cols = 1 + rng.below(2 * u32::from(case.cols)) as u16;
+                }
+                Step::Resize(cols, rows)
+            }
+            16..=20 => Step::Feed(image_op(rng).into()),
+            21 => Step::Feed(
+                pick(
+                    rng,
+                    &["\x1bc", "\x1b[3J", "\x1b[2J", "\x1b[?1049h", "\x1b[?1049l"],
+                )
+                .into(),
+            ),
+            22 => Step::Compress {
+                full: rng.below(2) == 0,
+            },
+            23..=24 => Step::Feed("more\r\n".repeat(rng.param(300) as usize).into()),
+            n => {
+                let mut out = Vec::new();
+                if n < 33 {
+                    base_op(rng, &mut out, cols, rows);
+                } else {
+                    wide_op(rng, &mut out, cols, rows);
+                }
+                Step::Feed(out)
+            }
+        };
+        case.steps.push(step);
+    }
+    if rng.below(4) > 0 {
+        case.steps.push(Step::Advance(u32::MAX));
+    }
+    case.steps.push(Step::Feed("mZ界\r\nmore\x1b[m!".into()));
+    case
+}
+
 /// `case` with every write broken at random points, which must not change the result.
 pub fn split_writes(case: &Case, index: u32) -> Case {
     let mut rng = Rng::new(seed(index) ^ 0xB17E);
@@ -549,6 +948,9 @@ pub fn signature(case: &Case) -> String {
         .map(|step| match step {
             Step::Resize(..) => "resize".to_string(),
             Step::Set(setting) => setting.key.name().to_string(),
+            Step::Restore(restore) => format!("restore{}", if restore.live { " live" } else { "" }),
+            Step::Advance(_) => "advance".to_string(),
+            Step::Compress { .. } => "compress".to_string(),
             Step::Feed(bytes) => {
                 let text = crate::encode_escaped_stream(bytes);
                 if !text.starts_with('\\') {

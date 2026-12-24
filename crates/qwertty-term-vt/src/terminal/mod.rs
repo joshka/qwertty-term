@@ -322,7 +322,13 @@ impl Default for Flags {
 pub struct Options {
     pub cols: CellCountInt,
     pub rows: CellCountInt,
-    pub max_scrollback: usize,
+    /// How many bytes of scrollback to keep. `None` is unlimited, and zero
+    /// disables scrollback.
+    pub max_scrollback_bytes: Option<usize>,
+    /// How many rows of scrollback to keep, not counting the active area. `None`
+    /// is unlimited. Only whole pages are dropped, so a bit more is kept, and at
+    /// least one page.
+    pub max_scrollback_lines: Option<usize>,
     pub colors: Colors,
     /// The cursor shape restored by `CSI 0 SP q`, RIS and DECSTR.
     pub default_cursor_style: CursorStyle,
@@ -338,7 +344,8 @@ impl Default for Options {
         Options {
             cols: 80,
             rows: 24,
-            max_scrollback: 10_000,
+            max_scrollback_bytes: Some(10_000),
+            max_scrollback_lines: None,
             colors: Colors::default(),
             default_cursor_style: CursorStyle::Block,
             default_cursor_blink: Some(false),
@@ -396,6 +403,9 @@ impl std::error::Error for ResizeError {}
 
 /// The terminal state machine. Port of `Terminal`.
 pub struct Terminal {
+    /// Bounds for OSC 72 pre-sent data, images and streamed replies.
+    pub dnd_limits: crate::dnd::Limits,
+    pub(crate) dnd: Option<Box<crate::dnd::State>>,
     /// The set of screens (primary + lazy alternate).
     pub screens: ScreenSet,
 
@@ -433,6 +443,8 @@ pub struct Terminal {
 
     /// Packed terminal flags.
     pub flags: Flags,
+    /// Registered private-use outlines shared by both screens.
+    pub glyph_glossary: crate::apc::glyph::Glossary,
 
     /// The configured cursor defaults.
     pub cursor: CursorDefaults,
@@ -472,7 +484,8 @@ impl Terminal {
         let screens = ScreenSet::new(crate::screen::Options {
             cols,
             rows,
-            max_scrollback: opts.max_scrollback,
+            max_scrollback_bytes: opts.max_scrollback_bytes,
+            max_scrollback_lines: opts.max_scrollback_lines,
         });
 
         let mut terminal = Terminal {
@@ -495,12 +508,15 @@ impl Terminal {
             previous_char: None,
             modes: ModeState::new(),
             flags: Flags::default(),
+            glyph_glossary: Default::default(),
             cursor: CursorDefaults {
                 is_default: true,
                 default_style: opts.default_cursor_style,
                 default_blink: opts.default_cursor_blink,
             },
             default_xt_checksum: 0,
+            dnd_limits: Default::default(),
+            dnd: None,
             mouse_shape: MouseShape::Text,
         };
         terminal.set_default_xt_checksum(opts.default_xt_checksum);
@@ -925,44 +941,26 @@ impl Terminal {
     /// in `docs/analysis/terminal.md`. This implements the no-scroll moves and
     /// the full-screen `erase_row_bounded` hot path.
     pub fn index(&mut self) {
+        let region = self.scrolling_region;
+        let full_width = region.left == 0 && region.right == self.cols - 1;
+        let last_row = self.rows - 1;
+        // Every line of output comes through here, so look the screen up once.
+        let screen = self.screens.active_mut();
+
         // Unset pending wrap.
-        self.screen_mut().cursor.pending_wrap = false;
+        screen.cursor.pending_wrap = false;
 
-        // Semantic-content propagation after any scroll.
-        let apply_semantic = |t: &mut Terminal| {
-            let clear_eol = t.screen().cursor.semantic_content_clear_eol;
-            if t.screen().cursor.semantic_content != crate::page::SemanticContent::Output {
-                if clear_eol {
-                    t.screen_mut().cursor.semantic_content = crate::page::SemanticContent::Output;
-                    t.screen_mut().cursor.semantic_content_clear_eol = false;
-                } else {
-                    // SAFETY: cursor row live.
-                    unsafe {
-                        (*t.screen().cursor.page_row)
-                            .set_semantic_prompt(RowSemanticPrompt::PromptContinuation);
-                    }
-                }
+        let (x, y) = (screen.cursor.x, screen.cursor.y);
+        if y < region.top || y > region.bottom {
+            // Outside the scroll region: move down one (if room).
+            if y < last_row {
+                screen.cursor_down(1);
             }
-        };
-
-        let y = self.screen().cursor.y;
-        let top = self.scrolling_region.top;
-        let bottom = self.scrolling_region.bottom;
-
-        // Outside the scroll region: move down one (if room).
-        if y < top || y > bottom {
-            if y < self.rows - 1 {
-                self.screen_mut().cursor_down(1);
-            }
-            apply_semantic(self);
-            return;
-        }
-
-        let x = self.screen().cursor.x;
-        // Inside the region and on the bottom-most line: scroll up.
-        if y == bottom && x >= self.scrolling_region.left && x <= self.scrolling_region.right {
+        } else if y == region.bottom && x >= region.left && x <= region.right {
+            // Inside the region and on the bottom-most line: scroll up.
             // Scrolling moves the rows that placements are pinned to.
-            self.screen_mut().kitty_images.mark_dirty();
+            screen.kitty_images.mark_dirty();
+            let has_images = !screen.kitty_images.placements.is_empty();
 
             // If the scrolling region is at the top, we create scrollback — but
             // only if the screen retains scrollback. If it doesn't (the alt
@@ -974,50 +972,46 @@ impl Terminal {
             // (bottom == 0), which cursor_scroll_region_up can't handle
             // (cursor_scroll_above special-cases it). Port of upstream
             // index()'s no_scrollback gate (77190bd02, change 1).
-            if self.scrolling_region.top == 0
-                && self.scrolling_region.left == 0
-                && self.scrolling_region.right == self.cols - 1
-                && (!self.screen().no_scrollback || self.scrolling_region.bottom == 0)
-            {
-                if self.screen().kitty_images.placements.is_empty() {
-                    self.screen_mut().cursor_scroll_above();
-                } else {
+            if region.top == 0 && full_width && (!screen.no_scrollback || region.bottom == 0) {
+                if has_images {
                     self.index_scroll_with_images(ScrollOp::WindowShift);
+                } else {
+                    screen.cursor_scroll_above();
                 }
-                apply_semantic(self);
-                return;
-            }
-
-            // Slow path for left/right scrolling region margins.
-            if self.scrolling_region.left != 0 || self.scrolling_region.right != self.cols - 1 {
+            } else if !full_width {
+                // Slow path for left/right scrolling region margins.
                 self.scroll_up(1);
-                apply_semantic(self);
-                return;
-            }
-
-            // Otherwise (a full-width region that is either top != 0 or on a
-            // no-scrollback screen) use the fast in-place region scroll. It
-            // discards the region's top row (no scrollback), shifts the rest up,
-            // and fills the cursor row with the blank — handling both a zero
-            // blank and an SGR-bg blank. Port of upstream's cursorScrollRegionUp
-            // routing (77190bd02), which replaced the erase_row_bounded +
-            // Point->Pin resolution + cursor re-resolution + manual_style_update
-            // the old path paid.
-            if self.screen().kitty_images.placements.is_empty() {
-                let limit = (bottom - self.scrolling_region.top) as usize;
-                self.screen_mut().cursor_scroll_region_up(limit);
-            } else {
+            } else if has_images {
                 self.index_scroll_with_images(ScrollOp::InPlace);
+            } else {
+                // Otherwise (a full-width region that is either top != 0 or on a
+                // no-scrollback screen) use the fast in-place region scroll. It
+                // discards the region's top row (no scrollback), shifts the rest
+                // up, and fills the cursor row with the blank — handling both a
+                // zero blank and an SGR-bg blank. Port of upstream's
+                // cursorScrollRegionUp routing (77190bd02), which replaced the
+                // erase_row_bounded + Point->Pin resolution + cursor
+                // re-resolution + manual_style_update the old path paid.
+                screen.cursor_scroll_region_up(usize::from(region.bottom - region.top));
             }
-            apply_semantic(self);
-            return;
+        } else if y < region.bottom {
+            // Inside the region, not bottom: move down one (max to region bottom).
+            screen.cursor_down(1);
         }
 
-        // Inside the region, not bottom: move down one (max to region bottom).
-        if y < bottom {
-            self.screen_mut().cursor_down(1);
+        // Semantic-content propagation after any scroll.
+        let cursor = &mut self.screens.active_mut().cursor;
+        if cursor.semantic_content != crate::page::SemanticContent::Output {
+            if cursor.semantic_content_clear_eol {
+                cursor.semantic_content = crate::page::SemanticContent::Output;
+                cursor.semantic_content_clear_eol = false;
+            } else {
+                // SAFETY: cursor row live.
+                unsafe {
+                    (*cursor.page_row).set_semantic_prompt(RowSemanticPrompt::PromptContinuation);
+                }
+            }
         }
-        apply_semantic(self);
     }
 
     /// The scroll in `index` when there are image placements to adjust, kept out
@@ -2135,26 +2129,25 @@ impl Terminal {
 
     /// Set a style attribute (SGR). Port of `setAttribute` (Terminal + Screen).
     pub fn set_attribute(&mut self, attr: crate::sgr::Attribute) {
-        self.update_style(|style| style.with_attribute(attr));
+        self.update_style(|style| style.apply(attr));
     }
 
     /// Set every attribute of one SGR sequence. The result is added to the page
     /// once, rather than once for each attribute. Port of `setAttributes`.
     pub fn set_attributes(&mut self, mut parser: crate::sgr::Parser<'_>) {
-        self.update_style(|mut style| {
+        self.update_style(|style| {
             while let Some(attr) = parser.next() {
-                style = style.with_attribute(attr);
+                style.apply(attr);
             }
-            style
         });
     }
 
     /// Change the cursor style, and go back to the old one if the page has no
     /// room for the new one. Port of `commitStyle`.
-    fn update_style(&mut self, change: impl FnOnce(Style) -> Style) {
+    fn update_style(&mut self, change: impl FnOnce(&mut Style)) {
         let screen = self.screen_mut();
         let old_style = screen.cursor.style;
-        screen.cursor.style = change(old_style);
+        change(&mut screen.cursor.style);
 
         // Programs often repeat the same style, which needs no work.
         if screen.cursor.style == old_style {
@@ -2215,21 +2208,22 @@ impl Terminal {
 
     /// Build the [`screen::Options`] a lazily-initialized screen should be
     /// created with, using the terminal's *current* dimensions. Mirrors the
-    /// `.{ .cols = self.cols, .rows = self.rows, .max_scrollback = ... }` block
+    /// `.{ .cols = self.cols, .rows = self.rows, .max_scrollback_bytes = ... }` block
     /// upstream passes to `screens.getInit`: the primary inherits the primary's
     /// scrollback budget, the alternate screen never keeps scrollback.
     fn screen_opts(&self, key: ScreenKey) -> crate::screen::Options {
-        let max_scrollback = match key {
-            ScreenKey::Primary => self.screens.get(ScreenKey::Primary).map_or(0, |s| {
-                let m = s.pages.explicit_max_size();
-                if m == usize::MAX { 0 } else { m }
-            }),
-            ScreenKey::Alternate => 0,
+        let max_scrollback_bytes = match key {
+            ScreenKey::Primary => self
+                .screens
+                .get(ScreenKey::Primary)
+                .map(|s| s.pages.explicit_max_size()),
+            ScreenKey::Alternate => Some(0),
         };
         crate::screen::Options {
             cols: self.cols,
             rows: self.rows,
-            max_scrollback,
+            max_scrollback_bytes,
+            max_scrollback_lines: None,
         }
     }
 
@@ -2325,8 +2319,26 @@ impl Terminal {
         }
     }
 
+    /// Execute a glyph request. Even failed writes invalidate visible PUA
+    /// cells, matching Terminal.zig glyphProtocol.
+    pub fn glyph_protocol(
+        &mut self,
+        request: &crate::apc::glyph::Request,
+    ) -> Option<crate::apc::glyph::Response> {
+        use crate::apc::glyph::Request;
+        if matches!(request, Request::Register(_) | Request::Clear(_)) {
+            self.flags.dirty.glyph_glossary = true;
+        }
+        self.glyph_glossary.execute(request)
+    }
+
     /// Full reset (RIS). Port of `fullReset`.
     pub fn full_reset(&mut self) {
+        self.glyph_glossary.clear();
+        // Registration belongs to the host. Only interrupt the current packet.
+        if let Some(state) = &mut self.dnd {
+            state.reset_chunk();
+        }
         self.screens.switch_to(ScreenKey::Primary);
         self.screens.remove(ScreenKey::Alternate);
         self.screen_mut().reset();

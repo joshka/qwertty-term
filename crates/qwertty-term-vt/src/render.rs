@@ -13,6 +13,23 @@
 //! entries in [`RenderState::row_data_range`] hold rows that exist.
 
 mod image;
+/// How many cells from the first have the same style ID as it.
+fn style_run_len(cells: &[page::Cell]) -> usize {
+    const GROUP: usize = 8;
+    let first = cells[0];
+    // Compare whole groups without a branch for each cell, which the compiler can vectorize.
+    let (groups, _) = cells.as_chunks::<GROUP>();
+    let same = groups
+        .iter()
+        .take_while(|group| !group.iter().fold(false, |d, c| d | c.style_differs(first)))
+        .count()
+        * GROUP;
+    same + cells[same..]
+        .iter()
+        .take_while(|c| !c.style_differs(first))
+        .count()
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -789,10 +806,10 @@ impl Row {
 
         if page_row.styled() {
             let mut x = 0;
-            for run in cells.chunk_by(|a, b| a.style_id() == b.style_id()) {
+            while x < cells.len() {
                 let start = x;
-                x += run.len();
-                let id = run[0].style_id();
+                let id = cells[start].style_id();
+                x += style_run_len(&cells[start..]);
                 if id == 0 {
                     continue;
                 }

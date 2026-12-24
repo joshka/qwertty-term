@@ -80,22 +80,4 @@ impl<T> Missing for *mut T {
 #[rustfmt::skip]
 missing! {
     ghostty_type_json() -> *const ::core::ffi::c_char;
-    ghostty_terminal_continuation_write(terminal: Terminal, writer: Writer) -> Result::Type;
-    ghostty_terminal_continuation_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
-    ghostty_terminal_continuation_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;
-    ghostty_terminal_compression_activity(terminal: Terminal, out_activity: *mut u64) -> Result::Type;
-    ghostty_terminal_compress(terminal: Terminal, mode: TerminalCompressionMode::Type, out_result: *mut TerminalCompressionResult::Type) -> Result::Type;
-    ghostty_terminal_paste(terminal: Terminal, paste: *const Paste, out_pasted: *mut bool) -> Result::Type;
-    ghostty_snapshot_encode(terminal: Terminal, writer: Writer) -> Result::Type;
-    ghostty_snapshot_encode_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
-    ghostty_snapshot_encode_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;
-    ghostty_snapshot_decoder_new(allocator: *const Allocator, decoder: *mut SnapshotDecoder, reader: Reader) -> Result::Type;
-    ghostty_snapshot_decoder_new_buf(allocator: *const Allocator, decoder: *mut SnapshotDecoder, ptr: *const u8, len: usize) -> Result::Type;
-    ghostty_snapshot_decoder_free(decoder: SnapshotDecoder);
-    ghostty_snapshot_decoder_set(decoder: SnapshotDecoder, option: SnapshotDecoderOption::Type, value: *const ::core::ffi::c_void) -> Result::Type;
-    ghostty_snapshot_decoder_ready(decoder: SnapshotDecoder, terminal: *mut Terminal) -> Result::Type;
-    ghostty_snapshot_decoder_next(decoder: SnapshotDecoder) -> Result::Type;
-    ghostty_snapshot_decoder_decode(decoder: SnapshotDecoder, terminal: *mut Terminal) -> Result::Type;
-    ghostty_snapshot_decoder_get(decoder: SnapshotDecoder, data: SnapshotDecoderData::Type, out: *mut ::core::ffi::c_void) -> Result::Type;
-    ghostty_snapshot_decoder_get_multi(decoder: SnapshotDecoder, count: usize, keys: *const SnapshotDecoderData::Type, values: *mut *mut ::core::ffi::c_void, out_written: *mut usize) -> Result::Type;
 }

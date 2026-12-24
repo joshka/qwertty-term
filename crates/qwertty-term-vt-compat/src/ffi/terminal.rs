@@ -11,12 +11,14 @@ use super::gesture::State as GestureState;
 use super::grid::Tracked;
 use super::search::State as SearchState;
 use super::selection::{selection_c, selection_of};
+use super::snapshot::State as DecoderState;
 use super::support::{get_multi, palette_c, put, setting, sized_ok};
 use super::*;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ffi::c_void;
 use qwertty_term_vt::apc::Protocol;
 use qwertty_term_vt::color as vt_color;
+use qwertty_term_vt::compress::{self, CompressionMode, CompressionResult};
 use qwertty_term_vt::kitty::storage::ImageStorage;
 use qwertty_term_vt::modes::{self, Mode as EngineMode};
 use qwertty_term_vt::screen::Scroll;
@@ -39,12 +41,18 @@ pub(super) struct Wrapper {
     /// The handler lent to the callback that is running, or null.
     active: Cell<*mut TerminalHandler>,
     pub(super) callbacks: Callbacks,
+    /// The allocator that the caller made the terminal with, or null.
+    pub(super) allocator: *const Allocator,
     /// Tracked grid references that must be detached when the terminal is freed.
     pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
     /// Searches, likewise.
     pub(super) searches: RefCell<HashSet<*mut SearchState>>,
     /// Selection gestures, likewise.
     pub(super) gestures: RefCell<HashSet<*mut GestureState>>,
+    /// Snapshot decoders that still add history to this terminal, likewise.
+    pub(super) decoders: RefCell<HashSet<*mut DecoderState>>,
+    #[cfg(feature = "extra")]
+    pub(super) extras: super::extra::Extras,
 }
 
 impl Drop for Wrapper {
@@ -61,18 +69,52 @@ impl Drop for Wrapper {
             // SAFETY: A gesture removes itself from the set before it is freed.
             unsafe { GestureState::detach(gesture) };
         }
+        for decoder in self.decoders.get_mut().drain() {
+            // SAFETY: A decoder removes itself from the set before it is freed.
+            unsafe { DecoderState::detach(decoder) };
+        }
     }
 }
 
 impl Wrapper {
-    fn new(terminal: EngineTerminal) -> Self {
+    /// Exchange the engine's terminal with `other`.
+    ///
+    /// Everything that tracks a place in the current one is released and detached first.
+    ///
+    /// # Safety
+    ///
+    /// Nothing else may be using the terminal.
+    #[cfg(feature = "extra")]
+    pub(super) unsafe fn swap(&self, other: &mut EngineTerminal) {
+        // SAFETY: Each of these removes itself from its set before it is freed. The rest is upheld
+        // by the caller.
+        unsafe {
+            for tracked in self.tracked.take() {
+                (*tracked).untrack();
+                Tracked::detach(tracked);
+            }
+            for search in self.searches.take() {
+                SearchState::release(search);
+            }
+            for gesture in self.gestures.take() {
+                GestureState::release(gesture);
+            }
+            core::mem::swap(&mut self.handler().terminal, other);
+        }
+    }
+
+    fn new(terminal: EngineTerminal, allocator: *const Allocator) -> Self {
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
             active: Cell::new(core::ptr::null_mut()),
             callbacks: Callbacks::default(),
+            allocator,
             tracked: RefCell::default(),
             searches: RefCell::default(),
             gestures: RefCell::default(),
+            decoders: RefCell::default(),
+            #[cfg(feature = "extra")]
+            extras: super::extra::Extras::default(),
         }
     }
 
@@ -88,19 +130,45 @@ impl Wrapper {
 
     /// Drop what the engine queues for embedders that poll instead of using callbacks. Nothing
     /// here reads those queues, so they would grow for as long as the terminal lives.
-    fn finish_write(&self) {
+    pub(super) fn finish_write(&self) {
         // SAFETY: The write has ended, so nothing else refers to the handler.
         let handler = unsafe { self.handler() };
         let replies = handler.take_output();
         debug_assert!(replies.is_empty(), "replies go to the callback or nowhere");
         handler.take_command_boundaries();
         handler.take_tmux_notifications();
+        handler.take_clipboard();
     }
 
     /// Whether the parser is between sequences. Never true inside a callback.
     fn is_ground(&self) -> bool {
+        self.idle_stream().is_some_and(Stream::is_ground)
+    }
+
+    /// The stream, unless a callback is running, when the write that made it is still using it.
+    pub(super) fn idle_stream(&self) -> Option<&Stream<TerminalHandler>> {
         // SAFETY: Without a callback, nothing else refers to the stream.
-        self.active.get().is_null() && unsafe { (*self.stream.get()).is_ground() }
+        self.active
+            .get()
+            .is_null()
+            .then(|| unsafe { &*self.stream.get() })
+    }
+
+    /// Bring the parser of a restored terminal to where the saved one stopped, partway through a
+    /// sequence. Keep recording input up to `retain` bytes. Whether the parser got there.
+    pub(super) fn replay(&self, input: &[u8], retain: usize) -> bool {
+        self.prepare_write();
+        // SAFETY: The terminal is new, so nothing else refers to it.
+        let stream = unsafe { &mut *self.stream.get() };
+        // Recording is needed for the check, even when it isn't kept.
+        stream.set_continuation_max_bytes(if retain == 0 { input.len() } else { retain });
+        stream.feed(input);
+        let same = input.is_empty() || stream.continuation().is_ok_and(|now| now == input);
+        if retain == 0 {
+            stream.set_continuation_max_bytes(0);
+        }
+        self.finish_write();
+        same
     }
 
     /// Make the handler that the engine lent to a callback reachable while `run` calls it.
@@ -150,7 +218,7 @@ pub(super) unsafe fn terminal_ref<'a>(terminal: Terminal) -> Option<&'a mut Engi
 }
 
 pub unsafe extern "C" fn ghostty_terminal_new(
-    _allocator: *const Allocator,
+    allocator: *const Allocator,
     terminal: *mut Terminal,
     cols: u16,
     rows: u16,
@@ -171,12 +239,26 @@ pub unsafe extern "C" fn ghostty_terminal_new(
     // Resizing clears a prompt only when the shell says that it redraws it.
     t.flags.shell_redraws_prompt = Redraw::False;
     t.set_kitty_graphics_size_limit(DEFAULT_IMAGE_LIMIT);
-    // SAFETY: Checked for null above; upheld by the caller. The handle was just made.
+    // SAFETY: Checked for null above; upheld by the caller.
+    unsafe { install(terminal, t, allocator) };
+    Result::SUCCESS
+}
+
+/// Make a handle for a terminal and connect its callbacks.
+///
+/// # Safety
+///
+/// `out` must be writable, and `allocator` null or valid for as long as the terminal.
+pub(super) unsafe fn install(
+    out: *mut Terminal,
+    terminal: EngineTerminal,
+    allocator: *const Allocator,
+) {
+    let w = Box::into_raw(Box::new(Wrapper::new(terminal, allocator)));
+    // SAFETY: The handle was just made. The rest is upheld by the caller.
     unsafe {
-        let result = support::new_handle(terminal, Wrapper::new(t));
-        let w = (*terminal).cast::<Wrapper>().cast_const();
         (*w).handler().set_effects(Box::new(Bridge(w)));
-        result
+        out.write(w.cast());
     }
 }
 
@@ -367,7 +449,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     if unsafe { w.callbacks.set(option, value) } {
         return Result::SUCCESS;
     }
-    if let O::UNKNOWN_MAX_BYTES | O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option
+    if let O::UNKNOWN_MAX_BYTES
+    | O::APC_MAX_BYTES
+    | O::APC_MAX_BYTES_KITTY
+    | O::GLYPH_PROTOCOL
+    | O::CONTINUATION_MAX_BYTES = option
         && !w.active.get().is_null()
     {
         // These belong to the parser, which the write that made this callback is using.
@@ -382,15 +468,15 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         }
         return Result::SUCCESS;
     }
+    if option == O::CONTINUATION_MAX_BYTES {
+        // SAFETY: As above.
+        unsafe { (*w.stream.get()).set_continuation_max_bytes(setting(value).unwrap_or(0)) };
+        return Result::SUCCESS;
+    }
     if option == O::GLYPH_PROTOCOL {
-        // SAFETY: This option points to a `bool`.
-        let on = unsafe { setting(value) }.unwrap_or(false);
-        // The engine does not have the protocol, so it is always off.
-        return if on {
-            Result::UNSUPPORTED
-        } else {
-            Result::SUCCESS
-        };
+        // SAFETY: This option points to a `bool`. The rest is as above.
+        unsafe { (*w.stream.get()).set_glyph_protocol(setting(value).unwrap_or(false)) };
+        return Result::SUCCESS;
     }
     if let O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option {
         // SAFETY: As above.
@@ -414,6 +500,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         }
         O::XT_CHECKSUM_REPORT => {
             handler.set_xt_checksum_reporting(flag().unwrap_or(false));
+            return Result::SUCCESS;
+        }
+        O::CLIPBOARD_WRITE_MAX_BYTES => {
+            // SAFETY: This option points to a `usize`.
+            handler.set_clipboard_write_max_bytes(unsafe { setting(value) });
             return Result::SUCCESS;
         }
         O::TERMINFO_NAME => {
@@ -510,10 +601,10 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             if option == O::SCROLLBACK_MAX_LINES {
                 primary.pages.set_max_lines(max);
             } else {
-                let max = max.unwrap_or(Options::default().max_scrollback);
-                primary.pages.set_max_bytes(Some(max));
-                primary.no_scrollback = max == 0;
-                if max == 0 {
+                let max = max.or(Options::default().max_scrollback_bytes);
+                primary.pages.set_max_bytes(max);
+                primary.no_scrollback = max == Some(0);
+                if primary.no_scrollback {
                     primary.erase_history(None);
                 }
             }
@@ -554,7 +645,7 @@ pub unsafe extern "C" fn ghostty_terminal_set(
 const MAX_TERMINFO_NAME: usize = 128;
 
 /// The library's default is lower than the 320 MB the app uses.
-const DEFAULT_IMAGE_LIMIT: usize = 10 * 1000 * 1000;
+pub(super) const DEFAULT_IMAGE_LIMIT: usize = 10 * 1000 * 1000;
 
 pub unsafe extern "C" fn ghostty_terminal_get(
     terminal: Terminal,
@@ -573,11 +664,22 @@ pub unsafe extern "C" fn ghostty_terminal_get(
         // SAFETY: This key's out-pointer is a bool.
         return unsafe { put(out, w.is_ground()) };
     }
+    if data == D::CONTINUATION_MAX_BYTES {
+        let Some(stream) = w.idle_stream() else {
+            return Result::INVALID_VALUE;
+        };
+        // SAFETY: This key's out-pointer is a `usize`.
+        return unsafe { put(out, stream.continuation_max_bytes()) };
+    }
     // SAFETY: Upheld by the caller.
     let handler = unsafe { w.handler() };
     match data {
         // SAFETY: This key's out-pointer is a bool.
         D::VT_PROCESSING_ERROR => return unsafe { put(out, handler.semantic_failure) },
+        // SAFETY: This key's out-pointer is a `usize`.
+        D::CLIPBOARD_WRITE_MAX_BYTES => {
+            return unsafe { put(out, handler.clipboard_write_max_bytes()) };
+        }
         _ => {}
     }
     let t = &mut handler.terminal;
@@ -708,29 +810,69 @@ pub unsafe extern "C" fn ghostty_terminal_get(
     }
 }
 
-/// The memory each screen holds. The engine does not compress pages, so all of it is resident.
+/// The memory each screen holds. A screen that was never used holds none.
 fn memory_usage(t: &EngineTerminal) -> TerminalMemoryUsage {
     let screen = |key| {
-        t.screens.get(key).map_or((0, 0, 0), |s| {
-            (
-                s.pages.total_pages() as u64,
-                s.pages.page_size_bytes() as u64,
-                s.kitty_images.total_bytes as u64,
-            )
-        })
+        t.screens
+            .get(key)
+            .map(|s| (s.pages.memory_usage(), s.kitty_images.total_bytes as u64))
+            .unwrap_or_default()
     };
-    let primary = screen(ScreenKey::Primary);
-    let alternate = screen(ScreenKey::Alternate);
+    let (primary, primary_image_bytes) = screen(ScreenKey::Primary);
+    let (alternate, alternate_image_bytes) = screen(ScreenKey::Alternate);
     TerminalMemoryUsage {
-        primary_pages: primary.0,
-        primary_virtual_bytes: primary.1,
-        primary_resident_bytes: primary.1,
-        primary_image_bytes: primary.2,
-        alternate_pages: alternate.0,
-        alternate_virtual_bytes: alternate.1,
-        alternate_resident_bytes: alternate.1,
-        alternate_image_bytes: alternate.2,
+        compression_supported: compress::can_reclaim(),
+        primary_pages: primary.pages as u64,
+        primary_virtual_bytes: primary.virtual_bytes as u64,
+        primary_resident_bytes: primary.resident_bytes as u64,
+        primary_compressed_pages: primary.compressed_pages as u64,
+        primary_compressed_bytes: primary.compressed_bytes as u64,
+        primary_image_bytes,
+        alternate_pages: alternate.pages as u64,
+        alternate_virtual_bytes: alternate.virtual_bytes as u64,
+        alternate_resident_bytes: alternate.resident_bytes as u64,
+        alternate_compressed_pages: alternate.compressed_pages as u64,
+        alternate_compressed_bytes: alternate.compressed_bytes as u64,
+        alternate_image_bytes,
         ..TerminalMemoryUsage::default()
+    }
+}
+
+pub unsafe extern "C" fn ghostty_terminal_compression_activity(
+    terminal: Terminal,
+    out_activity: *mut u64,
+) -> Result::Type {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        match terminal_ref(terminal) {
+            Some(t) => put(out_activity.cast(), t.compression_activity()),
+            None => Result::INVALID_VALUE,
+        }
+    }
+}
+
+pub unsafe extern "C" fn ghostty_terminal_compress(
+    terminal: Terminal,
+    mode: TerminalCompressionMode::Type,
+    out_result: *mut TerminalCompressionResult::Type,
+) -> Result::Type {
+    use TerminalCompressionResult as R;
+    let mode = match mode {
+        TerminalCompressionMode::INCREMENTAL => CompressionMode::Incremental,
+        TerminalCompressionMode::FULL => CompressionMode::Full,
+        _ => return Result::INVALID_VALUE,
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        let (Some(t), false) = (terminal_ref(terminal), out_result.is_null()) else {
+            return Result::INVALID_VALUE;
+        };
+        let result = match t.compress(mode) {
+            CompressionResult::Unsupported => R::UNSUPPORTED,
+            CompressionResult::Pending => R::PENDING,
+            CompressionResult::Complete => R::COMPLETE,
+        };
+        put(out_result.cast(), result)
     }
 }
 

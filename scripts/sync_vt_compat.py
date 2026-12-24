@@ -27,6 +27,11 @@ CRATE = Path(__file__).resolve().parent.parent / "crates/qwertty-term-vt-compat"
 PATCHES = [
     ("src/lib.rs", "pub use libghostty_vt_sys as ffi;", "pub mod ffi;"),
     ("src/ffi/layouts.rs", "use crate::bindings::*;", "use crate::ffi::types::*;"),
+    (
+        "src/lib.rs",
+        "pub mod error;\n",
+        "pub mod error;\n#[cfg(feature = \"extra\")]\npub mod extra;\n",
+    ),
     # `Infallible` only coerces like `!` on toolchains newer than the one CI pins.
     ("src/error.rs", "        nope\n", "        match nope {}\n"),
     # Clippy 1.97 asks for this one.
@@ -34,6 +39,13 @@ PATCHES = [
         "src/effect.rs",
         "    pub fn mimes(&self) -> impl ExactSizeIterator",
         "    #[must_use]\n    pub fn mimes(&self) -> impl ExactSizeIterator",
+    ),
+    # Iterators do not come from the caller's allocator here.
+    (
+        "src/render.rs",
+        "    fn image_iterator_allocation_failure_is_reported() {",
+        "    #[ignore = \"iterators do not use the caller's allocator\"]\n"
+        "    fn image_iterator_allocation_failure_is_reported() {",
     ),
     # The selection builders keep a pointer to a slice that they do not borrow, so safe code can
     # free it before `finish`. Keep a copy instead.

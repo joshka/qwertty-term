@@ -68,7 +68,7 @@ pub(super) fn term_sb(cols: CellCountInt, rows: CellCountInt, max_scrollback: us
     Terminal::new(Options {
         cols,
         rows,
-        max_scrollback,
+        max_scrollback_bytes: Some(max_scrollback),
         ..Options::default()
     })
 }
@@ -938,7 +938,7 @@ fn scrolling_without_scrollback_drops_the_wrap_of_the_discarded_row() {
         let mut t = Terminal::new(Options {
             cols,
             rows,
-            max_scrollback: 0,
+            max_scrollback_bytes: Some(0),
             ..Default::default()
         });
         vt_write(&mut t, input);
@@ -1005,7 +1005,7 @@ fn rows_from_scrolling_are_blank_only_if_they_are_new() {
     let mut t = Terminal::new(Options {
         cols: 5,
         rows: 4,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         ..Default::default()
     });
     vt_write(&mut t, "\x1b[2;3r\x1b[3;1H\n");

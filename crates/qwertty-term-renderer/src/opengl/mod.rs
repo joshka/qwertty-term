@@ -401,11 +401,7 @@ impl GpuBackend for OpenGL {
     }
 
     /// Upstream `Texture.init` / `initAtlasTexture`. The trait carries no
-    /// texture *target* (2D vs rectangle); the only textures the first-pixels
-    /// path creates are the glyph atlases, which upstream makes `Rectangle`
-    /// (`sampler2DRect`, pixel-addressed) — so this backend creates every
-    /// texture as `GL_TEXTURE_RECTANGLE`. Kitty image textures (2D
-    /// `sampler2D`) are a follow-up, exactly as in the Software backend.
+    /// texture *target* (2D or rectangle), so the format decides it.
     fn new_texture(
         &self,
         options: TextureOptions,

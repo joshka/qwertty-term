@@ -49,7 +49,6 @@ fn parse_all_flag_variables() {
         Variable::KeypadCursorFlag,
         Variable::KeypadFlag,
         Variable::MouseAllFlag,
-        Variable::MouseAnyFlag,
         Variable::MouseButtonFlag,
         Variable::MouseSgrFlag,
         Variable::MouseStandardFlag,

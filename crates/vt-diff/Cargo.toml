@@ -19,3 +19,8 @@ reference = []
 # Zig reference artifact (`cargo check --workspace` stays green).
 qwertty-term-input = { path = "../qwertty-term-input" }
 qwertty-term-vt = { path = "../qwertty-term-vt" }
+
+[dev-dependencies]
+base64 = "0.23"
+# The C API, for comparing its functions with the C library.
+libghostty_vt = { package = "qwertty-term-vt-compat", path = "../qwertty-term-vt-compat" }

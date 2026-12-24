@@ -16,6 +16,8 @@ use super::sliding_window::{Direction, SlidingWindow};
 /// Searches for a substring within the active area of a [`PageList`]. Port of `ActiveSearch`.
 pub struct ActiveSearch {
     window: SlidingWindow,
+    /// The wrapped pages above the active area that are in the window, with their serials.
+    overlap: Vec<(*mut Node, u64)>,
 }
 
 impl ActiveSearch {
@@ -26,6 +28,7 @@ impl ActiveSearch {
     pub fn init(needle: &[u8]) -> ActiveSearch {
         ActiveSearch {
             window: SlidingWindow::init(Direction::Forward, needle),
+            overlap: Vec::new(),
         }
     }
 
@@ -35,14 +38,14 @@ impl ActiveSearch {
     /// it does not perform the search itself.
     ///
     /// Returns the first (reverse-order) node covered, so a history search can overlap and
-    /// continue from there. This node CAN be mutable, so the history search should prune the
-    /// matches that start in it. `None` means the active area
-    /// covers the entire PageList.
+    /// continue from there. This node CAN be mutable, so the history search should leave out every
+    /// match that touches it. `None` means that the needle is empty.
     ///
     /// # Safety
     /// `list` must be safe to read for the duration of this call.
     pub(crate) fn update(&mut self, list: &PageList) -> Option<*mut Node> {
         self.window.clear_and_retain_capacity();
+        self.overlap.clear();
 
         // An empty needle represents an inactive search and has no overlap or
         // history to load. Port of upstream 5bc6588e4.
@@ -66,15 +69,18 @@ impl ActiveSearch {
             node = unsafe { (*node).prev };
         }
 
-        // Not upstream, which adds these newest first and then the page above for overlap. The
-        // window reads forward, so that joins the pages in the wrong order, and it finds every
-        // match in the overlap a second time in the history. The history search already finds the
-        // matches that start above these pages.
+        // Not upstream, which adds these newest first, and the pages above them last. The window
+        // reads forward, so that joins the pages in the wrong order.
+        let first = nodes.last().copied()?;
+        // SAFETY: as above.
+        nodes.extend(unsafe { wrapped_pages_above(first, self.window.needle().len()) });
         for &node in nodes.iter().rev() {
+            if node == first {
+                self.overlap = self.window.pages().collect();
+            }
             self.window.append(node);
         }
-
-        nodes.last().copied()
+        Some(first)
     }
 
     /// The needle this search is using.
@@ -84,9 +90,43 @@ impl ActiveSearch {
 
     /// Find the next match in the active area, or `None` when exhausted. Port of
     /// `ActiveSearch.next`.
+    ///
+    /// Not upstream: a match must touch a page of the active area. Upstream also returns the ones
+    /// that end above it, which the history search finds again.
     pub fn next(&mut self) -> Option<Flattened> {
-        self.window.next()
+        loop {
+            let hl = self.window.next()?;
+            if !hl.ends_on(&self.overlap) {
+                return Some(hl);
+            }
+        }
     }
+}
+
+/// The pages above `node` that a match touching `node` can start on, newest first. They all end in
+/// a wrapped row, as a match doesn't cross a line break.
+///
+/// # Safety
+/// `node` and the pages above it must be live.
+pub(super) unsafe fn wrapped_pages_above(node: *mut Node, needle_len: usize) -> Vec<*mut Node> {
+    let mut pages = Vec::new();
+    // Each row of a wrapped line has at least one byte.
+    let mut rows = 0;
+    // SAFETY: the pages are live, and so are their last rows.
+    unsafe {
+        let mut node = (*node).prev;
+        while !node.is_null() && rows + 1 < needle_len {
+            let page = (*node).preserved_page();
+            let page_rows = usize::from(page.size.rows);
+            if !(*page.get_row(page_rows - 1)).wrap() {
+                break;
+            }
+            pages.push(node);
+            rows += page_rows;
+            node = (*node).prev;
+        }
+    }
+    pages
 }
 
 #[cfg(test)]

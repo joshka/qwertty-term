@@ -62,6 +62,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("selection-foreground", Kind::Str),
     // Mouse & clipboard
     ("mouse-hide-while-typing", Kind::Bool),
+    ("link-osc8", Kind::Bool),
     ("clipboard-write", Kind::Str),
     ("clipboard-paste-protection", Kind::Bool),
     ("clipboard-paste-bracketed-safe", Kind::Bool),

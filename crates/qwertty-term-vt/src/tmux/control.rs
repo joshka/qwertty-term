@@ -1,5 +1,5 @@
 //! tmux control-mode parser. Port of `terminal/tmux/control.zig` (Ghostty
-//! `2da015cd6`).
+//! 1.1.0).
 //!
 //! Takes tmux control-mode output (`tmux -CC`) one byte at a time and yields
 //! structured [`Notification`]s. It is fully agnostic to how the data is
@@ -14,6 +14,7 @@
 //! upstream; we replicate that with right-anchored splits so the behaviour
 //! matches for every input tmux actually emits (see the field notes below).
 
+use std::borrow::Cow;
 use std::fmt;
 
 /// The parser exceeded its byte budget and entered the broken state. Returned
@@ -97,12 +98,6 @@ impl ControlParser {
             return Ok(None);
         }
 
-        if self.buffer.len() >= self.max_bytes {
-            self.state = State::Broken;
-            self.buffer = Vec::new();
-            return Err(BufferOverflow);
-        }
-
         match self.state {
             State::Broken => return Ok(None),
 
@@ -151,6 +146,12 @@ impl ControlParser {
             }
         }
 
+        // The limit only counts stored bytes, so a line that fills the buffer can still end.
+        if self.buffer.len() >= self.max_bytes {
+            self.state = State::Broken;
+            self.buffer = Vec::new();
+            return Err(BufferOverflow);
+        }
         self.buffer.push(byte);
         Ok(None)
     }
@@ -225,54 +226,48 @@ fn parse_block_terminator(line_raw: &[u8]) -> Option<BlockTerminator> {
     Some(terminator)
 }
 
-/// Decode tmux control-mode `%output` escaping. tmux writes each control /
-/// non-printable byte (and backslash) in `%output` data as a backslash followed
-/// by exactly three octal digits (`\ooo`, e.g. ESC → `\033`, LF → `\012`,
-/// backslash → `\134`). Everything else is passed through verbatim. The pane
-/// terminal needs the raw bytes, so `Notification::Output.data` is the decoded
-/// form (matching upstream's `// unescaped` intent). A backslash not followed by
-/// three octal digits is left as-is (defensive; tmux always emits the escaped
-/// form).
-fn unescape_output(data: &[u8]) -> Vec<u8> {
-    let is_octal = |b: u8| (b'0'..=b'7').contains(&b);
+/// Decode the data of a [`Notification::Output`]. tmux sends each control byte and backslash as a
+/// backslash and three octal digits, such as `\033` for ESC. Any other backslash stays as it is.
+///
+/// Not upstream, which leaves this to the caller.
+pub fn unescape_output(data: &[u8]) -> Cow<'_, [u8]> {
+    if !data.contains(&b'\\') {
+        return Cow::Borrowed(data);
+    }
     let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    while i < data.len() {
-        if data[i] == b'\\'
-            && i + 3 < data.len()
-            && is_octal(data[i + 1])
-            && is_octal(data[i + 2])
-            && is_octal(data[i + 3])
-        {
-            // 3 octal digits -> one byte. Compute in u16 to avoid an overflow
-            // panic on a malformed `\4xx`+ escape (real tmux only emits 0-255).
-            let v = ((data[i + 1] - b'0') as u16) << 6
-                | ((data[i + 2] - b'0') as u16) << 3
-                | (data[i + 3] - b'0') as u16;
-            out.push(v as u8);
-            i += 4;
-        } else {
-            out.push(data[i]);
-            i += 1;
+    let mut rest = data;
+    while let Some((&byte, tail)) = rest.split_first() {
+        match tail {
+            // Up to \377, the largest byte.
+            &[
+                a @ b'0'..=b'3',
+                b @ b'0'..=b'7',
+                c @ b'0'..=b'7',
+                ref tail @ ..,
+            ] if byte == b'\\' => {
+                out.push((a - b'0') << 6 | (b - b'0') << 3 | (c - b'0'));
+                rest = tail;
+            }
+            _ => {
+                out.push(byte);
+                rest = tail;
+            }
         }
     }
-    out
+    Cow::Owned(out)
 }
 
 /// Parse a single notification line (without trailing CR) into a
 /// [`Notification`], or `None` if it doesn't match a recognized shape. This is
 /// the hand-rolled equivalent of `parseNotification`'s per-command regexes.
 fn parse_line(line: &[u8]) -> Option<Notification> {
-    // %output %<pane-id> <data>   (data non-empty)
+    // %output %<pane-id> <data>
     if let Some(rest) = strip_prefix(line, b"%output %") {
         let (pane_id, rest) = parse_usize_prefix(rest)?;
         let data = strip_prefix(rest, b" ")?;
-        if data.is_empty() {
-            return None;
-        }
         return Some(Notification::Output {
             pane_id,
-            data: unescape_output(data),
+            data: data.to_vec(),
         });
     }
 
@@ -323,8 +318,7 @@ fn parse_line(line: &[u8]) -> Option<Notification> {
     // emits `%window-close` for a window linked to the current session and
     // `%unlinked-window-close` for one that isn't (e.g. the only pane of a
     // non-active window gets Ctrl-D'd); both mean the native tab for that window
-    // should be dropped. Upstream `control.zig` does not decode these — see
-    // `docs/analysis/tmux-control-mode-states.md` gap 3.
+    // should be dropped.
     if let Some(rest) = strip_prefix(line, b"%window-close @")
         .or_else(|| strip_prefix(line, b"%unlinked-window-close @"))
     {
@@ -357,6 +351,20 @@ fn parse_line(line: &[u8]) -> Option<Notification> {
             return None;
         }
         return Some(Notification::WindowPaneChanged { window_id, pane_id });
+    }
+
+    // %session-window-changed $<session-id> @<window-id>
+    if let Some(rest) = strip_prefix(line, b"%session-window-changed $") {
+        let (session_id, rest) = parse_usize_prefix(rest)?;
+        let rest = strip_prefix(rest, b" @")?;
+        let (window_id, rest) = parse_usize_prefix(rest)?;
+        if !rest.is_empty() {
+            return None;
+        }
+        return Some(Notification::SessionWindowChanged {
+            session_id,
+            window_id,
+        });
     }
 
     // %client-detached <client>   (client non-empty)
@@ -502,8 +510,8 @@ pub enum Notification {
     /// End of a `%begin`/`%error` block, carrying the raw payload.
     BlockErr(Vec<u8>),
 
-    /// Raw output from a pane (`%output %<pane> <data>`). `data` is still
-    /// escaped (unescaping is the `output` module's job — ADR 004 slice 3).
+    /// Output from a pane (`%output %<pane> <data>`). `data` is as tmux sent it, so pass it to
+    /// [`unescape_output`] to get the bytes that the program wrote. It needn't be valid UTF-8.
     Output { pane_id: usize, data: Vec<u8> },
 
     /// The client attached to session `id` named `name`
@@ -534,6 +542,11 @@ pub enum Notification {
     /// The active pane in window `window_id` changed to `pane_id`
     /// (`%window-pane-changed @<window> %<pane>`).
     WindowPaneChanged { window_id: usize, pane_id: usize },
+
+    /// The current window of session `session_id` changed to `window_id`, for example by
+    /// `select-window`. tmux sends this for every session, not only the attached one
+    /// (`%session-window-changed $<session> @<window>`).
+    SessionWindowChanged { session_id: usize, window_id: usize },
 
     /// The client detached (`%client-detached <client>`).
     ClientDetached { client: Vec<u8> },

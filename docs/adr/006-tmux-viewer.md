@@ -12,6 +12,11 @@
   Notification, layout::Layout, output::{Variable, Value, format, parse_format}}`
   and `stream::TerminalHandler::take_tmux_notifications()`.
 
+- Amended 2026-12-24 (vt 1.1 port): the headless `Viewer` moved from the app crate to
+  `qwertty-term-vt::tmux::viewer`, where upstream has it, so that Betamax can use it without the app.
+  The app re-exports it as `tmux_viewer`. The native binding stays in the app. Where the text below
+  places the viewer in the app crate, this replaces it.
+
 ## Context
 
 ADR 004 ported the three pure tmux protocol parsers into the engine (slices 1-3,

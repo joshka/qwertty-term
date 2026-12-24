@@ -43,6 +43,8 @@
 //! Reconciler's stable map to the Viewer's pane `Terminal` to snapshot. See the
 //! ADR 006 "5c surface-binding" section for the display-only-surface design.
 
+use std::time::Instant;
+
 use qwertty_term_vt::terminal::{Colors, Terminal};
 use qwertty_term_vt::tmux::Notification;
 
@@ -76,14 +78,17 @@ pub struct SessionUpdate {
     /// here (the Viewer sets its active pane optimistically, so the echo is a
     /// no-op).
     pub focus: Option<SurfaceId>,
+    /// The tmux window that became the session's current one in this batch, for example by
+    /// `select-window` in another client. The app doesn't follow it yet, as upstream's doesn't.
+    pub active_window: Option<usize>,
 }
 
 impl SessionUpdate {
     /// Whether this update carries nothing to act on (no commands, no plan, no
-    /// exit, no focus) — the common steady-state case for a plain `%output`
+    /// exit, no focus, no window) — the common steady-state case for a plain `%output`
     /// batch.
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.plan.is_none() && !self.exit && self.focus.is_none()
+        *self == SessionUpdate::default()
     }
 }
 
@@ -96,6 +101,8 @@ impl SessionUpdate {
 pub struct TmuxSession {
     viewer: Viewer,
     reconciler: Reconciler,
+    /// When the clock for Kitty animations started.
+    animation_clock: Option<Instant>,
 }
 
 impl TmuxSession {
@@ -107,6 +114,7 @@ impl TmuxSession {
         TmuxSession {
             viewer: Viewer::new(colors),
             reconciler: Reconciler::default(),
+            animation_clock: None,
         }
     }
 
@@ -135,6 +143,7 @@ impl TmuxSession {
                 match action {
                     Action::Command(bytes) => update.commands.push(bytes),
                     Action::WindowsChanged => windows_changed = true,
+                    Action::ActiveWindow(id) => update.active_window = Some(id),
                     Action::Exit => update.exit = true,
                 }
             }
@@ -189,6 +198,35 @@ impl TmuxSession {
     pub fn pane_terminal_mut(&mut self, surface: SurfaceId) -> Option<&mut Terminal> {
         let pane_id = self.reconciler.pane_of_surface(surface)?;
         Some(self.viewer.pane_mut(pane_id)?.terminal_mut())
+    }
+
+    /// Set the size of a cell in device pixels for new panes. Without it, panes draw no images.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.viewer.set_cell_size(width, height);
+    }
+
+    /// Take the last text that a program in a pane copied with OSC 52, as
+    /// [`crate::osc52::text`] takes it. It isn't in [`SessionUpdate`], which can be printed.
+    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
+        self.viewer.take_clipboard()
+    }
+
+    /// Get a pane ready to be drawn with cells of this size, and move its running Kitty
+    /// animations on to the frame that is due.
+    pub fn prepare_pane(&mut self, surface: SurfaceId, cell_width: u32, cell_height: u32) {
+        let clock = *self.animation_clock.get_or_insert_with(Instant::now);
+        let Some(pane) = self
+            .reconciler
+            .pane_of_surface(surface)
+            .and_then(|id| self.viewer.pane_mut(id))
+        else {
+            return;
+        };
+        pane.set_cell_size(cell_width, cell_height);
+        pane.terminal_mut()
+            .screen_mut()
+            .kitty_images
+            .animation_tick(clock.elapsed().as_millis() as u64);
     }
 
     /// Re-apply the app's palette/theme to every pane terminal (config reload).

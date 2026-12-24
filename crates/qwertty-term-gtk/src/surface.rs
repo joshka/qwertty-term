@@ -176,12 +176,13 @@ impl SurfaceState {
         // window snapshot and overlay the selection tint CPU-side before wrapping
         // it in a `FullSnapshot` — the exact render path the macOS view runs
         // (`qwertty-term/src/app.rs:765-798`). No scrollback UI is wired, so the
-        // window is always `snapshot_window(0)`.
+        // scrollback offset is always 0.
         let range = self
             .engine
             .selection()
             .and_then(|(start, end, rect)| self.engine.screen_range(start, end, rect));
-        let mut window = self.engine.snapshot_window(0);
+        // This also moves running Kitty animations on.
+        let mut window = self.engine.snapshot_window_tracking(0);
         if let Some(range) = range {
             // No theme is wired in the GTK host yet, so highlight selected cells
             // with inverse video (the terminal-convention unthemed selection).

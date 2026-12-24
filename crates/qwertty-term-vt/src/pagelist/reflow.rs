@@ -147,12 +147,12 @@ impl PageList {
         let first_rewritten = {
             let page = unsafe { &(*self.pages.first).data };
             let cap = match page.capacity.adjust_cols(cols) {
-                Ok(c) => c,
+                Ok(c) => c.limit_rows(),
                 Err(_) => {
                     let mut cap = page.capacity;
                     cap.cols = cols;
                     cap.rows = page.size.rows.min(cap.rows);
-                    cap
+                    cap.limit_rows()
                 }
             };
             let node = self.create_page(cap);
@@ -289,7 +289,8 @@ impl ReflowCursor {
                         cols: list.cols,
                         rows: src.size.rows.min(Capacity::std().rows),
                         ..src.capacity
-                    });
+                    })
+                    .limit_rows();
                 self.cap_memo = Some((src, cap));
                 cap
             }
@@ -336,7 +337,11 @@ impl ReflowCursor {
         };
         let codepoint = match first.content_tag() {
             ContentTag::Codepoint if !first.hyperlink() => true,
-            ContentTag::BgColorPalette | ContentTag::BgColorRgb if !first.has_styling() => false,
+            ContentTag::BgColorPalette | ContentTag::BgColorRgb
+                if !first.has_styling() && !first.hyperlink() =>
+            {
+                false
+            }
             _ => return 0,
         };
         let pattern = |wide| {
@@ -568,6 +573,20 @@ impl ReflowCursor {
         unsafe {
             let dst_cols = (*self.page()).size.cols;
 
+            // Half of a wide character can't move on its own. Upstream assumes
+            // that background cells are narrow, but a snapshot can hold others.
+            // Keep their width and drop the color.
+            let mut plain = PageCell::init(0);
+            let cell = match (*cell).content_tag() {
+                ContentTag::BgColorPalette | ContentTag::BgColorRgb
+                    if (*cell).wide() != Wide::Narrow =>
+                {
+                    plain.set_wide((*cell).wide());
+                    &raw const plain
+                }
+                _ => cell,
+            };
+
             // Basic unmanaged bits.
             match (*cell).content_tag() {
                 ContentTag::Codepoint | ContentTag::CodepointGrapheme => match (*cell).wide() {
@@ -603,6 +622,10 @@ impl ReflowCursor {
                 },
                 ContentTag::BgColorPalette | ContentTag::BgColorRgb => {
                     *self.page_cell = *cell;
+                    // Upstream assumes that these never have a style or link.
+                    // A snapshot can give them one, and it isn't copied here.
+                    (*self.page_cell).set_style_id(crate::page::style_default_id());
+                    (*self.page_cell).set_hyperlink(false);
                     self.cursor_forward();
                     return Ok(WriteResult::Success);
                 }

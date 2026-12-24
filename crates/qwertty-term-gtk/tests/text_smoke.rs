@@ -62,4 +62,7 @@ fn headless_smoke_renders_terminal_glyphs() {
         outcome.top_band_bright,
         outcome.bottom_band_bright,
     );
+    // Kitty images need the size of a cell, before and after a resize.
+    assert!(outcome.images_fit(), "wrong image sizes: {outcome}");
+    assert_eq!(outcome.animation, "rbr", "the animation's colors");
 }

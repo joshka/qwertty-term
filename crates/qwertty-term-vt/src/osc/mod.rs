@@ -144,7 +144,7 @@ pub enum Command {
     /// OSC 7: report the current working directory.
     ReportPwd { value: Vec<u8> },
     /// OSC 22: set the mouse cursor shape.
-    MouseShape { value: String },
+    MouseShape { value: Vec<u8> },
     /// OSC 4,5,10-19,104,105,110-119: color get/set/reset operations.
     ColorOperation {
         requests: ColorList,
@@ -161,7 +161,7 @@ pub enum Command {
     /// ConEmu OSC 9;1: sleep.
     ConemuSleep { duration_ms: u16 },
     /// ConEmu OSC 9;2: show a GUI message box.
-    ConemuShowMessageBox(String),
+    ConemuShowMessageBox(Vec<u8>),
     /// ConEmu OSC 9;3: change tab title.
     ConemuChangeTabTitle(ConemuChangeTabTitle),
     /// ConEmu OSC 9;4: progress report.
@@ -169,18 +169,18 @@ pub enum Command {
     /// ConEmu OSC 9;5: wait for input.
     ConemuWaitInput,
     /// ConEmu OSC 9;6: GUI macro.
-    ConemuGuimacro(String),
+    ConemuGuimacro(Vec<u8>),
     /// ConEmu OSC 9;7: run a process.
-    ConemuRunProcess(String),
+    ConemuRunProcess(Vec<u8>),
     /// ConEmu OSC 9;8: output an environment variable.
-    ConemuOutputEnvironmentVariable(String),
+    ConemuOutputEnvironmentVariable(Vec<u8>),
     /// ConEmu OSC 9;10: xterm keyboard/output emulation.
     ConemuXtermEmulation {
         keyboard: Option<bool>,
         output: Option<bool>,
     },
     /// ConEmu OSC 9;11: comment.
-    ConemuComment(String),
+    ConemuComment(Vec<u8>),
     /// OSC 66: kitty text sizing protocol.
     KittyTextSizing(KittyTextSizing),
     /// OSC 5522: kitty clipboard protocol.
@@ -221,7 +221,7 @@ pub struct UnknownOsc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConemuChangeTabTitle {
     Reset,
-    Value(String),
+    Value(Vec<u8>),
 }
 
 /// ConEmu OSC 9;4 progress state. Port of `osc.zig` `Command.ProgressReport`.

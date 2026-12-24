@@ -62,12 +62,16 @@ settings! {
     CursorColor = "cursor-color", 14, Kind::Color, [0x00ff00];
     /// Bytes of images to keep.
     ImageLimit = "image-limit", 16, Kind::Size, [0, 3, 7, 1_000_000];
+    /// Longest command of any APC protocol.
+    ApcMaxBytes = "apc-max-bytes", 20, Kind::Size, [0, 40, 1_000];
     /// Longest Kitty graphics command.
     KittyMaxBytes = "kitty-max-bytes", 21, Kind::Size, [0, 4, 1_000];
     /// Cursor shape after a reset: 0 for a bar, 1 for a block, 2 for an underline, 3 for a frame.
     CursorStyle = "cursor-style", 23, Kind::Enum, [0, 1, 2, 3];
     /// Whether the cursor blinks after a reset.
     CursorBlink = "cursor-blink", 24, Kind::Bool, [0, 1];
+    /// Whether programs may register glyphs.
+    GlyphProtocol = "glyph-protocol", 25, Kind::Bool, [0, 1, 1];
     /// Bytes of history to keep.
     ScrollbackBytes = "scrollback-bytes", 28, Kind::Size, [0, 1, 10_000, 10_000_000, u64::MAX];
     /// Lines of history to keep.
