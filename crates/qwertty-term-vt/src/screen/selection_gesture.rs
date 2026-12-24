@@ -138,12 +138,17 @@ struct Click {
     pin: *mut Pin,
     screen: ScreenKey,
     generation: usize,
+    /// The page list that tracks the pin. Screens of two terminals can share a key and a generation.
+    list: u64,
 }
 
 impl Click {
     /// Whether the screen that owns the pin still exists.
     fn alive(self, screens: &ScreenSet) -> bool {
-        screens.generation(self.screen) == self.generation && screens.get(self.screen).is_some()
+        screens.generation(self.screen) == self.generation
+            && screens
+                .get(self.screen)
+                .is_some_and(|screen| screen.pages.id() == self.list)
     }
 }
 
@@ -179,7 +184,7 @@ impl SelectionGesture {
         let click = self
             .click
             .filter(|c| c.screen == screens.active_key() && c.alive(screens))?;
-        // SAFETY: The screen that tracks the pin is alive, and only `untrack` releases it.
+        // SAFETY: The page list that tracks the pin is alive, and only `untrack` releases it.
         Some(unsafe { *click.pin })
     }
 
@@ -329,6 +334,7 @@ impl SelectionGesture {
             pin: t.screen_mut().pages.track_pin(p.pin),
             screen,
             generation: t.screens.generation(screen),
+            list: t.screen().pages.id(),
         });
         self.count = 1;
         self.behavior = p.behaviors[0];

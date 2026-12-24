@@ -547,3 +547,23 @@ fn reset_untracks_pin() {
     gesture.reset(&mut t);
     assert_eq!(t.screen().pages.count_tracked_pins(), tracked);
 }
+
+// Not a Zig test: Zig leaves it to the caller to keep a gesture with its terminal.
+#[test]
+fn another_terminal_does_not_own_the_click() {
+    let (first, mut gesture) = pressed();
+    let mut other = terminal(5, 5, "hello");
+    assert!(gesture.anchor(&first.screens).is_some());
+    assert!(gesture.anchor(&other.screens).is_none());
+
+    // The pin is gone with its terminal, so nothing may read or release it.
+    drop(first);
+    assert!(gesture.anchor(&other.screens).is_none());
+    let event = drag_at(&other, 3, 0, 30.0, 0.0);
+    assert!(gesture.drag(&mut other, event).is_none());
+    let event = press_at(&other, 1, 0);
+    gesture.press(&mut other, event);
+    assert_eq!(gesture.click_count(), 1);
+    assert!(gesture.anchor(&other.screens).is_some());
+    gesture.reset(&mut other);
+}
