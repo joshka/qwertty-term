@@ -61,3 +61,4 @@ Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
 - API breaks since `main` that need a release note: `osc::Command` now has bytes instead of text in
   `MouseShape` and the `Conemu*` strings, and `HierarchicalContext::metadata` (OSC 3008, once
   `ContextSignal`) is bytes too. `stream::Handler::clipboard` has a `terminator` argument.
+  `osc::Command::ClipboardContents` has its data in a `ClipboardData`, whose `Debug` output hides it.

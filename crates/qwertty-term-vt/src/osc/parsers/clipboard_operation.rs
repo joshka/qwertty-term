@@ -1,7 +1,7 @@
 //! OSC 52: get/set clipboard contents. Port of
 //! `osc/parsers/clipboard_operation.zig`.
 
-use crate::osc::{Command, Terminator};
+use crate::osc::{ClipboardData, Command, Terminator};
 
 /// Parse OSC 52. Port of `clipboard_operation.zig` `parse`.
 ///
@@ -14,7 +14,7 @@ pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
     };
     Some(Command::ClipboardContents {
         kind,
-        data: String::from_utf8_lossy(data).into_owned(),
+        data: ClipboardData(String::from_utf8_lossy(data).into_owned()),
         terminator,
     })
 }
@@ -39,7 +39,7 @@ mod tests {
             run("52;s;?"),
             Some(Command::ClipboardContents {
                 kind: b's',
-                data: "?".to_string(),
+                data: ClipboardData("?".to_string()),
                 terminator: Terminator::St,
             })
         );
@@ -53,7 +53,7 @@ mod tests {
             p.end(None),
             Some(Command::ClipboardContents {
                 kind: 0xff,
-                data: "?".to_string(),
+                data: ClipboardData("?".to_string()),
                 terminator: Terminator::St,
             })
         );
@@ -66,7 +66,7 @@ mod tests {
             run("52;;?"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: "?".to_string(),
+                data: ClipboardData("?".to_string()),
                 terminator: Terminator::St,
             })
         );
@@ -79,7 +79,7 @@ mod tests {
             run("52;s;?"),
             Some(Command::ClipboardContents {
                 kind: b's',
-                data: "?".to_string(),
+                data: ClipboardData("?".to_string()),
                 terminator: Terminator::St,
             })
         );
@@ -92,7 +92,7 @@ mod tests {
             run("52;;"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: String::new(),
+                data: ClipboardData(String::new()),
                 terminator: Terminator::St,
             })
         );
@@ -110,7 +110,7 @@ mod tests {
             p.end(Some(0x07)),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: "?".to_string(),
+                data: ClipboardData("?".to_string()),
                 terminator: Terminator::Bel,
             })
         );

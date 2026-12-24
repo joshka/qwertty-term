@@ -1265,6 +1265,13 @@ mod queue {
         let shown = format!("{command:?}");
         assert!(!shown.contains("aHVudGVyMg"), "{shown}");
         assert!(!shown.contains("R2hvc3Q"), "{shown}");
+        let mut parser = crate::osc::Parser::with_allocator();
+        parser.next_slice(b"52;c;R2hvc3Q=");
+        let shown = format!("{:?}", parser.end(None).unwrap());
+        assert!(
+            shown.contains("8 bytes") && !shown.contains("R2hvc3Q"),
+            "{shown}"
+        );
     }
 
     #[test]

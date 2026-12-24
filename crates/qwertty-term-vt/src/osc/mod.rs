@@ -120,6 +120,25 @@ impl Terminator {
     }
 }
 
+/// The data of an OSC 52 sequence, as sent. Clipboard contents are private, so
+/// the `Debug` output shows only the length.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClipboardData(pub String);
+
+impl std::ops::Deref for ClipboardData {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ClipboardData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
 /// A parsed OSC command. Port of `osc.zig` `Command` (the `Key` union).
 ///
 /// `Command::Invalid` from the Zig source has no variant here: Rust's
@@ -138,7 +157,7 @@ pub enum Command {
     ClipboardContents {
         kind: u8,
         /// `?` to read the clipboard, otherwise base64 data to write to it.
-        data: String,
+        data: ClipboardData,
         terminator: Terminator,
     },
     /// OSC 7: report the current working directory.
@@ -604,7 +623,7 @@ mod tests {
                 p.end(None),
                 Some(Command::ClipboardContents {
                     kind: b'c',
-                    data: "aGVsbG8=".to_string(),
+                    data: ClipboardData("aGVsbG8=".to_string()),
                     terminator: Terminator::St,
                 })
             );
