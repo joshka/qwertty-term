@@ -44,6 +44,7 @@ use crate::terminal::{SwitchScreenMode, Terminal};
 use crate::tmux::Notification;
 use crate::utf8_decoder::Utf8Decoder;
 
+mod dnd;
 mod effects;
 pub use effects::*;
 
@@ -645,6 +646,8 @@ pub trait Handler {
     fn clipboard(&mut self, kind: u8, data: &str, terminator: osc::Terminator) {}
     /// OSC 5522, the kitty clipboard protocol.
     fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {}
+    /// OSC 72 drag and drop.
+    fn kitty_dnd(&mut self, cmd: &osc::KittyDndProtocol) {}
     /// OSC 9 / OSC 777 desktop notification (`ESC ] 9 ; body ST` iTerm2-style,
     /// or `ESC ] 777 ; notify ; title ; body ST` rxvt-style). Upstream hands
     /// the parsed `title`/`body` up to the apprt surface, which rate-limits and
@@ -2088,6 +2091,7 @@ impl<H: Handler> Stream<H> {
                 requests,
                 terminator,
             } => self.handler.color_operation(&requests, terminator),
+            C::KittyDndProtocol(cmd) => self.handler.kitty_dnd(&cmd),
             C::KittyColorProtocol(k) => self.handler.kitty_color(&k),
             C::ClipboardContents {
                 kind,
@@ -2104,7 +2108,7 @@ impl<H: Handler> Stream<H> {
             C::ProgramStatus(status) => self.handler.program_status(&status),
             C::Unknown(sequence) => self.handler.unknown_osc(&sequence),
             // Everything else has no terminal-modifying effect (other conemu
-            // ops, kitty text/dnd, hierarchical context).
+            // ops, kitty text, hierarchical context).
             _ => {}
         }
     }
@@ -2161,6 +2165,7 @@ fn cursor_style_from_param(param: u16) -> Option<CursorStyle> {
 /// embedder's [`Effects`] implementation. See [`Self::set_effects`].
 pub struct TerminalHandler {
     effects: Option<Box<dyn Effects + Send>>,
+    dnd_events: Option<std::collections::VecDeque<crate::dnd::Event>>,
     pub terminal: Terminal,
     /// Accumulated replies destined for the pty, in order.
     pub output: Reply,
@@ -2314,6 +2319,7 @@ impl TerminalHandler {
             pending_clipboard: None,
             clipboard: clipboard::Session::default(),
             effects: None,
+            dnd_events: None,
             pending_bell: false,
             pending_notification: None,
             pending_command_boundaries: Vec::new(),
@@ -2665,6 +2671,9 @@ impl TerminalHandler {
 }
 
 impl Handler for TerminalHandler {
+    fn kitty_dnd(&mut self, cmd: &osc::KittyDndProtocol) {
+        self.handle_dnd(cmd);
+    }
     fn print_ascii(&mut self, bytes: &[u8]) {
         if !self.suppress_print {
             self.terminal.print_slice_ascii(bytes);

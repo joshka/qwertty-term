@@ -396,6 +396,9 @@ impl std::error::Error for ResizeError {}
 
 /// The terminal state machine. Port of `Terminal`.
 pub struct Terminal {
+    /// Bounds for OSC 72 pre-sent data, images and streamed replies.
+    pub dnd_limits: crate::dnd::Limits,
+    pub(crate) dnd: Option<Box<crate::dnd::State>>,
     /// The set of screens (primary + lazy alternate).
     pub screens: ScreenSet,
 
@@ -504,6 +507,8 @@ impl Terminal {
                 default_blink: opts.default_cursor_blink,
             },
             default_xt_checksum: 0,
+            dnd_limits: Default::default(),
+            dnd: None,
             mouse_shape: MouseShape::Text,
         };
         terminal.set_default_xt_checksum(opts.default_xt_checksum);
@@ -2344,6 +2349,10 @@ impl Terminal {
     /// Full reset (RIS). Port of `fullReset`.
     pub fn full_reset(&mut self) {
         self.glyph_glossary.clear();
+        // Registration belongs to the host. Only interrupt the current packet.
+        if let Some(state) = &mut self.dnd {
+            state.reset_chunk();
+        }
         self.screens.switch_to(ScreenKey::Primary);
         self.screens.remove(ScreenKey::Alternate);
         self.screen_mut().reset();

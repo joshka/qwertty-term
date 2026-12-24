@@ -15,6 +15,7 @@ pub mod color;
 pub mod compress;
 pub mod csi;
 pub mod dcs;
+pub mod dnd;
 pub mod formatter;
 pub mod highlight;
 #[doc(hidden)]

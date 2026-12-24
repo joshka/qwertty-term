@@ -115,6 +115,10 @@ pub trait Effects {
         false
     }
     fn write_pty(&mut self, ctx: &mut TerminalHandler, bytes: &[u8]) {}
+    /// Native drop registration, acceptance, data request or conclusion.
+    fn drop_event(&mut self, ctx: &mut TerminalHandler, event: &crate::dnd::DropEvent) {}
+    /// Native drag offer, image, data or cancellation.
+    fn drag_event(&mut self, ctx: &mut TerminalHandler, event: &crate::dnd::DragEvent) {}
     fn bell(&mut self, ctx: &mut TerminalHandler) {}
     fn desktop_notification(&mut self, ctx: &mut TerminalHandler, title: &[u8], body: &[u8]) {}
     fn color_scheme(&mut self, ctx: &mut TerminalHandler) -> Option<ColorScheme> {
