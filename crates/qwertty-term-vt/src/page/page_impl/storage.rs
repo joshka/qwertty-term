@@ -14,20 +14,29 @@ enum Failure {
     Decommit,
 }
 
+/// Only the compressed state owns encoded bytes. Keep the discriminant
+/// separate so resolving an ordinary row never borrows the encoded buffer.
+#[derive(Clone, Copy, PartialEq)]
+enum Residency {
+    Resident,
+    Compressed,
+    Idle,
+}
+
 pub(super) struct Backing {
     base: *mut u8,
-    idle: bool,
+    residency: std::cell::Cell<Residency>,
     #[cfg(test)]
     failure: Option<Failure>,
     raw_len: usize,
-    encoded: RefCell<Option<Box<[u8]>>>,
+    encoded: RefCell<Box<[u8]>>,
 }
 
 impl Backing {
     pub(super) fn new(base: *mut u8, raw_len: usize) -> Self {
         Self {
             base,
-            idle: false,
+            residency: std::cell::Cell::new(Residency::Resident),
             #[cfg(test)]
             failure: None,
             raw_len,
@@ -37,7 +46,7 @@ impl Backing {
 
     #[inline]
     pub(super) fn ptr(&self) -> *mut u8 {
-        if self.encoded.borrow().is_some() {
+        if self.residency.get() != Residency::Resident {
             self.restore(self.raw_len);
         }
         self.base
@@ -45,6 +54,7 @@ impl Backing {
 
     #[cold]
     fn restore(&self, len: usize) {
+        assert!(self.residency.get() == Residency::Compressed);
         let mut slot = self.encoded.borrow_mut();
         // SAFETY: only compress() creates this state, with an owned retained
         // allocation. No bytes were exposed since compression. Keep the
@@ -52,20 +62,23 @@ impl Backing {
         unsafe {
             mem::recommit(self.base, len);
             let out = std::slice::from_raw_parts_mut(self.base, len);
-            lz4::decompress(slot.as_deref().unwrap(), out).expect("corrupt private page block");
+            lz4::decompress(&slot, out).expect("corrupt private page block");
         }
-        *slot = None;
+        *slot = Box::default();
+        self.residency.set(Residency::Resident);
     }
 
     pub(super) fn discard(&mut self, len: usize) -> *mut u8 {
-        if self.encoded.get_mut().take().is_some() || self.idle {
-            let len = if self.idle { len } else { self.raw_len };
-            self.idle = false;
-            // SAFETY: the mapping is retained until the owner frees it.
-            unsafe {
-                mem::recommit(self.base, len);
+        let len = match self.residency.replace(Residency::Resident) {
+            Residency::Resident => return self.base,
+            Residency::Idle => len,
+            Residency::Compressed => {
+                *self.encoded.get_mut() = Box::default();
+                self.raw_len
             }
-        }
+        };
+        // SAFETY: the mapping is retained until the owner frees it.
+        unsafe { mem::recommit(self.base, len) };
         self.base
     }
 }
@@ -112,14 +125,14 @@ impl Page {
     }
 
     pub(crate) fn compressed_len(&self) -> Option<usize> {
-        self.backing.encoded.borrow().as_ref().map(|b| b.len())
+        (self.backing.residency.get() == Residency::Compressed)
+            .then(|| self.backing.encoded.borrow().len())
     }
 
     pub(crate) fn preserved(&self) -> impl Deref<Target = Page> + '_ {
-        let encoded = self.backing.encoded.borrow();
-        let Some(bytes) = encoded.as_deref() else {
+        if self.backing.residency.get() != Residency::Compressed {
             return View::Resident(self);
-        };
+        }
         let mut temp = Box::new(Self::init_at_least(self.capacity, self.mem_len));
         temp.size = self.size;
         temp.dirty = self.dirty;
@@ -131,7 +144,7 @@ impl Page {
         temp.hyperlink_map = self.hyperlink_map;
         // SAFETY: independent allocation of the same length and layout.
         let out = unsafe { std::slice::from_raw_parts_mut(temp.memory_mut(), self.raw_len()) };
-        lz4::decompress(bytes, out).expect("corrupt private page block");
+        lz4::decompress(&self.backing.encoded.borrow(), out).expect("corrupt private page block");
         View::Temporary(temp)
     }
 
@@ -184,7 +197,9 @@ impl Page {
         let ptr = self.backing.discard(self.mem_len);
         if self.mapped || cfg!(miri) {
             // SAFETY: the complete allocation is exclusively held by the pool.
-            self.backing.idle = unsafe { mem::decommit(ptr, self.mem_len, Some(self.mem_len)) };
+            if unsafe { mem::decommit(ptr, self.mem_len, Some(self.mem_len)) } {
+                self.backing.residency.set(Residency::Idle);
+            }
         } else {
             unsafe {
                 ptr.write_bytes(0, self.mem_len);
@@ -224,7 +239,8 @@ impl Page {
 
     #[cfg(test)]
     pub(crate) fn corrupt_block(&mut self) {
-        *self.backing.encoded.get_mut().as_mut().unwrap() = Box::new([0xf0]);
+        assert!(self.backing.residency.get() == Residency::Compressed);
+        *self.backing.encoded.get_mut() = Box::new([0xf0]);
     }
 
     pub(crate) fn compress(&mut self) -> bool {
@@ -254,7 +270,8 @@ impl Page {
         if !unsafe { mem::decommit(self.backing.base, len, None) } {
             return false;
         }
-        *self.backing.encoded.get_mut() = Some(encoded);
+        *self.backing.encoded.get_mut() = encoded;
+        self.backing.residency.set(Residency::Compressed);
         true
     }
 }
