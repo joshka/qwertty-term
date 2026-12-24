@@ -8,6 +8,7 @@
 //! The Zig source is the spec; every ported module ports its inline tests.
 
 pub mod apc;
+pub(crate) mod base64_stream;
 pub mod charsets;
 pub mod color;
 pub mod csi;

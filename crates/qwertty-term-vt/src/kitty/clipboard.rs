@@ -6,9 +6,7 @@
 //! and `clipboard_write` effects. Serving reads and writes, and password
 //! grants, are not ported.
 
-use base64::Engine as _;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-
+use crate::base64_stream::decode_strict;
 use crate::osc::{ClipboardOperation, ClipboardStatus, KittyClipboardProtocol};
 
 /// The most bytes kept from an id. Kitty's limit.
@@ -100,16 +98,9 @@ fn decode_value(value: &str, max_len: usize) -> Result<String, ValueError> {
     Ok(decoded)
 }
 
-/// Decode base64 that must be padded and hold UTF-8. Port of
-/// `simd/base64.zig` `decodeStrict`, which ignores non-zero trailing bits.
+/// Decode base64 that must be padded and hold UTF-8.
 fn decode_text(value: &str) -> Option<String> {
-    const STRICT: GeneralPurpose = GeneralPurpose::new(
-        &base64::alphabet::STANDARD,
-        GeneralPurposeConfig::new()
-            .with_decode_padding_mode(DecodePaddingMode::RequireCanonical)
-            .with_decode_allow_trailing_bits(true),
-    );
-    String::from_utf8(STRICT.decode(value).ok()?).ok()
+    String::from_utf8(decode_strict(value.as_bytes())?).ok()
 }
 
 /// The reply to a request when the embedder provides no clipboard: a read is
@@ -140,6 +131,8 @@ pub fn refuse(osc: &KittyClipboardProtocol) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use base64::Engine as _;
+
     use super::*;
     use crate::osc::Terminator;
     use ClipboardOperation::{Read, Wdata, Write};
