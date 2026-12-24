@@ -37,10 +37,6 @@ pub fn parse(rest: &[u8], full: bool) -> Option<Command> {
 }
 
 fn try_conemu(bytes: &[u8]) -> Option<Command> {
-    // Only for the ConEmu strings, which nothing uses yet. The bytes before
-    // them are ASCII, so offsets are the same in both.
-    let text = String::from_utf8_lossy(bytes);
-    let data = text.as_ref();
     if bytes.is_empty() {
         return None;
     }
@@ -52,7 +48,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
             match bytes[1] {
                 // 9;1 sleep
                 b';' => {
-                    let duration_ms = parse_unsigned::<u16>(&data[2..]).unwrap_or(100).min(10_000);
+                    let duration_ms = number::<u16>(&bytes[2..]).unwrap_or(100).min(10_000);
                     Some(Command::ConemuSleep { duration_ms })
                 }
                 // 9;10 xterm keyboard/output emulation
@@ -91,7 +87,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
                     if bytes.len() < 3 || bytes[2] != b';' {
                         return None;
                     }
-                    Some(Command::ConemuComment(data[3..].to_string()))
+                    Some(Command::ConemuComment(bytes[3..].to_vec()))
                 }
                 // 9;12 mark prompt start
                 b'2' => Some(Command::SemanticPrompt(
@@ -105,7 +101,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
             if bytes.len() < 2 || bytes[1] != b';' {
                 return None;
             }
-            Some(Command::ConemuShowMessageBox(data[2..].to_string()))
+            Some(Command::ConemuShowMessageBox(bytes[2..].to_vec()))
         }
         // 9;3 change tab title
         b'3' => {
@@ -116,7 +112,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
                 return Some(Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Reset));
             }
             Some(Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Value(
-                data[2..].to_string(),
+                bytes[2..].to_vec(),
             )))
         }
         // 9;4 progress report
@@ -138,7 +134,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
                     if bytes.len() < 4 || bytes[3] != b';' {
                         None
                     } else {
-                        parse_unsigned::<u64>(&data[4..]).map(|v| v.min(100) as u8)
+                        number::<u64>(&bytes[4..]).map(|v| v.min(100) as u8)
                     }
                 }
             };
@@ -154,14 +150,14 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
             if bytes.len() < 2 || bytes[1] != b';' {
                 return None;
             }
-            Some(Command::ConemuGuimacro(data[2..].to_string()))
+            Some(Command::ConemuGuimacro(bytes[2..].to_vec()))
         }
         // 9;7 run process
         b'7' => {
             if bytes.len() < 2 || bytes[1] != b';' {
                 return None;
             }
-            Some(Command::ConemuRunProcess(data[2..].to_string()))
+            Some(Command::ConemuRunProcess(bytes[2..].to_vec()))
         }
         // 9;8 output environment variable
         b'8' => {
@@ -169,7 +165,7 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
                 return None;
             }
             Some(Command::ConemuOutputEnvironmentVariable(
-                data[2..].to_string(),
+                bytes[2..].to_vec(),
             ))
         }
         // 9;9 current working directory
@@ -183,6 +179,10 @@ fn try_conemu(bytes: &[u8]) -> Option<Command> {
         }
         _ => None,
     }
+}
+
+fn number<T: TryFrom<u64>>(digits: &[u8]) -> Option<T> {
+    parse_unsigned(std::str::from_utf8(digits).ok()?)
 }
 
 #[cfg(test)]
@@ -301,7 +301,7 @@ mod tests {
     fn conemu_message_box() {
         assert_eq!(
             run("9;2;hello world"),
-            Some(Command::ConemuShowMessageBox("hello world".to_string()))
+            Some(Command::ConemuShowMessageBox(b"hello world".to_vec()))
         );
     }
 
@@ -320,10 +320,7 @@ mod tests {
     // Zig: "OSC 9;2: ConEmu message box empty message".
     #[test]
     fn conemu_message_box_empty_message() {
-        assert_eq!(
-            run("9;2;"),
-            Some(Command::ConemuShowMessageBox(String::new()))
-        );
+        assert_eq!(run("9;2;"), Some(Command::ConemuShowMessageBox(Vec::new())));
     }
 
     // Zig: "OSC 9;2: ConEmu message box spaces only message".
@@ -331,7 +328,7 @@ mod tests {
     fn conemu_message_box_spaces_only() {
         assert_eq!(
             run("9;2;   "),
-            Some(Command::ConemuShowMessageBox("   ".to_string()))
+            Some(Command::ConemuShowMessageBox(b"   ".to_vec()))
         );
     }
 
@@ -365,7 +362,7 @@ mod tests {
         assert_eq!(
             run("9;3;foo bar"),
             Some(Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Value(
-                "foo bar".to_string()
+                b"foo bar".to_vec()
             )))
         );
     }
@@ -385,7 +382,7 @@ mod tests {
         assert_eq!(
             run("9;3;   "),
             Some(Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Value(
-                "   ".to_string()
+                b"   ".to_vec()
             )))
         );
     }
@@ -633,16 +630,13 @@ mod tests {
     // Zig: "OSC 9;6: ConEmu guimacro 1".
     #[test]
     fn conemu_guimacro_1() {
-        assert_eq!(run("9;6;a"), Some(Command::ConemuGuimacro("a".to_string())));
+        assert_eq!(run("9;6;a"), Some(Command::ConemuGuimacro(b"a".to_vec())));
     }
 
     // Zig: "OSC: 9;6: ConEmu guimacro 2".
     #[test]
     fn conemu_guimacro_2() {
-        assert_eq!(
-            run("9;6;ab"),
-            Some(Command::ConemuGuimacro("ab".to_string()))
-        );
+        assert_eq!(run("9;6;ab"), Some(Command::ConemuGuimacro(b"ab".to_vec())));
     }
 
     // Zig: "OSC: 9;6: ConEmu guimacro 3 incomplete -> desktop notification".
@@ -662,14 +656,14 @@ mod tests {
     fn conemu_run_process_1() {
         assert_eq!(
             run("9;7;ab"),
-            Some(Command::ConemuRunProcess("ab".to_string()))
+            Some(Command::ConemuRunProcess(b"ab".to_vec()))
         );
     }
 
     // Zig: "OSC: 9;7: ConEmu run process 2".
     #[test]
     fn conemu_run_process_2() {
-        assert_eq!(run("9;7;"), Some(Command::ConemuRunProcess(String::new())));
+        assert_eq!(run("9;7;"), Some(Command::ConemuRunProcess(Vec::new())));
     }
 
     // Zig: "OSC: 9;7: ConEmu run process incomplete -> desktop notification".
@@ -689,7 +683,7 @@ mod tests {
     fn conemu_output_env_var_1() {
         assert_eq!(
             run("9;8;ab"),
-            Some(Command::ConemuOutputEnvironmentVariable("ab".to_string()))
+            Some(Command::ConemuOutputEnvironmentVariable(b"ab".to_vec()))
         );
     }
 
@@ -698,7 +692,7 @@ mod tests {
     fn conemu_output_env_var_2() {
         assert_eq!(
             run("9;8;"),
-            Some(Command::ConemuOutputEnvironmentVariable(String::new()))
+            Some(Command::ConemuOutputEnvironmentVariable(Vec::new()))
         );
     }
 
@@ -836,10 +830,7 @@ mod tests {
     // Zig: "OSC: 9;11: ConEmu comment".
     #[test]
     fn conemu_comment() {
-        assert_eq!(
-            run("9;11;ab"),
-            Some(Command::ConemuComment("ab".to_string()))
-        );
+        assert_eq!(run("9;11;ab"), Some(Command::ConemuComment(b"ab".to_vec())));
     }
 
     // Zig: "OSC: 9;11: ConEmu comment incomplete -> desktop notification".
@@ -881,6 +872,27 @@ mod tests {
                     progress,
                 }))
             );
+        }
+    }
+
+    // Not in Zig.
+    #[test]
+    fn conemu_strings_keep_their_bytes() {
+        for (body, expected) in [
+            (
+                &b"9;2;\xff"[..],
+                Command::ConemuShowMessageBox(b"\xff".to_vec()),
+            ),
+            (
+                b"9;3;\xff",
+                Command::ConemuChangeTabTitle(ConemuChangeTabTitle::Value(b"\xff".to_vec())),
+            ),
+            (b"9;6;\xff", Command::ConemuGuimacro(b"\xff".to_vec())),
+            (b"9;1;5\xff", Command::ConemuSleep { duration_ms: 100 }),
+        ] {
+            let mut p = osc::Parser::new();
+            p.next_slice(body);
+            assert_eq!(p.end(None), Some(expected));
         }
     }
 }

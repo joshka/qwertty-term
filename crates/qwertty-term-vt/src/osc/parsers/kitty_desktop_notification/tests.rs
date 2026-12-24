@@ -23,7 +23,7 @@ fn meta(metadata: &str) -> KittyDesktopNotification {
 }
 
 fn assert_defaults(n: &KittyDesktopNotification) {
-    assert_eq!(n.metadata, "");
+    assert_eq!(n.metadata, b"");
     assert_eq!(n.action(), NotificationAction::default());
     assert!(!n.report_close());
     assert!(n.done());
@@ -238,4 +238,16 @@ fn expires_after() {
     ] {
         assert_eq!(meta(&format!("w={value}")).expires_after(), expected);
     }
+}
+
+// Not in Zig.
+#[test]
+fn metadata_keeps_its_bytes() {
+    let mut p = osc::Parser::with_allocator();
+    p.next_slice(b"99;i=ok:x=\xff;hi");
+    let Some(Command::KittyDesktopNotification(n)) = p.end(Some(0x1b)) else {
+        panic!("expected a notification");
+    };
+    assert_eq!(n.metadata, b"i=ok:x=\xff");
+    assert_eq!((n.id(), n.payload.as_str()), (Some("ok"), "hi"));
 }

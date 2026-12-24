@@ -2078,7 +2078,12 @@ impl<H: Handler> Stream<H> {
             }
             C::ChangeWindowIcon(_) => {}
             C::ReportPwd { value } => self.handler.report_pwd(&value),
-            C::MouseShape { value } => self.handler.mouse_shape(&value),
+            C::MouseShape { value } => {
+                // No shape name has other characters.
+                if let Ok(value) = std::str::from_utf8(&value) {
+                    self.handler.mouse_shape(value);
+                }
+            }
             C::ColorOperation {
                 requests,
                 terminator,

@@ -7,7 +7,9 @@
   `HierarchicalContext` and unescaped, terminators on OSC 52.
 - `apc/`: unknown sequences are captured when `unknown_max_bytes` is set. Kitty graphics bytes go
   straight to the parser, so keys are bounded and payloads over 1 MiB work.
-- Links, working directories, notifications and OSC 133 values are kept as raw bytes, as upstream.
+- Links, working directories, notifications, OSC 133 values, ConEmu strings (OSC 9), mouse shape
+  names (OSC 22), OSC 99 and OSC 3008 metadata, and OSC 7501 reports are kept as raw bytes, as
+  upstream.
 - Clipboard: OSC 52 and OSC 5522 reads and writes through the `clipboard_read` and
   `clipboard_write` callbacks, passwords that skip the permission prompt, a size limit, and
   `TerminalHandler::paste` with Kitty paste events (`clipboard.rs`, `paste.rs`,
@@ -43,5 +45,6 @@ comparison. Drag and drop moved to stream, the glyph protocol to graphics, and t
 - OSC 66 text that is not UTF-8 is rejected by the standalone OSC parser. 1.1.0 accepts it.
 - The app still gets notifications as text (`take_notification`), with invalid UTF-8 replaced,
   because it only displays them. Callbacks get the raw bytes.
-- ConEmu strings (OSC 9;2 and similar), OSC 3008 and OSC 22 still replace invalid UTF-8. Nothing
-  reads the first two, and mouse shape names are ASCII.
+- API breaks since `main` that need a release note: `osc::Command` now has bytes instead of text in
+  `MouseShape` and the `Conemu*` strings, and `HierarchicalContext::metadata` (OSC 3008, once
+  `ContextSignal`) is bytes too. `stream::Handler::clipboard` has a `terminator` argument.
