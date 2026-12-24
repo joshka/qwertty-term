@@ -66,7 +66,24 @@ Nothing outside this effort.
   modules on the engine one at a time; callers would not notice.
 - **License.** libghostty-rs is MIT OR Apache-2.0, like this repository. Its license text is kept as
   `LICENSE-libghostty-rs`. `scripts/sync_vt_compat.py` records the commit, copies the files, and
-  lists the four lines that differ.
+  lists every line that differs.
+- **The copied word and line selection options hold their own codepoints.** In libghostty-rs,
+  `with_whitespace` and `with_boundary_codepoints` keep a pointer to a slice they do not borrow, so
+  safe code can free it before `finish`. The signatures are the same.
+- **References to freed pages are never returned or kept.** 1.1.0 leaves these cases to the caller,
+  but the copied safe API lets safe code reach them, so ours checks:
+  - Reading search matches feeds the search first if a match is on a page that is gone. Otherwise
+    results stay as of the last feed, as in 1.1.0.
+  - The viewport search also watches the neighboring pages that it reads. 1.1.0 only watches the
+    viewport's own pages, and can return matches on freed pages even after a feed.
+  - A gesture remembers its terminal. An event on another terminal starts a new gesture, and
+    freeing the gesture releases its reference in the terminal.
+  - Gesture events and `set_selection` reject references that are not on the terminal's active
+    screen, with "invalid value".
+- **Parser limits cannot be set from inside a callback.** The write that made the callback is using
+  the parser, so this returns "invalid value". Only the C-style functions can get here.
+- **The Kitty graphics handle is the terminal's handle**, and the images are looked up on each use.
+  A pointer to the images would not stay valid under Rust's aliasing rules.
 - **The functions export no symbols**, so a program can link this crate and the real library
   together and compare them.
 - **Custom allocators** are used only for buffers the caller frees with them. The engine always uses

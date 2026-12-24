@@ -35,6 +35,46 @@ PATCHES = [
         "    pub fn mimes(&self) -> impl ExactSizeIterator",
         "    #[must_use]\n    pub fn mimes(&self) -> impl ExactSizeIterator",
     ),
+    # The selection builders keep a pointer to a slice that they do not borrow, so safe code can
+    # free it before `finish`. Keep a copy instead.
+    *(
+        (
+            "src/selection.rs",
+            f"    inner: ffi::{options},\n",
+            f"    inner: ffi::{options},\n    codepoints: Vec<u32>,\n",
+        )
+        for options in (
+            "TerminalSelectLineOptions",
+            "TerminalSelectWordOptions",
+            "TerminalSelectWordBetweenOptions",
+        )
+    ),
+    *(
+        (
+            "src/selection.rs",
+            f"                ..ffi::sized!(ffi::{options})\n            }},\n",
+            f"                ..ffi::sized!(ffi::{options})\n            }},\n"
+            "            codepoints: Vec::new(),\n",
+        )
+        for options in (
+            "TerminalSelectLineOptions",
+            "TerminalSelectWordOptions",
+            "TerminalSelectWordBetweenOptions",
+        )
+    ),
+    *(
+        (
+            "src/selection.rs",
+            "        // Note: it's always safe to reinterpret char as a u32,\n"
+            "        // as long as no mutation occurs.\n"
+            f"        self.inner.{field} = value.as_ptr().cast();\n"
+            f"        self.inner.{field}_len = value.len();\n",
+            "        self.codepoints = value.iter().map(|&c| c.into()).collect();\n"
+            f"        self.inner.{field} = self.codepoints.as_ptr();\n"
+            f"        self.inner.{field}_len = self.codepoints.len();\n",
+        )
+        for field in ("whitespace", "boundary_codepoints")
+    ),
 ]
 SKIP_FN = re.compile(r"ghostty_wasm_")
 

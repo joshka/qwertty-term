@@ -8,7 +8,9 @@ use super::terminal::{terminal_ref, wrapper};
 use super::*;
 use core::ffi::c_void;
 use qwertty_term_vt::highlight::Flattened;
-use qwertty_term_vt::search::{ScreenSearch, Select, SelectScroll, Status, TerminalSearch};
+use qwertty_term_vt::search::{
+    Results, ScreenSearch, Select, SelectScroll, Status, TerminalSearch,
+};
 use qwertty_term_vt::terminal::Terminal as EngineTerminal;
 
 /// The value behind a `Search` handle.
@@ -290,6 +292,19 @@ pub unsafe extern "C" fn ghostty_search_get(
         let Some(s) = state(search) else {
             return Result::INVALID_VALUE;
         };
+        // Unlike the C library, never return references to pages that are gone.
+        let results = match data {
+            D::SELECTED_MATCH => Some(Results::Selected),
+            D::MATCHES => Some(Results::Matches),
+            D::VIEWPORT_MATCHES => Some(Results::Viewport),
+            _ => None,
+        };
+        if let (Some(results), Some(search)) = (results, &mut s.search) {
+            let Some(t) = terminal_ref(s.terminal) else {
+                return Result::INVALID_VALUE;
+            };
+            search.refresh(t, results);
+        }
         match data {
             D::STATUS => put(value, s.status()),
             D::NEEDLE => match &s.search {

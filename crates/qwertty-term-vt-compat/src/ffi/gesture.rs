@@ -5,7 +5,7 @@
 use super::grid::{pin_at, ref_c};
 use super::selection::found;
 use super::support::{self, free_handle, new_handle, put, setting};
-use super::terminal::terminal_ref;
+use super::terminal::{terminal_ref, wrapper};
 use super::*;
 use core::ffi::c_void;
 use core::time::Duration;
@@ -16,6 +16,68 @@ use qwertty_term_vt::screen::selection_gesture::{
     Autoscroll, AutoscrollTick, Behavior, DEFAULT_BEHAVIORS, Drag, Geometry, Press,
     SelectionGesture as Gesture,
 };
+use qwertty_term_vt::terminal::Terminal as EngineTerminal;
+
+/// The value behind a gesture handle.
+pub(super) struct State {
+    gesture: Gesture,
+    /// The terminal that tracks the gesture's pin. Null before the first event and once the
+    /// terminal is freed.
+    terminal: Terminal,
+}
+
+impl State {
+    /// Detach a gesture that outlives its terminal.
+    ///
+    /// # Safety
+    ///
+    /// `this` must be live.
+    pub(super) unsafe fn detach(this: *mut Self) {
+        // SAFETY: Upheld by the caller.
+        unsafe { (*this).terminal = core::ptr::null_mut() };
+    }
+}
+
+/// End a gesture and release its pin from the terminal that tracks it, which need not be the one
+/// the caller has at hand.
+///
+/// # Safety
+///
+/// `gesture` must be null or a live handle.
+unsafe fn release(gesture: SelectionGesture) {
+    // SAFETY: Upheld by the caller. A freed terminal has detached the gesture.
+    unsafe {
+        let Some(s) = gesture.cast::<State>().as_mut() else {
+            return;
+        };
+        if let Some(w) = wrapper(s.terminal) {
+            w.gestures.borrow_mut().remove(&gesture.cast());
+        }
+        if let Some(t) = terminal_ref(s.terminal) {
+            s.gesture.reset(t);
+        }
+        s.gesture = Gesture::new();
+        s.terminal = core::ptr::null_mut();
+    }
+}
+
+/// The gesture, for an event on `terminal`. If the last event was on another one, start over.
+///
+/// # Safety
+///
+/// Both must be null or live handles.
+unsafe fn bind<'a>(gesture: SelectionGesture, terminal: Terminal) -> Option<&'a mut Gesture> {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        let w = wrapper(terminal)?;
+        if gesture.cast::<State>().as_ref()?.terminal != terminal {
+            release(gesture);
+            w.gestures.borrow_mut().insert(gesture.cast());
+            (*gesture.cast::<State>()).terminal = terminal;
+        }
+        Some(&mut (*gesture.cast::<State>()).gesture)
+    }
+}
 
 /// The value behind an event handle.
 ///
@@ -211,11 +273,19 @@ pub unsafe extern "C" fn ghostty_selection_gesture_event(
     // SAFETY: Upheld by the caller. The pins in the event are as valid as the references they came
     // from, which the caller must not use after the terminal changes.
     unsafe {
-        let (Some(gesture), Some(t), Some(event)) = (
-            gesture.cast::<Gesture>().as_mut(),
-            terminal_ref(terminal),
-            event.cast::<Event>().as_ref(),
-        ) else {
+        let Some(event) = event.cast::<Event>().as_ref() else {
+            return Result::INVALID_VALUE;
+        };
+        // The gesture keeps the reference, so it must be to this terminal.
+        let foreign = |t: &mut EngineTerminal| {
+            event
+                .pin
+                .is_some_and(|pin| !t.screen().pages.pin_is_valid(pin))
+        };
+        if terminal_ref(terminal).is_none_or(foreign) {
+            return Result::INVALID_VALUE;
+        }
+        let (Some(gesture), Some(t)) = (bind(gesture, terminal), terminal_ref(terminal)) else {
             return Result::INVALID_VALUE;
         };
         let word_boundary_codepoints = event.word_boundaries();
@@ -281,19 +351,22 @@ pub unsafe extern "C" fn ghostty_selection_gesture_new(
     _allocator: *const Allocator,
     out_gesture: *mut SelectionGesture,
 ) -> Result::Type {
+    let state = State {
+        gesture: Gesture::new(),
+        terminal: core::ptr::null_mut(),
+    };
     // SAFETY: Upheld by the caller.
-    unsafe { new_handle(out_gesture, Gesture::new()) }
+    unsafe { new_handle(out_gesture, state) }
 }
 
 pub unsafe extern "C" fn ghostty_selection_gesture_free(
     gesture: SelectionGesture,
-    terminal: Terminal,
+    _terminal: Terminal,
 ) {
     // SAFETY: Upheld by the caller.
     unsafe {
-        // Without a terminal, the pin went away with the terminal that tracked it.
-        ghostty_selection_gesture_reset(gesture, terminal);
-        free_handle::<Gesture, _>(gesture);
+        release(gesture);
+        free_handle::<State, _>(gesture);
     }
 }
 
@@ -303,10 +376,8 @@ pub unsafe extern "C" fn ghostty_selection_gesture_reset(
 ) {
     // SAFETY: Upheld by the caller.
     unsafe {
-        if let (Some(gesture), Some(t)) =
-            (gesture.cast::<Gesture>().as_mut(), terminal_ref(terminal))
-        {
-            gesture.reset(t);
+        if !terminal.is_null() {
+            release(gesture);
         }
     }
 }
@@ -327,10 +398,11 @@ pub unsafe extern "C" fn ghostty_selection_gesture_get(
     // SAFETY: Each key's value has the type the C library documents. The rest is upheld by the
     // caller.
     unsafe {
-        let (Some(gesture), Some(t)) = (gesture.cast::<Gesture>().as_ref(), terminal_ref(terminal))
+        let (Some(state), Some(t)) = (gesture.cast::<State>().as_ref(), terminal_ref(terminal))
         else {
             return Result::INVALID_VALUE;
         };
+        let gesture = &state.gesture;
         match data {
             D::CLICK_COUNT => put(value, gesture.click_count()),
             D::DRAGGED => put(value, gesture.dragged()),
@@ -351,6 +423,8 @@ pub unsafe extern "C" fn ghostty_selection_gesture_get(
                     Behavior::Output => SelectionGestureBehavior::OUTPUT,
                 },
             ),
+            // The pin is only valid in the terminal that tracks it.
+            D::ANCHOR if state.terminal != terminal => Result::NO_VALUE,
             D::ANCHOR => match gesture.anchor(&t.screens) {
                 Some(pin) => put(value, ref_c(pin)),
                 None => Result::NO_VALUE,

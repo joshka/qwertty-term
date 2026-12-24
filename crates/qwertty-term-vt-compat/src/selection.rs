@@ -446,6 +446,7 @@ impl Terminal<'_> {
 pub struct SelectLine<'t> {
     terminal: ffi::Terminal,
     inner: ffi::TerminalSelectLineOptions,
+    codepoints: Vec<u32>,
     _phan: PhantomData<&'t ffi::Terminal>,
 }
 impl<'t> SelectLine<'t> {
@@ -461,16 +462,16 @@ impl<'t> SelectLine<'t> {
                 semantic_prompt_boundary: false,
                 ..ffi::sized!(ffi::TerminalSelectLineOptions)
             },
+            codepoints: Vec::new(),
             _phan: PhantomData,
         }
     }
 
     /// Specify the codepoints to trim from the start and end of the line.
     pub fn with_whitespace(mut self, value: &[char]) -> Self {
-        // Note: it's always safe to reinterpret char as a u32,
-        // as long as no mutation occurs.
-        self.inner.whitespace = value.as_ptr().cast();
-        self.inner.whitespace_len = value.len();
+        self.codepoints = value.iter().map(|&c| c.into()).collect();
+        self.inner.whitespace = self.codepoints.as_ptr();
+        self.inner.whitespace_len = self.codepoints.len();
         self
     }
 
@@ -510,6 +511,7 @@ impl<'t> SelectLine<'t> {
 pub struct SelectWord<'t> {
     terminal: ffi::Terminal,
     inner: ffi::TerminalSelectWordOptions,
+    codepoints: Vec<u32>,
     _phan: PhantomData<&'t ffi::Terminal>,
 }
 impl<'t> SelectWord<'t> {
@@ -520,16 +522,16 @@ impl<'t> SelectWord<'t> {
                 ref_: grid_ref.inner,
                 ..ffi::sized!(ffi::TerminalSelectWordOptions)
             },
+            codepoints: Vec::new(),
             _phan: PhantomData,
         }
     }
 
     /// Specify the word-boundary codepoints.
     pub fn with_boundary_codepoints(mut self, value: &[char]) -> Self {
-        // Note: it's always safe to reinterpret char as a u32,
-        // as long as no mutation occurs.
-        self.inner.boundary_codepoints = value.as_ptr().cast();
-        self.inner.boundary_codepoints_len = value.len();
+        self.codepoints = value.iter().map(|&c| c.into()).collect();
+        self.inner.boundary_codepoints = self.codepoints.as_ptr();
+        self.inner.boundary_codepoints_len = self.codepoints.len();
         self
     }
 
@@ -562,6 +564,7 @@ impl<'t> SelectWord<'t> {
 pub struct SelectWordBetween<'t> {
     terminal: ffi::Terminal,
     inner: ffi::TerminalSelectWordBetweenOptions,
+    codepoints: Vec<u32>,
     _phan: PhantomData<&'t ffi::Terminal>,
 }
 impl<'t> SelectWordBetween<'t> {
@@ -573,16 +576,16 @@ impl<'t> SelectWordBetween<'t> {
                 end: end.inner,
                 ..ffi::sized!(ffi::TerminalSelectWordBetweenOptions)
             },
+            codepoints: Vec::new(),
             _phan: PhantomData,
         }
     }
 
     /// Specify the word-boundary codepoints.
     pub fn with_boundary_codepoints(mut self, value: &[char]) -> Self {
-        // Note: it's always safe to reinterpret char as a u32,
-        // as long as no mutation occurs.
-        self.inner.boundary_codepoints = value.as_ptr().cast();
-        self.inner.boundary_codepoints_len = value.len();
+        self.codepoints = value.iter().map(|&c| c.into()).collect();
+        self.inner.boundary_codepoints = self.codepoints.as_ptr();
+        self.inner.boundary_codepoints_len = self.codepoints.len();
         self
     }
 

@@ -7,6 +7,7 @@
 //! engine lent to the callback instead of making a second one from the stream.
 
 use super::effects::{Bridge, Callbacks};
+use super::gesture::State as GestureState;
 use super::grid::Tracked;
 use super::search::State as SearchState;
 use super::selection::{selection_c, selection_of};
@@ -42,6 +43,8 @@ pub(super) struct Wrapper {
     pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
     /// Searches, likewise.
     pub(super) searches: RefCell<HashSet<*mut SearchState>>,
+    /// Selection gestures, likewise.
+    pub(super) gestures: RefCell<HashSet<*mut GestureState>>,
 }
 
 impl Drop for Wrapper {
@@ -54,6 +57,10 @@ impl Drop for Wrapper {
             // SAFETY: A search removes itself from the set before it is freed.
             unsafe { SearchState::detach(search) };
         }
+        for gesture in self.gestures.get_mut().drain() {
+            // SAFETY: A gesture removes itself from the set before it is freed.
+            unsafe { GestureState::detach(gesture) };
+        }
     }
 }
 
@@ -65,6 +72,7 @@ impl Wrapper {
             callbacks: Callbacks::default(),
             tracked: RefCell::default(),
             searches: RefCell::default(),
+            gestures: RefCell::default(),
         }
     }
 
@@ -359,9 +367,15 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     if unsafe { w.callbacks.set(option, value) } {
         return Result::SUCCESS;
     }
+    if let O::UNKNOWN_MAX_BYTES | O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option
+        && !w.active.get().is_null()
+    {
+        // These belong to the parser, which the write that made this callback is using.
+        return Result::INVALID_VALUE;
+    }
     if option == O::UNKNOWN_MAX_BYTES {
-        // SAFETY: This option points to a `usize`. Callbacks cannot set options, so no write is
-        // running and nothing else refers to the stream.
+        // SAFETY: This option points to a `usize`. No callback is running, so nothing else refers
+        // to the stream.
         unsafe {
             let max = setting::<usize>(value).unwrap_or(0);
             (*w.stream.get()).set_unknown_limits(max, max);
@@ -468,6 +482,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             let Some(sel) = (unsafe { selection_of(value.cast()) }) else {
                 return Result::INVALID_VALUE;
             };
+            // The screen keeps the selection, so it must be the screen's own.
+            let pages = &t.screen().pages;
+            if !pages.pin_is_valid(sel.start()) || !pages.pin_is_valid(sel.end()) {
+                return Result::INVALID_VALUE;
+            }
             t.screen_mut().select(Some(sel));
         }
         O::DEFAULT_CURSOR_STYLE => {
@@ -648,10 +667,8 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                     String::from(dir.map_or(&[][..], |d| d.as_os_str().as_bytes())),
                 )
             }
-            D::KITTY_GRAPHICS => {
-                let images = core::ptr::from_mut(&mut t.screen_mut().kitty_images);
-                put::<KittyGraphics>(out, images.cast())
-            }
+            // The functions that take this handle look up the images themselves.
+            D::KITTY_GRAPHICS => put::<KittyGraphics>(out, terminal.cast()),
             D::SELECTION => maybe(out, t.screen().selection.as_ref().map(selection_c)),
             D::SCROLLBACK_MAX_BYTES | D::SCROLLBACK_MAX_LINES => {
                 let primary = t.screens.get(ScreenKey::Primary);

@@ -10,9 +10,12 @@ use libghostty_vt::effect::{
     PrimaryDeviceAttributes, ProgramStatus, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
 };
 use libghostty_vt::mode::Mode;
+use libghostty_vt::point::{Coordinate, Point, Space};
 use libghostty_vt::report::{ColorScheme, SizeReportSize};
+use libghostty_vt::search::{MatchBuffer, Search};
+use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent};
 use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Error, Terminal, key, mouse, style};
+use libghostty_vt::{Error, Terminal, ffi, key, mouse, style};
 
 #[test]
 fn writes_move_the_cursor_and_set_the_pen() -> Result<(), Error> {
@@ -348,4 +351,172 @@ fn apc_limits_apply_to_kitty_images_and_can_be_restored() -> Result<(), Error> {
     terminal.set_kitty_apc_max_bytes(None)?;
     assert_eq!(replies(&mut terminal, &seen, image), accepted);
     Ok(())
+}
+
+fn terminal_with(text: &str) -> Result<Terminal<'static>, Error> {
+    let mut terminal = Terminal::new(20, 4)?;
+    terminal.vt_write(text.as_bytes());
+    Ok(terminal)
+}
+
+fn at(x: u16, y: u32) -> Point {
+    Point::Active(Coordinate { x, y })
+}
+
+#[test]
+fn matches_read_after_a_reset_are_never_on_freed_pages() -> Result<(), Error> {
+    for viewport in [false, true] {
+        let mut terminal = terminal_with("hello")?;
+        let mut search = Search::new(&terminal)?;
+        search.set_needle(&mut terminal, b"hello")?;
+        search.run(&terminal)?;
+        let mut buffer = MatchBuffer::new();
+        let mut count = |terminal: &Terminal<'_>| -> Result<usize, Error> {
+            Ok(match viewport {
+                false => search.matches(terminal, &mut buffer)?.count(),
+                true => search.viewport_matches(terminal, &mut buffer)?.count(),
+            })
+        };
+        assert_eq!(count(&terminal)?, 1);
+        terminal.reset();
+        assert_eq!(count(&terminal)?, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn matches_across_pages_follow_pruned_scrollback() -> Result<(), Error> {
+    let needle = b"abcdefghijklmnopqrstuvwxyz0123456";
+    let (cols, rows, top) = (500, 900, 600);
+    let mut terminal = Terminal::new(cols, 4)?;
+    terminal.set_scrollback_max_bytes(Some(200_000_000))?;
+    let line: Vec<u8> = needle.iter().copied().cycle().take(500 * rows).collect();
+    for spare in [0, 10, 25, 50, 100] {
+        terminal.reset();
+        terminal.set_scrollback_max_lines(None)?;
+        terminal.vt_write(&line);
+        terminal.scroll_viewport(ScrollViewport::Row(top))?;
+        let mut search = Search::new(&terminal)?;
+        search.set_needle(&mut terminal, needle)?;
+        search.run(&terminal)?;
+        let mut buffer = MatchBuffer::new();
+        assert!(search.viewport_matches(&terminal, &mut buffer)?.count() > 0);
+        let keep = terminal.scrollback_rows()? - top + spare;
+        terminal.set_scrollback_max_lines(Some(keep))?;
+        search.run(&terminal)?;
+        for found in search.viewport_matches(&terminal, &mut buffer)? {
+            assert!(
+                terminal
+                    .point_from_grid_ref(found.start(), Space::Screen)?
+                    .is_some()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_gesture_starts_over_on_another_terminal() -> Result<(), Error> {
+    let geometry = Geometry {
+        columns: 20,
+        cell_width: 10,
+        padding_left: 0,
+        screen_height: 80,
+    };
+    for drop_first in [false, true] {
+        let mut gesture = Gesture::new()?;
+        let mut first = Some(terminal_with("hello")?);
+        if let Some(first) = &first {
+            PressEvent::new()?.apply(&mut gesture, first, first.grid_ref(at(1, 0))?)?;
+            assert!(gesture.query(first).anchor()?.is_some());
+        }
+        if drop_first {
+            first = None;
+        }
+        let second = terminal_with("hello")?;
+        assert!(gesture.query(&second).anchor()?.is_none());
+        let to = second.grid_ref(at(4, 0))?;
+        let dragged = DragEvent::new()?.apply(&mut gesture, &second, to, geometry)?;
+        assert!(dragged.is_none());
+        PressEvent::new()?.apply(&mut gesture, &second, second.grid_ref(at(2, 0))?)?;
+        assert!(gesture.query(&second).anchor()?.is_some());
+        if let Some(first) = &first {
+            assert!(gesture.query(first).anchor()?.is_none());
+        }
+        // The gesture may also outlive the terminal it is on.
+        drop(second);
+        drop(gesture);
+    }
+    Ok(())
+}
+
+#[test]
+fn references_to_another_terminal_are_not_kept() -> Result<(), Error> {
+    let terminal = terminal_with("hello")?;
+    let other = terminal_with("hello")?;
+    let mut gesture = Gesture::new()?;
+    let pressed = PressEvent::new()?.apply(&mut gesture, &terminal, other.grid_ref(at(1, 0))?);
+    assert!(matches!(pressed, Err(Error::InvalidValue)));
+    let selection = other.select(other.grid_ref(at(0, 0))?, other.grid_ref(at(3, 0))?, false);
+    let selected = terminal.set_selection(Some(selection)).map(|_| ());
+    assert!(matches!(selected, Err(Error::InvalidValue)));
+    assert!(terminal.selection()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn selection_options_keep_their_codepoints() -> Result<(), Error> {
+    let terminal = terminal_with("xxhelloxx")?;
+    let from = || terminal.grid_ref(at(3, 0));
+    let codepoints = |c: char| -> Vec<char> { std::iter::repeat_n(c, 40).collect() };
+    let line = terminal
+        .select_line(from()?)
+        .with_whitespace(&codepoints('x'));
+    let word = terminal
+        .select_word(from()?)
+        .with_boundary_codepoints(&codepoints('x'));
+    let between = terminal
+        .select_word_between(from()?, from()?)
+        .with_boundary_codepoints(&codepoints('x'));
+    // Likely to land where the slices above were.
+    let reused = codepoints('h');
+    for found in [line.finish()?, word.finish()?, between.finish()?] {
+        let found = found.expect("a selection");
+        let ends = [found.start(), found.end()]
+            .map(|end| terminal.point_from_grid_ref(end, Space::Active));
+        let [start, end] = ends.map(|p| p.ok().flatten().map(|p| p.x));
+        assert_eq!((start, end), (Some(2), Some(6)));
+    }
+    drop(reused);
+    Ok(())
+}
+
+#[test]
+fn parser_limits_cannot_change_during_a_write() {
+    use ffi::TerminalOption as O;
+    unsafe extern "C" fn bell(terminal: ffi::Terminal, results: *mut core::ffi::c_void) {
+        let max = 64_usize;
+        for option in [
+            O::UNKNOWN_MAX_BYTES,
+            O::APC_MAX_BYTES,
+            O::APC_MAX_BYTES_KITTY,
+        ] {
+            // SAFETY: The options take a `usize`, and `results` is the vector below.
+            unsafe {
+                let result = ffi::ghostty_terminal_set(terminal, option, (&raw const max).cast());
+                (*results.cast::<Vec<ffi::Result::Type>>()).push(result);
+            }
+        }
+    }
+    let mut results: Vec<ffi::Result::Type> = Vec::new();
+    // SAFETY: The terminal is freed last, and each option gets the type it takes.
+    unsafe {
+        let mut terminal = core::ptr::null_mut();
+        ffi::ghostty_terminal_new(core::ptr::null(), &raw mut terminal, 8, 3);
+        ffi::ghostty_terminal_set(terminal, O::USERDATA, (&raw mut results).cast());
+        ffi::ghostty_terminal_set(terminal, O::BELL, bell as *const core::ffi::c_void);
+        ffi::ghostty_terminal_vt_write(terminal, b"\x07".as_ptr(), 1);
+        ffi::ghostty_terminal_free(terminal);
+    }
+    assert_eq!(results, [ffi::Result::INVALID_VALUE; 3]);
 }

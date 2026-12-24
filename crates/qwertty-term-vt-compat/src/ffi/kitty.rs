@@ -39,6 +39,20 @@ unsafe fn current(iterator: KittyGraphicsPlacementIterator) -> Option<(Placement
     unsafe { iterator.cast::<Placements>().as_ref()?.current }
 }
 
+/// The active screen's images.
+///
+/// The handle is the terminal's own. A pointer to the images would stop being valid whenever
+/// another call borrows the terminal, even one that leaves the images alone.
+///
+/// # Safety
+///
+/// `graphics` must be null or come from a live terminal, and the result must not outlive the C
+/// call.
+unsafe fn storage<'a>(graphics: KittyGraphics) -> Option<&'a mut ImageStorage> {
+    // SAFETY: Upheld by the caller.
+    unsafe { terminal_ref(graphics.cast()).map(|t| &mut t.screen_mut().kitty_images) }
+}
+
 /// The layer that a z-index puts an image in.
 pub(super) fn layer_of(z: i32) -> ImageLayer::Type {
     if z < i32::MIN / 2 {
@@ -64,8 +78,7 @@ pub unsafe extern "C" fn ghostty_kitty_graphics_get(
     use KittyGraphicsData as D;
     // SAFETY: Upheld by the caller.
     unsafe {
-        let storage = graphics.cast::<ImageStorage>().as_ref();
-        match (data, storage) {
+        match (data, storage(graphics)) {
             (D::PLACEMENT_ITERATOR, Some(storage)) => {
                 let handle = setting::<KittyGraphicsPlacementIterator>(out);
                 let Some(it) = handle.and_then(|it| it.cast::<Placements>().as_mut()) else {
@@ -90,9 +103,7 @@ pub unsafe extern "C" fn ghostty_kitty_graphics_animation_tick(
 ) -> Result::Type {
     // SAFETY: Upheld by the caller.
     unsafe {
-        let (Some(storage), Some(next)) =
-            (graphics.cast::<ImageStorage>().as_mut(), next_ms.as_mut())
-        else {
+        let (Some(storage), Some(next)) = (storage(graphics), next_ms.as_mut()) else {
             return Result::INVALID_VALUE;
         };
         // The engine returns a delay, and the C API a time.
@@ -109,7 +120,7 @@ pub unsafe extern "C" fn ghostty_kitty_graphics_image(
     image_id: u32,
 ) -> KittyGraphicsImage {
     // SAFETY: Upheld by the caller.
-    let storage = unsafe { graphics.cast::<ImageStorage>().as_ref() };
+    let storage = unsafe { storage(graphics) };
     match storage.and_then(|s| s.images.get(&image_id)) {
         Some(image) => core::ptr::from_ref(image).cast(),
         None => core::ptr::null(),
