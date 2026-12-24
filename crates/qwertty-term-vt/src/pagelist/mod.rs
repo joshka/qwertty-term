@@ -474,6 +474,11 @@ impl PageList {
             return Err(IntegrityError::TotalRowsMismatch);
         }
 
+        // SAFETY: the viewport pin is owned for the lifetime of the list.
+        if unsafe { (*self.viewport_pin).garbage } {
+            return Err(IntegrityError::ViewportPinGarbage);
+        }
+
         // Every tracked pin must be valid.
         for &p in &self.tracked_pins {
             if !self.pin_is_valid(unsafe { *p }) {
@@ -735,6 +740,7 @@ enum IntegrityError {
     PageSerialInvalid,
     TotalRowsMismatch,
     TrackedPinInvalid,
+    ViewportPinGarbage,
     ViewportPinOffsetMismatch,
     ViewportPinInsufficientRows,
 }

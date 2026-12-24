@@ -569,6 +569,9 @@ impl PageList {
 
     /// Fix up the viewport after `removed` rows were removed. Port of `fixupViewport`.
     pub(crate) fn fixup_viewport(&mut self, removed: usize) {
+        // Removal invalidates external anchors in discarded rows. The list
+        // always remaps its own live, tracked navigation anchor.
+        unsafe { (*self.viewport_pin).garbage = false };
         match self.viewport {
             Viewport::Active => {}
             Viewport::Pin => {

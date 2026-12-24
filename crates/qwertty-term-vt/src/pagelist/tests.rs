@@ -36,6 +36,7 @@ fn std_page_cap_rows(s: &PageList) -> u16 {
 fn write_cp(s: &mut PageList, pt: Point, cp: u32) {
     let c = s.get_cell(pt).unwrap();
     unsafe {
+        (*c.row).mark_written();
         *c.cell = Cell::init(cp);
     }
 }
@@ -2470,5 +2471,120 @@ fn growth_carries_unique_links_and_cell_map_independently() {
             assert!(page.capacity.rows * 5 >= standard.rows * 4);
         }
         i += 1;
+    }
+}
+
+#[test]
+fn split_keeps_the_page_dirty_flag() {
+    for dirty in [false, true] {
+        let mut s = PageList::init(10, 10, Some(0));
+        unsafe { (*s.first_node()).data.dirty = dirty };
+        s.split(s.pin(Point::active(0, 5)).unwrap()).unwrap();
+        unsafe {
+            assert_eq!((*s.first_node()).data.dirty, dirty);
+            assert_eq!((*s.last_node()).data.dirty, dirty);
+        }
+    }
+}
+
+#[test]
+fn growth_cannot_prune_an_oversized_page_spanning_the_active_boundary() {
+    let n = super::initial_capacity(80).rows;
+    let mut s = PageList::init(80, n + 2, Some(super::std_size()));
+    while s.page_size_bytes() + super::std_size() <= s.max_size()
+        || unsafe { (*s.first_node()).data.byte_len() } <= super::std_size()
+    {
+        unsafe {
+            s.increase_capacity(s.first_node(), Some(super::IncreaseCapacity::GraphemeBytes))
+        }
+        .unwrap();
+    }
+    s.grow_rows(usize::from(n - 2));
+    assert_eq!(s.total_pages(), 2);
+    assert!(s.total_rows() - usize::from(n) + 1 < usize::from(s.rows));
+    let first = s.first_node();
+    assert!(s.grow());
+    assert_eq!(s.first_node(), first);
+    assert_eq!(s.total_rows(), 2 * usize::from(n) + 1);
+    assert_eq!(s.total_rows(), s.total_rows_slow());
+}
+
+#[test]
+fn blank_scans_stop_at_written_rows_and_preserve_tracked_blank_rows() {
+    let mut s = PageList::init(8, 6, None);
+    unsafe {
+        let page = &mut (*s.first_node()).data;
+        for y in 0..6 {
+            page.reset_row(page.get_row(y));
+        }
+    }
+    write_cp(&mut s, Point::active(3, 1), 65);
+    assert_eq!(s.trailing_blank_lines(6), 4);
+    let pin = s.track_pin(s.pin(Point::active(2, 3)).unwrap());
+    s.resize(Resize {
+        rows: Some(2),
+        ..Default::default()
+    });
+    assert_eq!(s.total_rows(), 4);
+    assert_eq!(
+        unsafe { s.point_from_pin(Tag::Screen, *pin) },
+        Some(Point::screen(2, 3))
+    );
+    assert_eq!(read_cp(&s, Point::screen(3, 1)), 65);
+    s.untrack_pin(pin);
+}
+
+#[test]
+fn removed_history_invalidates_external_pins_but_keeps_the_viewport_live() {
+    for erase in [false, true] {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.grow_rows(3 * n);
+        let anchor = s.pin(Point::history(0, 1)).unwrap();
+        let discarded = s.track_pin(anchor);
+        s.scroll(Scroll::Pin(anchor));
+        assert_eq!(s.viewport_offset_cache_copy(), None);
+        if erase {
+            s.erase_history(Some(Point::history(0, 2)));
+        } else {
+            s.set_max_lines(Some(n));
+        }
+        assert_eq!(s.viewport_state(), Viewport::Pin);
+        unsafe {
+            assert!((*discarded).garbage);
+            assert!(!(*s.viewport_pin).garbage);
+            assert_eq!((*s.viewport_pin).node, s.first_node());
+        }
+        assert_eq!(s.scrollbar().offset, 0);
+        s.untrack_pin(discarded);
+    }
+}
+
+#[test]
+fn surviving_history_pin_and_cached_offset_follow_both_limits() {
+    for bytes in [false, true] {
+        let mut s = PageList::init(80, 2, None);
+        let n = std_page_cap_rows(&s) as usize;
+        s.grow_rows(3 * n);
+        let anchor = s.pin(Point::history(4, (2 * n + 1) as u32)).unwrap();
+        let retained = s.track_pin(anchor);
+        s.scroll(Scroll::Pin(anchor));
+        assert_eq!(s.scrollbar().offset, 2 * n + 1);
+        if bytes {
+            s.set_max_bytes(Some(2 * super::std_size()));
+        } else {
+            s.set_max_lines(Some(n + n / 2));
+        }
+        assert_eq!(s.viewport_offset_cache_copy(), Some(1));
+        assert_eq!(s.scrollbar().offset, 1);
+        unsafe {
+            assert!(!(*retained).garbage);
+            assert!((*retained).eql(anchor));
+            assert_eq!(
+                s.point_from_pin(Tag::History, *retained),
+                Some(Point::history(4, 1))
+            );
+        }
+        s.untrack_pin(retained);
     }
 }
