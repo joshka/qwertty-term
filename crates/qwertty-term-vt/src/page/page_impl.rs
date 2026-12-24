@@ -2434,7 +2434,7 @@ impl Page {
     /// # Safety
     ///
     /// `id` must be a live entry in this page's hyperlink set.
-    unsafe fn hyperlink_set_get(&self, id: hyperlink::Id) -> *const PageEntry {
+    pub(crate) unsafe fn hyperlink_set_get(&self, id: hyperlink::Id) -> *const PageEntry {
         // SAFETY: id valid per caller.
         unsafe { self.hyperlink_set.get(self.mem, id) as *const PageEntry }
     }

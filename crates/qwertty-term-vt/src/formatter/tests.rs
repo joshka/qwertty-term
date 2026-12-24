@@ -1,26 +1,16 @@
 //! Tests ported from `src/terminal/formatter.zig` inline tests (ghostty
 //! `2da015cd6`). See `docs/analysis/formatter.md` for the mapping.
 //!
-//! ## Port strategy
-//!
-//! Upstream has **100** inline tests, most at the `PageFormatter` level built
-//! on a raw `Page` with `formatWithState` + `point_map`/subset ranges. The Rust
-//! port drives off `Screen`/`Terminal` read-back (there is no raw-`Page` test
-//! builder in the port), so those tests are re-expressed as `Terminal`-driven
-//! tests asserting the same **formatted bytes**. `point_map`/`pin_map`
-//! assertions are dropped (that byte→pin tracking is a deferred render feature —
-//! see the analysis doc); the text assertions are kept verbatim.
-//!
-//! Tests that require arbitrary page subsets / rectangle selections / genuine
-//! multi-page splits / OSC8 HTML anchors are deferred to their owning chunks
-//! (selection, hyperlink); see the module tail for the exact list.
+//! Tests of page maps and multiple pages are in `pin_map_tests`, and tests that
+//! rebuild a terminal from VT output are in `replay_tests`.
 
 use super::*;
 use crate::color::Rgb;
+use crate::point::Point;
 use crate::stream::{Stream, TerminalHandler};
 use crate::terminal::{Options as TermOptions, Terminal};
 
-fn feed(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
+pub(super) fn feed(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
     let term = Terminal::new(TermOptions {
         cols,
         rows,
@@ -31,8 +21,14 @@ fn feed(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
     stream.handler.terminal
 }
 
-/// Raw plain options (trim=false), matching Zig's `Options{ .emit = .plain }`
-/// default before the `.plain` preset sets trim.
+/// Continue feeding a terminal.
+pub(super) fn feed_more(t: Terminal, bytes: &[u8]) -> Terminal {
+    let mut stream = Stream::new(TerminalHandler::new(t));
+    stream.feed(bytes);
+    stream.handler.terminal
+}
+
+/// Plain options with trim off, as the upstream page tests set them.
 fn plain_notrim() -> Options {
     Options {
         emit: FormatOpt(Format::Plain),
@@ -57,8 +53,20 @@ fn html_notrim() -> Options {
     }
 }
 
-fn fmt(t: &Terminal, opts: &Options) -> String {
-    t.format(opts, &TerminalExtra::none())
+/// Select from one active-area `(x, y)` to another.
+pub(super) fn select(t: &Terminal, start: (u16, u32), end: (u16, u32), rectangle: bool) -> Content {
+    let pin = |(x, y)| t.screen().pages.pin(Point::active(x, y)).unwrap();
+    Content::Selection(Selection::init(pin(start), pin(end), rectangle))
+}
+
+/// Format the terminal's first page, like upstream's `Page ...` tests.
+pub(super) fn fmt(t: &Terminal, opts: &Options) -> String {
+    let pages = &t.screen().pages;
+    let mut out = Output::new();
+    // SAFETY: the first page is live while the terminal is borrowed.
+    let page = unsafe { pages.node_data(pages.get_top_left(Tag::Screen).node) };
+    PageFormatter::new(page, opts).format(&mut out);
+    out.into_string()
 }
 
 // ===========================================================================
@@ -476,12 +484,10 @@ fn terminal_plain_no_selection() {
 #[test]
 fn terminal_with_selection() {
     let t = feed(80, 24, b"line1\r\nline2\r\nline3");
-    let tl = Point::new(Tag::Active, crate::point::Coordinate { x: 0, y: 1 });
-    let br = Point::new(Tag::Active, crate::point::Coordinate { x: 4, y: 1 });
     let out = t.format_content(
         &Options::plain(),
         &TerminalExtra::none(),
-        Content::Range { tl, br },
+        select(&t, (0, 1), (4, 1), false),
     );
     assert_eq!(out, "line2");
 }
@@ -661,4 +667,11 @@ fn screen_vt_charsets() {
         t.screen().charset.charsets.get(crate::charsets::Slots::G0),
         t2.screen().charset.charsets.get(crate::charsets::Slots::G0)
     );
+}
+
+/// `Options` in `formatter.zig` defaults to plain text with `trim` on.
+#[test]
+fn default_options_trim() {
+    let t = feed(10, 1, b"A ");
+    assert_eq!(fmt(&t, &Options::default()), "A");
 }

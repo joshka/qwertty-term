@@ -97,10 +97,3 @@ modes	stream	stream-initial/22-osc-clipboard
 modes	stream	stream-initial/23-empty
 modes	stream	stream-initial/24-esc-misc
 reply	stream	parser-initial/28-dcs-xtgettcap
-format-vt	output	parser-initial/03-tab-bs
-format-vt	output	parser-initial/25-osc-hyperlink
-format-vt	output	stream-initial/03-csi-cursor-sgr
-format-vt	output	stream-initial/17-tab-backspace
-format-vt	output	stream-initial/21-osc-hyperlink
-format-html	output	parser-initial/25-osc-hyperlink
-format-html	output	stream-initial/21-osc-hyperlink
