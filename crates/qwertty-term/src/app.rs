@@ -37,13 +37,14 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::DerefMut;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSColor,
@@ -58,12 +59,14 @@ use objc2_foundation::{
 use objc2_quartz_core::CADisplayLink;
 use objc2_quartz_core::{CALayer, CATransaction};
 
+use crate::clipboard_prompt::{self, Action, Pane, Place};
 use crate::engine::Engine;
 use crate::font::{self, FontGrid};
 use crate::font_size::FontSize;
 use crate::geometry;
 use crate::input::translate::{InputConfig, RawKeyEvent};
 use crate::menu::{MenuAction, TopMenu};
+use crate::program_clipboard::{Answer, ClipboardUse, Panes, ProgramClipboard, PromptId};
 use crate::selection::{SelectionColors, tint_selection};
 use crate::splitkeys::SplitAction;
 use crate::splits::{Direction, Sequential, SplitTree, SurfaceId};
@@ -73,6 +76,7 @@ use crate::termio::{IoEvent, TabIo};
 use crate::view::TerminalView;
 use qwertty_term_renderer::engine::{Engine as RenderEngine, FrameOptions};
 use qwertty_term_renderer::snapshot::FullSnapshot;
+use qwertty_term_vt::clipboard::{ClipboardAccess, ClipboardRequest};
 
 /// The initial window content size in points.
 /// Whether to run without stealing the user's keyboard focus.
@@ -492,8 +496,8 @@ struct TmuxPump {
     /// tmux left control mode.
     exit: bool,
     focus: Option<SurfaceId>,
-    /// What a program in a pane copied, as [`crate::osc52::text`] takes it.
-    clipboard: Option<(u8, String)>,
+    /// Text that a program in a pane copied, and the pane's surface.
+    clipboard: Option<(SurfaceId, String)>,
 }
 
 /// What one [`Surface::pump`] observed this tick: whether the shell exited,
@@ -506,8 +510,10 @@ struct PumpResult {
     /// The most recent OSC 9 / OSC 777 desktop notification `(title, body)`
     /// observed this tick, if any (latest-wins per frame).
     notification: Option<(String, String)>,
-    /// Text that a program copied with OSC 52, if any (latest wins).
-    clipboard: Option<String>,
+    /// What programs asked of the clipboard, oldest first.
+    clipboard: Vec<ClipboardRequest>,
+    /// Text that a program in a tmux pane copied, and the pane's surface (latest wins).
+    tmux_clipboard: Option<(SurfaceId, String)>,
     /// A command that finished this tick (OSC 133 `C`→`D`) as
     /// `(exit_code, elapsed)`, for `notify-on-command-finish`.
     command_finished: Option<(Option<i32>, std::time::Duration)>,
@@ -712,7 +718,7 @@ impl Surface {
                 engine.take_output(),
                 engine.take_bell(),
                 engine.take_notification(),
-                engine.take_clipboard(),
+                engine.take_clipboard_requests(),
                 engine.take_command_boundaries(),
                 engine.take_progress_report(),
                 engine.take_tmux_notifications(),
@@ -730,7 +736,6 @@ impl Surface {
         // back to this same pty (control mode is in-band), and surface its
         // reconcile plan / exit for the native tab layer.
         let tmux = self.pump_tmux(tmux_notifications);
-        let clipboard = tmux.clipboard.or(clipboard);
         // Pair OSC 133 `C` (output start) with the following `D` (command end)
         // to time each command for `notify-on-command-finish`. Multiple
         // commands finishing in one ~16ms tick is vanishingly rare; keep the
@@ -773,7 +778,8 @@ impl Surface {
             password,
             bell,
             notification,
-            clipboard: clipboard.and_then(|(kind, data)| crate::osc52::text(kind, &data)),
+            clipboard,
+            tmux_clipboard: tmux.clipboard,
             command_finished,
             progress_report,
             tmux_plan: tmux.plan,
@@ -1933,14 +1939,8 @@ pub struct ControllerState {
     paste_protection: crate::paste::PasteProtection,
     /// Whether OSC 8 links work (`link-osc8`).
     link_osc8: bool,
-    /// Whether programs may write to the clipboard (`clipboard-write`).
-    clipboard_write: crate::osc52::ClipboardWrite,
-    /// Whether the `clipboard-write = "ask"` alert is open. Writes made meanwhile are dropped, so
-    /// a program can't stack up alerts.
-    clipboard_alert_open: bool,
-    /// Smoke/test override: when `Some`, OSC 52 text is recorded here instead of going to the
-    /// clipboard. See [`Controller::set_clipboard_recording`].
-    recorded_clipboard: Option<Vec<String>>,
+    /// What programs may do with the clipboard, and the prompt about it.
+    program_clipboard: ProgramClipboard,
     /// Trim trailing whitespace from copied lines (`clipboard-trim-trailing-spaces`).
     clipboard_trim_trailing_spaces: bool,
     /// Clear the selection when the user types (`selection-clear-on-typing`).
@@ -2073,6 +2073,8 @@ struct VtToggles {
     enquiry_response: Vec<u8>,
     osc_color_report_format: qwertty_term_vt::stream::OscColorReportFormat,
     image_storage_limit: usize,
+    /// What programs may ask of the clipboard, and the most bytes in one write.
+    clipboard: (ClipboardAccess, Option<usize>),
     scrollback_limit: usize,
 }
 
@@ -2085,6 +2087,41 @@ impl VtToggles {
         engine.set_enquiry_response(&self.enquiry_response);
         engine.set_osc_color_report_format(self.osc_color_report_format);
         engine.set_kitty_graphics_size_limit(self.image_storage_limit);
+        let (access, write_limit) = self.clipboard;
+        engine.set_clipboard_access(access, write_limit);
+    }
+}
+
+/// What programs asked of the clipboard in one tick.
+#[derive(Default)]
+struct ClipboardEvents {
+    requests: Vec<(TabId, SurfaceId, ClipboardRequest)>,
+    /// The surface that runs `tmux -CC`, the pane's surface and the text.
+    tmux_copies: Vec<((TabId, SurfaceId), SurfaceId, String)>,
+}
+
+impl Panes for HashMap<TabId, Tab> {
+    fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>> {
+        let surface = self.get(&tab)?.surfaces.get(&surface)?;
+        let engine = surface.engine();
+        (!surface.is_dead()).then_some(engine)
+    }
+
+    fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String> {
+        let pane = self.get(&tab)?.surfaces.get(&surface)?;
+        let Some(source) = pane.display_source() else {
+            return pane.engine().title();
+        };
+        // A tmux pane's terminal is part of the session.
+        let control = self.get(&source.control_tab)?;
+        let control = control.surfaces.get(&source.control_surface)?;
+        let terminal = control.tmux_session()?.pane_terminal(surface)?;
+        Some(String::from_utf8_lossy(terminal.get_title()?).into_owned())
+    }
+
+    fn focused(&self, tab: TabId) -> Option<(SurfaceId, String)> {
+        let tab = self.get(&tab)?;
+        Some((tab.tree.focused(), tab.last_title.borrow().clone()))
     }
 }
 
@@ -2110,6 +2147,23 @@ struct QuickTerminal {
     visible: bool,
     /// The window delegate (autohide on resign-key); stored to keep it alive.
     _delegate: Retained<QuickTermDelegate>,
+}
+
+impl ControllerState {
+    /// Where the clipboard prompt says that a program runs.
+    fn clipboard_place(&self, tab: TabId) -> Option<Place> {
+        if tab == QUICK_TERMINAL_TAB {
+            return Some(Place::QuickTerminal);
+        }
+        let tab = self.tabs.get(&tab)?;
+        let number = tab
+            .window
+            .tabbedWindows()
+            .filter(|windows| windows.count() > 1)
+            .and_then(|windows| windows.iter().position(|window| window == tab.window))
+            .map(|index| index + 1);
+        Some(Place::Tab(number))
+    }
 }
 
 /// The controller handle passed to views and menu targets.
@@ -2327,9 +2381,7 @@ impl Controller {
             middle_click_action: config.middle_click_action(),
             paste_protection: config.paste_protection(),
             link_osc8: config.link_osc8,
-            clipboard_write: config.clipboard_write(),
-            clipboard_alert_open: false,
-            recorded_clipboard: None,
+            program_clipboard: ProgramClipboard::new(crate::clipboard::pasteboard(), config),
             clipboard_trim_trailing_spaces: config.clipboard_trim_trailing_spaces,
             selection_clear_on_typing: config.selection_clear_on_typing,
             selection_clear_on_copy: config.selection_clear_on_copy,
@@ -2424,7 +2476,9 @@ impl Controller {
             // windowDidBecomeKey → set_active re-entrancy is now safe.
             t.window.close();
         }
-        self.0.borrow_mut().registry.remove(tab);
+        let state = &mut *self.0.borrow_mut();
+        state.program_clipboard.forget_closed_panes(&state.tabs);
+        state.registry.remove(tab);
     }
 
     /// The active tab, if any.
@@ -4541,7 +4595,13 @@ impl Controller {
     /// size), cursor style, and window padding. Those take effect on restart or
     /// for new surfaces until wired.
     pub fn reload_config(&self) {
-        self.apply_config(&crate::config::load());
+        let config = crate::config::load();
+        if config.is_incomplete {
+            eprintln!(
+                "qwertty-term: the config has errors, so clipboard settings only get stricter"
+            );
+        }
+        self.apply_config(&config);
     }
 
     fn apply_config(&self, config: &crate::config::Config) {
@@ -4553,7 +4613,7 @@ impl Controller {
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
         state.link_osc8 = config.link_osc8;
-        state.clipboard_write = config.clipboard_write();
+        state.program_clipboard.reload(config);
         state.paste_protection = config.paste_protection();
         state.scroll_multiplier = crate::scroll::ScrollMultiplier {
             precision: config.mouse_scroll_multiplier.precision,
@@ -4601,6 +4661,7 @@ impl Controller {
             enquiry_response: state.enquiry_response.clone(),
             osc_color_report_format: state.osc_color_report_format,
             image_storage_limit: state.image_storage_limit,
+            clipboard: state.program_clipboard.engine_settings(),
             scrollback_limit: state.scrollback_limit,
         };
         // `window-theme` re-applies live to every existing window (appearance is
@@ -5798,20 +5859,6 @@ impl Controller {
         self.write_paste(tab, surface, text, bracketed);
     }
 
-    /// Smoke/test hook: record OSC 52 text instead of writing it to the clipboard.
-    pub fn set_clipboard_recording(&self) {
-        self.0.borrow_mut().recorded_clipboard = Some(Vec::new());
-    }
-
-    /// The text copied with OSC 52 since [`Self::set_clipboard_recording`].
-    pub fn recorded_clipboard(&self) -> Vec<String> {
-        self.0
-            .borrow()
-            .recorded_clipboard
-            .clone()
-            .unwrap_or_default()
-    }
-
     /// Smoke/test hook: record clicked link targets instead of opening them.
     pub fn set_link_recording(&self) {
         self.0.borrow_mut().recorded_links = Some(Vec::new());
@@ -5989,7 +6036,13 @@ impl Controller {
     /// an unsafe paste (newline / bracketed-end sequence) prompts for
     /// confirmation first (a modal alert), and only proceeds if the user
     /// confirms.
+    ///
+    /// A program that set mode 5522 hears which types there are instead, and then reads the one it
+    /// wants.
     fn paste_into_surface(&self, tab: TabId, surface: SurfaceId) {
+        if self.send_paste_event(tab, surface) {
+            return;
+        }
         let Some(text) = crate::clipboard::read() else {
             return;
         };
@@ -6046,43 +6099,131 @@ impl Controller {
         }
     }
 
-    /// Put text that a program copied with OSC 52 on the clipboard, if `clipboard-write` allows it.
-    fn program_copied(&self, text: &str) {
-        use crate::osc52::ClipboardWrite;
-        let policy = self.0.borrow().clipboard_write;
-        if policy == ClipboardWrite::Deny
-            || policy == ClipboardWrite::Ask && !self.confirm_program_copy(text)
-        {
-            return;
-        }
-        if let Some(copies) = &mut self.0.borrow_mut().recorded_clipboard {
-            copies.push(text.to_string());
-            return;
-        }
-        crate::clipboard::write(text);
+    /// Tell the program in `surface` about a paste, if it wants that. Returns whether it did.
+    fn send_paste_event(&self, tab: TabId, surface: SurfaceId) -> bool {
+        let state = self.0.borrow();
+        let surface = state.tabs.get(&tab).and_then(|t| t.surfaces.get(&surface));
+        surface.is_some_and(|s| state.program_clipboard.paste_event(&mut s.engine()))
     }
 
-    /// Ask whether a program may put `text` on the clipboard. As in `confirm_unsafe_paste`, no
-    /// controller borrow is held while the alert is open.
-    fn confirm_program_copy(&self, text: &str) -> bool {
-        let mtm = {
-            let mut state = self.0.borrow_mut();
-            if std::mem::replace(&mut state.clipboard_alert_open, true) {
-                return false;
+    /// Handle what programs asked of the clipboard in a tick.
+    fn handle_clipboard_events(&self, events: ClipboardEvents) {
+        let now = std::time::Instant::now();
+        for (tab, surface, request) in events.requests {
+            let prompt = {
+                let state = &mut *self.0.borrow_mut();
+                let clipboard = &mut state.program_clipboard;
+                clipboard.request(&state.tabs, tab, surface, request, now)
+            };
+            if let Some(id) = prompt {
+                self.open_clipboard_prompt(id);
             }
-            state.mtm
+        }
+        for (control, pane, text) in events.tmux_copies {
+            let Some(tab) = self.tab_of_tmux_pane(control, pane) else {
+                continue;
+            };
+            let prompt = {
+                let state = &mut *self.0.borrow_mut();
+                let clipboard = &mut state.program_clipboard;
+                clipboard.tmux_copy(&state.tabs, tab, pane, control, text, now)
+            };
+            if let Some(id) = prompt {
+                self.open_clipboard_prompt(id);
+            }
+        }
+    }
+
+    /// Show a clipboard prompt from the run loop. An alert blocks its caller, which here is the
+    /// tick that serves all panes.
+    fn open_clipboard_prompt(&self, id: PromptId) {
+        let controller = self.clone();
+        let block = block2::RcBlock::new(move |_timer| controller.run_clipboard_prompt(id));
+        // SAFETY: the timer runs on the main run loop, so the block stays on this thread.
+        unsafe {
+            objc2_foundation::NSTimer::scheduledTimerWithTimeInterval_repeats_block(
+                0.0, false, &block,
+            );
+        }
+    }
+
+    /// Show a clipboard prompt and carry out the answer. No controller borrow is held while the
+    /// alert is open, and the panes are still served: other programs hear that they are denied, and
+    /// the alert closes when the program's tab does.
+    fn run_clipboard_prompt(&self, id: PromptId) {
+        if !self.keep_clipboard_prompt_open(id) {
+            return;
+        }
+        let alert = {
+            let state = self.0.borrow();
+            state.program_clipboard.prompt(id).and_then(|wanted| {
+                let place = state.clipboard_place(wanted.tab)?;
+                let pane = wanted.pane(&state.tabs)?;
+                Some((clipboard_alert(state.mtm, wanted, place, &pane), state.mtm))
+            })
         };
-        let alert = objc2_app_kit::NSAlert::new(mtm);
-        alert.setMessageText(&NSString::from_str("Allow a program to use the clipboard?"));
-        alert.setInformativeText(&NSString::from_str(&format!(
-            "A program in the terminal wants to replace the clipboard with {} characters of text.",
-            text.chars().count()
-        )));
-        alert.addButtonWithTitle(&NSString::from_str("Deny"));
-        alert.addButtonWithTitle(&NSString::from_str("Allow"));
-        let allowed = alert.runModal() == objc2_app_kit::NSAlertSecondButtonReturn;
-        self.0.borrow_mut().clipboard_alert_open = false;
-        allowed
+        let Some((alert, mtm)) = alert else {
+            // An open prompt would keep all others from opening.
+            self.answer_clipboard_prompt(id, Answer::Deny);
+            return;
+        };
+
+        let controller = self.clone();
+        let window = alert.window();
+        let block = block2::RcBlock::new(move |_timer| {
+            controller.tick_service();
+            let app = NSApplication::sharedApplication(mtm);
+            // Leave an alert alone that something else opened on top.
+            if !controller.keep_clipboard_prompt_open(id)
+                && app.modalWindow().as_ref() == Some(&window)
+            {
+                app.abortModal();
+            }
+        });
+        // SAFETY: the timer runs on the main run loop, so the block stays on this thread. The mode
+        // is a constant string that AppKit always provides.
+        let timer = unsafe {
+            let timer = objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(
+                1.0 / 60.0,
+                true,
+                &block,
+            );
+            NSRunLoop::currentRunLoop()
+                .addTimer_forMode(&timer, objc2_app_kit::NSModalPanelRunLoopMode);
+            timer
+        };
+        let response = alert.runModal();
+        timer.invalidate();
+        alert.window().orderOut(None);
+
+        let is_checked = alert
+            .suppressionButton()
+            .is_some_and(|b| b.state() == objc2_app_kit::NSControlStateValueOn);
+        let answer = clipboard_prompt::answer(response, alert.showsSuppressionButton(), is_checked);
+        self.answer_clipboard_prompt(id, answer);
+    }
+
+    fn answer_clipboard_prompt(&self, id: PromptId, answer: Answer) {
+        let state = &mut *self.0.borrow_mut();
+        let now = std::time::Instant::now();
+        let clipboard = &mut state.program_clipboard;
+        clipboard.answer(&state.tabs, id, answer, now);
+    }
+
+    fn keep_clipboard_prompt_open(&self, id: PromptId) -> bool {
+        let state = &mut *self.0.borrow_mut();
+        let now = std::time::Instant::now();
+        let clipboard = &mut state.program_clipboard;
+        clipboard.keep_prompt_open(&state.tabs, id, now)
+    }
+
+    /// The tab that shows a tmux pane.
+    fn tab_of_tmux_pane(&self, control: (TabId, SurfaceId), pane: SurfaceId) -> Option<TabId> {
+        let state = self.0.borrow();
+        state.tabs.iter().find_map(|(id, tab)| {
+            let source = tab.surfaces.get(&pane)?.display_source()?;
+            ((source.control_tab, source.control_surface) == control).then_some(*id)
+        })
     }
 
     /// Open a link found in terminal output, after the checks in [`crate::links`].
@@ -6331,7 +6472,7 @@ impl Controller {
             let mtm = self.0.borrow().mtm;
             NSApplication::sharedApplication(mtm).isActive()
         };
-        let (exited, bell_rang, notifications, copied, command_finishes, tmux_events) = {
+        let (exited, bell_rang, notifications, clipboard, command_finishes, tmux_events) = {
             let mut state = self.0.borrow_mut();
             let mut dead: Vec<(TabId, SurfaceId)> = Vec::new();
             // Whether any pane rang this tick — drives the once-per-tick
@@ -6340,8 +6481,8 @@ impl Controller {
             // OSC 9/777 desktop notifications observed this tick (across all
             // panes); throttled + delivered after the borrow drops.
             let mut notifications: Vec<(String, String)> = Vec::new();
-            // Text copied with OSC 52, written after the borrow drops because it may need to ask.
-            let mut copied: Option<String> = None;
+            // What programs asked of the clipboard, handled after the borrow drops.
+            let mut clipboard = ClipboardEvents::default();
             // Commands that finished this tick (OSC 133), with per-surface
             // focus, decided + delivered after the borrow drops. `(tab,
             // exit_code, elapsed, focused)`.
@@ -6424,8 +6565,10 @@ impl Controller {
                         }
                         any_bell = true;
                     }
-                    if result.clipboard.is_some() {
-                        copied = result.clipboard;
+                    let requests = result.clipboard.into_iter();
+                    clipboard.requests.extend(requests.map(|r| (*tid, *sid, r)));
+                    if let Some((pane, text)) = result.tmux_clipboard {
+                        clipboard.tmux_copies.push(((*tid, *sid), pane, text));
                     }
                     // Collect any OSC 9/777 notification (dropped here when
                     // `desktop-notifications` is off — the core-level gate).
@@ -6456,7 +6599,7 @@ impl Controller {
                 dead,
                 any_bell,
                 notifications,
-                copied,
+                clipboard,
                 command_finishes,
                 tmux_events,
             )
@@ -6492,9 +6635,7 @@ impl Controller {
                 );
             }
         }
-        if let Some(text) = copied {
-            self.program_copied(&text);
-        }
+        self.handle_clipboard_events(clipboard);
         // Rate-limit the collected desktop notifications (1/sec global + 5s
         // identical dedup, matching upstream's core throttle) under a short
         // borrow, then deliver the admitted ones with no borrow held.
@@ -6646,6 +6787,7 @@ impl Controller {
                     enquiry_response: s.enquiry_response.clone(),
                     osc_color_report_format: s.osc_color_report_format,
                     image_storage_limit: s.image_storage_limit,
+                    clipboard: s.program_clipboard.engine_settings(),
                     scrollback_limit: s.scrollback_limit,
                 },
             )
@@ -7418,6 +7560,10 @@ impl Controller {
             }
         };
 
+        {
+            let state = &mut *self.0.borrow_mut();
+            state.program_clipboard.forget_closed_panes(&state.tabs);
+        }
         match outcome {
             Outcome::CloseTab => self.close_tab(tab),
             Outcome::Refocus(view) => {
@@ -7650,7 +7796,6 @@ impl Controller {
             tmuxlife_fail("no tmux pane".to_string());
         };
         if step == 0 {
-            self.set_clipboard_recording();
             let mut state = self.0.borrow_mut();
             let source = state.tabs[&tab].surfaces[&surface].display_source();
             if let Some(source) = source {
@@ -7669,8 +7814,8 @@ impl Controller {
                 "the image in the tmux pane is at {blue:?}, expected {expected:?}"
             ));
         }
-        if self.recorded_clipboard() != ["hello"] {
-            tmuxlife_fail("the program in the tmux pane did not copy its text once".to_string());
+        if crate::clipboard::read().as_deref() != Some("hello") {
+            tmuxlife_fail("the program in the tmux pane did not copy its text".to_string());
         }
         eprintln!("TMUXLIFE ok: a program in a tmux pane shows an image and copies text");
         std::process::exit(0);
@@ -8926,12 +9071,6 @@ define_class!(
         #[unsafe(method(ghosttyMouseSmoke:))]
         fn mouse_smoke(&self, _timer: &AnyObject) {
             self.run_mouse_smoke();
-        }
-
-        /// Press the button with this title in the open alert (smoke only).
-        #[unsafe(method(ghosttySmokePressAlertButton:))]
-        fn smoke_press_alert_button(&self, title: &NSString) {
-            press_alert_button(self.mtm(), title);
         }
 
         /// Clipboard smoke: paste-protection + selection-clear, exit 0/1.
@@ -11732,25 +11871,6 @@ impl AppDelegate {
         std::process::exit(0);
     }
 
-    /// Press the button titled `title` in the next alert, soon after it opens.
-    fn press_in_next_alert(&self, title: &str) {
-        let title = NSString::from_str(title);
-        // SAFETY: a constant string that AppKit always provides.
-        let mode = unsafe { objc2_app_kit::NSModalPanelRunLoopMode };
-        let modes = objc2_foundation::NSArray::from_slice(&[mode]);
-        // SAFETY: this class implements the selector, which takes an NSString. The run loop retains
-        // the target and the argument.
-        unsafe {
-            let _: () = msg_send![
-                self,
-                performSelector: sel!(ghosttySmokePressAlertButton:),
-                withObject: &*title,
-                afterDelay: 0.3f64,
-                inModes: &*modes,
-            ];
-        }
-    }
-
     /// Schedule the clipboard smoke: let the child settle, then run.
     fn schedule_clipboard_smoke(&self) {
         self.schedule_selector(0.7, sel!(ghosttyClipboardSmoke:));
@@ -11820,16 +11940,11 @@ impl AppDelegate {
             fail("typing did not clear the selection (selection-clear-on-typing)".into());
         }
 
-        // 4. OSC 52 text reaches the clipboard. It's recorded, so the real one stays as it is.
-        controller.set_clipboard_recording();
+        // 4. OSC 52 text reaches the clipboard, which is a private one in a smoke. The prompts are
+        //    tested in `program_clipboard`, without a window.
         controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
         Self::spin(0.3);
-        let copies = controller.recorded_clipboard();
-        if copies != ["hello"] {
-            fail(format!(
-                "OSC 52 should have copied \"hello\" once; got {copies:?}"
-            ));
-        }
+        let copied = crate::clipboard::read();
         // Turning it off in the config works without a restart.
         controller.apply_config(&crate::config::Config {
             clipboard_write: Some("deny".into()),
@@ -11839,26 +11954,12 @@ impl AppDelegate {
         if controller.paste_is_unsafe(tab, surface, "rm -rf /\nyes") {
             fail("a reload did not turn clipboard-paste-protection off".into());
         }
-        controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
+        controller.feed_surface_output(tab, surface, b"\x1b]52;c;Ynll\x07");
         Self::spin(0.3);
-        if controller.recorded_clipboard().len() != 1 {
-            fail("clipboard-write = \"deny\" did not stop an OSC 52 copy".into());
-        }
-        // With "ask", the alert's buttons decide.
-        controller.apply_config(&crate::config::Config {
-            clipboard_write: Some("ask".into()),
-            ..Default::default()
-        });
-        for (button, expected) in [("Deny", 1), ("Allow", 2)] {
-            self.press_in_next_alert(button);
-            controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
-            Self::spin(1.0);
-            let copies = controller.recorded_clipboard().len();
-            if copies != expected {
-                fail(format!(
-                    "after {button} in the clipboard alert there were {copies} copies, \
-                     expected {expected}"
-                ));
+        let denied = crate::clipboard::read();
+        for (text, when) in [(copied, "OSC 52"), (denied, "clipboard-write = \"deny\"")] {
+            if text.as_deref() != Some("hello") {
+                fail(format!("after {when} the clipboard had {text:?}"));
             }
         }
 
@@ -12927,27 +13028,148 @@ fn resize_fail(msg: String) -> ! {
     std::process::exit(1);
 }
 
-/// Press the button titled `title` in the app's open alert (smoke only).
-fn press_alert_button(mtm: MainThreadMarker, title: &NSString) {
-    fn find(
-        view: &objc2_app_kit::NSView,
-        title: &NSString,
-    ) -> Option<Retained<objc2_app_kit::NSButton>> {
-        view.subviews().iter().find_map(|v| {
-            let nested = find(&v, title);
-            let button = v.downcast::<objc2_app_kit::NSButton>().ok();
-            nested.or(button.filter(|b| &*b.title() == title))
-        })
+/// The clipboard prompt. "Allow" is its second button.
+fn clipboard_alert(
+    mtm: MainThreadMarker,
+    wanted: &ClipboardUse,
+    place: Place,
+    pane: &Pane,
+) -> Retained<objc2_app_kit::NSAlert> {
+    let action = wanted.action();
+    let contents = wanted.contents();
+
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(match action {
+        Action::Read => "Allow a program to read the clipboard?",
+        Action::Write => "Allow a program to replace the clipboard?",
+    }));
+    let message = clipboard_prompt::message(action, place, pane);
+    alert.setInformativeText(&NSString::from_str(&message));
+    let image = clipboard_prompt::image(action, &contents).map(|image| {
+        // An empty size means the image's own.
+        let size = NSSize::new(0.0, 0.0);
+        let new = objc2_app_kit::NSImage::alloc();
+        objc2_app_kit::NSImage::initWithCGImage_size(new, &image, size)
+    });
+    let preview = clipboard_prompt::preview(&contents);
+    let view = clipboard_preview_view(mtm, &preview, image.as_deref());
+    alert.setAccessoryView(Some(&view));
+    for title in clipboard_prompt::BUTTONS {
+        alert.addButtonWithTitle(&NSString::from_str(title));
     }
-    let button = NSApplication::sharedApplication(mtm)
-        .modalWindow()
-        .and_then(|window| window.contentView())
-        .and_then(|view| find(&view, title));
-    match button {
-        // SAFETY: a button accepts any sender.
-        Some(button) => unsafe { button.performClick(None) },
-        None => clipboard_fail(format!("no {title} button in an open alert")),
+    let deny = alert.buttons().objectAtIndex(0);
+    view.addSubview(&escape_button(mtm, &deny));
+    if wanted.can_remember() {
+        alert.setShowsSuppressionButton(true);
+        if let Some(button) = alert.suppressionButton() {
+            button.setTitle(&NSString::from_str(
+                "Don’t ask again for this program in this tab",
+            ));
+        }
     }
+    // The focus starts on the last button, where the space bar would press "Allow". The user may be
+    // typing when the prompt opens. Only a finished layout keeps this.
+    alert.layout();
+    alert.window().setInitialFirstResponder(Some(&deny));
+    alert
+}
+
+/// An invisible button that makes Escape press `button`, which has another key already. AppKit
+/// itself gives Escape only to a button titled "Cancel".
+fn escape_button(
+    mtm: MainThreadMarker,
+    button: &objc2_app_kit::NSButton,
+) -> Retained<objc2_app_kit::NSButton> {
+    let escape = objc2_app_kit::NSButton::initWithFrame(
+        objc2_app_kit::NSButton::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+    );
+    escape.setTitle(&NSString::new());
+    objc2_app_kit::NSAccessibility::setAccessibilityElement(&*escape, false);
+    escape.setTransparent(true);
+    escape.setRefusesFirstResponder(true);
+    escape.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    // SAFETY: the target is a button, which has this method with a sender as its argument. The
+    // alert keeps both buttons.
+    unsafe {
+        escape.setTarget(Some(button));
+        escape.setAction(Some(sel!(performClick:)));
+    }
+    escape
+}
+
+define_class!(
+    // SAFETY: NSTextView has no subclassing requirements that this breaks; no Drop.
+    #[unsafe(super(objc2_app_kit::NSTextView))]
+    #[name = "QwerttyTermPreviewText"]
+    #[thread_kind = MainThreadOnly]
+    /// Text that leaves Return and Escape to the buttons of its window, also after a click on it.
+    /// Other keys still scroll it.
+    struct PreviewText;
+
+    impl PreviewText {
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &objc2_app_kit::NSEvent) {
+            let window = self.window();
+            if !window.is_some_and(|window| window.performKeyEquivalent(event)) {
+                // SAFETY: this is the method that is overridden here.
+                unsafe { msg_send![super(self), keyDown: event] }
+            }
+        }
+    }
+);
+
+impl PreviewText {
+    fn new(mtm: MainThreadMarker, size: NSSize) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), size);
+        // SAFETY: `initWithFrame:` is a designated initializer of NSTextView.
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
+}
+
+/// The part of the clipboard prompt that shows the data: the text, below the image if there is one.
+fn clipboard_preview_view(
+    mtm: MainThreadMarker,
+    text: &str,
+    image: Option<&objc2_app_kit::NSImage>,
+) -> Retained<NSView> {
+    const WIDTH: f64 = 420.0;
+    const TEXT_HEIGHT: f64 = 120.0;
+    const IMAGE_HEIGHT: f64 = 160.0;
+    const GAP: f64 = 8.0;
+    let rect = |y, height| NSRect::new(NSPoint::new(0.0, y), NSSize::new(WIDTH, height));
+    let height = TEXT_HEIGHT + image.map_or(0.0, |_| GAP + IMAGE_HEIGHT);
+    let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, height));
+
+    // A program may have chosen the text, so a frame sets it apart from the app's own words. The
+    // scroller stays visible while there is more to see.
+    let scroll = objc2_app_kit::NSScrollView::initWithFrame(
+        objc2_app_kit::NSScrollView::alloc(mtm),
+        rect(0.0, TEXT_HEIGHT),
+    );
+    scroll.setHasVerticalScroller(true);
+    scroll.setBorderType(objc2_app_kit::NSBorderType::BezelBorder);
+    scroll.setScrollerStyle(objc2_app_kit::NSScrollerStyle::Legacy);
+    scroll.setAutohidesScrollers(true);
+    let label = PreviewText::new(mtm, scroll.contentSize());
+    // The text gets narrower when the scroller appears.
+    label.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable);
+    label.setEditable(false);
+    label.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(12.0)));
+    label.setString(&NSString::from_str(text));
+    scroll.setDocumentView(Some(&label));
+    view.addSubview(&scroll);
+
+    if let Some(image) = image {
+        let image_view = objc2_app_kit::NSImageView::initWithFrame(
+            objc2_app_kit::NSImageView::alloc(mtm),
+            rect(TEXT_HEIGHT + GAP, IMAGE_HEIGHT),
+        );
+        image_view.setImage(Some(image));
+        view.addSubview(&image_view);
+    }
+    view
 }
 
 /// Print an image smoke failure and exit non-zero.

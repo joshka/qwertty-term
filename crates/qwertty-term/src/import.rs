@@ -27,6 +27,8 @@ enum Kind {
     Num,
     /// Boolean, normalized to `true`/`false`.
     Bool,
+    /// A whole number, or the string `unlimited`.
+    Limit,
 }
 
 /// Ghostty keys whose value maps directly onto a real qwertty-term `Config`
@@ -63,7 +65,9 @@ const SUPPORTED: &[(&str, Kind)] = &[
     // Mouse & clipboard
     ("mouse-hide-while-typing", Kind::Bool),
     ("link-osc8", Kind::Bool),
+    ("clipboard-read", Kind::Str),
     ("clipboard-write", Kind::Str),
+    ("clipboard-write-limit-bytes", Kind::Limit),
     ("clipboard-paste-protection", Kind::Bool),
     ("clipboard-paste-bracketed-safe", Kind::Bool),
     ("clipboard-trim-trailing-spaces", Kind::Bool),
@@ -188,7 +192,10 @@ pub fn convert(contents: &str) -> String {
             other if supported.contains_key(other) => match supported[other] {
                 Kind::Str => set_scalar(other, format!("{other} = {}", toml_string(&value))),
                 Kind::Bool => set_scalar(other, format!("{other} = {}", value == "true")),
-                Kind::Num => {
+                Kind::Limit if value == "unlimited" => {
+                    set_scalar(other, format!("{other} = \"unlimited\""));
+                }
+                Kind::Num | Kind::Limit => {
                     if value.parse::<f64>().is_ok() {
                         set_scalar(other, format!("{other} = {value}"));
                     } else {

@@ -12,12 +12,19 @@ Done:
 6. Images in the panes of a `tmux -CC` session.
 7. The bash title leaves out control characters from the directory before bash 5.2.
 8. New tabs, splits and restored sessions keep the directory that zsh, bash and elvish report.
-9. OSC 52 copy, with upstream's `clipboard-write` setting. Reads stay refused.
+9. OSC 52 copy, with upstream's `clipboard-write` setting.
 10. OSC 52 copy from the panes of a `tmux -CC` session.
 11. `link-osc8`, upstream's setting to turn OSC 8 links off.
 12. Kitty images and animations in the Linux GTK app, checked under Xvfb.
+13. Kitty clipboard (OSC 5522) and OSC 52 reads, behind a prompt (`clipboard-read`, default `ask`),
+    and paste events (mode 5522). `program_clipboard.rs` decides, and its tests need no window. The
+    alert itself has no automatic test.
+14. Tests and smokes use a private pasteboard, never the user's (`clipboard::pasteboard`). The
+    search and clear-copy smokes used to replace the user's clipboard. All windowed smokes are still
+    `#[ignore]`d; those two were not run after the change.
 
-Next: nothing.
+Next: whether programs in `tmux -CC` panes may read the clipboard and use OSC 5522 is Josh's
+decision. For now they can only copy with OSC 52.
 
 ## Decisions to justify
 
@@ -29,7 +36,29 @@ Next: nothing.
   scripts and applications from documents.
 - The elvish script has the same fix as zsh and bash, which upstream doesn't have.
 - `file:///path` and a bare absolute path still count as local directories. Upstream refuses both.
-- An unknown `clipboard-write` value asks, so a misspelled `deny` doesn't allow writes.
+- An unknown `clipboard-read` or `clipboard-write` value asks, so a misspelled `deny` allows nothing.
+- The clipboard prompt names the tab. Upstream shows it as a sheet on the window instead. The
+  program chooses the title, so it is shortened, quoted and cleaned. As upstream does, the prompt
+  leaves out the program's own name.
+- If a pane other than the tab's focused one asks, the prompt says so and shows that pane's title.
+- A clipboard prompt counts as denied after 60 seconds. After a denial the pane gets no new prompt
+  for 2 seconds, and each further denial doubles that, up to 10 minutes, until the user allows
+  something, closes the pane or reloads the config. All panes of a `tmux -CC` session count as one.
+  Upstream has none of this. One prompt is open at a time for the whole app.
+- A prompt can also open for a pane in the background. Upstream waits until the pane has focus.
+- The prompt shows exactly what will be written, with all its text. If several entries are the same
+  type on the pasteboard, only the first is written. Upstream shows one text.
+- The prompt writes out invisible characters in text as `\u{…}`. Upstream shows the text as it is.
+- A write leaves out entries whose names aren't MIME types, such as `public.utf8-plain-text`, and is
+  refused with `ENOSYS` if none are left. A read of one finds nothing. Upstream accepts those names.
+- If the config has errors, a reload can only make the clipboard settings stricter, and at startup
+  nothing is allowed without asking. A readable `deny` still counts. Other settings still fall back
+  to their defaults. Upstream skips only the bad line.
+- Images of more than 64 Mi pixels aren't shown in the prompt, only listed with their size.
+- `objc2-image-io` is a new dependency, from the family the app already uses. It reads an image's
+  size without decoding it and makes the small version for the prompt.
+- `unicode-properties` is a new direct dependency of the app (already in the lockfile), to clean the
+  title.
 - `rustix` is a new direct dependency of the app, for this machine's name.
 - Panes of a `tmux -CC` session refuse images from files and shared memory, because tmux can be
   running on another machine.

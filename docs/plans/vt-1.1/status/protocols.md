@@ -25,8 +25,12 @@ Everything in this lane that can change Betamax's output or replies is done. The
 
 ## Next
 
-Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
-`output.md`.
+The macOS app gets OSC 5522, and asks before a program reads the clipboard. Josh asked for both. The
+engine side is the clipboard queue (`TerminalHandler::set_clipboard_queue`): requests that the app
+takes, holds while it asks, and answers. The app lane adds the prompt, the pasteboard and the
+settings. It is one stack for its own PR to `main`, not for `vt-1.1`.
+
+Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in `output.md`.
 
 ## Decisions to justify
 
@@ -34,8 +38,16 @@ Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` an
 - Three upstream tests are left out: "fixed tier does not allocate", "allocation failure falls back
   to fixed buffer" and "allocation failure while growing truncates". `Vec` does not report
   allocation failure, so there is nothing to test.
-- The app refuses OSC 5522, where it used to send no reply. It still takes OSC 52 writes from
-  `take_clipboard`. It gets the rest by registering the clipboard callbacks.
+- The clipboard queue is not in 1.1.0's library, whose callbacks have to answer at once. It is off by
+  default. Ghostty's app does the same outside the library, with these differences:
+  - A full reset ends the requests made before it, and an answer to one sends nothing. The program
+    may be gone, and its shell would read the reply as typed text.
+  - At most 16 requests wait to be taken, holding at most the size limit of one write. The rest are
+    denied. Of OSC 52 writes in a row to one clipboard, only the last is kept.
+  - Aliases count towards the size limit of a write, because a clipboard gets a copy for each. In
+    Ghostty 64 aliases of 64 MiB become about 4 GiB.
+  - With `clipboard-read = deny`, a paste in mode 5522 pastes text. Ghostty sends a paste event and
+    then refuses the read, so nothing is pasted.
 - A reply to a clipboard read is sent after the callback returns, not from inside the reply call as
   in 1.1.0. The bytes and their order are the same. It keeps `write_pty` from running while the
   embedder's callback is still borrowed.
@@ -44,9 +56,9 @@ Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` an
   embedder has to call `set_random_source`, or paste events fail.
 - Upstream tests about failed allocations, and about freeing a write on exit, are left out. Rust
   handles both.
-- OSC 66 text that is not UTF-8 is rejected by the standalone OSC parser. 1.1.0 accepts it.
 - The app still gets notifications as text (`take_notification`), with invalid UTF-8 replaced,
   because it only displays them. Callbacks get the raw bytes.
 - API breaks since `main` that need a release note: `osc::Command` now has bytes instead of text in
   `MouseShape` and the `Conemu*` strings, and `HierarchicalContext::metadata` (OSC 3008, once
   `ContextSignal`) is bytes too. `stream::Handler::clipboard` has a `terminator` argument.
+  `osc::Command::ClipboardContents` has its data in a `ClipboardData`, whose `Debug` output hides it.

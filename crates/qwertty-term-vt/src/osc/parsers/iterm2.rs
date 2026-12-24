@@ -3,7 +3,7 @@
 //! recognized keys (`Copy`, `CurrentDir`); the other 32 are recognized
 //! (case-insensitively) but produce no command.
 
-use crate::osc::{Command, Terminator};
+use crate::osc::{ClipboardData, Command, Terminator};
 
 /// All keys iTerm2 defines; only `Copy`/`CurrentDir` do anything (matches
 /// `iterm2.zig` `Key`). Kept as a full enum (rather than just the two
@@ -129,7 +129,7 @@ pub fn parse(rest: &[u8]) -> Option<Command> {
             }
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: value.to_string(),
+                data: ClipboardData(value.to_string()),
                 terminator: Terminator::St,
             })
         }
@@ -265,7 +265,7 @@ mod tests {
             run("1337;Copy=:YWJjMTIz"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: "YWJjMTIz".to_string(),
+                data: ClipboardData("YWJjMTIz".to_string()),
                 terminator: Terminator::St,
             })
         );

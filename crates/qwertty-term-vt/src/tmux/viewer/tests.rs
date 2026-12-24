@@ -933,7 +933,7 @@ fn output_can_split_a_sequence() {
 #[test]
 fn programs_in_panes_can_copy() {
     let copy = |data: &str| output(0, &format!("\x1b]52;c;{data}\x07"));
-    let copied = |data: &str| Some((b'c', data.to_string()));
+    let copied = |data: &str| Some((0, b'c', data.to_string()));
 
     // A new pane on its alternate screen handles its first output again once its state arrives.
     let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));

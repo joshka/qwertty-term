@@ -30,8 +30,11 @@ additive.
   - A viewer for tmux control mode, in `tmux::viewer`.
 - **`qwertty-term` (app):**
   - Kitty images and animations, also in the panes of a `tmux -CC` session.
-  - Programs can copy with OSC 52. `clipboard-write` allows this, denies it, or
-    asks each time.
+  - Programs can copy and read the clipboard, with OSC 52 and the Kitty
+    clipboard protocol (OSC 5522). By default the app asks before one reads it.
+    `clipboard-read` and `clipboard-write` allow, deny or ask, and
+    `clipboard-write-limit-bytes` limits a Kitty write. If the config has errors,
+    the app never lets programs use the clipboard without asking.
   - `link-osc8` turns off links that programs mark with OSC 8.
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
   animations.

@@ -187,6 +187,11 @@ impl Reconciler {
             .find_map(|(pane_id, sid)| (*sid == surface).then_some(*pane_id))
     }
 
+    /// The native surface of a pane, if it has one.
+    pub fn surface_of_pane(&self, pane_id: usize) -> Option<SurfaceId> {
+        self.surfaces.get(&pane_id).copied()
+    }
+
     /// The current native tab set (window ids), in reconcile order.
     pub fn tabs(&self) -> &[usize] {
         &self.tabs

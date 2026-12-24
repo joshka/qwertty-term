@@ -590,7 +590,7 @@ pub struct Viewer {
     /// A cell in pixels, for new panes.
     cell_size: Option<CellSize>,
     /// The last text that a program in a pane copied with OSC 52.
-    clipboard: Option<(u8, String)>,
+    clipboard: Option<(usize, u8, String)>,
 }
 
 impl Default for Viewer {
@@ -667,10 +667,10 @@ impl Viewer {
         }
     }
 
-    /// Take the last text that a program in any pane copied with OSC 52: the clipboard's kind and
-    /// the data, still in base64. tmux doesn't handle it for a control client, and upstream's
+    /// Take the last text that a program in any pane copied with OSC 52: the pane's id, the
+    /// clipboard's kind and the data, still in base64. tmux doesn't handle it for a control client, and upstream's
     /// viewer ignores it.
-    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
+    pub fn take_clipboard(&mut self) -> Option<(usize, u8, String)> {
         self.clipboard.take()
     }
 
@@ -1176,9 +1176,9 @@ impl Viewer {
 
     fn received_output(&mut self, id: usize, data: &[u8]) {
         if let Some(pane) = self.pane_mut(id)
-            && let Some(copied) = pane.write(&unescape_output(data))
+            && let Some((kind, text)) = pane.write(&unescape_output(data))
         {
-            self.clipboard = Some(copied);
+            self.clipboard = Some((id, kind, text));
         }
     }
 

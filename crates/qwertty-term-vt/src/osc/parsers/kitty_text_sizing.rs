@@ -143,6 +143,39 @@ mod tests {
         p.end(Some(0x1b))
     }
 
+    /// The expected results are those of `ghostty_osc_end` in 1.1.0.
+    #[test]
+    fn osc_66_only_the_text_has_to_be_safe_utf8() {
+        let parse = |body: &[u8]| {
+            let mut p = osc::Parser::with_allocator();
+            for &c in body {
+                p.next(c);
+            }
+            p.end(Some(0x07))
+        };
+        for text in [
+            b"a\xffb".as_slice(),
+            b"\xc3",
+            b"\xed\xa0\x80",
+            b"\xc0\x80",
+            b"\xf4\x90\x80\x80",
+            b"a\x7f",
+            b"\xc2\x85",
+        ] {
+            assert_eq!(parse(&[b"66;;", text].concat()), None, "{text:x?}");
+        }
+        for (body, scale, text) in [
+            (b"66;;\xe2\x98\x80".as_slice(), 1, "\u{2600}"),
+            (b"66;s=\xff;ok", 1, "ok"),
+            (b"66;\xff=2:s=2;ok", 2, "ok"),
+        ] {
+            let Some(Command::KittyTextSizing(t)) = parse(body) else {
+                panic!("{body:x?} was rejected")
+            };
+            assert_eq!((t.scale, t.text.as_str()), (scale, text));
+        }
+    }
+
     // Zig: kitty_text_sizing.zig "OSC 66: empty parameters".
     #[test]
     fn osc_66_empty_parameters() {

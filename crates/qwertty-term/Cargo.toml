@@ -62,6 +62,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSAnimation",
     "NSAnimationContext",
     "NSAlert",
+    "NSAccessibilityProtocols",
     "NSButton",
     "NSImage",
     "block2",
@@ -75,6 +76,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSTextField",
     "NSTextView",
     "NSScrollView",
+    "NSScroller",
     "NSFont",
     "NSFontDescriptor",
     "NSControl",
@@ -86,6 +88,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSColorSpace",
     "NSRunningApplication",
     "NSPasteboard",
+    "NSPasteboardItem",
+    "NSImageView",
+    "NSCell",
     "NSGraphics",
     "objc2-quartz-core",
     "objc2-core-foundation",
@@ -109,6 +114,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSProcessInfo",
     "NSDate",
     "NSTimer",
+    "block2",
     "NSRunLoop",
     "NSUserDefaults",
     "NSURL",
@@ -136,5 +142,18 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 block2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
     "CFRunLoop",
+    "CFString",
+] }
+# Tells visible characters from invisible ones in the clipboard prompt.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+# Makes a small preview of an image for the clipboard prompt without decoding a huge one.
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-graphics",
+    "CGImageProperties",
+    "CGImageSource",
 ] }

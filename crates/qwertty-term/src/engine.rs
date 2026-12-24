@@ -13,9 +13,14 @@
 
 use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
+use qwertty_term_vt::clipboard::{
+    ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, ReadRequest, WriteReply,
+    WriteRequest,
+};
 use qwertty_term_vt::kitty::image::{Limits, decode_png};
 use qwertty_term_vt::modes::Mode;
 use qwertty_term_vt::pagelist::Pin;
+use qwertty_term_vt::paste::{PasteContents, PasteRequest, PasteSource};
 use qwertty_term_vt::point::Point;
 use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::search::PageListSearch;
@@ -175,11 +180,63 @@ impl Engine {
         self.stream.handler.take_output()
     }
 
-    /// Drain the most recent OSC 52 clipboard write request, if any:
-    /// `(kind, raw_base64_data)`. Handed up raw (still base64-encoded, per
-    /// upstream's apprt-decodes-it policy).
-    pub fn take_clipboard(&mut self) -> Option<(u8, String)> {
-        self.stream.handler.take_clipboard()
+    /// Set what programs may ask of the clipboard, and the most bytes one Kitty clipboard write may
+    /// have (`None` is unlimited).
+    pub fn set_clipboard_access(&mut self, access: ClipboardAccess, max_bytes: Option<usize>) {
+        self.stream.handler.set_clipboard_queue(Some(access));
+        // The engine takes `None` for its own default.
+        let max_bytes = Some(max_bytes.unwrap_or(usize::MAX));
+        self.stream.handler.set_clipboard_write_max_bytes(max_bytes);
+    }
+
+    /// The most bytes one Kitty clipboard write may have.
+    #[cfg(test)]
+    pub fn clipboard_write_max_bytes(&self) -> usize {
+        self.stream.handler.clipboard_write_max_bytes()
+    }
+
+    /// Take what programs asked of the clipboard since the last call.
+    pub fn take_clipboard_requests(&mut self) -> Vec<ClipboardRequest> {
+        self.stream.handler.take_clipboard_requests()
+    }
+
+    /// Whether an answer would still reach the program that asked.
+    pub fn is_clipboard_request_current(&self, request: &ClipboardRequest) -> bool {
+        self.stream.handler.is_clipboard_request_current(request)
+    }
+
+    /// Answer a clipboard read. The caller has checked that the program may have the contents.
+    pub fn answer_clipboard_read(&mut self, request: ReadRequest, reply: ReadReply<'_>) {
+        self.stream.handler.answer_clipboard_read(request, reply);
+    }
+
+    /// Answer a clipboard write.
+    pub fn answer_clipboard_write(&mut self, request: WriteRequest, reply: WriteReply) {
+        self.stream.handler.answer_clipboard_write(request, reply);
+    }
+
+    /// Whether the program wants to hear of a paste (mode 5522) instead of getting its text.
+    pub fn wants_paste_events(&self) -> bool {
+        self.terminal().modes.get(Mode::KittyPasteEvents)
+    }
+
+    /// Tell the program that the user pastes and which MIME types there are. It gets no data, but
+    /// may then read the clipboard once. Returns false if it didn't want to know.
+    pub fn paste_event(&mut self, mimes: &[String]) -> bool {
+        // As upstream does, stand in empty data, which is no paste at all if the mode is off.
+        let contents: Vec<_> = mimes
+            .iter()
+            .map(|mime| Content {
+                mime: mime.as_bytes(),
+                data: b"",
+            })
+            .collect();
+        let request = PasteRequest {
+            source: PasteSource::Clipboard(Location::Standard),
+            contents: PasteContents::Memory(&contents),
+            allow_unsafe: true,
+        };
+        self.stream.handler.paste(request).unwrap_or(false)
     }
 
     /// Drain the pending-bell flag: `true` if a BEL was received since the

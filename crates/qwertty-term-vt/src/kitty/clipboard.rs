@@ -9,6 +9,8 @@ pub(crate) mod grants;
 pub(crate) mod response;
 pub(crate) mod write;
 
+use std::fmt;
+
 use crate::base64_stream::decode_strict;
 use crate::clipboard::Location;
 use crate::osc::ClipboardOperation;
@@ -23,7 +25,7 @@ pub const MAX_MIME_LEN: usize = 256;
 pub const MAX_NAME_LEN: usize = 256;
 
 /// The decoded metadata of one OSC 5522 sequence. Empty strings mean absent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Metadata {
     pub op: ClipboardOperation,
     /// True for the primary selection, false for the clipboard.
@@ -34,6 +36,20 @@ pub struct Metadata {
     pub pw: String,
     /// The name of the requesting program, for permission prompts.
     pub name: String,
+}
+
+impl fmt::Debug for Metadata {
+    /// Shows whether there is a password, which is secret, but not the password.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Metadata")
+            .field("op", &self.op)
+            .field("primary", &self.primary)
+            .field("id", &self.id)
+            .field("mime", &self.mime)
+            .field("has_password", &!self.pw.is_empty())
+            .field("name", &self.name)
+            .finish()
+    }
 }
 
 /// Why a packet's metadata can't be used.
