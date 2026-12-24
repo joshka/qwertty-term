@@ -485,6 +485,17 @@ fn lock_or_recover(engine: &Mutex<Engine>) -> (std::sync::MutexGuard<'_, Engine>
     }
 }
 
+/// What [`Surface::pump_tmux`] leaves for the controller to apply.
+#[derive(Default)]
+struct TmuxPump {
+    plan: Option<crate::tmux_reconcile::ReconcilePlan>,
+    /// tmux left control mode.
+    exit: bool,
+    focus: Option<SurfaceId>,
+    /// What a program in a pane copied, as [`crate::osc52::text`] takes it.
+    clipboard: Option<(u8, String)>,
+}
+
 /// What one [`Surface::pump`] observed this tick: whether the shell exited,
 /// the latest password-input mode change (if any), and whether a BEL rang.
 #[derive(Default)]
@@ -718,8 +729,8 @@ impl Surface {
         // `Enter` the DCS `1000p` seam emits — write its outgoing command bytes
         // back to this same pty (control mode is in-band), and surface its
         // reconcile plan / exit for the native tab layer.
-        let (tmux_plan, tmux_exit, tmux_focus, tmux_clipboard) = self.pump_tmux(tmux_notifications);
-        let clipboard = tmux_clipboard.or(clipboard);
+        let tmux = self.pump_tmux(tmux_notifications);
+        let clipboard = tmux.clipboard.or(clipboard);
         // Pair OSC 133 `C` (output start) with the following `D` (command end)
         // to time each command for `notify-on-command-finish`. Multiple
         // commands finishing in one ~16ms tick is vanishingly rare; keep the
@@ -765,9 +776,9 @@ impl Surface {
             clipboard: clipboard.and_then(|(kind, data)| crate::osc52::text(kind, &data)),
             command_finished,
             progress_report,
-            tmux_plan,
-            tmux_exit,
-            tmux_focus,
+            tmux_plan: tmux.plan,
+            tmux_exit: tmux.exit,
+            tmux_focus: tmux.focus,
         }
     }
 
@@ -777,21 +788,13 @@ impl Surface {
     /// command bytes back to this surface's own pty (control mode is in-band on
     /// the same pty), tears the session down on `Exit`, and returns the native
     /// reconcile plan + exit flag for the controller to apply after the
-    /// per-surface borrow drops. Returns `(None, false)` for an ordinary
+    /// per-surface borrow drops. Returns an empty result for an ordinary
     /// (non-tmux) pane, which drains an empty notification vec.
-    fn pump_tmux(
-        &mut self,
-        notifications: Vec<qwertty_term_vt::tmux::Notification>,
-    ) -> (
-        Option<crate::tmux_reconcile::ReconcilePlan>,
-        bool,
-        Option<SurfaceId>,
-        Option<(u8, String)>,
-    ) {
+    fn pump_tmux(&mut self, notifications: Vec<qwertty_term_vt::tmux::Notification>) -> TmuxPump {
         use qwertty_term_vt::tmux::Notification;
 
         if notifications.is_empty() {
-            return (None, false, None, None);
+            return TmuxPump::default();
         }
         // Lazily start a session on the first `Enter` (the only notification
         // emitted before a session exists). A stray notification with no session
@@ -828,7 +831,7 @@ impl Surface {
             self.engine().set_tmux_suppress_print(true);
         }
         let Some(update) = self.tmux.as_mut().map(|s| s.ingest(notifications)) else {
-            return (None, false, None, None);
+            return TmuxPump::default();
         };
         // Write each command block back to the control pty (already newline-
         // terminated). This is the in-band request half of control mode.
@@ -854,7 +857,12 @@ impl Surface {
             // shell (which regains this pty as `tmux -CC` exits) repaints.
             self.engine().set_tmux_suppress_print(false);
         }
-        (update.plan, update.exit, focus, clipboard)
+        TmuxPump {
+            plan: update.plan,
+            exit: update.exit,
+            focus,
+            clipboard,
+        }
     }
 
     /// Read access to this surface's live tmux control-mode session, if it is
