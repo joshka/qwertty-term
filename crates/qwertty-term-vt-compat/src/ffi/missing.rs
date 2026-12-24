@@ -83,8 +83,6 @@ missing! {
     ghostty_terminal_continuation_write(terminal: Terminal, writer: Writer) -> Result::Type;
     ghostty_terminal_continuation_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
     ghostty_terminal_continuation_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;
-    ghostty_terminal_compression_activity(terminal: Terminal, out_activity: *mut u64) -> Result::Type;
-    ghostty_terminal_compress(terminal: Terminal, mode: TerminalCompressionMode::Type, out_result: *mut TerminalCompressionResult::Type) -> Result::Type;
     ghostty_snapshot_encode(terminal: Terminal, writer: Writer) -> Result::Type;
     ghostty_snapshot_encode_buf(terminal: Terminal, buf: *mut u8, buf_len: usize, out_written: *mut usize) -> Result::Type;
     ghostty_snapshot_encode_alloc(terminal: Terminal, allocator: *const Allocator, out_ptr: *mut *mut u8, out_len: *mut usize) -> Result::Type;

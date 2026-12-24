@@ -17,6 +17,7 @@ use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ffi::c_void;
 use qwertty_term_vt::apc::Protocol;
 use qwertty_term_vt::color as vt_color;
+use qwertty_term_vt::compress::{self, CompressionMode, CompressionResult};
 use qwertty_term_vt::kitty::storage::ImageStorage;
 use qwertty_term_vt::modes::{self, Mode as EngineMode};
 use qwertty_term_vt::screen::Scroll;
@@ -721,29 +722,69 @@ pub unsafe extern "C" fn ghostty_terminal_get(
     }
 }
 
-/// The memory each screen holds. The engine does not compress pages, so all of it is resident.
+/// The memory each screen holds. A screen that was never used holds none.
 fn memory_usage(t: &EngineTerminal) -> TerminalMemoryUsage {
     let screen = |key| {
-        t.screens.get(key).map_or((0, 0, 0), |s| {
-            (
-                s.pages.total_pages() as u64,
-                s.pages.page_size_bytes() as u64,
-                s.kitty_images.total_bytes as u64,
-            )
-        })
+        t.screens
+            .get(key)
+            .map(|s| (s.pages.memory_usage(), s.kitty_images.total_bytes as u64))
+            .unwrap_or_default()
     };
-    let primary = screen(ScreenKey::Primary);
-    let alternate = screen(ScreenKey::Alternate);
+    let (primary, primary_image_bytes) = screen(ScreenKey::Primary);
+    let (alternate, alternate_image_bytes) = screen(ScreenKey::Alternate);
     TerminalMemoryUsage {
-        primary_pages: primary.0,
-        primary_virtual_bytes: primary.1,
-        primary_resident_bytes: primary.1,
-        primary_image_bytes: primary.2,
-        alternate_pages: alternate.0,
-        alternate_virtual_bytes: alternate.1,
-        alternate_resident_bytes: alternate.1,
-        alternate_image_bytes: alternate.2,
+        compression_supported: compress::can_reclaim(),
+        primary_pages: primary.pages as u64,
+        primary_virtual_bytes: primary.virtual_bytes as u64,
+        primary_resident_bytes: primary.resident_bytes as u64,
+        primary_compressed_pages: primary.compressed_pages as u64,
+        primary_compressed_bytes: primary.compressed_bytes as u64,
+        primary_image_bytes,
+        alternate_pages: alternate.pages as u64,
+        alternate_virtual_bytes: alternate.virtual_bytes as u64,
+        alternate_resident_bytes: alternate.resident_bytes as u64,
+        alternate_compressed_pages: alternate.compressed_pages as u64,
+        alternate_compressed_bytes: alternate.compressed_bytes as u64,
+        alternate_image_bytes,
         ..TerminalMemoryUsage::default()
+    }
+}
+
+pub unsafe extern "C" fn ghostty_terminal_compression_activity(
+    terminal: Terminal,
+    out_activity: *mut u64,
+) -> Result::Type {
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        match terminal_ref(terminal) {
+            Some(t) => put(out_activity.cast(), t.compression_activity()),
+            None => Result::INVALID_VALUE,
+        }
+    }
+}
+
+pub unsafe extern "C" fn ghostty_terminal_compress(
+    terminal: Terminal,
+    mode: TerminalCompressionMode::Type,
+    out_result: *mut TerminalCompressionResult::Type,
+) -> Result::Type {
+    use TerminalCompressionResult as R;
+    let mode = match mode {
+        TerminalCompressionMode::INCREMENTAL => CompressionMode::Incremental,
+        TerminalCompressionMode::FULL => CompressionMode::Full,
+        _ => return Result::INVALID_VALUE,
+    };
+    // SAFETY: Upheld by the caller.
+    unsafe {
+        let (Some(t), false) = (terminal_ref(terminal), out_result.is_null()) else {
+            return Result::INVALID_VALUE;
+        };
+        let result = match t.compress(mode) {
+            CompressionResult::Unsupported => R::UNSUPPORTED,
+            CompressionResult::Pending => R::PENDING,
+            CompressionResult::Complete => R::COMPLETE,
+        };
+        put(out_result.cast(), result)
     }
 }
 
