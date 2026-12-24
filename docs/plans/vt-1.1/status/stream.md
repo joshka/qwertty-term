@@ -27,9 +27,12 @@ in its offered MIME list. Remote file and directory requests fail.
 
 Opus review found that serving a request from another effect could lose the next request.
 The fix defers delivery until that callback returns. Tests cover serving from a bell callback,
-the combined thumbnail budget and ignored remote packets. All 32 OSC 72 tests passed. The VT
+the combined thumbnail budget and ignored remote packets. All 32 initial OSC 72 tests passed. The VT
 suite passed 2,564 tests in debug, release and slow_runtime_safety (two ignored). Formatting,
 pinned Clippy and debug and release reference suites passed before clipboard integration.
+
+Follow-up `kzvqtmns` also checks a reset during MIME acceptance and streaming the second item
+of a two-item offer without a PTY callback. All 34 focused OSC 72 tests passed.
 
 ## Decisions to justify
 

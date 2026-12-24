@@ -832,3 +832,68 @@ fn ignores_remote_data_and_terminal_only_packets() {
     h.quiet();
     h.request();
 }
+
+#[test]
+fn reset_interrupts_acceptance_without_losing_registration() {
+    let mut h = Harness::new(true, false, true);
+    h.cmd("t=a:i=5");
+    assert!(matches!(
+        h.event(),
+        Seen::Drop(DropEvent::Registration {
+            accepting: true,
+            ..
+        })
+    ));
+    h.cmd("t=m:o=1:m=1;text/pl");
+    h.stream.feed(b"\x1bc");
+    h.cmd("t=q");
+    assert_eq!(h.output(), "\x1b]72;t=q\x1b\\");
+    h.drop(DropInput::Move(motion()));
+    assert_eq!(
+        h.output(),
+        "\x1b]72;t=m:x=2:y=1:X=20:Y=18:o=1:i=5:m=0;text/plain \x1b\\"
+    );
+    h.quiet();
+}
+
+#[test]
+fn drag_effect_streams_second_item_without_write_callback() {
+    let mut h = Harness::new(false, true, false);
+    h.enable();
+    h.cmd("t=o:o=1;text/plain text/html");
+    h.cmd("t=p:x=0;aGVsbG8=");
+    let offer = h.offer();
+    assert_eq!(
+        offer.items,
+        [
+            Item {
+                mime: b"text/plain".to_vec(),
+                pre_sent: Some(b"hello".to_vec())
+            },
+            Item {
+                mime: b"text/html".to_vec(),
+                pre_sent: None
+            },
+        ]
+    );
+    h.drag(DragInput::StartResult(StartResult::Started));
+    h.drag(DragInput::RequestData(1));
+    for (packet, data, status) in [
+        ("t=e:y=1:m=1;PGh0", b"<ht".as_slice(), Status::Pending),
+        ("t=e:y=1:m=1;bWw+", b"ml>", Status::Pending),
+        ("t=e:y=1:m=0", b"", Status::Complete),
+    ] {
+        h.cmd(packet);
+        assert_eq!(
+            h.event(),
+            Seen::Drag(DragEvent::Data {
+                index: 1,
+                bytes: data.to_vec(),
+                status
+            })
+        );
+    }
+    h.cmd("t=E:y=-1");
+    assert_eq!(h.event(), Seen::Drag(DragEvent::Cancel));
+    h.quiet();
+}
