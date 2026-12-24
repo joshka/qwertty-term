@@ -3,6 +3,7 @@
 use super::terminal::{Wrapper, wrapper};
 use core::cell::{Cell, RefCell};
 use qwertty_term_vt::apc::glyph::Glossary;
+use qwertty_term_vt::dnd::{DragEvent, DropEvent};
 use qwertty_term_vt::osc::KittyDesktopNotification;
 use qwertty_term_vt::stream::TerminalHandler;
 use qwertty_term_vt::terminal::Terminal as EngineTerminal;
@@ -10,6 +11,10 @@ use qwertty_term_vt::tmux::Notification;
 
 #[derive(Default)]
 pub(crate) struct Extras {
+    pub(crate) drops: Cell<bool>,
+    pub(crate) drags: Cell<bool>,
+    pub(crate) drop_events: RefCell<Vec<DropEvent>>,
+    pub(crate) drag_events: RefCell<Vec<DragEvent>>,
     pub(crate) notifications: Cell<bool>,
     pub(crate) notification_events: RefCell<Vec<KittyDesktopNotification>>,
     pub(crate) tmux: Cell<bool>,

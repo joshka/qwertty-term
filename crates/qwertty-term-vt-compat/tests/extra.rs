@@ -1,6 +1,9 @@
 //! The engine features that libghostty has no API for.
 
 use libghostty_vt::effect::OnPtyWrite;
+use libghostty_vt::extra::dnd::{
+    DragEvent, DragInput, DropEvent, DropInput, InputError, Motion, Operations, Position,
+};
 use libghostty_vt::extra::notification::NotificationPayload;
 use libghostty_vt::extra::{lend_pane, tmux};
 use libghostty_vt::point::{Coordinate, Point};
@@ -27,6 +30,68 @@ fn terminal() -> Terminal<'static> {
 fn written(terminal: &mut Terminal<'_>) -> String {
     let pty = terminal.effect_handler_mut::<Pty>().unwrap();
     String::from_utf8(std::mem::take(&mut pty.0)).unwrap()
+}
+
+fn text() -> Motion {
+    Motion {
+        operations: Operations {
+            copy: true,
+            r#move: false,
+        },
+        mimes: vec![b"text/plain".to_vec()],
+        ..Motion::default()
+    }
+}
+
+const ACCEPT_TEXT: &[u8] = b"\x1b]72;t=a;text/plain\x1b\\";
+
+#[test]
+fn a_program_gets_dropped_text() {
+    let mut terminal = terminal();
+    terminal.enable_drops(true);
+    terminal.vt_write(ACCEPT_TEXT);
+    let events = terminal.take_drop_events();
+    let mimes = vec![b"text/plain".to_vec()];
+    let accepting = true;
+    assert_eq!(events, [DropEvent::Registration { accepting, mimes }]);
+
+    terminal.drop_input(DropInput::Drop(text())).unwrap();
+    assert!(written(&mut terminal).contains("text/plain"));
+
+    terminal.vt_write(b"\x1b]72;t=r:x=1\x1b\\");
+    let events = terminal.take_drop_events();
+    let [DropEvent::DataRequest { id, mime, .. }] = &events[..] else {
+        panic!("{events:?}");
+    };
+    assert_eq!(mime, b"text/plain");
+    let bytes = b"hello".to_vec();
+    terminal
+        .drop_input(DropInput::Data { id: *id, bytes })
+        .unwrap();
+    terminal.drop_input(DropInput::End(*id)).unwrap();
+    assert!(written(&mut terminal).contains("aGVsbG8"));
+}
+
+#[test]
+fn drops_are_ignored_unless_enabled() {
+    let mut terminal = terminal();
+    terminal.vt_write(ACCEPT_TEXT);
+    assert!(terminal.take_drop_events().is_empty());
+    let dropped = terminal.drop_input(DropInput::Drop(text()));
+    assert_eq!(dropped, Err(InputError::Inactive));
+    assert_eq!(written(&mut terminal), "");
+}
+
+#[test]
+fn a_program_learns_of_drag_gestures() {
+    let mut terminal = terminal();
+    let gesture = || DragInput::Gesture(Position::default());
+    assert_eq!(terminal.drag_input(gesture()), Err(InputError::Inactive));
+    terminal.enable_drags(true);
+    terminal.vt_write(b"\x1b]72;t=o:x=1\x1b\\");
+    assert_eq!(terminal.take_drag_events(), [DragEvent::Offers(true)]);
+    terminal.drag_input(gesture()).unwrap();
+    assert!(written(&mut terminal).starts_with("\x1b]72;t=o"));
 }
 
 #[test]

@@ -3,6 +3,35 @@
 //! Nothing here exists in libghostty-rs, so a program that uses this module cannot switch back to it.
 //! That is why the module needs the `extra` Cargo feature.
 //!
+//! # Drag and drop
+//!
+//! Programs ask for drops, and offer drags, with the [Kitty drag and drop protocol]. Turn on the
+//! direction you can handle, and take the events after each write:
+//!
+//! ```
+//! use libghostty_vt::{Terminal, extra::dnd::{DropEvent, DropInput, Motion, Operations}};
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut terminal = Terminal::new(80, 24)?;
+//! terminal.enable_drops(true);
+//!
+//! // The program accepts dropped text.
+//! terminal.vt_write(b"\x1b]72;t=a;text/plain\x1b\\");
+//! let events = terminal.take_drop_events();
+//! assert!(matches!(events[..], [DropEvent::Registration { accepting: true, .. }]));
+//!
+//! // The user drops something. The program then asks for its data with a `DataRequest` event.
+//! let motion = Motion {
+//!     operations: Operations { copy: true, r#move: false },
+//!     mimes: vec![b"text/plain".to_vec()],
+//!     ..Motion::default()
+//! };
+//! assert!(terminal.drop_input(DropInput::Drop(motion)).is_ok());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! What the terminal sends to the program goes through [`OnPtyWrite`](crate::effect::OnPtyWrite).
+//!
 //! # Glyphs
 //!
 //! [`Terminal::enable_glyph_protocol`] lets programs register outlines for private use codepoints,
@@ -78,13 +107,14 @@
 //! # }
 //! ```
 //!
+//! [Kitty drag and drop protocol]: https://sw.kovidgoyal.net/kitty/dnd-protocol/
 //! [Kitty notification protocol]: https://sw.kovidgoyal.net/kitty/desktop-notifications/
 
 use crate::Terminal;
 use crate::ffi::extra;
 
 #[doc(inline)]
-pub use qwertty_term_vt::{apc::glyph, tmux};
+pub use qwertty_term_vt::{apc::glyph, dnd, tmux};
 
 /// A part of a Kitty notification, and what its fields hold.
 pub mod notification {
@@ -110,6 +140,61 @@ impl Terminal<'_> {
     #[must_use]
     pub fn glyph_generation(&self) -> u64 {
         extra::glossary(self).generation()
+    }
+}
+
+/// Drag and drop. See the [module documentation](crate::extra).
+impl Terminal<'_> {
+    /// Let programs ask for drops. Off by default, and then programs are not answered.
+    pub fn enable_drops(&mut self, enabled: bool) {
+        extra::extras(self).drops.set(enabled);
+    }
+
+    /// Let programs offer drags. Off by default, and then programs are told that it is not
+    /// supported.
+    pub fn enable_drags(&mut self, enabled: bool) {
+        extra::extras(self).drags.set(enabled);
+    }
+
+    /// Set how much data a program may send for a drag.
+    pub fn set_drag_limits(&mut self, limits: dnd::Limits) {
+        extra::with_handler(self, |handler| handler.terminal.dnd_limits = limits);
+    }
+
+    /// Take what programs asked for about drops since the last call, oldest first.
+    ///
+    /// Events are kept until they are taken, so take them after every write while drops are enabled.
+    #[must_use]
+    pub fn take_drop_events(&mut self) -> Vec<dnd::DropEvent> {
+        extra::extras(self).drop_events.take()
+    }
+
+    /// Take what programs asked for about drags since the last call, oldest first.
+    ///
+    /// Events are kept until they are taken, so take them after every write while drags are enabled.
+    #[must_use]
+    pub fn take_drag_events(&mut self) -> Vec<dnd::DragEvent> {
+        extra::extras(self).drag_events.take()
+    }
+
+    /// Tell the program about something dragged over or dropped on the terminal, or send it the data
+    /// that it asked for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`dnd::InputError::Inactive`] if the program does not accept drops. Paste the text
+    /// instead.
+    pub fn drop_input(&mut self, input: dnd::DropInput) -> Result<(), dnd::InputError> {
+        extra::with_handler(self, |handler| handler.drop_input(input))
+    }
+
+    /// Tell the program how its drag is going, or that the user wants to start one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`dnd::InputError::Inactive`] if the program does not offer drags.
+    pub fn drag_input(&mut self, input: dnd::DragInput) -> Result<(), dnd::InputError> {
+        extra::with_handler(self, |handler| handler.drag_input(input))
     }
 }
 

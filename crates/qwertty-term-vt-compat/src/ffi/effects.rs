@@ -169,13 +169,21 @@ impl Effects for Bridge {
                 .is_some(),
             // SAFETY: As in `Bridge::call`.
             #[cfg(feature = "extra")]
+            EffectKind::Drop => unsafe { &*self.0 }.extras.drops.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::Drag => unsafe { &*self.0 }.extras.drags.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
             EffectKind::Tmux => unsafe { &*self.0 }.extras.tmux.get(),
             // SAFETY: As in `Bridge::call`.
             #[cfg(feature = "extra")]
             EffectKind::KittyNotification => unsafe { &*self.0 }.extras.notifications.get(),
             #[cfg(not(feature = "extra"))]
-            EffectKind::Tmux | EffectKind::KittyNotification => false,
-            EffectKind::Drop | EffectKind::Drag => false,
+            EffectKind::Drop
+            | EffectKind::Drag
+            | EffectKind::Tmux
+            | EffectKind::KittyNotification => false,
             _ => true,
         }
     }
@@ -186,6 +194,20 @@ impl Effects for Bridge {
             |c| &c.write_pty,
             |f, t, u| unsafe { f(t, u, bytes.as_ptr(), bytes.len()) },
         );
+    }
+
+    #[cfg(feature = "extra")]
+    fn drop_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DropEvent) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.drop_events };
+        events.borrow_mut().push(event.clone());
+    }
+
+    #[cfg(feature = "extra")]
+    fn drag_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DragEvent) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.drag_events };
+        events.borrow_mut().push(event.clone());
     }
 
     #[cfg(feature = "extra")]

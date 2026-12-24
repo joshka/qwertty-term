@@ -23,8 +23,8 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
   as with the real library, apart from the random one-time password in a paste. The compression and
   snapshot ones have not been rerun, or need the parts below.
 - The `extra` module, behind a Cargo feature that is off by default, has the features that 1.1.0 has
-  no API for: reading registered glyphs, OSC 99 notifications (approved by Josh) and tmux control
-  mode.
+  no API for: reading registered glyphs, OSC 99 notifications (approved by Josh), drag and drop, and
+  tmux control mode.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
   real library passes all 188. Here 171 pass. `conformance-pending.txt` gives the reason for each of
   the other 17: 16 need the engine parts below, and one cannot pass by design.
@@ -34,12 +34,9 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 This lane adds the libghostty-rs side of each remaining feature as soon as its engine part is on
 `vt-1.1`. The side for all of them is written.
 
-| Feature                                | Engine lane | Functions here                | Tests waiting |
-| -------------------------------------- | ----------- | ----------------------------- | ------------- |
-| Restoring snapshots, and continuations | snapshot    | 14                            | 16            |
-| Drag and drop                          | stream      | none: 1.1.0 has no API for it | 0             |
-
-Drag and drop goes into the `extra` module.
+| Feature                                | Engine lane | Functions here | Tests waiting |
+| -------------------------------------- | ----------- | -------------- | ------------- |
+| Restoring snapshots, and continuations | snapshot    | 14             | 16            |
 
 ## Changes Betamax needs
 
@@ -98,7 +95,8 @@ events are taken after each write instead of arriving in callbacks.
   `tmux::Viewer`, and write the viewer's commands to the program. `pane_rects` gives the place of
   each pane, and `lend_pane` a terminal to draw it with. Recording tmux in its normal mode already
   works and needs none of this.
-- **Drag and drop.** Not here yet. It also needs tape commands to drop text or files on a program.
+- **Drag and drop.** Call `enable_drops(true)`, take the events after each write, and answer data
+  requests with `drop_input`. It also needs tape commands to drop text or files on a program.
 
 ## Open differences
 
