@@ -13057,6 +13057,8 @@ fn clipboard_alert(
     for title in clipboard_prompt::BUTTONS {
         alert.addButtonWithTitle(&NSString::from_str(title));
     }
+    let deny = alert.buttons().objectAtIndex(0);
+    view.addSubview(&escape_button(mtm, &deny));
     if wanted.can_remember() {
         alert.setShowsSuppressionButton(true);
         if let Some(button) = alert.suppressionButton() {
@@ -13065,7 +13067,65 @@ fn clipboard_alert(
             ));
         }
     }
+    // The focus starts on the last button, where the space bar would press "Allow". The user may be
+    // typing when the prompt opens. Only a finished layout keeps this.
+    alert.layout();
+    alert.window().setInitialFirstResponder(Some(&deny));
     alert
+}
+
+/// An invisible button that makes Escape press `button`, which has another key already. AppKit
+/// itself gives Escape only to a button titled "Cancel".
+fn escape_button(
+    mtm: MainThreadMarker,
+    button: &objc2_app_kit::NSButton,
+) -> Retained<objc2_app_kit::NSButton> {
+    let escape = objc2_app_kit::NSButton::initWithFrame(
+        objc2_app_kit::NSButton::alloc(mtm),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+    );
+    escape.setTitle(&NSString::new());
+    objc2_app_kit::NSAccessibility::setAccessibilityElement(&*escape, false);
+    escape.setTransparent(true);
+    escape.setRefusesFirstResponder(true);
+    escape.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+    // SAFETY: the target is a button, which has this method with a sender as its argument. The
+    // alert keeps both buttons.
+    unsafe {
+        escape.setTarget(Some(button));
+        escape.setAction(Some(sel!(performClick:)));
+    }
+    escape
+}
+
+define_class!(
+    // SAFETY: NSTextView has no subclassing requirements that this breaks; no Drop.
+    #[unsafe(super(objc2_app_kit::NSTextView))]
+    #[name = "QwerttyTermPreviewText"]
+    #[thread_kind = MainThreadOnly]
+    /// Text that leaves Return and Escape to the buttons of its window, also after a click on it.
+    /// Other keys still scroll it.
+    struct PreviewText;
+
+    impl PreviewText {
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &objc2_app_kit::NSEvent) {
+            let window = self.window();
+            if !window.is_some_and(|window| window.performKeyEquivalent(event)) {
+                // SAFETY: this is the method that is overridden here.
+                unsafe { msg_send![super(self), keyDown: event] }
+            }
+        }
+    }
+);
+
+impl PreviewText {
+    fn new(mtm: MainThreadMarker, size: NSSize) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), size);
+        // SAFETY: `initWithFrame:` is a designated initializer of NSTextView.
+        unsafe { msg_send![super(this), initWithFrame: frame] }
+    }
 }
 
 /// The part of the clipboard prompt that shows the data: the text, below the image if there is one.
@@ -13077,20 +13137,26 @@ fn clipboard_preview_view(
     const WIDTH: f64 = 420.0;
     const TEXT_HEIGHT: f64 = 120.0;
     const IMAGE_HEIGHT: f64 = 160.0;
+    const GAP: f64 = 8.0;
     let rect = |y, height| NSRect::new(NSPoint::new(0.0, y), NSSize::new(WIDTH, height));
-    let height = TEXT_HEIGHT + image.map_or(0.0, |_| IMAGE_HEIGHT);
+    let height = TEXT_HEIGHT + image.map_or(0.0, |_| GAP + IMAGE_HEIGHT);
     let view = NSView::initWithFrame(NSView::alloc(mtm), rect(0.0, height));
 
+    // A program may have chosen the text, so a frame sets it apart from the app's own words. The
+    // scroller stays visible while there is more to see.
     let scroll = objc2_app_kit::NSScrollView::initWithFrame(
         objc2_app_kit::NSScrollView::alloc(mtm),
         rect(0.0, TEXT_HEIGHT),
     );
     scroll.setHasVerticalScroller(true);
-    let label = objc2_app_kit::NSTextView::initWithFrame(
-        objc2_app_kit::NSTextView::alloc(mtm),
-        rect(0.0, TEXT_HEIGHT),
-    );
+    scroll.setBorderType(objc2_app_kit::NSBorderType::BezelBorder);
+    scroll.setScrollerStyle(objc2_app_kit::NSScrollerStyle::Legacy);
+    scroll.setAutohidesScrollers(true);
+    let label = PreviewText::new(mtm, scroll.contentSize());
+    // The text gets narrower when the scroller appears.
+    label.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable);
     label.setEditable(false);
+    label.setFont(Some(&objc2_app_kit::NSFont::systemFontOfSize(12.0)));
     label.setString(&NSString::from_str(text));
     scroll.setDocumentView(Some(&label));
     view.addSubview(&scroll);
@@ -13098,7 +13164,7 @@ fn clipboard_preview_view(
     if let Some(image) = image {
         let image_view = objc2_app_kit::NSImageView::initWithFrame(
             objc2_app_kit::NSImageView::alloc(mtm),
-            rect(TEXT_HEIGHT, IMAGE_HEIGHT),
+            rect(TEXT_HEIGHT + GAP, IMAGE_HEIGHT),
         );
         image_view.setImage(Some(image));
         view.addSubview(&image_view);
