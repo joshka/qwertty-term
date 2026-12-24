@@ -193,6 +193,70 @@ fn input_file(sock: &std::path::Path, pane: usize) -> std::path::PathBuf {
     sock.with_extension(format!("input{pane}"))
 }
 
+/// Start a program in a pane that shows `output` and records its input.
+fn record_input(sock: &std::path::Path, pane: usize, output: &str) {
+    let file = input_file(sock, pane);
+    let _ = std::fs::remove_file(&file);
+    let program = format!(
+        "stty raw -echo; : > '{0}'; printf '{output}'; exec cat > '{0}'",
+        file.display()
+    );
+    let target = format!("%{pane}");
+    let args = ["respawn-pane", "-k", "-t", &target, &program];
+    assert!(tmux(sock, &args), "{args:?} failed");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !file.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the program in pane {pane} didn't start"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A pane gets what the user types and pastes, byte for byte.
+fn check_typing(
+    sock: &std::path::Path,
+    engine: &Arc<Mutex<Engine>>,
+    io: &TabIo,
+    session: &mut TmuxSession,
+) {
+    let surface = session.surface_of(0).expect("pane 0");
+    let every_byte: Vec<u8> = (0..=255).collect();
+    // About 100 KB, where a lost, repeated or moved part shows. tmux rejects about 10 KB in one
+    // command.
+    let paste: String = (0..7_500).map(|i| format!("{i:07} é日\n")).collect();
+    for (name, typed) in [
+        ("é", "é".as_bytes()),
+        ("日", "日".as_bytes()),
+        ("a joined emoji", "👩‍💻".as_bytes()),
+        ("Alt-é", "\x1bé".as_bytes()),
+        ("Escape sequences", b"\x1b[1;5D\x1b[<0;12;3M"),
+        ("an old mouse report", b"\x1b[M \xe9\xc3"),
+        ("every byte", &every_byte),
+        ("a paste", paste.as_bytes()),
+    ] {
+        record_input(sock, 0, "");
+        let started = Instant::now();
+        for command in session.send_keys(surface, typed) {
+            io.write(&command);
+        }
+        let input = || std::fs::read(input_file(sock, 0)).unwrap_or_default();
+        pump_until(engine, io, session, 60, |_| input().len() >= typed.len());
+        eprintln!("{name}: {:?}", started.elapsed());
+        // Anything too much comes now.
+        pump_until(engine, io, session, 1, |_| false);
+        let input = input();
+        let start = &input[..input.len().min(300)];
+        assert!(
+            input == typed,
+            "{name}: {} of {} bytes, {start:x?}",
+            input.len(),
+            typed.len()
+        );
+    }
+}
+
 /// Programs in panes read the clipboard. None gets two replies, and none gets another's.
 fn check_clipboard_reads(
     sock: &std::path::Path,
@@ -202,24 +266,7 @@ fn check_clipboard_reads(
 ) {
     let run = |args: &[&str]| assert!(tmux(sock, args), "{args:?} failed");
     let input = |pane| std::fs::read(input_file(sock, pane)).unwrap_or_default();
-    // Start a program in a pane that shows `output` and records its input.
-    let start = |pane: usize, output: &str| {
-        let file = input_file(sock, pane);
-        let _ = std::fs::remove_file(&file);
-        let program = format!(
-            "stty raw -echo; : > '{0}'; printf '{output}'; exec cat > '{0}'",
-            file.display()
-        );
-        run(&["respawn-pane", "-k", "-t", &format!("%{pane}"), &program]);
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !file.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "the program in pane {pane} didn't start"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
+    let start = |pane, output| record_input(sock, pane, output);
     let query = r"\033]52;c;?\007";
     let answer = |session: &mut TmuxSession, (surface, request), text: &[u8]| {
         let ClipboardRequest::Read(read) = request else {
@@ -486,6 +533,9 @@ fn real_tmux_panes_track_layout_across_split() {
 
         // 6. A program in a pane reads the clipboard.
         check_clipboard_reads(&sock, &engine, &io, &mut session);
+
+        // 7. Typing and pasting.
+        check_typing(&sock, &engine, &io, &mut session);
     }));
 
     cleanup(&sock);

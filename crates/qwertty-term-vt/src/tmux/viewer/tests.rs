@@ -493,7 +493,7 @@ fn send_keys_emits_hex_send_keys_for_a_known_pane_when_idle() {
     let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
     drain_to_idle(&mut v);
     // Idle queue: the send-keys command is emitted immediately. "hi\r" -> the
-    // codepoints h(68) i(69) CR(d), each a hex arg to `send-keys -H`.
+    // bytes h(68) i(69) CR(d), each a hex arg to `send-keys -H`.
     let a = v.send_keys(0, b"hi\r");
     let cmd = command_bytes(&a).expect("send-keys command");
     assert!(
@@ -501,6 +501,56 @@ fn send_keys_emits_hex_send_keys_for_a_known_pane_when_idle() {
         "unexpected send-keys bytes: {:?}",
         String::from_utf8_lossy(&cmd)
     );
+}
+
+#[test]
+fn send_keys_sends_bytes_and_not_characters() {
+    let mut v = idle_viewer();
+    let command = command_bytes(&v.send_keys(0, "\x1bé日".as_bytes())).unwrap();
+    assert_eq!(command, b"send-keys -t %0 -H 1b c3 a9 e6 97 a5\n");
+    v.next(block_end(""));
+    let command = command_bytes(&v.send_keys(0, b"\xe9\0\xff")).unwrap();
+    assert_eq!(command, b"send-keys -t %0 -H e9 0 ff\n");
+    let queued = format!("{:?}", v.command_queue);
+    assert!(queued.contains("Private(3 bytes)"), "{queued}");
+}
+
+#[test]
+fn long_input_is_split_and_stays_in_order() {
+    let mut v = idle_viewer();
+    let input: Vec<u8> = (0..20_000u32).map(|i| (i % 251) as u8).collect();
+    let mut next = command_bytes(&v.send_keys(0, &input));
+    assert!(v.send_keys(0, b"!").is_empty());
+
+    let mut sent = Vec::new();
+    let mut commands = 0;
+    while let Some(command) = next {
+        commands += 1;
+        let command = String::from_utf8(command).unwrap();
+        let mut lines: Vec<_> = command.lines().collect();
+        if lines.len() > 1 {
+            assert_eq!(lines.pop(), Some("display-message -p all-sent"));
+        }
+        for line in &lines {
+            let keys = line.strip_prefix("send-keys -t %0 -H ").unwrap().split(' ');
+            let start = sent.len();
+            sent.extend(keys.map(|key| u8::from_str_radix(key, 16).unwrap()));
+            assert!(sent.len() - start <= 256);
+        }
+        // Whatever the responses say, the next command waits for the last one.
+        for _ in 1..lines.len() {
+            assert!(v.next(block_end("")).is_empty());
+        }
+        if lines.len() > 1 {
+            let error = Notification::BlockErr(b"can't find pane".to_vec());
+            assert!(v.next(error).is_empty());
+            next = command_bytes(&v.next(block_end("all-sent")));
+        } else {
+            next = command_bytes(&v.next(block_end("")));
+        }
+    }
+    assert_eq!(commands, 4);
+    assert!(sent == [&input[..], b"!"].concat());
 }
 
 #[test]
@@ -1038,7 +1088,7 @@ fn a_reply_goes_to_the_pane_after_all_its_responses() {
         "if-shell -F -t %0 '#{||:#{pane_in_mode},#{pane_synchronized}}' '' \
          'send-keys -t %0 -H 1b 5d ; send-keys -t %0 -l 52 ; send-keys -t %0 -H 3b ; \
          send-keys -t %0 -l c ; send-keys -t %0 -H 3b ; send-keys -t %0 -l c2VjcmV0 ; \
-         send-keys -t %0 -H 1b 5c'\ndisplay-message -p clipboard-reply-sent\n"
+         send-keys -t %0 -H 1b 5c'\ndisplay-message -p all-sent\n"
     );
     let queued = format!("{:?}", v.command_queue);
     assert!(!queued.contains("c2VjcmV0"), "{queued}");
@@ -1050,7 +1100,7 @@ fn a_reply_goes_to_the_pane_after_all_its_responses() {
         v.next(Notification::BlockErr(b"can't find pane".to_vec()))
             .is_empty()
     );
-    let next = command_bytes(&v.next(block_end("clipboard-reply-sent"))).unwrap();
+    let next = command_bytes(&v.next(block_end("all-sent"))).unwrap();
     assert!(bytes_contains(&next, b"send-keys -t %0 -H 78"));
 }
 
