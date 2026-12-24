@@ -133,9 +133,12 @@ impl ImagePlacement {
 #[derive(Debug, Clone, Default)]
 pub(super) struct State {
     pub(super) placements: Vec<ImagePlacement>,
-    /// Changes whenever `placements` does.
+    /// Changes whenever `placements` does, and when it may have.
     pub(super) generation: u64,
     seen: Option<Seen>,
+    /// The storage generation, pixel size and grid size that decided what the runs of placeholder
+    /// cells draw.
+    runs_seen: Option<(u64, [u32; 2], [u16; 2])>,
 }
 
 /// What the placements were found from.
@@ -150,6 +153,11 @@ struct Seen {
 impl State {
     /// Find the placements again if they may have changed. `redraw` and `any_dirty` say whether
     /// every row or some rows were rebuilt. Port of `Kitty.update`.
+    ///
+    /// The generation also changes when runs of placeholder cells may draw something else, even
+    /// if they still draw nothing: `runs_changed` says whether a rebuilt row has or had one, and
+    /// `has_runs` whether any row has one now.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn update(
         &mut self,
         screen: &Screen,
@@ -158,13 +166,27 @@ impl State {
         overscan: Overscan,
         redraw: bool,
         any_dirty: bool,
+        runs_changed: bool,
+        has_runs: impl FnOnce() -> bool,
     ) {
         let storage = &screen.kitty_images;
+        let runs_seen = Some((
+            storage.generation,
+            [geo.width_px, geo.height_px],
+            [geo.cols, geo.rows],
+        ));
+        let look_up_again = self.runs_seen != runs_seen;
+        self.runs_seen = runs_seen;
+        let runs_changed = runs_changed || (look_up_again && has_runs());
+        if runs_changed {
+            self.generation += 1;
+        }
+
         if storage.placements.is_empty() {
             self.seen = None;
             if !self.placements.is_empty() {
                 self.placements.clear();
-                self.generation += 1;
+                self.generation += u64::from(!runs_changed);
             }
             return;
         }
@@ -205,7 +227,7 @@ impl State {
         if !self.placements.iter().copied().eq(found.clone()) {
             self.placements.clear();
             self.placements.extend(found);
-            self.generation += 1;
+            self.generation += u64::from(!runs_changed);
         }
     }
 }

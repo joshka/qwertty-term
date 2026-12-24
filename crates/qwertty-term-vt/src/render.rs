@@ -23,6 +23,7 @@ pub use image::{ImageLayer, ImagePlacement, ImageProtocol, KittyPlacementKind};
 use crate::color::{self, Palette, Rgb};
 use crate::highlight::Flattened;
 use crate::kitty::TerminalGeometry;
+use crate::kitty::unicode::PLACEHOLDER;
 use crate::modes::Mode;
 use crate::page::size::CellCountInt;
 use crate::page::style::Style;
@@ -144,6 +145,8 @@ pub struct Row {
     graphemes: Vec<(CellCountInt, Range<u32>)>,
     /// The runs that `styles` holds, so `end_update` can skip writing the same ones again.
     applied_styles: Vec<StyleRun>,
+    /// Whether the row has Kitty placeholder cells.
+    has_placeholders: bool,
 }
 
 /// Identifies a row of terminal content across updates. Port of `RenderState.Row.Id`.
@@ -340,6 +343,7 @@ impl RenderState {
         // SAFETY: the cursor's pin is tracked by this page list.
         let cursor_pin = unsafe { *s.cursor.page_pin };
         let mut any_dirty = false;
+        let mut runs_changed = false;
         let mut y = first;
         // SAFETY: `top_pin` is live, and nothing changes the page list during the update.
         let mut chunks = unsafe { top_pin.page_iterator(Direction::RightDown, None) };
@@ -395,8 +399,10 @@ impl RenderState {
                     continue;
                 }
                 any_dirty = true;
+                runs_changed |= out[i].has_placeholders;
                 // SAFETY: the row belongs to this page.
                 unsafe { out[i].rebuild(page, page_row, y + i, &mut self.pending_styles) };
+                runs_changed |= out[i].has_placeholders;
                 page_row.set_dirty(false);
             }
             y += take;
@@ -406,8 +412,17 @@ impl RenderState {
         self.captured_request = self.overscan_request;
 
         let geo = TerminalGeometry::new(self.cols, self.rows, t.width_px, t.height_px);
-        self.images
-            .update(s, &geo, viewport_pin, overscan, redraw, any_dirty);
+        let captured = &self.row_data[first..end];
+        self.images.update(
+            s,
+            &geo,
+            viewport_pin,
+            overscan,
+            redraw,
+            any_dirty,
+            runs_changed,
+            || captured.iter().any(|row| row.has_placeholders),
+        );
         if let Some(sel) = &s.selection {
             any_dirty |= self.update_selection(&s.pages, sel, redraw, any_dirty);
         }
@@ -670,8 +685,9 @@ impl RenderState {
         self.images.placements.iter()
     }
 
-    /// Changes whenever an update changes the image placements. Only compare it for equality. Port
-    /// of `RenderState.imagePlacementsGeneration`.
+    /// Changes whenever an update changes the image placements, and also when a row with Kitty
+    /// placeholders changes. Only compare it for equality. Port of
+    /// `RenderState.imagePlacementsGeneration`.
     pub fn image_placements_generation(&self) -> u64 {
         self.images.generation
     }
@@ -691,6 +707,7 @@ impl Row {
             grapheme_data: Vec::new(),
             graphemes: Vec::new(),
             applied_styles: Vec::new(),
+            has_placeholders: false,
         }
     }
 
@@ -764,6 +781,9 @@ impl Row {
         } else {
             self.cells.copy_from_slice(cells);
         }
+
+        self.has_placeholders = page_row.kitty_virtual_placeholder()
+            && cells.iter().any(|cell| cell.codepoint() == PLACEHOLDER);
 
         if page_row.styled() {
             let mut x = 0;

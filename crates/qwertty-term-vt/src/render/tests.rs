@@ -928,3 +928,32 @@ fn replaced_rows_do_not_panic() {
     state.row_data[0] = row(2, "");
     state.end_update();
 }
+
+/// Port of the `placements_generation` tests for rows without a placement to draw.
+#[test]
+fn placements_generation_changes_with_placeholder_rows() {
+    let mut t = Term::new(10, 5);
+    t.feed("text");
+    let mut state = t.state();
+    assert_eq!(state.image_placements_generation(), 0);
+
+    let mut last = 0;
+    let mut changed = |t: &mut Term| {
+        state.update(t.t());
+        std::mem::replace(&mut last, state.image_placements_generation()) != last
+    };
+    t.feed("\x1b[3;1H\u{10EEEE}\u{0305}\u{0305}");
+    assert!(changed(&mut t), "added");
+    assert!(!changed(&mut t), "nothing");
+    t.feed("\x1b[5;1Hx");
+    // The cursor left the placeholder row, which marked it dirty.
+    changed(&mut t);
+    t.feed("y");
+    assert!(!changed(&mut t), "another row");
+    t.t().resize(12, 5);
+    assert!(changed(&mut t), "resized");
+    t.feed("\x1b[3;1H\x1b[2K");
+    assert!(changed(&mut t), "removed");
+    t.feed("x");
+    assert!(!changed(&mut t), "none left");
+}
