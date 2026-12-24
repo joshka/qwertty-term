@@ -96,7 +96,7 @@ const CELLS_ALIGN: usize = if cfg!(any(
 /// A row: an offset to its cells plus per-row flags. Port of `page.zig` `Row`
 /// (`packed struct(u64)`); `#[repr(transparent)]` over `u64`, LSB-first bit
 /// layout, so zero = valid empty and byte copies survive.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(transparent)]
 pub struct Row(u64);
 
@@ -315,7 +315,7 @@ pub enum SemanticContent {
 /// Bit layout (LSB first): content_tag:u2, content:u24 (codepoint u21 |
 /// palette u8 | rgb 24), style_id:u16, wide:u2, protected:1, hyperlink:1,
 /// semantic_content:u2, pad:u16.
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[repr(transparent)]
 pub struct Cell(u64);
 

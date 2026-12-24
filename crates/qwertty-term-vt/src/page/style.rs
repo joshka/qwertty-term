@@ -216,6 +216,23 @@ impl Style {
         *self == Style::default()
     }
 
+    /// The background color of `cell`, which has this style. A cell that only holds a background
+    /// color has the default style, and its color comes from the cell. Port of `Style.bg`.
+    pub fn bg(&self, cell: &super::Cell, palette: &Palette) -> Option<Rgb> {
+        match cell.content_tag() {
+            super::ContentTag::BgColorPalette => Some(palette[cell.color_palette() as usize]),
+            super::ContentTag::BgColorRgb => {
+                let (r, g, b) = cell.color_rgb();
+                Some(Rgb::new(r, g, b))
+            }
+            _ => match self.bg_color {
+                Color::None => None,
+                Color::Palette(idx) => Some(palette[idx as usize]),
+                Color::Rgb(rgb) => Some(rgb),
+            },
+        }
+    }
+
     /// The bg-color-only [`Cell`](super::Cell) representing this style's background, or
     /// `None` if the style has no explicit background. Port of `Style.bgCell`.
     ///

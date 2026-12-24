@@ -38,6 +38,7 @@ mod resize;
 
 pub use iter::{CellIterator, Chunk, Direction, PageIterator, RowIterator};
 pub use ops::{Cell, IncreaseCapacity, Scroll, Scrollbar};
+pub(crate) use pin::Overflow;
 pub use pin::{CellSubset, Pin};
 pub(crate) use resize::{BlankExtent, ResizeBlank};
 pub use resize::{Resize, ResizeCursor, SplitError};

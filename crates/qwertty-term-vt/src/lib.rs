@@ -24,6 +24,7 @@ pub mod pagelist;
 pub(crate) mod parse_int;
 pub mod parser;
 pub mod point;
+pub mod render;
 pub mod screen;
 pub mod search;
 pub mod sgr;
