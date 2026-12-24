@@ -59,13 +59,15 @@ difference in how the formatter writes blanks does not hide one in which cells w
 and `rows` come from the stored grid of the active screen, including scrollback, and not from a
 formatter.
 
-Five areas go beyond what is on the screen:
+Six areas go beyond what is on the screen:
 
 - `render` is everything the 1.1 render state has to draw at the end.
 - `dirty` is what each update of it said had changed. The state is updated after every step.
 - `row-ids` is which rows kept their identity in each update.
+- `image-storage` is all Kitty image state on both screens, including animation frames and images
+  still being sent.
 - `settings` and `screens` are state that a program cannot see directly, such as tab stops, margins,
-  the saved cursor and the screen that is not showing. They come from the 1.1 binary snapshot.
+  the saved cursor and the screen that is not showing. These three come from the 1.1 binary snapshot.
 
 Five areas compare the formatter. `format-plain`, `format-vt` and `format-html` are the whole screen,
 trimmed. `format-options` is each of them untrimmed, unwrapped, and for three selections that depend
@@ -87,7 +89,7 @@ all boundaries or one.
 
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 22 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in 25 ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 

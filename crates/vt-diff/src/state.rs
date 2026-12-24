@@ -65,6 +65,8 @@ aspects! {
     Events = "events", "stream";
     /// Kitty images and placements.
     Images = "images", "graphics";
+    /// Image storage of both screens: order, counters, animation, half-sent images and placements.
+    ImageStorage = "image-storage", "graphics";
     /// What there is to draw, as the render state has it.
     Render = "render", "output";
     /// What each update of the render state said had changed.

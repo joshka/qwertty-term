@@ -56,7 +56,7 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with two more for the parser and eight for the formatter, in under two minutes.
+with two more for the parser and eight for the formatter and three for images, in under two minutes.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -75,18 +75,21 @@ already fixed by `protocols`.
 
 ## Differences now
 
-None, in any area, in 34,249 cases. `output` and `core` fixed the last two, `dirty` and `row-ids`.
+None, in any area, in 34,254 cases. `output` and `core` fixed the last two, `dirty` and `row-ids`.
 
 The formatter is now also compared untrimmed, unwrapped, with three selections per case, and with
 every extra. Nothing differs there either.
 
+Nor does the stored image state of both screens, including animation frames and half-sent images.
+That completes the 1.1 snapshot comparison, except for the unfinished input a snapshot keeps: this
+engine does not store it yet.
+
 ## Next
 
 1. Selections and overscan in the render state.
-2. Snapshots through `State::decode` and `State::capture`.
-3. Viewport scrolling, tracked pins, scrollback limits changed at run time, and options that are off
+2. Viewport scrolling, tracked pins, scrollback limits changed at run time, and options that are off
    by default.
-4. Speed, once other lanes have stopped building.
+3. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
 

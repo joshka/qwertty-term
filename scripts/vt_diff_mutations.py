@@ -141,6 +141,21 @@ MUTATIONS = {
         "if self.extra.protection && cursor.protected {",
         "if self.extra.protection && cursor.protected && !MUTATED {",
     ),
+    "frame-gap-wrong": (
+        VT + "kitty/animation/commands.rs",
+        "    let gap_ms = if f.gap_ms == 0 {",
+        "    let gap_ms = if MUTATED { 1 } else if f.gap_ms == 0 {",
+    ),
+    "half-sent-image-not-quiet": (
+        VT + "kitty/image.rs",
+        "quiet: cmd.quiet,",
+        "quiet: if MUTATED { command::Quiet::No } else { cmd.quiet },",
+    ),
+    "next-image-id-wrong": (
+        VT + "kitty/storage.rs",
+        "self.next_image_id = id.wrapping_add(1);",
+        "self.next_image_id = id.wrapping_add(if MUTATED { 2 } else { 1 });",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
