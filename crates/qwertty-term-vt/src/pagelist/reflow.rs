@@ -337,7 +337,11 @@ impl ReflowCursor {
         };
         let codepoint = match first.content_tag() {
             ContentTag::Codepoint if !first.hyperlink() => true,
-            ContentTag::BgColorPalette | ContentTag::BgColorRgb if !first.has_styling() => false,
+            ContentTag::BgColorPalette | ContentTag::BgColorRgb
+                if !first.has_styling() && !first.hyperlink() =>
+            {
+                false
+            }
             _ => return 0,
         };
         let pattern = |wide| {
@@ -568,6 +572,20 @@ impl ReflowCursor {
     ) -> Result<WriteResult, ()> {
         unsafe {
             let dst_cols = (*self.page()).size.cols;
+
+            // Half of a wide character can't move on its own. Upstream assumes
+            // that background cells are narrow, but a snapshot can hold others.
+            // Keep their width and drop the color.
+            let mut plain = PageCell::init(0);
+            let cell = match (*cell).content_tag() {
+                ContentTag::BgColorPalette | ContentTag::BgColorRgb
+                    if (*cell).wide() != Wide::Narrow =>
+                {
+                    plain.set_wide((*cell).wide());
+                    &raw const plain
+                }
+                _ => cell,
+            };
 
             // Basic unmanaged bits.
             match (*cell).content_tag() {

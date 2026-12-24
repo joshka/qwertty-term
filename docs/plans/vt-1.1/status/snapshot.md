@@ -56,7 +56,9 @@ constructor sets `shell_redraws_prompt` to false, so set that on the Rust side f
   fits in a terminal up to 512 columns wide. In a wider one, a history over 256 MiB with short lines
   loses its oldest rows, as at a scrollback limit. `LiveDecoder` then reports zero rows for those
   pages, but `restore` doesn't say so. Too much active area returns `LimitExceeded`. Undo: `Budget`
-  in `grid/restore.rs`.
+  in `grid/restore.rs`. Small inputs can still claim a lot: 852 KiB with one letter in each of
+  200,000 rows of 512 columns took 791 MiB. The terminal that wrote it needs as much. Callers who
+  don't trust the source should limit the input's size, or `max_scrollback_bytes` in its header.
 - **Decoding has its own limits.** One page may not need more than 256 MiB when decoded, and
   `LiveDecoder` reads at most 512 MiB before READY. Going over returns `LimitExceeded`, never
   `Invalid`. A decoded cell takes 64 bytes and can come from one byte, so decoding used about 45
@@ -69,7 +71,9 @@ constructor sets `shell_redraws_prompt` to false, so set that on the Rust side f
   a 4 MiB limit. Undo: use the capacity from the wire in `grid/restore.rs`.
 - **A row of 65,535 cells that all share one style or link is rejected** with `LimitExceeded` in the
   active area, and dropped with older rows in history. The 16-bit count has no room for the cursor.
-- **Reflow drops the style and link of a background-colour cell.** Terminal output never makes such
-  a cell, but a snapshot can. 1.1.0 copies the IDs without counting them (`PageList.zig:2425`), so
-  they later refer to nothing. Undo: `write_cell` in `pagelist/reflow.rs`, by copying both properly.
+- **Reflow drops the style and link of a background-colour cell,** and the colour if the cell is part
+  of a wide character. Terminal output never makes such a cell, but a snapshot can. 1.1.0 copies the
+  IDs without counting them (`PageList.zig:2425`), so they later refer to nothing, and it can
+  separate the halves of a wide character. Undo: `write_cell` in `pagelist/reflow.rs`, by copying
+  everything properly.
 - **Page counts and page boundaries are not compared.** Rows, resolved styles and links are.

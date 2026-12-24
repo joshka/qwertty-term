@@ -712,6 +712,58 @@ mod after_restore {
         }
     }
 
+    /// Background cells can have any mix of style, link and width.
+    #[test]
+    fn random_background_cells_survive_every_reflow() {
+        let link = crate::page::hyperlink::LinkKey::Implicit(1, b"https://example.com".to_vec());
+        let link = std::sync::Arc::new(link);
+        for seed in 0..300u64 {
+            let mut x = (seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut random = move |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) % n
+            };
+            let cols = 2 + random(9) as u16;
+            let mut s = plain(cols, 3);
+            for row in &mut s.screens[0].rows {
+                row.wrap = random(2) == 0;
+                while row.cells.len() < cols.into() {
+                    let mut cell = text('a', 1).remove(0);
+                    if random(4) != 0 {
+                        cell.content = Content::Palette(random(3) as u8);
+                    }
+                    cell.style.flags.bold = random(3) == 0;
+                    cell.link = (random(3) == 0).then(|| link.clone());
+                    let left = usize::from(cols) - row.cells.len();
+                    if left > 1 && random(3) == 0 {
+                        let mut tail = cell.clone();
+                        cell.wide = Wide::Wide;
+                        tail.wide = Wide::SpacerTail;
+                        if random(2) == 0 {
+                            tail.content = Content::Codepoint('\0');
+                        }
+                        row.cells.extend([cell, tail]);
+                    } else {
+                        if left == 1 && row.wrap && random(2) == 0 {
+                            cell.wide = Wide::SpacerHead;
+                        }
+                        row.cells.push(cell);
+                    }
+                }
+            }
+            let s = State::decode(&s.encode().unwrap()).unwrap();
+            let mut t = s.restore().unwrap();
+            for _ in 0..4 {
+                t.resize(1 + random(20) as u16, 3 + random(3) as u16);
+                let bytes = State::capture(&t).encode().unwrap();
+                State::decode(&bytes).unwrap().restore().unwrap();
+                let _ = t.screen().clone(crate::point::Point::screen(0, 0), None);
+            }
+        }
+    }
+
     #[test]
     fn active_pages_of_another_width_are_restored() {
         for width in [2, 9] {
