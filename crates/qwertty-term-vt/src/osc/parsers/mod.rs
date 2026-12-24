@@ -67,7 +67,7 @@ pub(super) fn dispatch(
     // the whole command (issue #169). The markers the sub-parsers look for are
     // ASCII and survive the lossy conversion, so only opaque values change.
     //
-    // Titles are the exception. Upstream ignores the request when the title
+    // Hyperlinks keep the bytes as sent. Titles are the other exception. Upstream ignores the request when the title
     // isn't valid UTF-8 (`stream.zig` `oscDispatch`).
     let text = String::from_utf8_lossy(rest);
 
@@ -86,7 +86,7 @@ pub(super) fn dispatch(
         b"4" => color::parse(color::Op::Osc4, &text, terminator),
         b"5" => color::parse(color::Op::Osc5, &text, terminator),
         b"7" => report_pwd::parse(&text),
-        b"8" => hyperlink::parse(&text),
+        b"8" => hyperlink::parse(rest),
         b"9" => osc9::parse(&text, full),
         b"21" => kitty_color::parse(&text, terminator),
         b"22" => mouse_shape::parse(&text),

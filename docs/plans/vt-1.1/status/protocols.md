@@ -6,6 +6,7 @@
   digits-only integers, OSC 99 (notifications), OSC 7501 (program status), OSC 3008 renamed to
   `HierarchicalContext` and unescaped, terminators on OSC 52.
 - `apc/`: unknown sequences are captured when `unknown_max_bytes` is set.
+- OSC 8 keeps the id and URI as raw bytes.
 - OSC 5522 without clipboard callbacks: a read gets `EPERM` and a write gets `ENOSYS`.
 
 Everything in this lane that can change Betamax's output or replies is done. The corpus cases are

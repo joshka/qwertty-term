@@ -605,7 +605,7 @@ pub trait Handler {
     /// target; `id` is the optional `id=` param that lets multiple
     /// non-contiguous runs form one logical link. Port of
     /// `stream_terminal.Handler.startHyperlink`.
-    fn start_hyperlink(&mut self, uri: &str, id: Option<&str>) {}
+    fn start_hyperlink(&mut self, uri: &[u8], id: Option<&[u8]>) {}
     /// OSC 8 hyperlink end (`ESC ] 8 ; ; ST`). Port of `endHyperlink`.
     fn end_hyperlink(&mut self) {}
     /// OSC 4/5/10-19/104/105/110-119 color set/reset/query. `terminator` is
@@ -2947,12 +2947,8 @@ impl Handler for TerminalHandler {
             _ => {}
         }
     }
-    fn start_hyperlink(&mut self, uri: &str, id: Option<&str>) {
-        self.semantic_failure |= self
-            .terminal
-            .screen_mut()
-            .start_hyperlink(uri.as_bytes(), id.map(str::as_bytes))
-            .is_err();
+    fn start_hyperlink(&mut self, uri: &[u8], id: Option<&[u8]>) {
+        self.semantic_failure |= self.terminal.screen_mut().start_hyperlink(uri, id).is_err();
     }
     fn end_hyperlink(&mut self) {
         self.terminal.screen_mut().end_hyperlink();

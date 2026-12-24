@@ -155,7 +155,7 @@ pub enum Command {
     /// OSC 9 / OSC 777: desktop notification.
     ShowDesktopNotification { title: String, body: String },
     /// OSC 8: start a hyperlink.
-    HyperlinkStart { id: Option<String>, uri: String },
+    HyperlinkStart { id: Option<Vec<u8>>, uri: Vec<u8> },
     /// OSC 8: end a hyperlink.
     HyperlinkEnd,
     /// ConEmu OSC 9;1: sleep.
