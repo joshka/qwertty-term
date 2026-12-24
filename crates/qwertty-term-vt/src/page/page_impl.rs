@@ -390,6 +390,25 @@ impl Cell {
         (style_id as u64) << Self::STYLE_SHIFT
     }
 
+    /// A mask and the bits it leaves for a cell with a single codepoint and no hyperlink, and this
+    /// style if there is one.
+    pub(crate) fn plain_text_bits(style_id: Option<u32>) -> (u64, u64) {
+        let mask = (0b11 << Self::TAG_SHIFT) | Self::HYPERLINK;
+        match style_id {
+            None => (mask, 0),
+            Some(id) => (
+                mask | (Self::STYLE_MASK << Self::STYLE_SHIFT),
+                u64::from(id) << Self::STYLE_SHIFT,
+            ),
+        }
+    }
+
+    /// Whether this cell only makes room for a wide character.
+    #[inline]
+    pub(crate) fn is_spacer(self) -> bool {
+        self.0 & (0b10 << Self::WIDE_SHIFT) != 0
+    }
+
     #[inline]
     pub fn content_tag(self) -> ContentTag {
         match (self.0 >> Self::TAG_SHIFT) & 0b11 {

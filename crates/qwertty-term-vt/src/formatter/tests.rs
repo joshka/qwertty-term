@@ -738,3 +738,62 @@ fn default_options_trim() {
     let t = feed(10, 1, b"A ");
     assert_eq!(fmt(&t, &Options::default()), "A");
 }
+
+/// A program can send a link or directory that isn't UTF-8, which `String` can't hold. The bytes
+/// are unchanged in an `Output`.
+#[test]
+fn invalid_utf8_from_the_program_is_replaced() {
+    let t = feed(
+        20,
+        3,
+        b"\x1b]7;file:///\xff\x1b\\\x1b]8;id=\xfe;http://a/\xfd\x1b\\\xe6\xbc\xa2link\x1b]8;;\x1b\\",
+    );
+    let mut opts = Options::vt();
+    let mut formatter = TerminalFormatter::new(&t, &opts);
+    formatter.extra = TerminalExtra::all();
+    let mut out = Output::new();
+    formatter.format(&mut out);
+    let expected = String::from_utf8_lossy(out.bytes()).into_owned();
+    for invalid in [0xff, 0xfe, 0xfd] {
+        assert!(out.bytes().contains(&invalid), "{invalid:x}");
+    }
+    assert_eq!(t.format(&opts, &TerminalExtra::all()), expected);
+
+    // Each source alone.
+    let pwd = TerminalExtra {
+        pwd: true,
+        ..TerminalExtra::none()
+    };
+    opts = Options::plain();
+    assert_eq!(t.format(&opts, &TerminalExtra::none()), "漢link");
+    opts = Options::vt();
+    assert!(t.format(&opts, &pwd).contains('\u{fffd}'));
+    assert!(t.format(&opts, &TerminalExtra::none()).contains("漢link"));
+}
+
+/// Runs of text are written without a check for each cell. Compare that with the pin map path,
+/// which checks all of them.
+#[test]
+fn text_runs_match_the_checked_path() {
+    let t = feed(
+        12,
+        12,
+        "é漢字ab 漢\r\n  x  😀e\u{301}漢 y\r\n\x1b[1m漢 b\x1b[42m c \x1b[m 漢\r\n漢漢漢漢漢漢漢漢z\r\n\
+         a\x1b]8;;http://a\x1b\\漢b\x1b]8;;\x1b\\c漢\r\n\x1b[41m\x1b[K漢\x1b[m\r\n\x1b[5C漢"
+            .as_bytes(),
+    );
+    for base in [Options::plain(), Options::vt(), Options::html()] {
+        for (trim, unwrap) in [(true, true), (true, false), (false, true), (false, false)] {
+            let opts = Options {
+                trim,
+                unwrap,
+                ..base.clone()
+            };
+            let formatter = TerminalFormatter::new(&t, &opts);
+            let (mut fast, mut checked) = (Output::new(), Output::with_pin_map());
+            formatter.format(&mut fast);
+            formatter.format(&mut checked);
+            assert_eq!(fast.bytes(), checked.bytes(), "{opts:?}");
+        }
+    }
+}

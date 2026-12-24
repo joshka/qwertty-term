@@ -76,6 +76,10 @@ Nothing.
   13,795 in libghostty 1.1.0.
 - Formatters write to `Output` (a `Vec<u8>` with an optional pin map) instead of a generic writer.
   One type keeps bytes and pins in step, and nothing streams the output yet.
+- The formatter has two `unsafe` steps for speed. It writes runs of plain text without a capacity
+  check for each cell, and `format` doesn't check its own text for invalid UTF-8 again. It checks
+  the parts a program sent, which are links and the working directory. Wide text took 1.1 times as
+  long as on `main` before this, and takes about half as long now.
 - `Terminal::format` and `Screen::format` still return a `String` and replace invalid UTF-8. Use
   `TerminalFormatter` or `ScreenFormatter` for exact bytes.
 - `Content::Range` is now `Content::Selection`, as upstream has it. Only tests used it.
