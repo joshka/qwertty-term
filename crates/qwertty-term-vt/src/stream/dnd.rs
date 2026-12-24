@@ -21,7 +21,10 @@ impl TerminalHandler {
     }
 
     /// Send a native drop event or serve the current request. An inactive
-    /// target lets the host fall back to ordinary paste.
+    /// target lets the host fall back to ordinary paste. The next data request
+    /// or the conclusion of a displaced drop arrives via Effects::drop_event.
+    /// Calls inside callbacks update state immediately. Their output is delivered
+    /// in order once the callback returns.
     pub fn drop_input(&mut self, input: DropInput) -> Result<(), InputError> {
         let out = self
             .terminal
@@ -33,6 +36,7 @@ impl TerminalHandler {
         Ok(())
     }
     /// Send a native drag gesture, respond to a start offer or request item data.
+    /// As with drop_input, nested replies wait for the current callback to return.
     pub fn drag_input(&mut self, input: DragInput) -> Result<(), InputError> {
         let out = self
             .terminal
@@ -51,6 +55,12 @@ impl TerminalHandler {
             return;
         }
         self.dnd_events = Some(out.finish());
+        self.drain_dnd();
+    }
+
+    pub(super) fn drain_dnd(&mut self) {
+        // Events own their payloads. The only paired notifications are
+        // cancellation followed by disabling offers or registration.
         while let Some(event) = self.dnd_events.as_mut().and_then(|q| q.pop_front()) {
             match event {
                 Event::Write(bytes) => self.write_pty(&bytes),

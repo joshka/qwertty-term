@@ -764,3 +764,71 @@ fn serve_synchronously_from_callback() {
         "\x1b]72;t=r:x=1:m=0;b2s=\x1b\\\x1b]72;t=r:x=1\x1b\\"
     );
 }
+
+#[test]
+fn serving_from_bell_delivers_queued_request_after_callback() {
+    struct Host {
+        first: Option<u32>,
+    }
+    impl Effects for Host {
+        fn supports(&self, k: EffectKind) -> bool {
+            matches!(
+                k,
+                EffectKind::Drop | EffectKind::WritePty | EffectKind::Bell
+            )
+        }
+        fn write_pty(&mut self, ctx: &mut TerminalHandler, b: &[u8]) {
+            ctx.output.push(b'W');
+            ctx.output.extend_from_slice(b);
+        }
+        fn drop_event(&mut self, ctx: &mut TerminalHandler, e: &DropEvent) {
+            if let DropEvent::DataRequest { id, .. } = *e {
+                if self.first.is_none() {
+                    self.first = Some(id);
+                } else {
+                    ctx.output.push(b'N');
+                }
+            }
+        }
+        fn bell(&mut self, ctx: &mut TerminalHandler) {
+            ctx.drop_input(DropInput::End(self.first.unwrap())).unwrap();
+        }
+    }
+    let mut h = Harness::both();
+    h.stream.handler.set_effects(Box::new(Host { first: None }));
+    h.cmd("t=a");
+    h.drop(DropInput::Drop(motion()));
+    h.output();
+    h.cmd("t=r:x=1");
+    h.cmd("t=r:x=1");
+    h.stream.feed(b"\x07");
+    assert_eq!(h.output(), "W\x1b]72;t=r:x=1\x1b\\N");
+}
+
+#[test]
+fn lowering_thumbnail_budget_before_start_checks_decoded_total() {
+    let mut h = Harness::both();
+    h.enable();
+    h.cmd("t=o:o=1;text/plain");
+    h.cmd("t=p:x=-1:y=24:X=1:Y=1;AQID");
+    h.cmd("t=p:x=-2:y=24:X=1:Y=1;AQID");
+    h.stream.handler.terminal.dnd_limits.present_bytes = 3;
+    h.cmd("t=P:x=-1");
+    assert_eq!(
+        h.output(),
+        "\x1b]72;t=E:m=0;EFBIG:too large a drag thumbnail\x1b\\"
+    );
+    h.quiet();
+}
+
+#[test]
+fn ignores_remote_data_and_terminal_only_packets() {
+    let mut h = Harness::both();
+    h.enable();
+    h.dropped();
+    for cmd in ["t=k;remote", "t=M:x=1", "t=R:x=1;EIO"] {
+        h.cmd(cmd);
+    }
+    h.quiet();
+    h.request();
+}

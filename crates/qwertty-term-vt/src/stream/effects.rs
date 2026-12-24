@@ -184,8 +184,17 @@ impl TerminalHandler {
         f: impl FnOnce(&mut dyn Effects, &mut Self) -> R,
     ) -> Option<R> {
         let mut fx = self.effects.take()?;
+        // A host can also serve a drop from a bell or render callback.
+        // Drain its replies only once the callback object is available again.
+        let defer_dnd = self.terminal.dnd.is_some() && self.dnd_events.is_none();
+        if defer_dnd {
+            self.dnd_events = Some(Default::default());
+        }
         let result = f(&mut *fx, self);
         self.effects.get_or_insert(fx);
+        if defer_dnd {
+            self.drain_dnd();
+        }
         Some(result)
     }
 

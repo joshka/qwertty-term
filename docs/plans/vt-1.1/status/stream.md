@@ -8,7 +8,7 @@ through `TerminalHandler::resize`. Snapshot owns continuation.
 
 ## Drag and drop
 
-Local changes `runposkx` and `lqxrsvnr` build on the shared streaming decoder `lurpvwuz`.
+Local changes `runposkx`, `lqxrsvnr` and `szvxtwll` build on the shared streaming decoder `lurpvwuz`.
 Hold for the coordinator's cut of the current engine, then integrate after clipboard.
 Enable `EffectKind::Drop` and `EffectKind::Drag` independently, and `WritePty` for wire replies.
 Hosts receive `drop_event` and `drag_event`, and call `drop_input` and `drag_input` on the handler.
@@ -24,6 +24,12 @@ in its offered MIME list. Remote file and directory requests fail.
 - The Rust adapter drains every decoded item immediately, as `dnd_embed.zig` does. The separate
   Zig test accumulating unread bytes across several items targets the lower-level polling API.
   Rust exposes callbacks only. The host owns bytes already delivered.
+
+Opus review found that serving a request from another effect could lose the next request.
+The fix defers delivery until that callback returns. Tests cover serving from a bell callback,
+the combined thumbnail budget and ignored remote packets. All 32 OSC 72 tests passed. The VT
+suite passed 2,564 tests in debug, release and slow_runtime_safety (two ignored). Formatting,
+pinned Clippy and debug and release reference suites passed before clipboard integration.
 
 ## Decisions to justify
 
