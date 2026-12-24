@@ -38,7 +38,7 @@ use crate::dcs;
 use crate::kitty;
 use crate::modes::{self, Mode};
 use crate::osc;
-use crate::parser::{Action, MAX_INTERMEDIATE, MAX_PARAMS, Parser, State};
+use crate::parser::{Action, Csi, MAX_INTERMEDIATE, MAX_PARAMS, Parser, State};
 use crate::sgr;
 use crate::terminal::{SwitchScreenMode, Terminal};
 use crate::tmux::Notification;
@@ -76,13 +76,13 @@ struct CsiOwned {
 }
 
 impl CsiOwned {
-    #[inline]
-    fn intermediates(&self) -> &[u8] {
-        &self.intermediates[..self.intermediates_len as usize]
-    }
-    #[inline]
-    fn params(&self) -> &[u16] {
-        &self.params[..self.params_len as usize]
+    fn borrow(&self) -> Csi<'_> {
+        Csi {
+            intermediates: &self.intermediates[..self.intermediates_len as usize],
+            params: &self.params[..self.params_len as usize],
+            params_sep: self.params_sep,
+            final_byte: self.final_byte,
+        }
     }
 }
 
@@ -317,6 +317,17 @@ unsafe fn decode_wellformed_multibyte_unchecked(input: &[u8], i: usize) -> Optio
             _ => None,
         }
     }
+}
+
+/// The codepoint of a well-formed three-byte sequence, or `None` for anything
+/// else.
+#[inline(always)]
+fn decode_three_bytes([b0, b1, b2]: [u8; 3]) -> Option<u32> {
+    let bits = u32::from(b0) << 16 | u32::from(b1) << 8 | u32::from(b2);
+    let cp = (bits >> 4 & 0xF000) | (bits >> 2 & 0xFC0) | (bits & 0x3F);
+    // Below 0x800 the encoding is over-long, and 0xD800..=0xDFFF are surrogates.
+    let ok = (bits & 0xF0_C0C0 == 0xE0_8080) & (cp >= 0x800) & (cp & 0xF800 != 0xD800);
+    ok.then_some(cp)
 }
 
 /// An owned copy of one [`Action`], detached from the parser borrow.
@@ -1026,13 +1037,10 @@ impl<H: Handler> Stream<H> {
                 // Port of upstream `csiEntryByte` (1a88f3622 + 300f42c7a).
                 if self.parser.state() == State::CsiEntry {
                     let (handled, action) = self.parser.csi_entry_byte(input[offset]);
-                    // Materialize the borrowed action before dispatch so the
-                    // parser borrow ends first, matching next_non_utf8.
-                    let emitted = action.map(Emitted::from_action);
                     if handled {
                         offset += 1;
-                        if let Some(Emitted::Csi(csi)) = emitted {
-                            self.csi_dispatch(&csi);
+                        if let Some(Action::CsiDispatch(csi)) = action {
+                            Self::csi_dispatch(&mut self.handler, &csi);
                         }
                         continue;
                     }
@@ -1047,12 +1055,9 @@ impl<H: Handler> Stream<H> {
                 if self.parser.state() == State::CsiParam {
                     let (consumed, action) = self.parser.bulk_consume_csi_params(&input[offset..]);
                     if let Some(action) = action {
-                        // Materialize the borrowed action before dispatch (the
-                        // parser borrow must end first), matching next_non_utf8.
-                        let emitted = Emitted::from_action(action);
                         offset += consumed;
-                        if let Emitted::Csi(csi) = emitted {
-                            self.csi_dispatch(&csi);
+                        if let Action::CsiDispatch(csi) = action {
+                            Self::csi_dispatch(&mut self.handler, &csi);
                         }
                         continue;
                     }
@@ -1247,6 +1252,17 @@ impl<H: Handler> Stream<H> {
                 // well-formed sequence is fully in bounds, so decode without
                 // per-byte bounds checks. Same acceptance logic as the checked
                 // path, so behavior is identical.
+                // Runs of three-byte sequences first: most CJK text is only those.
+                let (seqs, _) = input[i..].as_chunks::<3>();
+                for (cp, seq) in self.cp_buf[n..].iter_mut().zip(seqs) {
+                    let Some(c) = decode_three_bytes(*seq) else {
+                        break;
+                    };
+                    *cp = c;
+                    n += 1;
+                    i += 3;
+                    advanced = true;
+                }
                 while n < cap && i + 4 <= input.len() && input[i] >= 0x80 {
                     // SAFETY: `i + 4 <= input.len()` guaranteed by the loop
                     // condition.
@@ -1388,7 +1404,7 @@ impl<H: Handler> Stream<H> {
             match e {
                 Emitted::Print(p) => self.handler.print(p as u32),
                 Emitted::Execute(code) => self.execute(code),
-                Emitted::Csi(csi) => self.csi_dispatch(&csi),
+                Emitted::Csi(csi) => Self::csi_dispatch(&mut self.handler, &csi.borrow()),
                 Emitted::Esc(esc) => self.esc_dispatch(&esc),
 
                 Emitted::OscStart => self.osc.reset(),
@@ -1483,9 +1499,9 @@ impl<H: Handler> Stream<H> {
 
 impl<H: Handler> Stream<H> {
     /// Port of `csiDispatch`. Routes on the final byte + intermediates.
-    fn csi_dispatch(&mut self, input: &CsiOwned) {
-        let params: &[u16] = input.params();
-        let intermediates: &[u8] = input.intermediates();
+    fn csi_dispatch(handler: &mut H, input: &Csi<'_>) {
+        let params: &[u16] = input.params;
+        let intermediates: &[u8] = input.intermediates;
 
         // Helper: single count param (default 1), reject 2+.
         let one = |p: &[u16]| -> Option<u16> {
@@ -1502,7 +1518,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_up(v);
+                    handler.cursor_up(v);
                 }
             }
             // CUD
@@ -1510,7 +1526,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_down(v);
+                    handler.cursor_down(v);
                 }
             }
             // CUF
@@ -1518,7 +1534,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_right(v);
+                    handler.cursor_right(v);
                 }
             }
             // CUB
@@ -1526,7 +1542,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_left(v);
+                    handler.cursor_left(v);
                 }
             }
             // CNL
@@ -1534,8 +1550,8 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_down(v);
-                    self.handler.carriage_return();
+                    handler.cursor_down(v);
+                    handler.carriage_return();
                 }
             }
             // CPL
@@ -1543,8 +1559,8 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_up(v);
-                    self.handler.carriage_return();
+                    handler.cursor_up(v);
+                    handler.carriage_return();
                 }
             }
             // HPA
@@ -1552,7 +1568,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_col(v);
+                    handler.cursor_col(v);
                 }
             }
             // CUP
@@ -1565,7 +1581,7 @@ impl<H: Handler> Stream<H> {
                         _ => None,
                     };
                     if let Some((row, col)) = pos {
-                        self.handler.cursor_pos(row, col);
+                        handler.cursor_pos(row, col);
                     }
                 }
             }
@@ -1574,7 +1590,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.horizontal_tab(v);
+                    handler.horizontal_tab(v);
                 }
             }
             // ED
@@ -1588,7 +1604,7 @@ impl<H: Handler> Stream<H> {
                     _ => None,
                 };
                 if let Some(mode) = mode {
-                    self.handler.erase_display(mode, protected);
+                    handler.erase_display(mode, protected);
                 }
             }
             // EL
@@ -1602,7 +1618,7 @@ impl<H: Handler> Stream<H> {
                     _ => None,
                 };
                 if let Some(mode) = mode {
-                    self.handler.erase_line(mode, protected);
+                    handler.erase_line(mode, protected);
                 }
             }
             // IL
@@ -1610,7 +1626,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.insert_lines(v);
+                    handler.insert_lines(v);
                 }
             }
             // DL
@@ -1618,7 +1634,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.delete_lines(v);
+                    handler.delete_lines(v);
                 }
             }
             // DCH
@@ -1626,7 +1642,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.delete_chars(v);
+                    handler.delete_chars(v);
                 }
             }
             // SU
@@ -1634,7 +1650,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.scroll_up(v);
+                    handler.scroll_up(v);
                 }
             }
             // SD
@@ -1642,24 +1658,24 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.scroll_down(v);
+                    handler.scroll_down(v);
                 }
             }
             // CTC (tab set/clear/reset)
             b'W' => match intermediates.len() {
                 0 => {
                     if params.is_empty() || (params.len() == 1 && params[0] == 0) {
-                        self.handler.tab_set();
+                        handler.tab_set();
                     } else if params.len() == 1 {
                         match params[0] {
-                            2 => self.handler.tab_clear(TabClear::Current),
-                            5 => self.handler.tab_clear(TabClear::All),
+                            2 => handler.tab_clear(TabClear::Current),
+                            5 => handler.tab_clear(TabClear::All),
                             _ => {}
                         }
                     }
                 }
                 1 if intermediates[0] == b'?' && params.len() == 1 && params[0] == 5 => {
-                    self.handler.tab_reset();
+                    handler.tab_reset();
                 }
                 _ => {}
             },
@@ -1668,7 +1684,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.erase_chars(v);
+                    handler.erase_chars(v);
                 }
             }
             // CBT
@@ -1676,7 +1692,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.horizontal_tab_back(v);
+                    handler.horizontal_tab_back(v);
                 }
             }
             // HPR
@@ -1684,7 +1700,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_col_relative(v);
+                    handler.cursor_col_relative(v);
                 }
             }
             // REP (repeat previous char). Port of the `'b'` prong.
@@ -1696,7 +1712,7 @@ impl<H: Handler> Stream<H> {
                         _ => None,
                     };
                     if let Some(count) = count {
-                        self.handler.print_repeat(count);
+                        handler.print_repeat(count);
                     }
                 }
             }
@@ -1712,7 +1728,7 @@ impl<H: Handler> Stream<H> {
                     _ => None,
                 };
                 if let Some(r) = req {
-                    self.handler.device_attributes(r);
+                    handler.device_attributes(r);
                 }
             }
             // VPA
@@ -1720,7 +1736,7 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_row(v);
+                    handler.cursor_row(v);
                 }
             }
             // VPR
@@ -1728,13 +1744,13 @@ impl<H: Handler> Stream<H> {
                 if intermediates.is_empty()
                     && let Some(v) = one(params)
                 {
-                    self.handler.cursor_row_relative(v);
+                    handler.cursor_row_relative(v);
                 }
             }
             // TBC
             b'g' if intermediates.is_empty() => match params {
-                [] | [0] => self.handler.tab_clear(TabClear::Current),
-                [3] => self.handler.tab_clear(TabClear::All),
+                [] | [0] => handler.tab_clear(TabClear::Current),
+                [3] => handler.tab_clear(TabClear::All),
                 _ => {}
             },
             // SM
@@ -1742,7 +1758,7 @@ impl<H: Handler> Stream<H> {
                 if let Some(ansi) = mode_ansi(intermediates) {
                     for &m in params {
                         if let Some(mode) = modes::mode_from_int(m, ansi) {
-                            self.handler.set_mode(mode, true);
+                            handler.set_mode(mode, true);
                         }
                     }
                 }
@@ -1752,7 +1768,7 @@ impl<H: Handler> Stream<H> {
                 if let Some(ansi) = mode_ansi(intermediates) {
                     for &m in params {
                         if let Some(mode) = modes::mode_from_int(m, ansi) {
-                            self.handler.set_mode(mode, false);
+                            handler.set_mode(mode, false);
                         }
                     }
                 }
@@ -1760,7 +1776,7 @@ impl<H: Handler> Stream<H> {
             // SGR / XTMODKEYS
             b'm' => {
                 if intermediates.is_empty() {
-                    self.handler.set_attributes(sgr::Parser {
+                    handler.set_attributes(sgr::Parser {
                         params,
                         params_sep: input.params_sep,
                         idx: 0,
@@ -1772,26 +1788,24 @@ impl<H: Handler> Stream<H> {
                     // terminal-state effect. Port of `stream.zig`'s `'>'`
                     // modify_key_format branch.
                     if let Some(format) = modify_key_format_from_params(params) {
-                        self.handler.modify_key_format(format);
+                        handler.modify_key_format(format);
                     }
                 } else if intermediates == b"?" && params == [4] {
-                    self.handler.modify_key_query();
+                    handler.modify_key_query();
                 }
             }
             // Only DECCKSR accepts a second parameter.
             b'n' => match intermediates {
                 b"" | b"?" => {
                     if let Some(req) = DeviceStatusReq::from_params(params, intermediates == b"?") {
-                        self.handler.device_status(req);
+                        handler.device_status(req);
                     }
                 }
-                b">" => self
-                    .handler
-                    .modify_key_format(ModifyKeyFormat::OtherKeysNumericExcept),
+                b">" => handler.modify_key_format(ModifyKeyFormat::OtherKeysNumericExcept),
                 _ => {}
             },
             // DECSTR
-            b'p' if intermediates == b"!" && params.is_empty() => self.handler.soft_reset(),
+            b'p' if intermediates == b"!" && params.is_empty() => handler.soft_reset(),
             // DECRQM. Retain all 16 bits even for an unknown mode.
             b'p' => {
                 if let [raw] = params
@@ -1799,8 +1813,8 @@ impl<H: Handler> Stream<H> {
                 {
                     let ansi = intermediates == b"$";
                     match modes::mode_from_int(*raw, ansi) {
-                        Some(m) => self.handler.request_mode(m),
-                        None => self.handler.request_mode_unknown(*raw, ansi),
+                        Some(m) => handler.request_mode(m),
+                        None => handler.request_mode_unknown(*raw, ansi),
                     }
                 }
             }
@@ -1815,7 +1829,7 @@ impl<H: Handler> Stream<H> {
                                 _ => None,
                             };
                             if let Some(s) = style {
-                                self.handler.cursor_style(s);
+                                handler.cursor_style(s);
                             }
                         }
                         b'"' => {
@@ -1829,10 +1843,10 @@ impl<H: Handler> Stream<H> {
                                 _ => None,
                             };
                             if let Some(m) = mode {
-                                self.handler.protected_mode(m);
+                                handler.protected_mode(m);
                             }
                         }
-                        b'>' => self.handler.xtversion(),
+                        b'>' => handler.xtversion(),
                         _ => {}
                     }
                 }
@@ -1840,15 +1854,15 @@ impl<H: Handler> Stream<H> {
             // DECSTBM / DECRSM
             b'r' => match intermediates.len() {
                 0 => match params.len() {
-                    0 => self.handler.top_and_bottom_margin(0, 0),
-                    1 => self.handler.top_and_bottom_margin(params[0], 0),
-                    2 => self.handler.top_and_bottom_margin(params[0], params[1]),
+                    0 => handler.top_and_bottom_margin(0, 0),
+                    1 => handler.top_and_bottom_margin(params[0], 0),
+                    2 => handler.top_and_bottom_margin(params[0], params[1]),
                     _ => {}
                 },
                 1 if intermediates[0] == b'?' => {
                     for &m in params {
                         if let Some(mode) = modes::mode_from_int(m, false) {
-                            self.handler.restore_mode(mode);
+                            handler.restore_mode(mode);
                         }
                     }
                 }
@@ -1857,15 +1871,15 @@ impl<H: Handler> Stream<H> {
             // DECSLRM / DECSC-save-mode / XTSHIFTESCAPE
             b's' => match intermediates.len() {
                 0 => match params.len() {
-                    0 => self.handler.left_and_right_margin_ambiguous(),
-                    1 => self.handler.left_and_right_margin(params[0], 0),
-                    2 => self.handler.left_and_right_margin(params[0], params[1]),
+                    0 => handler.left_and_right_margin_ambiguous(),
+                    1 => handler.left_and_right_margin(params[0], 0),
+                    2 => handler.left_and_right_margin(params[0], params[1]),
                     _ => {}
                 },
                 1 if intermediates[0] == b'?' => {
                     for &m in params {
                         if let Some(mode) = modes::mode_from_int(m, false) {
-                            self.handler.save_mode(mode);
+                            handler.save_mode(mode);
                         }
                     }
                 }
@@ -1882,7 +1896,7 @@ impl<H: Handler> Stream<H> {
                         _ => None,
                     };
                     if let Some(capture) = capture {
-                        self.handler.mouse_shift_capture(capture);
+                        handler.mouse_shift_capture(capture);
                     }
                 }
                 _ => {}
@@ -1895,26 +1909,16 @@ impl<H: Handler> Stream<H> {
                         // A resize request can omit either dimension. Reports
                         // take exactly one parameter, the operation number.
                         8 if params.len() <= 3 => {
-                            self.handler.resize_window(ResizeWindow::Grid {
+                            handler.resize_window(ResizeWindow::Grid {
                                 rows: params.get(1).copied().unwrap_or_default(),
                                 columns: params.get(2).copied().unwrap_or_default(),
                             });
                         }
-                        14 if params.len() == 1 => {
-                            self.handler.size_report(SizeReportStyle::Csi14t)
-                        }
-                        16 if params.len() == 1 => {
-                            self.handler.size_report(SizeReportStyle::Csi16t)
-                        }
-                        18 if params.len() == 1 => {
-                            self.handler.size_report(SizeReportStyle::Csi18t)
-                        }
-                        19 if params.len() == 1 => {
-                            self.handler.size_report(SizeReportStyle::Csi19t)
-                        }
-                        21 if params.len() == 1 => {
-                            self.handler.size_report(SizeReportStyle::Csi21t)
-                        }
+                        14 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi14t),
+                        16 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi16t),
+                        18 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi18t),
+                        19 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi19t),
+                        21 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi21t),
                         // 22/23: push/pop title. We only support window title
                         // (param[1] must be 0 or 2); when present, param[2] is
                         // the stack index. Port of the inline `22, 23 => …`
@@ -1925,9 +1929,9 @@ impl<H: Handler> Stream<H> {
                         {
                             let index = if params.len() == 3 { params[2] } else { 0 };
                             if n == 22 {
-                                self.handler.title_push(index);
+                                handler.title_push(index);
                             } else {
-                                self.handler.title_pop(index);
+                                handler.title_pop(index);
                             }
                         }
                         _ => {}
@@ -1936,10 +1940,10 @@ impl<H: Handler> Stream<H> {
             }
             // DECRC (u, no intermediate) / kitty keyboard protocol (`? > < =`)
             b'u' => match intermediates.len() {
-                0 => self.handler.restore_cursor(),
+                0 => handler.restore_cursor(),
                 1 => match intermediates[0] {
                     // Query current flags.
-                    b'?' => self.handler.kitty_keyboard_query(),
+                    b'?' => handler.kitty_keyboard_query(),
                     // Push flags (a u5; out-of-range is ignored).
                     b'>' => {
                         let flags = match params.len() {
@@ -1948,15 +1952,15 @@ impl<H: Handler> Stream<H> {
                             _ => None,
                         };
                         if let Some(flags) = flags {
-                            self.handler.kitty_keyboard_push(
-                                crate::screen::kitty_key::Flags::from_int(flags),
-                            );
+                            handler.kitty_keyboard_push(crate::screen::kitty_key::Flags::from_int(
+                                flags,
+                            ));
                         }
                     }
                     // Pop `count` entries (default 1).
                     b'<' => {
                         let count = if params.len() == 1 { params[0] } else { 1 };
-                        self.handler.kitty_keyboard_pop(count);
+                        handler.kitty_keyboard_pop(count);
                     }
                     // Set flags with a mode (1=set, 2=or, 3=not; default set).
                     b'=' => {
@@ -1976,7 +1980,7 @@ impl<H: Handler> Stream<H> {
                             _ => None,
                         };
                         if let (Some(flags), Some(mode)) = (flags, mode) {
-                            self.handler.kitty_keyboard_set(
+                            handler.kitty_keyboard_set(
                                 mode,
                                 crate::screen::kitty_key::Flags::from_int(flags),
                             );
@@ -1986,7 +1990,7 @@ impl<H: Handler> Stream<H> {
                 },
                 _ => {}
             },
-            b'y' => checksum::dispatch(&mut self.handler, intermediates, params),
+            b'y' => checksum::dispatch(handler, intermediates, params),
             // ICH
             b'@' => {
                 if intermediates.is_empty() {
@@ -1996,7 +2000,7 @@ impl<H: Handler> Stream<H> {
                         _ => None,
                     };
                     if let Some(v) = v {
-                        self.handler.insert_blanks(v);
+                        handler.insert_blanks(v);
                     }
                 }
             }
@@ -2004,9 +2008,9 @@ impl<H: Handler> Stream<H> {
             b'}' | b'~' if intermediates == b"'" => {
                 if let Some(count) = one(params) {
                     if input.final_byte == b'}' {
-                        self.handler.insert_columns(count.max(1));
+                        handler.insert_columns(count.max(1));
                     } else {
-                        self.handler.delete_columns(count.max(1));
+                        handler.delete_columns(count.max(1));
                     }
                 }
             }
@@ -2018,7 +2022,7 @@ impl<H: Handler> Stream<H> {
                     _ => None,
                 };
                 if let Some(d) = display {
-                    self.handler.active_status_display(d);
+                    handler.active_status_display(d);
                 }
             }
             _ => {}

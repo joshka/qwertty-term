@@ -2591,3 +2591,21 @@ mod basic;
 mod controls;
 mod dec;
 mod reports;
+
+/// The three-byte decoder accepts exactly what the standard library does.
+#[test]
+fn three_byte_decoder_matches_std() {
+    for b0 in 0xC0..=0xFF {
+        for b1 in 0x40..=0xFF {
+            for b2 in 0x40..=0xFF {
+                let seq = [b0, b1, b2];
+                let mut chars = std::str::from_utf8(&seq).unwrap_or("").chars();
+                let expected = match (chars.next(), chars.next()) {
+                    (Some(c), None) => Some(u32::from(c)),
+                    _ => None,
+                };
+                assert_eq!(decode_three_bytes(seq), expected, "{seq:x?}");
+            }
+        }
+    }
+}

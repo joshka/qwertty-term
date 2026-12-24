@@ -629,8 +629,32 @@ fn slice_run_len<const WIDE: bool, C: Codepoint>(
             break;
         }
         idx += 1;
+        // Ideographs never cluster with each other either.
+        if WIDE && IDEOGRAPHS.contains(&cp) {
+            idx += ideograph_prefix(&cps[idx..]);
+        }
     }
     idx
+}
+
+/// CJK ideographs, which are all wide and break from each other.
+const IDEOGRAPHS: std::ops::RangeInclusive<u32> = 0x4E00..=0x9FFF;
+
+/// The number of leading [`IDEOGRAPHS`], a multiple of the block size so that
+/// the check vectorizes.
+#[inline(always)]
+fn ideograph_prefix<C: Codepoint>(cps: &[C]) -> usize {
+    let mut n = 0;
+    for block in cps.chunks_exact(8) {
+        if !block
+            .iter()
+            .fold(true, |all, c| all & IDEOGRAPHS.contains(&c.get()))
+        {
+            break;
+        }
+        n += block.len();
+    }
+    n
 }
 
 /// The number of leading codepoints in `[0x10, 0xFF]`, checked in blocks so
@@ -940,6 +964,18 @@ mod prefix_tests {
                 cps[at] = 0xFF;
             }
         }
+    }
+
+    #[test]
+    fn ideographs_are_wide_and_break_from_each_other() {
+        let first = print_properties(*IDEOGRAPHS.start());
+        for cp in IDEOGRAPHS {
+            let props = print_properties(cp);
+            assert_eq!(props.width, 2, "{cp:x}");
+            assert_eq!(props.grapheme_break, first.grapheme_break, "{cp:x}");
+        }
+        assert!(breaks(first, first));
+        assert!(!IDEOGRAPHS.contains(&PLACEHOLDER));
     }
 
     #[test]

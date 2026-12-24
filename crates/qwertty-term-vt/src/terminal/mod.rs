@@ -2129,26 +2129,25 @@ impl Terminal {
 
     /// Set a style attribute (SGR). Port of `setAttribute` (Terminal + Screen).
     pub fn set_attribute(&mut self, attr: crate::sgr::Attribute) {
-        self.update_style(|style| style.with_attribute(attr));
+        self.update_style(|style| style.apply(attr));
     }
 
     /// Set every attribute of one SGR sequence. The result is added to the page
     /// once, rather than once for each attribute. Port of `setAttributes`.
     pub fn set_attributes(&mut self, mut parser: crate::sgr::Parser<'_>) {
-        self.update_style(|mut style| {
+        self.update_style(|style| {
             while let Some(attr) = parser.next() {
-                style = style.with_attribute(attr);
+                style.apply(attr);
             }
-            style
         });
     }
 
     /// Change the cursor style, and go back to the old one if the page has no
     /// room for the new one. Port of `commitStyle`.
-    fn update_style(&mut self, change: impl FnOnce(Style) -> Style) {
+    fn update_style(&mut self, change: impl FnOnce(&mut Style)) {
         let screen = self.screen_mut();
         let old_style = screen.cursor.style;
-        screen.cursor.style = change(old_style);
+        change(&mut screen.cursor.style);
 
         // Programs often repeat the same style, which needs no work.
         if screen.cursor.style == old_style {
