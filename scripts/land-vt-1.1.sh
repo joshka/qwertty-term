@@ -44,8 +44,16 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo test -p qwertty-term-vt --lib
 cargo test -p vt-diff
-# Fails only for a difference from libghostty-vt that is not in crates/vt-diff/baseline/.
-cargo test -p vt-diff --release --features reference
+# Fails for a difference from libghostty-vt that is not in crates/vt-diff/baseline/, and lowers the
+# baseline for the ones that were fixed. Only this script does that, so lanes never conflict on it.
+if ! VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference; then
+  jj restore crates/vt-diff/baseline
+  exit 1
+fi
+if [[ $(jj log --no-graph -r @ -T 'if(empty, "empty", "full")') != empty ]]; then
+  jj describe -m "vt-diff: lower the known differences"
+  jj new
+fi
 
 jj bookmark set vt-1.1 -r @-
 jj git push --bookmark vt-1.1

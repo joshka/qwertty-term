@@ -133,6 +133,10 @@ engine, and `cargo test -p vt-diff --features reference`. Clippy uses the toolch
 newer ones report extra lints. The script then rebases onto the latest `vt-1.1`, checks that the whole
 workspace builds, re-tests the engine and pushes.
 
+Do not commit changes to `crates/vt-diff/baseline/`; the script lowers those counts as it lands. If
+a rebase conflicts there, run `jj restore --from vt-1.1@origin crates/vt-diff/baseline` in the
+conflicted change. The exception is a change that adds cases, which needs `accept-new`.
+
 The coordinator runs the full gate from `docs/threads/README.md` on the combined branch, and always
 before it goes to `main`. That includes the speed floors in `qwertty-term-termio`, which fail on a
 busy machine and are measured on a quiet one. A lane is not blocked by them unless it changed that
