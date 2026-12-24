@@ -2334,6 +2334,25 @@ fn unique_hyperlinks_grow_capacity_without_hanging() {
     }
 }
 
+#[test]
+fn hyperlink_cell_map_grows_independently_of_unique_links() {
+    let mut t = term(80, 24);
+    for i in 0..20 {
+        let uri = format!("https://example.org/{i}");
+        t.screen_mut()
+            .start_hyperlink(uri.as_bytes(), None)
+            .unwrap();
+        t.print_string("0123456789");
+        t.screen_mut().end_hyperlink();
+    }
+    for i in 0..200 {
+        assert!(
+            hyperlink_id_at(&t, (i % 80) as u16, i / 80).is_some(),
+            "cell {i}"
+        );
+    }
+}
+
 // Regression test (no Zig equivalent): exhaust the style-set ID space with
 // mostly-dead styles so `RefCountedSet::add` reports NeedsRehash, and verify
 // `manual_style_update` resolves it with a same-capacity rehash clone

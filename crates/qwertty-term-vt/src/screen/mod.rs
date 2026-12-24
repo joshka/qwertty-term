@@ -154,15 +154,7 @@ pub struct Screen {
 impl Screen {
     /// Initialize a new screen. Port of `init`.
     pub fn init(opts: Options) -> Screen {
-        let mut pages = PageList::init(
-            opts.cols,
-            opts.rows,
-            if opts.max_scrollback == 0 {
-                None
-            } else {
-                Some(opts.max_scrollback)
-            },
-        );
+        let mut pages = PageList::init(opts.cols, opts.rows, Some(opts.max_scrollback));
 
         // Track a pin for the cursor at the first page's top-left.
         let page_pin = pages.track_pin(Pin::at(pages.head_node()));
@@ -871,8 +863,12 @@ impl Screen {
             },
         };
 
+        self.start_hyperlink_with_capacity(&link)
+    }
+
+    fn start_hyperlink_with_capacity(&mut self, link: &Hyperlink) -> Result<(), ()> {
         loop {
-            match self.start_hyperlink_once(&link) {
+            match self.start_hyperlink_once(link) {
                 Ok(()) => return Ok(()),
                 Err(InsertHyperlinkError::StringsOutOfMemory) => {
                     // SAFETY: cursor pin live.
@@ -1111,6 +1107,7 @@ impl Screen {
             unsafe {
                 let page = self.cursor_page();
                 let cols = (*page).size.cols as usize;
+                (*self.cursor.page_row).mark_written();
                 let base = (*(self.cursor.page_row)).cells().ptr((*page).mem());
                 for x in 0..cols {
                     base.add(x).write(blank);
@@ -2370,28 +2367,38 @@ impl Screen {
         Ok(())
     }
 
-    /// Set the current hyperlink on the current cell. Port of `cursorSetHyperlink`
-    /// (simplified: no OutOfMemory retry — see TODO). Used by the Terminal print
-    /// path and the test harness.
+    /// Set the current hyperlink on the current cell. Port of `cursorSetHyperlink`.
     pub(crate) fn cursor_set_hyperlink(&mut self) -> Result<(), ()> {
         debug_assert!(self.cursor.hyperlink_id != 0);
-        // TODO(chunk:terminal-hyperlink): port the OutOfMemory grow+retry loop.
-        // SAFETY: cursor page/row/cell live.
-        unsafe {
-            let page = self.cursor_page();
-            match (*page).set_hyperlink(
-                self.cursor.page_row,
-                self.cursor.page_cell,
-                self.cursor.hyperlink_id,
-            ) {
-                Ok(()) => {
+        loop {
+            // SAFETY: capacity growth reloads the cursor. Never reuse the old
+            // page, row, cell or hyperlink ID across a retry.
+            unsafe {
+                let page = self.cursor_page();
+                let id = self.cursor.hyperlink_id;
+                if (*page)
+                    .set_hyperlink(self.cursor.page_row, self.cursor.page_cell, id)
+                    .is_ok()
+                {
                     let mem = (*page).memory_mut();
-                    (*page)
-                        .hyperlink_set_mut()
-                        .use_id(mem, self.cursor.hyperlink_id);
-                    Ok(())
+                    (*page).hyperlink_set_mut().use_id(mem, id);
+                    return Ok(());
                 }
-                Err(_) => Err(()),
+
+                // Detach the cursor's heap copy so the normal insertion loop
+                // can also grow string storage if the repacked page needs it.
+                let link = self.cursor.hyperlink.take().ok_or(())?;
+                self.cursor.hyperlink_id = 0;
+                let node = (*self.cursor.page_pin).node;
+                if self
+                    .increase_capacity(node, Some(IncreaseCapacity::HyperlinkCells))
+                    .is_err()
+                {
+                    self.cursor.hyperlink = Some(link);
+                    self.cursor.hyperlink_id = id;
+                    return Err(());
+                }
+                self.start_hyperlink_with_capacity(&link)?;
             }
         }
     }
@@ -2569,6 +2576,7 @@ impl Screen {
 
             // SAFETY: cursor pointers live throughout the writes below.
             unsafe {
+                (*self.cursor.page_row).mark_written();
                 match width {
                     1 => {
                         let mut cell = Cell::default();
@@ -2608,6 +2616,7 @@ impl Screen {
                             (*self.cursor.page_row).set_wrap_continuation(true);
                         }
 
+                        (*self.cursor.page_row).mark_written();
                         let mut wide = Cell::default();
                         wide.set_content_tag(ContentTag::Codepoint);
                         wide.set_codepoint(c);

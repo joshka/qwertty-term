@@ -891,6 +891,8 @@ impl Terminal {
             new_cell.set_protected(self.screen().cursor.protected);
             new_cell.set_semantic_content(self.screen().cursor.semantic_content);
             *cell = new_cell;
+            // Repairing a wide partner can clear the entire row after the dirty mark.
+            (*self.screen().cursor.page_row).mark_written();
 
             // Use the new style ref.
             if style_changed && cursor_style_id != DEFAULT_ID {
