@@ -493,6 +493,34 @@ fn selection_multiple_lines() {
     assert_eq!(selections(&t.state()), [None, Some([0, 9]), Some([0, 2])]);
 }
 
+#[test]
+fn selection_of_a_dropped_terminal_is_not_drawn() {
+    let terminal = || {
+        Terminal::new(crate::terminal::Options {
+            cols: 10,
+            rows: 3,
+            ..Default::default()
+        })
+    };
+    // Made first, so that it cannot reuse the memory of `other`.
+    let mut t = terminal();
+    let mut other = terminal();
+    let pin = other.screen().pages.pin(Point::active(1, 1)).unwrap();
+    let untracked = Selection::init(pin, pin, false);
+    let tracked = untracked.track(&mut other.screen_mut().pages);
+    drop(other);
+
+    let null = Selection::init(Pin::default(), Pin::default(), false);
+    for sel in [tracked, untracked, null] {
+        t.screen_mut().selection = Some(sel);
+        let mut state = RenderState::new();
+        for _ in 0..2 {
+            state.begin_update(&mut t);
+            assert_eq!(selections(&state), [None; 3]);
+        }
+    }
+}
+
 // "selection starting on wide char spacer tail"
 #[test]
 fn selection_starting_on_spacer_tail() {

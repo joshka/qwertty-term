@@ -199,7 +199,14 @@ impl SelectionGesture {
     }
 
     /// Record a press and return what it selects. `None` means to clear the selection.
+    ///
+    /// A press whose pin is not on the active screen ends the gesture and selects nothing.
     pub fn press(&mut self, t: &mut Terminal, p: Press<'_>) -> Option<Selection> {
+        let Some(pin) = t.screen().pages.find_pin(p.pin) else {
+            self.reset(t);
+            return None;
+        };
+        let p = Press { pin, ..p };
         if self.count == 0 || !self.press_repeat(t, &p) {
             self.press_initial(t, &p);
         }
@@ -215,13 +222,16 @@ impl SelectionGesture {
     /// Record a move with the button down, and return the selection so far.
     ///
     /// `None` means that there is no gesture, that its screen is not active, or that the pointer has
-    /// not covered enough of a cell to select it.
+    /// not covered enough of a cell to select it. It is also the answer to a pin that is not on the
+    /// active screen, which leaves the gesture as it was.
     pub fn drag(&mut self, t: &Terminal, d: Drag<'_>) -> Option<Selection> {
         if self.count == 0 {
             debug_assert_eq!(self.autoscroll, Autoscroll::None);
             return None;
         }
         let click = self.anchor(&t.screens)?;
+        let pin = t.screen().pages.find_pin(d.pin)?;
+        let d = Drag { pin, ..d };
         if !d.pin.eql(click) {
             self.dragged = true;
         }

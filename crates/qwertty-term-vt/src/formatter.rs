@@ -245,7 +245,8 @@ pub enum Content {
     /// The whole screen (scrollback + active). Port of `.selection = null`.
     #[default]
     All,
-    /// Only the selected cells, inclusive on both ends.
+    /// Only the selected cells, inclusive on both ends. A selection that is not on the formatted
+    /// screen has no cells.
     Selection(Selection),
     /// No content, only extra state. Port of `.none`.
     None,
@@ -1301,8 +1302,11 @@ impl<'a> ScreenFormatter<'a> {
                 format_page_list(pages, self.opts, tl, br, false, out);
             }
             Content::Selection(sel) => {
-                let (tl, br) = (sel.top_left(pages), sel.bottom_right(pages));
-                format_page_list(pages, self.opts, tl, br, sel.rectangle, out);
+                // This is the only way in for a caller's pins.
+                if let Some(sel) = sel.validated(pages) {
+                    let (tl, br) = (sel.top_left(pages), sel.bottom_right(pages));
+                    format_page_list(pages, self.opts, tl, br, sel.rectangle, out);
+                }
             }
         }
 

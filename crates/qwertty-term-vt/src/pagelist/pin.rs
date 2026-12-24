@@ -420,19 +420,25 @@ impl PageList {
     }
 
     /// Validate a pin (node present + x/y in bounds). Port of `pinIsValid`. The pin's page may be
-    /// gone or belong to another list: it is only followed once it was found here.
+    /// gone or belong to another list, because the pin is never followed.
     pub fn pin_is_valid(&self, p: Pin) -> bool {
+        self.find_pin(p).is_some()
+    }
+
+    /// The same pin with this list's own pointer to the page, if the pin is valid.
+    ///
+    /// Follow the result, not `p`. If a page of this list reuses the address of a freed one, `p`
+    /// compares equal, but reading through its old pointer is still undefined behavior.
+    pub(crate) fn find_pin(&self, p: Pin) -> Option<Pin> {
         let mut node = self.pages.first;
         while !node.is_null() {
             if node == p.node {
-                return unsafe {
-                    (p.y as usize) < (*node).data.size.rows as usize
-                        && (p.x as usize) < (*node).data.size.cols as usize
-                };
+                let size = unsafe { (*node).data.size };
+                return (p.y < size.rows && p.x < size.cols).then_some(Pin { node, ..p });
             }
             node = unsafe { (*node).next };
         }
-        false
+        None
     }
 
     /// True if pin is within the active area. Port of `pinIsActive`.

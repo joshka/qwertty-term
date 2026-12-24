@@ -1833,9 +1833,9 @@ impl Screen {
         end: Pin,
         boundary_codepoints: &[u32],
     ) -> Option<Selection> {
-        // SAFETY: caller-provided pins are valid pins into this screen's live
-        // pages (same contract as `select_word`); the iterator is bounded by
-        // `end` and only used for the duration of this call.
+        let (start, end) = (self.pages.find_pin(start)?, self.pages.find_pin(end)?);
+        // SAFETY: both pins are in this screen, and so is every pin between them
+        // that the iterator returns.
         unsafe {
             let dir = if start.before(end) {
                 Direction::RightDown
@@ -1860,7 +1860,7 @@ impl Screen {
                 }
 
                 // If we found a word, then return it.
-                if let Some(sel) = self.select_word(pin, boundary_codepoints) {
+                if let Some(sel) = Self::word_at(pin, boundary_codepoints) {
                     return Some(sel);
                 }
             }
@@ -1870,11 +1870,20 @@ impl Screen {
 
     /// Select the word under `pin`. A word is a consecutive run of cells that
     /// are exclusively whitespace/boundary or exclusively non-boundary. Spans
-    /// soft-wraps. `None` if the cell is empty. Port of `selectWord`.
-    ///
-    /// The pin must point into this screen and be live, like every pin given to
-    /// a screen. Nothing checks that.
+    /// soft-wraps. `None` if the cell is empty or `pin` is not on this screen.
+    /// Port of `selectWord`.
     pub fn select_word(&self, pin: Pin, boundary_codepoints: &[u32]) -> Option<Selection> {
+        let pin = self.pages.find_pin(pin)?;
+        // SAFETY: the pin was just found in this screen, which stays borrowed.
+        unsafe { Self::word_at(pin, boundary_codepoints) }
+    }
+
+    /// [`Screen::select_word`] without the check, which walks the pages.
+    ///
+    /// # Safety
+    /// `pin` must be in bounds on a live page, and its list must not change
+    /// during the call.
+    unsafe fn word_at(pin: Pin, boundary_codepoints: &[u32]) -> Option<Selection> {
         // SAFETY: the caller gives a live pin, and the iterators only return live
         // ones.
         let (start, end) = unsafe {
@@ -1912,9 +1921,10 @@ impl Screen {
     }
 
     /// Select the command output under `pin`, delimited by shell-integration
-    /// semantic prompts. `None` if the point is not on output. Port of
-    /// `selectOutput`.
+    /// semantic prompts. `None` if the point is not on output or not on this
+    /// screen. Port of `selectOutput`.
     pub fn select_output(&self, pin: Pin) -> Option<Selection> {
+        let pin = self.pages.find_pin(pin)?;
         // SAFETY: pin valid.
         let cell = unsafe { *pin.row_and_cell().1 };
         if cell.semantic_content() != SemanticContent::Output {
@@ -1971,8 +1981,11 @@ impl Screen {
 
     /// Select the line under `opts.pin`, across soft-wraps, trimming leading and
     /// trailing whitespace. Respects semantic-prompt boundaries (any content
-    /// change is a boundary — issue #1329). Port of `selectLine`.
+    /// change is a boundary — issue #1329). `None` if the pin is not on this
+    /// screen. Port of `selectLine`.
     pub fn select_line(&self, opts: SelectLine) -> Option<Selection> {
+        let pin = self.pages.find_pin(opts.pin)?;
+        let opts = SelectLine { pin, ..opts };
         // The semantic-prompt state of the clicked cell, if boundary tracking is on.
         // SAFETY: pin valid.
         let semantic_prompt_state: Option<SemanticContent> = if opts.semantic_prompt_boundary {

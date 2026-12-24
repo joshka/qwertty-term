@@ -560,10 +560,168 @@ fn another_terminal_does_not_own_the_click() {
     drop(first);
     assert!(gesture.anchor(&other.screens).is_none());
     let event = drag_at(&other, 3, 0, 30.0, 0.0);
-    assert!(gesture.drag(&mut other, event).is_none());
+    assert!(gesture.drag(&other, event).is_none());
     let event = press_at(&other, 1, 0);
     gesture.press(&mut other, event);
     assert_eq!(gesture.click_count(), 1);
     assert!(gesture.anchor(&other.screens).is_some());
     gesture.reset(&mut other);
+}
+
+/// Pins that are not on the screen of `t`. The terminal of the second one is gone.
+fn pins_off_screen(t: &Terminal, other: &Terminal) -> [Pin; 5] {
+    let dropped = pin(&terminal(5, 5, "gone"), 1, 1);
+    let valid = pin(t, 1, 1);
+    [
+        Pin::default(),
+        dropped,
+        pin(other, 1, 1),
+        Pin { x: 5, ..valid },
+        Pin { y: 5, ..valid },
+    ]
+}
+
+#[test]
+fn press_off_screen_ends_the_gesture() {
+    let mut t = terminal(5, 5, "one");
+    let tracked = t.screen().pages.count_tracked_pins();
+    for pin in pins_off_screen(&t, &terminal(5, 5, "other")) {
+        for behavior in [
+            Behavior::Cell,
+            Behavior::Word,
+            Behavior::Line,
+            Behavior::Output,
+        ] {
+            // As the first press, and as a repeat of a good one.
+            for clicks in 0..2 {
+                let mut gesture = SelectionGesture::new();
+                click(&mut gesture, &mut t, 1, 0, clicks);
+                let event = Press {
+                    pin,
+                    behaviors: [behavior; 3],
+                    ..press_at(&t, 1, 0)
+                };
+                assert!(gesture.press(&mut t, event).is_none());
+                assert_eq!(gesture.click_count(), 0);
+                assert!(gesture.anchor(&t.screens).is_none());
+                let drag = drag_at(&t, 2, 0, 29.0, 50.0);
+                assert!(gesture.drag(&t, drag).is_none());
+                assert_eq!(t.screen().pages.count_tracked_pins(), tracked);
+            }
+        }
+    }
+}
+
+#[test]
+fn drag_off_screen_is_ignored() {
+    let mut t = terminal(5, 5, "one");
+    for off_screen in pins_off_screen(&t, &terminal(5, 5, "other")) {
+        for behavior in [
+            Behavior::Cell,
+            Behavior::Word,
+            Behavior::Line,
+            Behavior::Output,
+        ] {
+            let mut gesture = SelectionGesture::new();
+            let event = Press {
+                behaviors: [behavior; 3],
+                ..press_at(&t, 0, 0)
+            };
+            gesture.press(&mut t, event);
+            let event = Drag {
+                pin: off_screen,
+                ..drag_at(&t, 0, 0, 29.0, 0.0)
+            };
+            assert!(gesture.drag(&t, event).is_none());
+            assert!(!gesture.dragged());
+            assert_eq!(gesture.autoscroll(), Autoscroll::None);
+            // The gesture goes on with the next good position.
+            let event = drag_at(&t, 2, 0, 29.0, 50.0);
+            let selected = gesture.drag(&t, event).is_some();
+            // Without a prompt there is no output to select.
+            assert_eq!(selected, behavior != Behavior::Output);
+            assert!(gesture.dragged());
+            gesture.reset(&mut t);
+        }
+    }
+}
+
+#[test]
+fn screen_selects_nothing_off_screen() {
+    let t = terminal(5, 5, "one");
+    let screen = t.screen();
+    let valid = pin(&t, 0, 0);
+    for pin in pins_off_screen(&t, &terminal(5, 5, "other")) {
+        assert!(screen.select_word(pin, &[]).is_none());
+        assert!(screen.select_word_between(pin, valid, &[]).is_none());
+        assert!(screen.select_word_between(valid, pin, &[]).is_none());
+        assert!(screen.select_line(SelectLine::new(pin)).is_none());
+        assert!(screen.select_output(pin).is_none());
+    }
+}
+
+/// A new page can have the address of a freed one. An old pin then compares equal, but its pointer
+/// may still not be followed. Only Miri can tell: a pointer without provenance stands for the old
+/// one here.
+#[test]
+fn a_reused_address_is_read_through_the_live_page() {
+    use crate::formatter::{Content, Options as Format, ScreenExtra};
+
+    fn old<T>(p: *mut T) -> *mut T {
+        std::ptr::without_provenance_mut(p.addr())
+    }
+
+    let mut t = terminal(5, 5, "one");
+    let valid = pin(&t, 1, 0);
+    let stale = Pin {
+        node: old(valid.node),
+        ..valid
+    };
+
+    let untracked = Selection::init(stale, stale, false);
+    let kept = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
+    let (start, end) = (kept.tracked_start().unwrap(), kept.tracked_end().unwrap());
+    let tracked = Selection::from_tracked(old(start), old(end), false);
+    for sel in [untracked, tracked] {
+        let content = Content::Selection(sel);
+        let out = t
+            .screen()
+            .format(&Format::plain(), &ScreenExtra::default(), content);
+        assert_eq!(out, "n");
+        t.screen_mut().selection = Some(sel);
+        let mut state = crate::render::RenderState::new();
+        state.begin_update(&mut t);
+        assert_eq!(state.row_data[0].selection, Some([1, 1]));
+    }
+    t.screen_mut().selection = None;
+
+    let screen = t.screen();
+    assert_selects(&t, screen.select_word(stale, &[]), (0, 0), (2, 0));
+    let between = screen.select_word_between(stale, stale, &[]);
+    assert_selects(&t, between, (0, 0), (2, 0));
+    let line = screen.select_line(SelectLine::new(stale));
+    assert_selects(&t, line, (0, 0), (2, 0));
+    assert!(screen.select_output(stale).is_none());
+
+    for behavior in [
+        Behavior::Cell,
+        Behavior::Word,
+        Behavior::Line,
+        Behavior::Output,
+    ] {
+        let mut gesture = SelectionGesture::new();
+        let event = Press {
+            pin: stale,
+            behaviors: [behavior; 3],
+            ..press_at(&t, 1, 0)
+        };
+        gesture.press(&mut t, event);
+        let event = Drag {
+            pin: stale,
+            ..drag_at(&t, 1, 0, 19.0, 50.0)
+        };
+        let selected = gesture.drag(&t, event).is_some();
+        assert_eq!(selected, behavior != Behavior::Output);
+        gesture.reset(&mut t);
+    }
 }

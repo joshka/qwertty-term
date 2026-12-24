@@ -101,9 +101,18 @@ Nothing.
 - Three `pagelist/` changes came with the resize work: the prompt iterator accepts a continuation row
   with no prompt above it, `ResizeBlank::start` is a tracked pin, and marking a row dirty no longer
   marks it as written.
-- `Screen` methods that take a `Pin` are safe functions but trust the pin, and `Pin::default()` is
-  null. A review pointed this out for `select_word`. It is older than this work and applies to the
-  whole pin API, so it stays until pins become a checked type.
+- The entry points of this work that take a caller's pins check them first:
+  `SelectionGesture::press` and `drag`, `Content::Selection` in the formatter, and
+  `Screen.selection` in the render state. The `select_word`, `select_word_between`, `select_line`
+  and `select_output` methods do too. A pin that is null, stale, out of bounds or from another
+  terminal selects nothing and formats as no content. The check (`PageList::find_pin`) compares page
+  pointers in one walk over the pages and returns the pin with the list's own pointer, so nothing
+  reads through the caller's. If a new page reuses the address of an old one, an old pin can point
+  to other text. Likewise, a tracked selection that was released is accepted if the same list has
+  reused its slots for other pins. Both read live memory, but the position can be wrong.
+- The rest of the pin API, such as `Screen::select`, `PageList::track_pin` and the snapshot's use of
+  the public field `Screen.selection`, still consists of safe functions that trust the pin. That is
+  older than this work, and it stays until pins become a checked type.
 - The unlanded changes `tuwtyutr` and `zorkqzsv` are the same diff, a tighter loop for writing wide
   cells. That loop had already landed, and the 1.1 fill has replaced it at the same cost. Both can
   be abandoned.

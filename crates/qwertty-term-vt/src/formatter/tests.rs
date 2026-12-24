@@ -492,6 +492,69 @@ fn terminal_with_selection() {
     assert_eq!(out, "line2");
 }
 
+/// Everything that formats `content`, in every format.
+fn format_everywhere(t: &Terminal, content: Content) -> Vec<String> {
+    let mut all = Vec::new();
+    for opts in [Options::plain(), Options::vt(), Options::html()] {
+        all.push(t.format_content(&opts, &TerminalExtra::none(), content));
+        all.push(t.screen().format(&opts, &ScreenExtra::default(), content));
+        let mut out = Output::new();
+        let mut formatter = ScreenFormatter::new(t.screen(), &opts);
+        formatter.content = content;
+        formatter.format(&mut out);
+        all.push(out.into_string());
+        let mut out = Output::new();
+        let mut formatter = TerminalFormatter::new(t, &opts);
+        formatter.extra = TerminalExtra::none();
+        formatter.content = content;
+        formatter.format(&mut out);
+        all.push(out.into_string());
+    }
+    all
+}
+
+#[test]
+fn selection_off_screen_formats_as_no_content() {
+    let mut t = feed(5, 3, b"line1");
+    let nothing = format_everywhere(&t, Content::None);
+    let valid = t.screen().pages.pin(Point::active(1, 0)).unwrap();
+    let mut other = feed(5, 3, b"other");
+    let foreign = other.screen().pages.pin(Point::active(1, 0)).unwrap();
+    let foreign_tracked =
+        Selection::init(foreign, foreign, false).track(&mut other.screen_mut().pages);
+    let released = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
+    released.deinit(&mut t.screen_mut().pages);
+    let check = |t: &Terminal| {
+        for pin in [
+            Pin::default(),
+            foreign,
+            Pin { x: 5, ..valid },
+            Pin { y: 3, ..valid },
+        ] {
+            for (start, end) in [(pin, pin), (valid, pin), (pin, valid)] {
+                for rectangle in [false, true] {
+                    let sel = Selection::init(start, end, rectangle);
+                    assert_eq!(format_everywhere(t, Content::Selection(sel)), nothing);
+                }
+            }
+        }
+        for sel in [foreign_tracked, released] {
+            assert_eq!(format_everywhere(t, Content::Selection(sel)), nothing);
+        }
+    };
+    check(&t);
+    // Now the pages and the pins of `other` are gone too.
+    drop(other);
+    check(&t);
+
+    let tracked = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
+    assert!(
+        format_everywhere(&t, Content::Selection(tracked))
+            .iter()
+            .all(|out| out.contains('i'))
+    );
+}
+
 // "TerminalFormatter vt with palette": round-trips palette through a 2nd term.
 #[test]
 fn terminal_vt_with_palette_roundtrip() {

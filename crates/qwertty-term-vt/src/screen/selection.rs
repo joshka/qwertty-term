@@ -172,6 +172,27 @@ impl Selection {
         }
     }
 
+    /// This selection as plain pins, if both are in `pages` and in bounds.
+    ///
+    /// The pins may come from anywhere. Neither a tracked pin nor a page is read through the
+    /// selection's own pointers, only through the ones that `pages` has for the same address.
+    ///
+    /// A released tracked selection is accepted if this list has reused its slots for other pins.
+    /// That is safe, but the selection is then wherever those pins are.
+    pub(crate) fn validated(&self, pages: &PageList) -> Option<Selection> {
+        let (start, end) = match self.bounds {
+            Bounds::Untracked { start, end } => (start, end),
+            Bounds::Tracked { start, end } => {
+                let find = |pin| pages.tracked_pins().iter().find(|&&p| p == pin);
+                let (&start, &end) = (find(start)?, find(end)?);
+                // SAFETY: the list keeps the pins it tracks alive.
+                unsafe { (*start, *end) }
+            }
+        };
+        let (start, end) = (pages.find_pin(start)?, pages.find_pin(end)?);
+        Some(Selection::init(start, end, self.rectangle))
+    }
+
     /// The tracked start pin pointer, if tracked. Used by `Screen::clone`.
     pub(crate) fn tracked_start(&self) -> Option<*mut Pin> {
         match self.bounds {

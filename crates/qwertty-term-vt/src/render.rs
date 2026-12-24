@@ -250,6 +250,8 @@ impl RenderState {
         let pages = &s.pages;
         let rows = pages.rows() as usize;
         let viewport_pin = pages.get_top_left(Tag::Viewport);
+        // The field is public, so it can hold a selection of another terminal.
+        let selection = s.selection.and_then(|sel| sel.validated(pages));
 
         // The request decides the layout of `row_data`; the counts are limited to rows that exist.
         let above_req = self.overscan_request.above as usize;
@@ -386,7 +388,7 @@ impl RenderState {
             // follows the pins, so it doesn't rely on that.
             let pin_at = |i: usize| Pin::with(node, (start + i) as CellCountInt, 0);
             let same = |i: usize| out[i].serial == serial && out[i].pin.eql(pin_at(i));
-            if redraw || s.selection.is_some() || !same(0) || !same(take - 1) {
+            if redraw || selection.is_some() || !same(0) || !same(take - 1) {
                 for (i, row) in out.iter_mut().enumerate() {
                     row.pin = pin_at(i);
                     row.serial = serial;
@@ -423,7 +425,7 @@ impl RenderState {
             runs_changed,
             || captured.iter().any(|row| row.has_placeholders),
         );
-        if let Some(sel) = &s.selection {
+        if let Some(sel) = &selection {
             any_dirty |= self.update_selection(&s.pages, sel, redraw, any_dirty);
         }
 
