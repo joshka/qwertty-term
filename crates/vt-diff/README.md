@@ -67,6 +67,11 @@ Five areas go beyond what is on the screen:
 - `settings` and `screens` are state that a program cannot see directly, such as tab stops, margins,
   the saved cursor and the screen that is not showing. They come from the 1.1 binary snapshot.
 
+Five areas compare the formatter. `format-plain`, `format-vt` and `format-html` are the whole screen,
+trimmed. `format-options` is each of them untrimmed, unwrapped, and for three selections that depend
+on the cursor, one of them a block dragged backwards. `format-extras` is the escape sequences with
+every extra, which restore state such as modes, tab stops, margins and charsets.
+
 Text is compared byte for byte, and bytes that are not UTF-8 are shown as `\xff`. Title reports are
 turned on in both engines; they are off by default.
 
@@ -82,7 +87,7 @@ all boundaries or one.
 
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 14 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in 22 ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 

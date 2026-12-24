@@ -11,6 +11,7 @@
 #[cfg(feature = "reference")]
 pub mod encoders;
 mod esc;
+mod format;
 mod input;
 pub use esc::{decode_escaped_stream, encode_escaped_stream};
 

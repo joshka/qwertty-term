@@ -211,9 +211,13 @@ pub type GhosttyKittyGraphicsPlacementIterator = *mut c_void;
 
 /// `GhosttyFormatterOption` (formatter.h) — keys for `ghostty_formatter_set`.
 pub const GHOSTTY_FORMATTER_OPT_EMIT: c_int = 1;
+pub const GHOSTTY_FORMATTER_OPT_UNWRAP: c_int = 2;
 pub const GHOSTTY_FORMATTER_OPT_TRIM: c_int = 3;
+/// `const GhosttySelection *`.
+pub const GHOSTTY_FORMATTER_OPT_SELECTION: c_int = 4;
 /// Bit flags for the terminal state emitted besides the grid (`uint32_t *`). Defaults to all.
 pub const GHOSTTY_FORMATTER_OPT_EXTRAS: c_int = 5;
+pub const GHOSTTY_FORMATTER_EXTRAS_ALL: u32 = 0xfff;
 
 /// Opaque `struct GhosttyTerminalImpl` behind `GhosttyTerminal`.
 #[repr(C)]

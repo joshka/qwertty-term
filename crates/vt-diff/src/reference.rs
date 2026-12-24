@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::ffi::c_void;
 
 use crate::case::{Case, Engine, Step, WriteStop};
-use crate::esc::escape_invalid_utf8;
 use crate::ffi;
+use crate::format::{self, Call, Emit};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, ImageValues, Update, UpdateLog};
 use crate::state::{
@@ -366,19 +366,18 @@ impl ReferenceTerminal {
     /// trailing whitespace is trimmed from non-blank lines, but trailing
     /// blank lines for empty grid rows may be present.
     pub fn raw_text(&self) -> String {
-        lossy(self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN))
+        lossy(self.format(&Call::new(Emit::Plain)))
     }
 
     /// Styled dump of the active screen via the libghostty-vt **VT** formatter:
     /// the screen re-emitted as VT sequences INCLUDING SGR attributes. Mirror of
     /// [`RustTerminal::formatter_vt_text`](crate::RustTerminal::formatter_vt_text).
     pub fn raw_text_vt(&self) -> String {
-        lossy(self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_VT))
+        lossy(self.format(&Call::new(Emit::Vt)))
     }
 
-    /// Run the libghostty-vt terminal formatter with the given emit format
-    /// (`trim = true`) and return its output.
-    fn format_with_emit(&self, emit: std::ffi::c_int) -> Vec<u8> {
+    /// Run the libghostty-vt terminal formatter and return its output.
+    fn format(&self, call: &Call) -> Vec<u8> {
         let mut formatter: ffi::GhosttyFormatter = std::ptr::null_mut();
         // SAFETY: handle is valid and outlives the formatter (freed below).
         let result = unsafe {
@@ -390,20 +389,43 @@ impl ReferenceTerminal {
             "ghostty_formatter_terminal_new failed: {result}"
         );
 
-        let trim = true;
-        let extras: u32 = 0;
+        let emit = match call.emit {
+            Emit::Plain => ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN,
+            Emit::Vt => ffi::GHOSTTY_FORMATTER_FORMAT_VT,
+            Emit::Html => ffi::GHOSTTY_FORMATTER_FORMAT_HTML,
+        };
+        let extras = if call.extras {
+            ffi::GHOSTTY_FORMATTER_EXTRAS_ALL
+        } else {
+            0
+        };
+        let selection = call.select.map(|select| ffi::GhosttySelection {
+            start: self.grid_ref(select.start.0, select.start.1),
+            end: self.grid_ref(select.end.0, select.end.1),
+            rectangle: select.rectangle,
+        });
         for (option, value) in [
             (
                 ffi::GHOSTTY_FORMATTER_OPT_EMIT,
-                &raw const emit as *const c_void,
+                (&raw const emit).cast::<c_void>(),
+            ),
+            (
+                ffi::GHOSTTY_FORMATTER_OPT_UNWRAP,
+                (&raw const call.unwrap).cast(),
             ),
             (
                 ffi::GHOSTTY_FORMATTER_OPT_TRIM,
-                &raw const trim as *const c_void,
+                (&raw const call.trim).cast(),
+            ),
+            (
+                ffi::GHOSTTY_FORMATTER_OPT_SELECTION,
+                selection
+                    .as_ref()
+                    .map_or(std::ptr::null(), |s| std::ptr::from_ref(s).cast()),
             ),
             (
                 ffi::GHOSTTY_FORMATTER_OPT_EXTRAS,
-                &raw const extras as *const c_void,
+                (&raw const extras).cast(),
             ),
         ] {
             // SAFETY: formatter is valid; each value has the type its option reads.
@@ -667,19 +689,12 @@ impl ReferenceTerminal {
         state.set(Aspect::Reply, reply_text(self.output()));
         state.set(Aspect::Events, self.heard.events.as_str());
         state.set(Aspect::Images, self.images_text());
-        let formatted = |emit| self.format_with_emit(emit);
-        state.set(
-            Aspect::Plain,
-            escape_invalid_utf8(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN)),
-        );
-        state.set(
-            Aspect::Vt,
-            crate::encode_escaped_stream(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_VT))
-                .replace("\\n", "\n"),
-        );
-        state.set(
-            Aspect::Html,
-            escape_invalid_utf8(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_HTML)),
+        let cursor = self.cursor();
+        format::capture(
+            &mut state,
+            (cols, total),
+            (usize::from(cursor.col), usize::from(cursor.row)),
+            |call| self.format(call),
         );
         state
     }

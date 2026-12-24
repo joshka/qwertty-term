@@ -17,7 +17,7 @@ use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
 use crate::case::{Case, Engine, Step, WriteStop};
-use crate::esc::escape_invalid_utf8;
+use crate::format::{self, Call, Emit};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, Update, UpdateLog};
 use crate::state::{
@@ -173,12 +173,39 @@ impl RustTerminal {
         &self.stream.handler.terminal
     }
 
-    /// The formatter's exact output, which need not be UTF-8.
-    fn format_bytes(&self, opts: &qwertty_term_vt::formatter::Options) -> Vec<u8> {
-        use qwertty_term_vt::formatter::{Output, TerminalExtra, TerminalFormatter};
+    /// Run the formatter and return its exact output, which need not be UTF-8.
+    fn format(&self, call: &Call) -> Vec<u8> {
+        use qwertty_term_vt::formatter::{
+            Content, Format, FormatOpt, Options, Output, TerminalExtra, TerminalFormatter,
+        };
+        use qwertty_term_vt::point::{Coordinate, Point, Tag};
+        use qwertty_term_vt::screen::selection::Selection;
+        let opts = Options {
+            emit: FormatOpt(match call.emit {
+                Emit::Plain => Format::Plain,
+                Emit::Vt => Format::Vt,
+                Emit::Html => Format::Html,
+            }),
+            trim: call.trim,
+            unwrap: call.unwrap,
+            ..Options::default()
+        };
         let mut out = Output::new();
-        let mut formatter = TerminalFormatter::new(self.terminal(), opts);
-        formatter.extra = TerminalExtra::none();
+        let mut formatter = TerminalFormatter::new(self.terminal(), &opts);
+        formatter.extra = if call.extras {
+            TerminalExtra::all()
+        } else {
+            TerminalExtra::none()
+        };
+        if let Some(select) = call.select {
+            let pin = |(x, y): (usize, usize)| {
+                let at = Point::new(Tag::Screen, Coordinate::new(x as u16, y as u32));
+                let pages = &self.terminal().screen().pages;
+                pages.pin(at).expect("a cell on the screen")
+            };
+            let (start, end) = (pin(select.start), pin(select.end));
+            formatter.content = Content::Selection(Selection::init(start, end, select.rectangle));
+        }
         formatter.format(&mut out);
         out.into_bytes()
     }
@@ -300,7 +327,6 @@ impl RustTerminal {
 
     /// Capture every aspect of the terminal's state.
     pub fn state(&mut self) -> State {
-        use qwertty_term_vt::formatter::Options;
         use qwertty_term_vt::inspect::screen_rows;
         use qwertty_term_vt::modes::mode_from_int;
         use qwertty_term_vt::terminal::ScreenKey;
@@ -395,18 +421,12 @@ impl RustTerminal {
         state.set(Aspect::Reply, reply_text(&heard.replies));
         state.set(Aspect::Events, heard.events.as_str());
         state.set(Aspect::Images, self.images_text());
-        let formatted = |opts: &Options| self.format_bytes(opts);
-        state.set(
-            Aspect::Plain,
-            escape_invalid_utf8(&formatted(&Options::plain())),
-        );
-        state.set(
-            Aspect::Vt,
-            crate::encode_escaped_stream(&formatted(&Options::vt())).replace("\\n", "\n"),
-        );
-        state.set(
-            Aspect::Html,
-            escape_invalid_utf8(&formatted(&Options::html())),
+        let cursor = self.cursor();
+        format::capture(
+            &mut state,
+            (usize::from(t.cols), t.screen().pages.total_rows()),
+            (usize::from(cursor.col), usize::from(cursor.row)),
+            |call| self.format(call),
         );
         state
     }

@@ -56,7 +56,7 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with two more for the parser, in about two minutes.
+with two more for the parser and eight for the formatter, in under two minutes.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -75,19 +75,18 @@ already fixed by `protocols`.
 
 ## Differences now
 
-Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`). Every other area is
-0. Neither area changes what is drawn:
+None, in any area, in 34,249 cases. `output` and `core` fixed the last two, `dirty` and `row-ids`.
 
-- `dirty`: nearly all are the redraw hint 1.1.0 gives for rows with image placeholders. A few clears
-  of blank rows mark one row fewer.
-- `row-ids`: after a resize with an open hyperlink, 1.1.0 gives every row a new identity and this
-  engine gives one only to some.
+The formatter is now also compared untrimmed, unwrapped, with three selections per case, and with
+every extra. Nothing differs there either.
 
 ## Next
 
-1. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
+1. Selections and overscan in the render state.
 2. Snapshots through `State::decode` and `State::capture`.
-3. Speed, once other lanes have stopped building.
+3. Viewport scrolling, tracked pins, scrollback limits changed at run time, and options that are off
+   by default.
+4. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
 

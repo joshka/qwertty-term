@@ -5,8 +5,8 @@ Usage: vt_diff_mutations.py [mutation]...
 
 A comparison that finds no differences only means something if it would find them. This copies the
 sources to target/mutations, adds every mutation behind an environment variable, builds once, and
-runs the reference suite for each. It fails if a mutation goes unnoticed, or if the suite fails with
-none. Takes about two minutes after the first build.
+runs the reference suite for each, quick tests first. It fails if a mutation goes unnoticed, or if
+the suite fails with none. Takes under two minutes after the first build.
 """
 
 import os
@@ -101,7 +101,52 @@ MUTATIONS = {
         "pub fn encode(event: &KeyEvent, opts: &Options) -> Vec<u8> {"
         " if event.utf8.chars().any(|c| c as u32 > 0xffff) && MUTATED { return vec![]; }",
     ),
+    "copy-loses-first-wide": (
+        VT + "formatter.rs",
+        "Wide::SpacerTail => start_x - 1,",
+        "Wide::SpacerTail => if MUTATED { start_x } else { start_x - 1 },",
+    ),
+    "copy-loses-last-wide": (
+        VT + "formatter.rs",
+        "if opts.unwrap && !rectangle && (*br",
+        "if !MUTATED && opts.unwrap && !rectangle && (*br",
+    ),
+    "restore-loses-right-charset": (
+        VT + "formatter.rs",
+        'Slots::G3 => b"\\x1b|",',
+        'Slots::G3 if MUTATED => b"", Slots::G3 => b"\\x1b|",',
+    ),
+    "restore-loses-margin-wrap": (
+        VT + "formatter.rs",
+        "if t.screen().cursor.x <= region.right {",
+        "if t.screen().cursor.x <= region.right && !MUTATED {",
+    ),
+    "restore-loses-wide-wrap": (
+        VT + "formatter.rs",
+        "let start_x = cursor.x - CellCountInt::from(is_tail);",
+        "let start_x = cursor.x - CellCountInt::from(is_tail && !MUTATED);",
+    ),
+    "restore-ignores-origin": (
+        VT + "formatter.rs",
+        "screen.cursor_origin = (region.left, region.top);",
+        "if !MUTATED { screen.cursor_origin = (region.left, region.top); }",
+    ),
+    "restore-loses-key-mode": (
+        VT + "formatter.rs",
+        "if extra.keyboard && t.flags.modify_other_keys_2 {",
+        "if extra.keyboard && t.flags.modify_other_keys_2 && !MUTATED {",
+    ),
+    "restore-loses-protection": (
+        VT + "formatter.rs",
+        "if self.extra.protection && cursor.protected {",
+        "if self.extra.protection && cursor.protected && !MUTATED {",
+    ),
 }
+
+TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
+
+# Most of the suite's time.
+SLOW = ["generated_base", "generated_wide", "fuzz_inputs_all"]
 
 SWITCH = """
 /// Whether this run is to break the code in the way `name` says.
@@ -128,17 +173,19 @@ def prepare() -> None:
         file.write_text(text.replace(old, new.replace("MUTATED", ON % name)))
 
 
-def run(name: str) -> tuple[str, bool, list[str]]:
-    """Run the suite with one mutation. Returns its name, whether it passed and what failed."""
-    result = subprocess.run(
-        ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference", "--no-fail-fast"],
-        cwd=COPY,
-        env={**os.environ, "MUTATION": name},
-        capture_output=True,
-        text=True,
-    )
-    failed = re.findall(r"^test (\S+) \.\.\. FAILED", result.stdout, re.M)
-    return name, result.returncode == 0, failed
+def run(name: str, *args: str) -> tuple[bool, list[str]]:
+    """Run the suite with one mutation. Returns whether it passed, and what failed."""
+    result = subprocess.run([*TEST, "--no-fail-fast", "--", *args], cwd=COPY,
+                            env={**os.environ, "MUTATION": name}, capture_output=True, text=True)
+    return result.returncode == 0, re.findall(r"^test (\S+) \.\.\. FAILED", result.stdout, re.M)
+
+
+def check(name: str) -> tuple[str, bool, list[str]]:
+    """Try the quick tests, then the whole suite if they pass."""
+    passed, failed = run(name, *(arg for test in SLOW for arg in ("--skip", test)))
+    if passed:
+        passed, failed = run(name)
+    return name, passed, failed
 
 
 def main() -> None:
@@ -146,16 +193,15 @@ def main() -> None:
     if unknown := set(names) - set(MUTATIONS):
         sys.exit(f"unknown mutation: {', '.join(sorted(unknown))}")
     prepare()
-    build = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference", "--no-run"]
-    subprocess.run(build, cwd=COPY, check=True, stderr=subprocess.DEVNULL)
-    _, passed, failed = run("")
+    subprocess.run([*TEST, "--no-run"], cwd=COPY, check=True, stderr=subprocess.DEVNULL)
+    passed, failed = run("")
     if not passed:
         sys.exit(f"the suite fails without a mutation: {', '.join(failed) or 'see cargo test'}")
     missed = 0
     with ThreadPoolExecutor(2) as pool:
-        for name, passed, failed in pool.map(run, names):
+        for name, passed, failed in pool.map(check, names):
             missed += passed
-            print(f"{'MISSED' if passed else 'caught'}  {name:<26} {', '.join(failed)}", flush=True)
+            print(f"{'MISSED' if passed else 'caught'}  {name:<28} {', '.join(failed)}", flush=True)
     print(f"{len(names) - missed} of {len(names)} caught")
     sys.exit(missed > 0)
 

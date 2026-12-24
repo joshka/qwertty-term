@@ -77,6 +77,10 @@ aspects! {
     Vt = "format-vt", "output";
     /// Formatter output as HTML.
     Html = "format-html", "output";
+    /// Formatter output untrimmed, unwrapped, and for some selections, in every format.
+    Options = "format-options", "output";
+    /// Formatter output as escape sequences that also restore the terminal's other state.
+    Extras = "format-extras", "output";
 }
 
 impl fmt::Display for Aspect {
