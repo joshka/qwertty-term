@@ -337,6 +337,8 @@ struct Surface {
     /// renderer via `FrameOptions.hovered_cell`, which underlines every cell of
     /// a hovered link.
     hovered_cell: Option<(usize, usize)>,
+    /// Whether OSC 8 links work (`link-osc8`).
+    link_osc8: bool,
     /// This pane's selection-gesture state machine (click counting, word/line
     /// behaviors, drag threshold, autoscroll) — port of upstream
     /// `SelectionGesture.zig`. See [`crate::gesture`].
@@ -1046,6 +1048,7 @@ impl Surface {
         let opts = FrameOptions {
             focused,
             hovered_cell: self.hovered_cell,
+            osc8_links: self.link_osc8,
             force_full_rebuild,
             ..FrameOptions::default()
         };
@@ -1920,6 +1923,8 @@ pub struct ControllerState {
     middle_click_action: crate::config::MiddleClickAction,
     /// Paste-protection settings (`clipboard-paste-protection` + `-bracketed-safe`).
     paste_protection: crate::paste::PasteProtection,
+    /// Whether OSC 8 links work (`link-osc8`).
+    link_osc8: bool,
     /// Whether programs may write to the clipboard (`clipboard-write`).
     clipboard_write: crate::osc52::ClipboardWrite,
     /// Whether the `clipboard-write = "ask"` alert is open. Writes made meanwhile are dropped, so
@@ -2209,15 +2214,17 @@ fn resolve_colors(
 /// The URL at viewport cell `(col, row)` in `snap` (R7 slice 3): the OSC8
 /// hyperlink URI if the cell carries one, otherwise a regex-detected URL on
 /// that row that covers the column. `None` if the cell isn't over a link.
+/// Without `osc8`, the OSC 8 hyperlink is ignored.
 fn url_at_cell(
     snap: &qwertty_term_vt::snapshot::SnapshotWindow,
     col: usize,
     row: usize,
+    osc8: bool,
 ) -> Option<String> {
     use qwertty_term_vt::page::hyperlink::LinkKey;
     let cells = &snap.window.get(row)?.cells;
     // OSC8 link: the cell carries the URI directly (via its `LinkKey`).
-    if let Some(key) = &cells.get(col)?.link {
+    if let Some(key) = cells.get(col)?.link.as_ref().filter(|_| osc8) {
         let uri = match key {
             LinkKey::Implicit(_, uri) | LinkKey::Explicit(_, uri) => uri,
         };
@@ -2311,6 +2318,7 @@ impl Controller {
             focus_follows_mouse: config.focus_follows_mouse,
             middle_click_action: config.middle_click_action(),
             paste_protection: config.paste_protection(),
+            link_osc8: config.link_osc8,
             clipboard_write: config.clipboard_write(),
             clipboard_alert_open: false,
             recorded_clipboard: None,
@@ -4536,6 +4544,7 @@ impl Controller {
         let mut state = self.0.borrow_mut();
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
+        state.link_osc8 = config.link_osc8;
         state.clipboard_write = config.clipboard_write();
         state.paste_protection = config.paste_protection();
         state.scroll_multiplier = crate::scroll::ScrollMultiplier {
@@ -4599,6 +4608,7 @@ impl Controller {
         for tab in state.tabs.values_mut() {
             for surface in tab.surfaces.values_mut() {
                 surface.selection_colors = selection_colors;
+                surface.link_osc8 = config.link_osc8;
                 surface.metric_modifiers = metric_modifiers.clone();
                 {
                     let (mut engine, _recovered) = lock_or_recover(&surface.engine);
@@ -5403,7 +5413,7 @@ impl Controller {
             let url = {
                 let engine = s.engine();
                 let snap = engine.snapshot_window(s.scrollback_offset);
-                url_at_cell(&snap, col, row)
+                url_at_cell(&snap, col, row, s.link_osc8)
             };
             if let Some(url) = url {
                 // An alert can swallow the button's release, and it runs its own event loop, which
@@ -6609,6 +6619,7 @@ impl Controller {
             dim_fill,
             mods,
             word_boundaries,
+            link_osc8,
             vt_toggles,
         ) = {
             let s = self.0.borrow();
@@ -6621,6 +6632,7 @@ impl Controller {
                 s.unfocused_dim_fill,
                 s.metric_modifiers.clone(),
                 s.word_boundaries.clone(),
+                s.link_osc8,
                 VtToggles {
                     title_report: s.title_report,
                     enquiry_response: s.enquiry_response.clone(),
@@ -6688,6 +6700,7 @@ impl Controller {
             last_mouse_cell: None,
             mouse_button_down: false,
             hovered_cell: None,
+            link_osc8,
             gesture: crate::gesture::SelectionGesture::new(),
             word_boundaries,
             selection_colors,
@@ -12351,7 +12364,7 @@ impl AppDelegate {
             original,
             b"\x1b[2J\x1b[H\x1b]8;;example:target\x1b\\link\x1b]8;;\x1b\\",
         );
-        for super_ in [false, true] {
+        let click = |super_| {
             use qwertty_term_input::mouse::{Action, Button};
             let mods = qwertty_term_input::key_mods::Mods {
                 super_,
@@ -12369,12 +12382,29 @@ impl AppDelegate {
                     Some(pressed),
                 );
             }
-        }
+        };
+        click(false);
+        click(true);
         let links = controller.recorded_links();
         if links != ["example:target"] {
             fail(format!(
                 "cmd+click should reach the link check once; got {links:?}"
             ));
+        }
+        // Reloading the config turns OSC 8 links off and on.
+        for (link_osc8, expected) in [(false, 1), (true, 2)] {
+            controller.apply_config(&crate::config::Config {
+                link_osc8,
+                ..Default::default()
+            });
+            click(true);
+            let count = controller.recorded_links().len();
+            if count != expected {
+                fail(format!(
+                    "with link-osc8 = {link_osc8}, {count} clicks reached the link check, \
+                     expected {expected}"
+                ));
+            }
         }
 
         println!(
@@ -13162,11 +13192,11 @@ mod tests {
 
         // OSC8 cells (col 0-1) resolve to the OSC8 URI (not the visible text).
         assert_eq!(
-            url_at_cell(&snap, 0, 0).as_deref(),
+            url_at_cell(&snap, 0, 0, true).as_deref(),
             Some("https://osc8.test")
         );
         assert_eq!(
-            url_at_cell(&snap, 1, 0).as_deref(),
+            url_at_cell(&snap, 1, 0, true).as_deref(),
             Some("https://osc8.test")
         );
 
@@ -13174,12 +13204,19 @@ mod tests {
         // resolves to the detected URL span text.
         let http_col = 3 + "http:".len(); // a column inside "http://x.io"
         assert_eq!(
-            url_at_cell(&snap, http_col, 0).as_deref(),
+            url_at_cell(&snap, http_col, 0, true).as_deref(),
             Some("http://x.io")
         );
 
         // The separating space (col 2) is over neither link.
-        assert_eq!(url_at_cell(&snap, 2, 0), None);
+        assert_eq!(url_at_cell(&snap, 2, 0, true), None);
+
+        // With `link-osc8 = false` only the detected URL is left.
+        assert_eq!(url_at_cell(&snap, 0, 0, false), None);
+        assert_eq!(
+            url_at_cell(&snap, http_col, 0, false).as_deref(),
+            Some("http://x.io")
+        );
     }
 
     #[test]

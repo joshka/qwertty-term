@@ -198,7 +198,8 @@ elsewhere):
       dirty-equality-proven. Follow-up perf note in #19: `Image.data`→`Arc` for copy-free)
 - [x] Link detection + hover underline + cmd-click open (R7 COMPLETE, T2): OSC8 hyperlinks
       **and** regex-detected URLs underline on hover; cmd(super)+click opens via `open`
-      (#181/#184/#189 OSC8, #194/#210 regex, #220 click). Deferred: `link-url` config key
+      (#181/#184/#189 OSC8, #194/#210 regex, #220 click). `link-osc8` turns OSC8 links off,
+      also on reload. Deferred: `link-url` config key
       (T3 wiring) + `link-previews` (hover-preview popups) — separate features, not started
 - [x] **OpenGL backend (GL 4.3 core, Linux)** — `impl GpuBackend for OpenGL`
       (`opengl/mod.rs:363`), upstream GLSL vendored verbatim, driving the same generic
