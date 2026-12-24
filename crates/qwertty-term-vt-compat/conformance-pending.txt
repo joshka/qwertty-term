@@ -38,25 +38,7 @@ paste::tests::nothing_to_paste_and_failures_write_nothing
 paste::tests::refused_writes_fail_the_paste_even_if_ignored
 paste::tests::text_paste_follows_bracketed_paste_mode
 registered_source_replaces_the_platform_default
-render::tests::bulk_cursor_matches_individual_getters
-render::tests::cell_get_multi_matches_scalar_getters
-render::tests::cells_raw_matches_cell_iteration_and_outlives_the_row
-render::tests::dirty_decodes_after_set_dirty_then_update
-render::tests::graphemes_buf_rejects_short_buffer
-render::tests::graphemes_utf8_replaces_the_buffer
-render::tests::image_iteration_is_empty_without_a_cell_size
-render::tests::image_iteration_reports_a_fixed_placement
-render::tests::image_iteration_reports_a_virtual_placement
-render::tests::image_iteration_reports_the_source_rectangle
-render::tests::image_iteration_stays_exhausted
 render::tests::image_iterator_allocation_failure_is_reported
-render::tests::image_iterator_uses_its_allocator
-render::tests::image_layer_follows_the_z_index
-render::tests::image_placements_follow_scrolling_and_track_changes
-render::tests::next_dirty_follows_global_and_row_dirty_state
-render::tests::overscan_captures_only_rows_that_exist
-render::tests::overscan_request_defaults_to_none_and_round_trips
-render::tests::row_ids_follow_rows_as_the_viewport_scrolls
 replacing_and_freeing_original_rejects_new_terminal
 search::tests::alternate_screen_results_are_separate
 search::tests::feeding_and_ticking_finds_matches
@@ -88,16 +70,6 @@ src/osc.rs - osc::CommandType::ChangeWindowTitle
 src/osc.rs - osc::Parser<'alloc>::end
 src/osc.rs - osc::keys::super::Parser<'alloc>::set_unknown_max_bytes
 src/paste.rs - paste
-src/render.rs - render::ImageIterator
-src/render.rs - render::RenderState
-src/render.rs - render::RenderState #2
-src/render.rs - render::RenderState #3
-src/render.rs - render::RenderState #4
-src/render.rs - render::RenderState #5
-src/render.rs - render::RenderState #6
-src/render.rs - render::RenderState #7
-src/render.rs - render::RenderState #8
-src/render.rs - render::RenderState #9
 src/search.rs - search
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
 terminal::tests::default_cursor_reset_uses_configured_style_and_blink

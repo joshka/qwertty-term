@@ -6,27 +6,44 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 
 ## Finished
 
-- The full API compiles. 79 of the C library's 211 functions work: terminal create, write, resize,
-  scroll, colors, modes and state; key and mouse encoding; reports, styles, cells and `sys` hooks.
-  The rest return `Error::Unsupported`.
-- Betamax compiles against it with no source changes. Its `exp/libghostty-1.0` branch used an older
-  libghostty-rs, so it first had to move to the 1.1 API. That is a separate local commit, and it
-  passes Betamax's tests on the real 1.1.0 library.
+- Betamax draws frames with this crate. Its whole test suite passes except
+  `color_scheme_query_reports_the_theme_brightness`, which needs the next `stream` change.
+- 147 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
+  references, selections, key and mouse encoding, reports, styles, cells and `sys` hooks. The rest
+  return `Error::Unsupported`.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all of them. Here 137 of 188 fail so far. They are listed in
-  `conformance-pending.txt`, and that list only shrinks.
+  real library passes all 188. Here 105 pass. The others are in `conformance-pending.txt`, and that
+  list only shrinks.
 
 ## Next
 
-1. Callbacks, once `stream` lands `Effects`.
-2. Render state, once `output` lands it. Betamax can draw a frame after that.
-3. Image placements and pixels, once `graphics` lands.
-4. The functions Betamax does not call: formatter, selection, search, snapshot, paste, OSC and SGR
-   parsers.
+1. Formatter, paste, SGR and OSC parsers, continuation, snapshot, and selection gestures.
+2. Search, once `output` lands it.
+3. Program status, the terminal name, checksum reports and limits on unknown sequences, once
+   `stream` lands them. Clipboard, drag and compression come last, as the plan says.
+4. Four copied tests fail because the engine turns OSC text that is not UTF-8 into U+FFFD.
+   `protocols` knows.
+
+## Changes Betamax needs
+
+These belong to Betamax's own move to 1.1. libghostty-rs at `2ebb50de` needs exactly the same ones:
+the same source passes Betamax's tests on the real 1.1.0 library. They are in local commit
+`c07fb40b` of the Betamax repository, not pushed, based on `exp/libghostty-1.0`.
+
+- Callbacks are traits on one value. Replace `on_pty_write`, `on_size`, `on_device_attributes`,
+  `on_color_scheme`, `on_render_hold` and `on_title_changed` closures with a struct that implements
+  `OnPtyWrite` and so on, then call `register_effects(value)?.with_on_pty_write()?` and the rest once.
+- Title capture was installed later than the other callbacks. Registering again would replace them
+  all, so it is always registered and has an `enabled` flag.
+- `Terminal<'static, 'static>` has one lifetime: `Terminal<'_>`.
+- `terminal.cursor_style()` is now `cursor_visual_style()`.
+
+After that, switching engines is one line:
+`libghostty-vt = { package = "qwertty-term-vt-compat", ... }`, without the `[patch.crates-io]` entry.
 
 ## Blocking
 
-Nothing outside this effort. Drawing a frame waits for `output`.
+Nothing outside this effort.
 
 ## Decisions to justify
 
@@ -47,3 +64,13 @@ Nothing outside this effort. Drawing a frame waits for `output`.
   are missing. The conformance script runs them.
 - **Win32 key input is not supported**, because `qwertty-term-input` does not have it. Turning it on
   returns an error.
+- **Image and row iterators copy their placements** when they are filled. The C library hands out
+  pointers that a later update invalidates.
+- **Image order.** The C library lists images in hash table order, which it does not specify. Ours
+  differs.
+- **The log hook is stored but never called**, because the engine writes no log messages.
+- **`ImageStorage::temporary_directory` and `raw_pin`** are small additions to the engine for this
+  crate. Grid references hold a page pointer, as in C, so the engine needs a way to make one.
+- **UTF-8 mouse reports for a cell at 0xD7DF to 0xDFDE are dropped.** Those values are not
+  codepoints. 1.1.0 treats them as unreachable, which stops the process or is undefined.
+- **Queues for embedders that poll are emptied after each write**, as nothing here reads them.
