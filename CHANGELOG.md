@@ -41,6 +41,96 @@ additive.
     `screen.pages.pin(point)`, and pass `Selection::init(tl, br, false)`.
   - `qwertty-term-vt`: title reports (`CSI 21 t`) are off by default. Call
     `TerminalHandler::set_title_reporting(true)` to answer them.
+  - `qwertty-term-vt`, OSC: text from a program is now bytes, because it need
+    not be UTF-8. Use `String::from_utf8_lossy(&value)` where you need a `str`.
+    - `osc::Command`: `ChangeWindowTitle`, `ChangeWindowIcon`, `ReportPwd`,
+      `HyperlinkStart`, `ShowDesktopNotification`, `MouseShape`, and the
+      `Conemu*` variants that hold text, including
+      `ConemuChangeTabTitle::Value`.
+    - `SemanticPrompt::options_unvalidated` and its `aid`, `cmdline`,
+      `cmdline_url` and `err` methods, and both fields of `KittyDndProtocol`.
+    - `Command::ContextSignal(ContextSignal)` is now
+      `Command::HierarchicalContext(HierarchicalContext)`. Its `metadata` is
+      bytes, and its text methods return an `UnescapedString`, which you can
+      compare with a `str` or turn into one with `to_string()`.
+    - `Command::ClipboardContents` has a `terminator` field. Add `..` to the
+      pattern, or end your reply with that terminator.
+  - `qwertty-term-vt`, `stream::Handler`: if you implement these methods, change
+    their signatures. `report_pwd`, `show_desktop_notification` and
+    `start_hyperlink` take `&[u8]` instead of `&str`, and `clipboard` has a third
+    argument, `terminator: osc::Terminator`.
+  - `qwertty-term-vt`, APC and DCS: `apc::Command::KittyRaw` and `GlyphRaw` are
+    now `Kitty` and `Glyph`, which hold the parsed command instead of bytes.
+    `dcs::Command::TmuxRaw(TmuxEvent)` is now `Tmux(tmux::Notification)`. Match
+    `Notification::Enter` and `Notification::Exit` instead of the `TmuxEvent`
+    variants.
+  - `qwertty-term-vt`, Kitty images:
+    - `ImageStorage::add_image` and `add_placement` take the screen's
+      `&mut PageList` as a new first argument, and `add_placement` returns a
+      `Result`.
+    - `Screen::kitty_images_dirty` is gone, and `ImageStorage::dirty` is a `u64`
+      that changes with the images instead of a `bool`. Keep the last value of
+      `screen.kitty_images.dirty` and compare it, instead of clearing a flag.
+    - `Limits` is no longer `Copy`, and `LoadingImage::init` takes `&Limits`.
+      Clone it to keep a second one.
+    - `RenderImagePlacement::grid_col` is an `i32`, and negative if the image
+      starts left of the grid.
+    - `command::Control::Delete` holds a `DeleteCommand`. Read the old value
+      from its `action`. `Delete::AnimationFrames` holds an `AnimationFrames`
+      instead of a `bool`. Read the `bool` from its `delete`.
+    - `command::AnimationFrameComposition`: `frame` and `edit_frame` are replaced
+      by `dest_frame` (the `c` key) and `source_frame` (the `r` key). `gap_ms` is
+      an `i32` in `AnimationControl` and `AnimationFrameLoading`.
+  - `qwertty-term-vt`, search: `PageListSearch::feed` takes the `&PageList` to
+    search, and `ViewportSearch::update` takes `&PageList` instead of
+    `&mut PageList`.
+  - `qwertty-term-vt`, colors: `DynamicPalette` is no longer `Copy`, and `new` is
+    no longer `const`. Clone it instead. Its `original` is an `OriginalPalette`,
+    which derefs to a `Palette`.
+  - `qwertty-term-vt`, tmux: `tmux::Variable::MouseAnyFlag` is gone. tmux
+    sets it when any mouse mode is on, so ask for `MouseStandardFlag`,
+    `MouseButtonFlag` and `MouseAllFlag` and check whether one is set.
+  - `qwertty-term-vt`, Unicode: `GraphemeBreakClass::IndicConjunctBreakLinker` is
+    split into `IndicConjunctBreakLinkerExtend` and
+    `IndicConjunctBreakLinkerOther`. `BreakState` has `AfterLinker` and
+    `ExtendedPictographicAfterLinker` instead of its two `IndicConjunctBreak*`
+    variants. Match both of the new classes, and pass a `BreakState` on without
+    looking inside it.
+  - `qwertty-term-vt`, page memory: `page::hash::hash_bytes(seed, bytes)` is gone.
+    Use `Wyhash::new(seed)`, `update(bytes)` and `finish()`.
+    `offset_map::OffsetHashMap` and `Map` have a third parameter, the maximum
+    load in percent. Write `OffsetHashMap<K, V, 80>`.
+- **Breaking:** these public structs have new fields. If you write one as a
+  literal, end it with `..Default::default()` where the type has a default, or
+  set the new fields.
+  - `qwertty-term-vt`: `terminal::Options`, `terminal::Flags`, `Terminal`,
+    `modes::ModeValues`, `screen::Resize`, `screen::cursor::CursorCopy`,
+    `page::Capacity`, and in `kitty`: `Image`, `LoadingImage`, `ImageStorage`,
+    `RenderImagePlacement`, `command::Response`, `command::Transmission`,
+    `command::AnimationFrameLoading`, `command::AnimationFrameComposition` and
+    `command::AnimationControl`.
+  - `qwertty-term-renderer`: `FrameOptions::force_full_rebuild`. Use `false`.
+  - `qwertty-term`: `Config` has seven new options.
+- **Breaking:** these public enums in `qwertty-term-vt` have new variants. Add a
+  `_` arm to a `match` that lists every variant: `osc::Command`, `apc::Command`,
+  `dcs::Decrqss`, `modes::Mode`, `stream::DeviceStatusReq`,
+  `stream::ModifyKeyFormat`, `stream::SizeReportStyle`,
+  `terminal::ScrollViewport`, `tmux::Notification`, `osc::ClipboardStatus`,
+  `kitty::image::Error`, `kitty::storage::Location`, `pagelist::IncreaseCapacity`,
+  `page::ReflowManagedError` and `page::IntegrityError`. The numbers behind the
+  variants of these enums, of `tmux::Variable` and of the two Unicode enums above
+  changed too, so don't store them.
+- **Breaking:** `qwertty-term-vt`: `Terminal`, `Screen`, `PageList` and the types
+  that hold one or point into one are no longer `UnwindSafe` or `RefUnwindSafe`.
+  The same goes for `Engine` in `qwertty-term` and `FfiSurface` in
+  `qwertty-term-ffi`. Wrap them in `std::panic::AssertUnwindSafe` to use them in
+  `catch_unwind`. `formatter::Content` is no longer `Send` or `Sync`, because it
+  can hold a selection. Build it on the thread that uses it.
+- **Breaking:** `qwertty-term`: `engine::pwd_path_from_osc7` takes bytes and the
+  local host name, and returns `None` for a path on another host. Pass
+  `(value.as_bytes(), host.as_bytes())`. `frame_dump::FrameDump::from_env` takes
+  the tab and surface IDs for its file names. `app::run` and `AppDelegate::new`
+  have a new `smoke_images` argument. Use `false`.
 
 ## [0.4.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.3.0...qwertty-term-v0.4.0) - 2026-07-15
 
