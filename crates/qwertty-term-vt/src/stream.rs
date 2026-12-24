@@ -17,22 +17,17 @@
 //! implement the terminal-modifying effects. `stream_terminal.Handler`
 //! becomes [`TerminalHandler`], the concrete impl over a [`Terminal`].
 //!
-//! Replies (DSR/DA/CPR/DECRQSS) are collected into a caller-drainable output
-//! queue on `TerminalHandler` (its `output` field), matching how the spike
-//! accumulated replies and how upstream surfaces them via a `writePty`
-//! effect callback. The differential harness compares screen text + cursor,
-//! so replies only need to be *collected*, not routed anywhere.
+//! By default, [`TerminalHandler`] collects replies and pending events for the
+//! app to drain. Embedders can install synchronous [`Effects`] callbacks with
+//! [`TerminalHandler::set_effects`] to observe each event at the byte where it
+//! occurs. For example, a render hold can capture the completed frame even
+//! when the same input buffer contains the start of the next frame.
 //!
-//! # Fast-path scalar/SIMD split (note only)
-//!
-//! Upstream's `nextSlice` has a SIMD `utf8DecodeUntilControlSeq` bulk path
-//! and hand-inlined `csi_entry`/`csi_param` fast paths that dispatch without
-//! going through `Parser.next`. Those are behavior-equivalent throughput
-//! optimizations (Phase-7 perf item per the rewrite prompt). This port
-//! implements only the scalar path: ground-state bytes go through the
-//! [`Utf8Decoder`]; non-ground bytes go through [`Parser::next`]; the CSI
-//! fast paths are omitted because `Parser::next` already produces identical
-//! actions.
+//! [`Stream::feed`] and [`Stream::feed_until`] share bulk text, CSI and
+//! control-string paths. [`Stream::next`] performs a single byte operation.
+
+mod boundary;
+pub use boundary::{Boundaries, EndReason, Introducer, Stop, StringEnd, StringKind, StringStart};
 
 use std::fmt::Write as _;
 
@@ -48,6 +43,9 @@ use crate::sgr;
 use crate::terminal::{SwitchScreenMode, Terminal};
 use crate::tmux::Notification;
 use crate::utf8_decoder::Utf8Decoder;
+
+mod effects;
+pub use effects::*;
 
 /// A device-status-report / device-attributes / DECRQSS reply, collected in
 /// order so a caller (or the pty layer) can drain them.
@@ -127,55 +125,36 @@ fn copy_bounded<T: Copy + Default, const N: usize>(src: &[T]) -> ([T; N], u8) {
     (arr, n as u8)
 }
 
-/// Length of the leading run of bytes that are all `< 0x80` (ASCII) and not
-/// ESC (`0x1B`) — i.e. bytes that decode to themselves as single-byte
-/// codepoints and don't break the ground-state run. Uses SWAR (SIMD-within-a-
-/// register) over `u64` words to find the first "interesting" byte 8 at a time,
-/// falling back to a byte scan for the head/tail. Scalar analogue of upstream's
-/// `simd.vt`/`indexOfInterestingCharacter` scan.
+/// C0 and decoded C1 occupy 0x00..=0x1f and 0x80..=0x9f (stream.zig:1445).
 #[inline]
-fn ascii_non_esc_run(input: &[u8]) -> usize {
-    const LANES: usize = 8;
-    // Broadcast masks: high bit of every byte, and 0x1B in every byte.
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    const ESC: u64 = 0x1B1B_1B1B_1B1B_1B1B;
-    const ONES: u64 = 0x0101_0101_0101_0101;
-
-    let n = input.len();
-    let mut i = 0;
-
-    // Word-at-a-time scan.
-    while i + LANES <= n {
-        // SAFETY: `i + LANES <= n`, so the 8 bytes at `i` are in bounds. Read
-        // unaligned (input may not be 8-aligned).
-        let word = u64::from_le_bytes(unsafe { *(input.as_ptr().add(i) as *const [u8; LANES]) });
-        // Any byte >= 0x80: high bit set directly.
-        let high = word & HIGH;
-        // Any byte == 0x1B: xor with the broadcast, then a byte is zero iff it
-        // matched. The classic "byte is zero" trick: (x - 1) & ~x & 0x80.
-        let x = word ^ ESC;
-        let esc = x.wrapping_sub(ONES) & !x & HIGH;
-        let interesting = high | esc;
-        if interesting != 0 {
-            // First interesting byte is at the lowest set 0x80 bit / 8.
-            return i + (interesting.trailing_zeros() as usize / 8);
-        }
-        i += LANES;
-    }
-
-    // Scalar tail.
-    while i < n {
-        let b = input[i];
-        if b >= 0x80 || b == 0x1B {
-            break;
-        }
-        i += 1;
-    }
-    i
+fn is_ground_control(cp: u32) -> bool {
+    cp & !0x9f == 0
 }
 
-/// True if `b` is a UTF-8 continuation byte (`10xxxxxx`).
-#[inline(always)]
+/// Scan printable ASCII runs or OSC payload bytes (which allow high bytes).
+/// Subtracting 0x20 sets the high bit of a C0 lane. A borrow may affect
+/// later lanes, but never the first match in little-endian order.
+#[inline]
+fn payload_len<const ASCII: bool>(input: &[u8]) -> usize {
+    let mut offset = 0;
+    for bytes in input.as_chunks::<8>().0 {
+        let word = u64::from_le_bytes(*bytes);
+        let low = word.wrapping_sub(0x2020_2020_2020_2020);
+        let stop = if ASCII { low | word } else { low & !word };
+        let mask = stop & 0x8080_8080_8080_8080;
+        if mask != 0 {
+            return offset + mask.trailing_zeros() as usize / 8;
+        }
+        offset += 8;
+    }
+    offset
+        + input[offset..]
+            .iter()
+            .take_while(|&&b| b >= 0x20 && (!ASCII || b < 0x80))
+            .count()
+}
+
+#[inline]
 fn is_cont(b: u8) -> bool {
     (b & 0xC0) == 0x80
 }
@@ -481,6 +460,18 @@ pub trait Handler {
         }
     }
 
+    /// A printable ASCII run borrowed directly from the input. Handlers
+    /// without a byte-oriented sink still receive ordinary print slices.
+    fn print_ascii(&mut self, bytes: &[u8]) {
+        let mut widened = [0; 256];
+        for chunk in bytes.chunks(widened.len()) {
+            for (cp, &byte) in widened.iter_mut().zip(chunk) {
+                *cp = u32::from(byte);
+            }
+            self.print_slice(&widened[..chunk.len()]);
+        }
+    }
+
     // ---- C0 / simple motion --------------------------------------------
     fn backspace(&mut self) {}
     fn carriage_return(&mut self) {}
@@ -663,6 +654,8 @@ pub trait Handler {
         }
     }
     fn apc_end(&mut self) {}
+    /// Discard the pending APC on CAN, SUB or an interrupting C1 control.
+    fn apc_cancel(&mut self) {}
 
     // ---- DCS ------------------------------------------------------------
     fn dcs_hook(&mut self, dcs: crate::parser::Dcs) {}
@@ -671,6 +664,7 @@ pub trait Handler {
 
     // ---- XTWINOPS size reports (CSI 14/16/18/21 t) ----------------------
     fn size_report(&mut self, style: SizeReportStyle) {}
+    fn resize_window(&mut self, request: ResizeWindow) {}
 
     // ---- XTMODKEYS (CSI > Pp ; Pv m) ------------------------------------
     fn modify_key_format(&mut self, format: ModifyKeyFormat) {}
@@ -805,8 +799,6 @@ pub struct Stream<H: Handler> {
     /// Scratch codepoint buffer for the decode-until-control-seq bulk path
     /// (`feed`). Sized like upstream's 4096-codepoint `cp_buf`.
     cp_buf: Box<[u32; CP_BUF_LEN]>,
-    /// Bytes consumed by the last [`Self::decode_until_control_seq`] scan.
-    scan_consumed: usize,
 }
 
 /// Bulk-decode codepoint buffer length (matches upstream's `cp_buf` in
@@ -824,23 +816,22 @@ impl<H: Handler> Stream<H> {
             osc: osc::Parser::with_allocator(),
             dcs: dcs::Handler::new(),
             cp_buf: Box::new([0u32; CP_BUF_LEN]),
-            scan_consumed: 0,
         }
     }
 
-    /// Feed a slice of bytes. Port of `nextSlice` (scalar path).
-    ///
-    /// The hot path is the ground-state decode-until-control-seq scan: while
-    /// the parser is in ground state and the UTF-8 decoder has no pending
-    /// bytes, this bulk-decodes a run of codepoints into a scratch buffer and
-    /// hands each printable run to `Handler::print_slice` in one call, instead
-    /// of stepping the parser byte-by-byte. Non-ground bytes and partial UTF-8
-    /// fall back to the per-byte `next` path. This mirrors upstream's
-    /// `nextSlice`/`nextSliceCapped` structure. The bulk decode is scalar (a
-    /// SWAR ASCII scan plus a well-formed multibyte fast path in
-    /// [`Self::decode_until_control_seq`]) rather than true SIMD, which remains
-    /// a deferred perf item; the CSI-param bulk fast path is landed.
+    /// Feed a slice of bytes. Printable ASCII borrows the input, while
+    /// multibyte text is decoded into a reusable buffer. Partial UTF-8
+    /// and VT sequences resume on the next call.
     pub fn feed(&mut self, input: &[u8]) {
+        self.feed_inner::<false>(input, Boundaries::empty());
+    }
+
+    /// Compile boundary tracking out of the ordinary feed path.
+    fn feed_inner<const UNTIL: bool>(
+        &mut self,
+        input: &[u8],
+        boundaries: Boundaries,
+    ) -> Option<Stop> {
         let mut offset = 0;
 
         while offset < input.len() {
@@ -848,7 +839,7 @@ impl<H: Handler> Stream<H> {
             // or run: process byte-at-a-time until the decoder is idle.
             while self.utf8.is_partial() {
                 if offset >= input.len() {
-                    return;
+                    return None;
                 }
                 self.next_utf8(input[offset]);
                 offset += 1;
@@ -858,7 +849,7 @@ impl<H: Handler> Stream<H> {
             // per-byte until we return to ground.
             while self.parser.state() != State::Ground {
                 if offset >= input.len() {
-                    return;
+                    return None;
                 }
 
                 // Fast path: "ESC [" is by far the most common escape prefix,
@@ -924,7 +915,7 @@ impl<H: Handler> Stream<H> {
                         continue;
                     }
                     if offset >= input.len() {
-                        return;
+                        return None;
                     }
                 }
 
@@ -939,41 +930,79 @@ impl<H: Handler> Stream<H> {
                 if self.parser.state() == State::SosPmApcString {
                     offset += self.consume_apc_string(&input[offset..]);
                     if offset >= input.len() {
-                        return;
+                        return None;
                     }
-                    // The next byte exits the string state; the per-byte path
-                    // below handles it (emitting apc_end as today).
+                    // For boundary requests, keep the terminating byte
+                    // on the common transition path below.
+                    if !UNTIL && matches!(input[offset], 0x1b | 0x9c) {
+                        if input[offset] == 0x1b {
+                            self.parser.clear();
+                            self.parser.set_state(State::Escape);
+                        } else {
+                            self.parser.set_state(State::Ground);
+                        }
+                        self.handler.apc_end();
+                        offset += 1;
+                        continue;
+                    }
                 }
 
-                self.next_non_utf8(input[offset]);
+                if self.parser.state() == State::OscString {
+                    // OSC carries raw UTF-8, including high bytes that resemble
+                    // C1 controls. Only a C0 requires the transition table.
+                    let len = payload_len::<false>(&input[offset..]);
+                    for &byte in &input[offset..offset + len] {
+                        self.osc.next(byte);
+                    }
+                    offset += len;
+                    if offset == input.len() {
+                        return None;
+                    }
+                }
+
+                let before = self.parser.state();
+                let byte = input[offset];
+                self.next_non_utf8(byte);
                 offset += 1;
+                if UNTIL
+                    && before != self.parser.state()
+                    && let Some(stop) =
+                        Stop::transition(boundaries, before, self.parser.state(), byte, offset)
+                {
+                    return Some(stop);
+                }
+            }
+
+            // Both inner loops have drained. This also catches CSI fast
+            // paths, including a final dropped for malformed parameters.
+            if UNTIL && boundaries.contains(Boundaries::GROUND) {
+                return Some(Stop::ground(offset));
             }
 
             if offset >= input.len() {
-                return;
+                return None;
             }
 
-            // Ground state + idle decoder: bulk-decode until a control byte.
-            let cp_count = self.decode_until_control_seq(&input[offset..]);
-            let consumed = self.scan_consumed;
-            self.dispatch_ground_run(cp_count);
-            offset += consumed;
-
-            // The scan stops *before* a control byte (ESC) without consuming
-            // it, so a scan can legitimately consume zero bytes (e.g. input
-            // starts with ESC). Guarantee forward progress and drive that byte
-            // through the scalar path, which performs the ground->escape
-            // transition (matching `handle_codepoint`). Any subsequent control
-            // sequence is finished by the non-ground loop at the top.
-            if consumed == 0 {
-                if offset >= input.len() {
-                    return;
+            // Printable ASCII goes straight from the input to the sink.
+            // The control and high-byte cases never call the run scanner.
+            match input[offset] {
+                0x00..=0x1f => {
+                    self.handle_codepoint(char::from(input[offset]));
+                    offset += 1;
                 }
-                self.next(input[offset]);
-                offset += 1;
+                0x20..=0x7f => {
+                    let run = payload_len::<true>(&input[offset..]);
+                    self.handler.print_ascii(&input[offset..offset + run]);
+                    offset += run;
+                }
+                _ => {
+                    let (consumed, decoded) = self.decode_multibyte_run(&input[offset..]);
+                    self.dispatch_ground_run(decoded);
+                    offset += consumed;
+                }
             }
-            // Loop: re-check decoder-partial / non-ground / more input.
         }
+        None
     }
 
     /// Bulk-consume APC-string payload bytes and dispatch them as a single
@@ -1014,79 +1043,19 @@ impl<H: Handler> Stream<H> {
         end
     }
 
-    /// Bulk-decode ground-state bytes into `self.cp_buf` until the next ESC
-    /// (0x1B) or until the decoder would need bytes not yet present (partial
-    /// UTF-8 at the end of `input`). Records the number of *bytes* consumed in
-    /// `self.scan_consumed` and returns the number of *codepoints* produced.
-    ///
-    /// Scalar analogue of `simd.vt.utf8DecodeUntilControlSeq`: it stops at ESC
-    /// so `feed` can hand the control sequence to the parser, and it leaves any
-    /// trailing incomplete UTF-8 sequence unconsumed (the decoder holds no
-    /// partial state on return unless the whole tail was a partial sequence, in
-    /// which case `feed`'s drain loop finishes it on the next chunk). C0
-    /// controls other than ESC are emitted into the buffer as their codepoints
-    /// (all <= 0xF), and split back out by `dispatch_ground_run`.
-    fn decode_until_control_seq(&mut self, input: &[u8]) -> usize {
+    /// Decode a run starting at a high byte. An incomplete sequence stays
+    /// in the DFA across feeds. An ASCII byte following malformed UTF-8 is
+    /// retried in the outer loop after the replacement has been emitted.
+    fn decode_multibyte_run(&mut self, input: &[u8]) -> (usize, usize) {
+        debug_assert!(!self.utf8.is_partial() && input[0] >= 0x80);
         let cap = self.cp_buf.len();
-        let mut n = 0; // codepoints produced
-        let mut i = 0; // bytes consumed
+        let mut n = 0;
+        let mut i = 0;
         while i < input.len() && n < cap {
             let byte = input[i];
-            // ESC breaks the run so the parser state machine can take over.
-            // (handle_codepoint would set escape state manually; we stop here
-            // and let feed's non-ground loop drive the escape sequence.)
-            if byte == 0x1B {
+            if byte < 0x80 && !self.utf8.is_partial() {
                 break;
             }
-            // ASCII fast path: when the decoder is idle, a byte < 0x80 is a
-            // complete 1-byte codepoint equal to the byte itself (the Hoehrmann
-            // DFA emits exactly `byte` for char-class 0 in the ACCEPT state).
-            // Skip the table lookups for the common ASCII run. C0 controls
-            // (< 0x20) still land here as codepoints <= 0x1F and are split back
-            // out to `execute` by `dispatch_ground_run`, matching the general
-            // path. This mirrors what the SIMD decode-until-control-seq does in
-            // bulk; here it is a scalar branch.
-            if byte < 0x80 && !self.utf8.is_partial() {
-                // SWAR bulk-copy the maximal run of "boring" ASCII bytes —
-                // bytes that are < 0x80 and not ESC (0x1B). Each is a complete
-                // 1-byte codepoint equal to itself, so the run copies straight
-                // into `cp_buf` without per-byte decoder or ESC checks. This is
-                // the scalar analogue of upstream's SIMD
-                // `indexOfInterestingCharacter` scan feeding the bulk decode.
-                // The run is bounded by both the remaining input and remaining
-                // `cp_buf` capacity, so `n`/`i` stay in range.
-                let budget = (input.len() - i).min(cap - n);
-                let run = ascii_non_esc_run(&input[i..i + budget]);
-                if run > 0 {
-                    // ASCII byte == codepoint; widen each into the u32 buffer.
-                    for k in 0..run {
-                        self.cp_buf[n + k] = input[i + k] as u32;
-                    }
-                    n += run;
-                    i += run;
-                    continue;
-                }
-                // run == 0 means input[i] is < 0x80 but is ESC — handled by the
-                // ESC break at the top of the loop on the next iteration. (This
-                // is unreachable in practice: byte != 0x1B here, so run >= 1.)
-                self.cp_buf[n] = byte as u32;
-                n += 1;
-                i += 1;
-                continue;
-            }
-            // Fast path: decode complete, well-formed multi-byte sequences in
-            // one shot (a few masks) instead of stepping the DFA per byte. This
-            // is the hot path for CJK/emoji-heavy streams, where every byte is
-            // >= 0x80 so the ASCII SWAR scan above matches nothing. The inner
-            // loop stays here across a run of consecutive non-ASCII bytes so the
-            // outer loop's ESC / `< 0x80` / partial re-checks are paid once per
-            // run, not once per codepoint. It stops the moment the next byte is
-            // ASCII (`< 0x80`) so ASCII-heavy mixed text falls straight back to
-            // the SWAR scan without a wasted decode probe. Only valid when the
-            // decoder is idle — a partial sequence must keep feeding the DFA so
-            // its error-replacement and continuation state stay exact. A non-
-            // ASCII byte that is ill-formed or truncated breaks out to the DFA
-            // below, which is behavior-identical.
             if !self.utf8.is_partial() {
                 let mut advanced = false;
                 // `input[i] >= 0x80` holds on entry (we are past the ASCII gate
@@ -1147,26 +1116,27 @@ impl<H: Handler> Stream<H> {
                 }
             }
         }
-        self.scan_consumed = i;
-        n
+        (i, n)
     }
 
     /// Dispatch the first `cp_count` codepoints of `self.cp_buf` produced by
-    /// [`Self::decode_until_control_seq`]: split off C0 controls (`cp <= 0xF`)
-    /// as `execute`, and hand each maximal run of printable codepoints to
+    /// [`Self::decode_multibyte_run`]: execute C0, ignore UTF-8-decoded
+    /// C1, and hand each maximal run of printable codepoints to
     /// `Handler::print_slice` in one call. Port of the inner emit loop of
     /// `nextSliceCapped`.
     fn dispatch_ground_run(&mut self, cp_count: usize) {
         let mut i = 0;
         while i < cp_count {
             let cp = self.cp_buf[i];
-            if cp <= 0xF {
-                self.execute(cp as u8);
+            if is_ground_control(cp) {
+                if cp <= 0x1f {
+                    self.execute(cp as u8);
+                }
                 i += 1;
                 continue;
             }
             let mut end = i + 1;
-            while end < cp_count && self.cp_buf[end] > 0xF {
+            while end < cp_count && !is_ground_control(self.cp_buf[end]) {
                 end += 1;
             }
             // Disjoint borrow: `cp_buf` and `handler` are separate fields, so
@@ -1206,16 +1176,15 @@ impl<H: Handler> Stream<H> {
     /// A decoded codepoint in ground state. Port of `handleCodepoint`.
     fn handle_codepoint(&mut self, c: char) {
         let cp = c as u32;
-        // C0 control.
-        if cp <= 0xF {
-            self.execute(cp as u8);
-            return;
-        }
-        // ESC: manually enter escape state (bypassing the table), matching
-        // ghostty's fast path.
-        if cp == 0x1B {
-            self.parser.set_state(State::Escape);
-            self.parser.clear();
+        if is_ground_control(cp) {
+            match cp {
+                0x1b => {
+                    self.parser.set_state(State::Escape);
+                    self.parser.clear();
+                }
+                0x00..=0x1f => self.execute(cp as u8),
+                _ => {} // Ignore C1 decoded from UTF-8.
+            }
             return;
         }
         self.handler.print(cp);
@@ -1245,7 +1214,9 @@ impl<H: Handler> Stream<H> {
                 Emitted::OscStart => self.osc.reset(),
                 Emitted::OscPut(b) => self.osc.next(b),
                 Emitted::OscEnd(term) => {
-                    if let Some(cmd) = self.osc.end(Some(term)) {
+                    if matches!(term, 0x18 | 0x1a) {
+                        self.osc.reset();
+                    } else if let Some(cmd) = self.osc.end(Some(term)) {
                         self.osc_dispatch(cmd);
                     }
                 }
@@ -1272,7 +1243,8 @@ impl<H: Handler> Stream<H> {
 
                 Emitted::ApcStart => self.handler.apc_start(),
                 Emitted::ApcPut(b) => self.handler.apc_put(b),
-                Emitted::ApcEnd => self.handler.apc_end(),
+                Emitted::ApcEnd if matches!(c, 0x1b | 0x9c) => self.handler.apc_end(),
+                Emitted::ApcEnd => self.handler.apc_cancel(),
             }
         }
     }
@@ -1758,13 +1730,14 @@ impl<H: Handler> Stream<H> {
             b't' => {
                 if intermediates.is_empty() && !params.is_empty() {
                     match params[0] {
-                        // Size reports. 21 (title) is always answerable; 14/16/18
-                        // (pixel/cell/char geometry) need the cell-size seam and
-                        // stay silent until it's set (matching the lib layer,
-                        // whose `size` effect returns null when absent). Each is
-                        // gated on `params.len() == 1`: a report op carrying extra
-                        // parameters is ignored, matching upstream
-                        // (`stream.zig:2003-2030`, which `log.warn`s and drops it).
+                        // A resize request can omit either dimension. Reports
+                        // take exactly one parameter, the operation number.
+                        8 if params.len() <= 3 => {
+                            self.handler.resize_window(ResizeWindow::Grid {
+                                rows: params.get(1).copied().unwrap_or_default(),
+                                columns: params.get(2).copied().unwrap_or_default(),
+                            });
+                        }
                         14 if params.len() == 1 => {
                             self.handler.size_report(SizeReportStyle::Csi14t)
                         }
@@ -2030,14 +2003,17 @@ fn cursor_style_from_param(param: u16) -> Option<CursorStyle> {
 // Port of `stream_terminal.Handler`.
 // -------------------------------------------------------------------------
 
-/// The concrete stream handler that drives a [`Terminal`] and accumulates
-/// query replies (DSR/DA/CPR/DECRQSS/mode reports) into a caller-drainable
-/// output queue. Port of `stream_terminal.Handler` (the reply effects become
-/// pushes onto `output`).
+/// Drives a [`Terminal`] and routes its effects to the app queues or an
+/// embedder's [`Effects`] implementation. See [`Self::set_effects`].
 pub struct TerminalHandler {
+    effects: Option<Box<dyn Effects + Send>>,
     pub terminal: Terminal,
     /// Accumulated replies destined for the pty, in order.
     pub output: Reply,
+    /// A fallible terminal update failed. Stays set across RIS so a replay
+    /// consumer can reject a partial result even after later input succeeds.
+    pub semantic_failure: bool,
+    write_pty_enabled: bool,
     /// The most recent OSC 52 clipboard *write* request, if one hasn't been
     /// drained yet. Port of the spike/architecture-doc's
     /// `Terminal::take_clipboard()` side-effect queue, now sitting on
@@ -2195,7 +2171,10 @@ impl TerminalHandler {
         Self {
             terminal,
             output: Vec::new(),
+            semantic_failure: false,
+            write_pty_enabled: true,
             pending_clipboard: None,
+            effects: None,
             pending_bell: false,
             pending_notification: None,
             pending_command_boundaries: Vec::new(),
@@ -2322,8 +2301,20 @@ impl TerminalHandler {
         self.pending_progress.take()
     }
 
+    /// Suppress replies for a read-only terminal.
+    pub fn set_write_pty_enabled(&mut self, enabled: bool) {
+        self.write_pty_enabled = enabled;
+    }
+
     fn write_pty(&mut self, bytes: &[u8]) {
-        self.output.extend_from_slice(bytes);
+        if !self.write_pty_enabled {
+            return;
+        }
+        if self.effects.is_none() {
+            self.output.extend_from_slice(bytes);
+        } else if self.supports(EffectKind::WritePty) {
+            self.with_effects(|fx, ctx| fx.write_pty(ctx, bytes));
+        }
     }
 
     /// Resolve the current color for an xterm OSC color query target, or `None`
@@ -2495,30 +2486,42 @@ impl Handler for TerminalHandler {
         self.terminal.reverse_index();
     }
     fn bell(&mut self) {
-        // Latch a bell for the apprt to drain via `take_bell` and fire its
-        // configured `bell-features` (audible/attention/title). No
-        // terminal-state effect.
-        self.pending_bell = true;
+        if self.effects.is_none() {
+            self.pending_bell = true;
+        } else if self.supports(EffectKind::Bell) {
+            self.with_effects(|fx, ctx| fx.bell(ctx));
+        }
     }
     fn show_desktop_notification(&mut self, title: &str, body: &str) {
-        // Latch the notification (latest-wins) for the apprt to drain via
-        // `take_notification`, gate on `desktop-notifications`, rate-limit, and
-        // deliver. No terminal-state effect.
-        self.pending_notification = Some((title.to_owned(), body.to_owned()));
+        if self.effects.is_none() {
+            self.pending_notification = Some((title.to_owned(), body.to_owned()));
+        } else if self.supports(EffectKind::DesktopNotification) {
+            self.with_effects(|fx, ctx| {
+                fx.desktop_notification(ctx, title.as_bytes(), body.as_bytes())
+            });
+        }
     }
     fn progress_report(&mut self, report: osc::ProgressReport) {
-        // Latch the latest progress state (latest-wins, including a `Remove`)
-        // for the app to render as an in-surface progress bar. No terminal-state
-        // effect.
-        self.pending_progress = Some(report);
+        if self.effects.is_none() {
+            self.pending_progress = Some(report);
+        } else if self.supports(EffectKind::ProgressReport) {
+            self.with_effects(|fx, ctx| fx.progress_report(ctx, report));
+        }
+    }
+    fn resize_window(&mut self, request: ResizeWindow) {
+        if self.supports(EffectKind::ResizeWindow) {
+            self.with_effects(|fx, ctx| fx.resize_window(ctx, request));
+        }
     }
     fn enquiry(&mut self) {
-        // ENQ (0x05) answerback: reply the configured response, or nothing if
-        // none is set. Port of `stream_handler.enquiry` / the lib `enquiry`
-        // effect.
-        if !self.enquiry_response.is_empty() {
-            let resp = self.enquiry_response.clone();
-            self.write_pty(&resp);
+        let mut response = Vec::new();
+        if self.effects.is_none() {
+            response.clone_from(&self.enquiry_response);
+        } else if self.supports(EffectKind::Enquiry) {
+            self.with_effects(|fx, ctx| fx.enquiry(ctx, &mut response));
+        }
+        if (1..256).contains(&response.len()) {
+            self.write_pty(&response);
         }
     }
 
@@ -2619,6 +2622,13 @@ impl Handler for TerminalHandler {
     }
 
     fn set_mode(&mut self, mode: Mode, enabled: bool) {
+        if mode == Mode::SynchronizedOutput {
+            if self.terminal.modes.get(mode) != enabled {
+                self.terminal.modes.set(mode, enabled);
+                self.render_hold(enabled);
+            }
+            return;
+        }
         self.terminal.modes.set(mode, enabled);
         self.apply_mode_side_effects(mode, enabled);
     }
@@ -2626,7 +2636,12 @@ impl Handler for TerminalHandler {
         self.terminal.modes.save(mode);
     }
     fn restore_mode(&mut self, mode: Mode) {
+        let previous = self.terminal.modes.get(mode);
         let v = self.terminal.modes.restore(mode);
+        // Restore writes the value directly. Let set_mode observe the transition.
+        if mode == Mode::SynchronizedOutput {
+            self.terminal.modes.set(mode, previous);
+        }
         self.set_mode(mode, v);
     }
     fn top_and_bottom_margin(&mut self, top: u16, bottom: u16) {
@@ -2686,7 +2701,18 @@ impl Handler for TerminalHandler {
         self.terminal.decaln();
     }
     fn full_reset(&mut self) {
+        let held = self.terminal.modes.get(Mode::SynchronizedOutput);
         self.terminal.full_reset();
+        if held {
+            self.render_hold(false);
+        }
+        self.progress_report(osc::ProgressReport {
+            state: osc::ProgressState::Remove,
+            progress: None,
+        });
+        if self.supports(EffectKind::Reset) {
+            self.with_effects(|fx, ctx| fx.reset(ctx));
+        }
     }
 
     fn cursor_style(&mut self, style: CursorStyle) {
@@ -2709,21 +2735,25 @@ impl Handler for TerminalHandler {
     }
 
     fn window_title(&mut self, title: &str) {
-        const MAX: usize = 1024;
-        let t = if title.len() > MAX {
-            &title[..MAX]
-        } else {
-            title
-        };
-        self.terminal.set_title(t.as_bytes());
+        self.terminal
+            .set_title(&title.as_bytes()[..title.len().min(1024)]);
+        if self.supports(EffectKind::TitleChanged) {
+            self.with_effects(|fx, ctx| fx.title_changed(ctx));
+        }
     }
     fn report_pwd(&mut self, url: &str) {
-        const MAX: usize = 4096;
-        let u = if url.len() > MAX { &url[..MAX] } else { url };
-        self.terminal.set_pwd(u.as_bytes());
+        self.terminal
+            .set_pwd(&url.as_bytes()[..url.len().min(4096)]);
+        if self.supports(EffectKind::PwdChanged) {
+            self.with_effects(|fx, ctx| fx.pwd_changed(ctx));
+        }
     }
     fn semantic_prompt(&mut self, cmd: &osc::SemanticPrompt) {
         self.terminal.semantic_prompt(cmd);
+        if self.effects.is_some() {
+            self.report_prompt(cmd);
+            return;
+        }
         // Additionally surface command boundaries for the app's
         // `notify-on-command-finish`: `C` starts command output (timer start),
         // `D` ends the command (with its optional exit code). Other marks
@@ -2743,14 +2773,11 @@ impl Handler for TerminalHandler {
         }
     }
     fn start_hyperlink(&mut self, uri: &str, id: Option<&str>) {
-        // The Screen owns hyperlink state + per-cell attribution. A failure
-        // (string-pool / set-rehash OOM) is non-fatal: we simply don't
-        // attribute the link, matching upstream's `catch` and the internal
-        // callers in screen/mod.rs that discard the same `Result`.
-        let _ = self
+        self.semantic_failure |= self
             .terminal
             .screen_mut()
-            .start_hyperlink(uri.as_bytes(), id.map(str::as_bytes));
+            .start_hyperlink(uri.as_bytes(), id.map(str::as_bytes))
+            .is_err();
     }
     fn end_hyperlink(&mut self) {
         self.terminal.screen_mut().end_hyperlink();
@@ -2907,7 +2934,9 @@ impl Handler for TerminalHandler {
         if data == "?" {
             return;
         }
-        self.pending_clipboard = Some((kind, data.to_string()));
+        if self.effects.is_none() {
+            self.pending_clipboard = Some((kind, data.to_string()));
+        }
     }
     fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {
         if let Some(reply) = kitty::clipboard::refuse(cmd) {
@@ -3004,7 +3033,9 @@ impl Handler for TerminalHandler {
         // slice 5) to drain via `take_tmux_notifications`. Additive event seam
         // mirroring the pending clipboard/notification queues; upstream feeds
         // these straight into the `?*Viewer` (`stream_handler.zig:393`).
-        self.pending_tmux.push(notification);
+        if self.effects.is_none() {
+            self.pending_tmux.push(notification);
+        }
     }
     fn decrqss(&mut self, setting: dcs::Decrqss) {
         // Build the `\eP{valid}$r{body}\e\\` reply. Port of the DECRQSS handler
@@ -3213,6 +3244,10 @@ impl Handler for TerminalHandler {
     }
     fn apc_put_slice(&mut self, bytes: &[u8]) {
         self.apc_handler.feed_slice(bytes);
+    }
+    fn apc_cancel(&mut self) {
+        // End releases the capture. Only a real terminator executes it.
+        drop(self.apc_handler.end());
     }
     fn apc_end(&mut self) {
         // Port of `stream_terminal.Handler.apcEnd`. Finalize the APC handler;

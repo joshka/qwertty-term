@@ -2193,3 +2193,5 @@ fn suppress_print_drops_ground_text_but_keeps_control_sequences() {
     s.feed(b"after");
     assert_eq!(s.terminal().plain_string().trim_end(), "after");
 }
+
+mod controls;
