@@ -8,8 +8,18 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # Only compatible updates are grouped, so a breaking one can't hold them up. Each
+      # breaking update (including 0.x to 0.y) gets its own pull request.
       rust:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+    # These check the engine's Unicode 17 tables in tests. Their newer releases are
+    # Unicode 18: remove this when the tables move.
+    ignore:
+      - dependency-name: unicode-segmentation
+        versions: [">=1.14"]
+      - dependency-name: unicode-width
+        versions: [">=0.2.3"]
 
   - package-ecosystem: github-actions
     directory: /
