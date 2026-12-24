@@ -1912,6 +1912,9 @@ pub struct ControllerState {
     /// short-circuits the modal alert (which a headless smoke can't drive).
     /// `None` in normal operation. See [`Controller::set_paste_confirm_hook`].
     paste_confirm_hook: Option<bool>,
+    /// Smoke/test override for opening links: when `Some`, clicked link targets are recorded here
+    /// instead of being opened. See [`Controller::set_link_recording`].
+    recorded_links: Option<Vec<String>>,
     /// Whether to quit the app after the last window/surface closes
     /// (`quit-after-last-window-closed`, default false on macOS).
     quit_after_last_window_closed: bool,
@@ -2218,12 +2221,6 @@ fn url_at_cell(
     Some(text[span].to_string())
 }
 
-/// Open `url` with the system handler (macOS LaunchServices via `open`). The
-/// URL is passed as a single argv element (no shell), so it can't inject.
-fn open_url(url: &str) {
-    let _ = std::process::Command::new("open").arg(url).spawn();
-}
-
 impl Controller {
     /// Build a controller from loaded config.
     pub fn new(config: &crate::config::Config, mtm: MainThreadMarker) -> Self {
@@ -2291,6 +2288,7 @@ impl Controller {
             selection_clear_on_typing: config.selection_clear_on_typing,
             selection_clear_on_copy: config.selection_clear_on_copy,
             paste_confirm_hook: None,
+            recorded_links: None,
             quit_after_last_window_closed: config.quit_after_last_window_closed,
             initial_window_cells: config.initial_window_cells(),
             initial_window_position: config.initial_window_position(),
@@ -5339,7 +5337,12 @@ impl Controller {
                 url_at_cell(&snap, col, row)
             };
             if let Some(url) = url {
-                open_url(&url);
+                // An alert can swallow the button's release, and it runs its own event loop, which
+                // can re-enter the controller. So forget the press and drop the borrow first.
+                s.mouse_button_down = false;
+                let mtm = state.mtm;
+                drop(state);
+                self.open_link(&url, mtm);
                 return;
             }
         }
@@ -5708,6 +5711,16 @@ impl Controller {
         self.write_paste(tab, surface, text, bracketed);
     }
 
+    /// Smoke/test hook: record clicked link targets instead of opening them.
+    pub fn set_link_recording(&self) {
+        self.0.borrow_mut().recorded_links = Some(Vec::new());
+    }
+
+    /// The link targets clicked since [`Self::set_link_recording`].
+    pub fn recorded_links(&self) -> Vec<String> {
+        self.0.borrow().recorded_links.clone().unwrap_or_default()
+    }
+
     /// Paste `text` into `surface` as if from the clipboard (smoke/test).
     pub fn paste_text_for_test(&self, tab: TabId, surface: SurfaceId, text: &str) {
         self.paste_text(tab, surface, text);
@@ -5930,6 +5943,15 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Open a link found in terminal output, after the checks in [`crate::links`].
+    fn open_link(&self, target: &str, mtm: MainThreadMarker) {
+        if let Some(links) = &mut self.0.borrow_mut().recorded_links {
+            links.push(target.to_string());
+            return;
+        }
+        crate::links::open_untrusted(target, &mut crate::links::WorkspaceHost { mtm });
     }
 
     /// Show a modal confirmation for an unsafe paste; returns whether the user
@@ -11957,9 +11979,43 @@ impl AppDelegate {
             fail("entering the original pane with focus-follows-mouse did not focus it".into());
         }
 
+        // 3. cmd+click on a link goes through the link check, and a plain click doesn't. The
+        //    targets are recorded, so nothing opens.
+        controller.set_link_recording();
+        controller.feed_surface_output(
+            tab,
+            original,
+            b"\x1b[2J\x1b[H\x1b]8;;example:target\x1b\\link\x1b]8;;\x1b\\",
+        );
+        for super_ in [false, true] {
+            use qwertty_term_input::mouse::{Action, Button};
+            let mods = qwertty_term_input::key_mods::Mods {
+                super_,
+                ..Default::default()
+            };
+            for (action, pressed) in [(Action::Press, true), (Action::Release, false)] {
+                controller.mouse_to_surface(
+                    tab,
+                    original,
+                    action,
+                    Some(Button::Left),
+                    mods,
+                    1.0,
+                    1.0,
+                    Some(pressed),
+                );
+            }
+        }
+        let links = controller.recorded_links();
+        if links != ["example:target"] {
+            fail(format!(
+                "cmd+click should reach the link check once; got {links:?}"
+            ));
+        }
+
         println!(
-            "OK: mouse2 smoke — middle-click primary-pasted the selection, and \
-             focus-follows-mouse focused the hovered pane."
+            "OK: mouse2 smoke — middle-click primary-pasted the selection, \
+             focus-follows-mouse focused the hovered pane, and cmd+click reached the link check."
         );
         std::process::exit(0);
     }
