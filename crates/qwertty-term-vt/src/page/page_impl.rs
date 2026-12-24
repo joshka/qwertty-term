@@ -16,9 +16,9 @@
 //! zero = no item). `init_buf` only fixes up row->cell offsets and section
 //! headers.
 //!
-//! Backing memory here is `alloc_zeroed` with page-size alignment rather than
-//! raw mmap (keeps the module Miri-runnable and platform-independent; the mmap
-//! pool is a PageList-chunk concern). See `docs/analysis/page-memory.md`.
+//! Dedicated anonymous mappings let cold history return physical memory
+//! without moving its base. Miri and unsupported targets use aligned allocations.
+//! See `docs/analysis/page-memory.md` for the original layout.
 
 use std::alloc::{Layout as AllocLayout, alloc_zeroed, dealloc};
 
@@ -871,9 +871,10 @@ pub enum IntegrityError {
 pub struct Page {
     /// Backing memory pointer (page-aligned) and length. `owned` records
     /// whether we allocated it (and must free on drop).
-    mem: *mut u8,
+    backing: storage::Backing,
     mem_len: usize,
     owned: bool,
+    mapped: bool,
 
     rows: Offset<Row>,
     /// Offset to the base of the cells array. Rows carry their own cell offset,
@@ -903,13 +904,23 @@ pub struct Page {
     pause_integrity: usize,
 }
 
+mod storage;
+
 impl Drop for Page {
     fn drop(&mut self) {
-        if self.owned && !self.mem.is_null() {
+        if self.owned {
+            let base = self.backing.discard(self.mem_len);
+            if self.mapped {
+                // SAFETY: page owns the entire allocation until drop.
+                unsafe {
+                    crate::compress::mem::unmap(base, self.mem_len);
+                }
+                return;
+            }
             // SAFETY: allocated by `alloc_zeroed` with this exact layout.
             unsafe {
                 dealloc(
-                    self.mem,
+                    base,
                     AllocLayout::from_size_align(self.mem_len, PAGE_SIZE_MIN).unwrap(),
                 );
             }
@@ -936,19 +947,19 @@ impl Page {
     /// hashing/eql which chase offsets.
     #[inline]
     pub fn memory(&self) -> *const u8 {
-        self.mem
+        self.mem()
     }
     /// The page's base memory pointer (mutable view).
     #[inline]
     pub fn memory_mut(&mut self) -> *mut u8 {
-        self.mem
+        self.mem()
     }
     /// The page's base memory pointer for offset resolution. Unlike
     /// [`Self::memory_mut`] this takes `&self`, which is required by the
     /// scroll/edit paths that already hold a `*mut Page` and only read `mem`.
     #[inline]
     pub(crate) fn mem(&self) -> *mut u8 {
-        self.mem
+        self.backing.ptr()
     }
 
     /// Bytes retained by this page, including any unused pool tail.
@@ -969,6 +980,12 @@ impl Page {
         let l = Layout::compute(cap);
         let len = l.total_size.max(minimum);
         assert!(len <= super::size::MAX_PAGE_SIZE && len > 0 && len.is_multiple_of(PAGE_SIZE_MIN));
+        if let Some(ptr) = crate::compress::mem::map(len) {
+            // SAFETY: a new anonymous mapping is aligned and zeroed.
+            let mut page = unsafe { Self::init_buf(ptr, len, l, true) };
+            page.mapped = true;
+            return page;
+        }
         // SAFETY: total_size is a nonzero multiple of PAGE_SIZE_MIN.
         let backing =
             unsafe { alloc_zeroed(AllocLayout::from_size_align(len, PAGE_SIZE_MIN).unwrap()) };
@@ -1035,9 +1052,10 @@ impl Page {
         };
 
         Page {
-            mem: backing,
+            backing: storage::Backing::new(backing, l.total_size),
             mem_len: total_size,
             owned,
+            mapped: false,
             rows,
             cells,
             dirty: false,
@@ -1071,11 +1089,12 @@ impl Page {
         // rebuilt page reuses — a use-after-free. This mirrors Zig's
         // `self.* = initBuf(...)`, which runs no destructor.
         unsafe {
-            std::ptr::write_bytes(self.mem, 0, self.mem_len);
+            let mem = self.backing.discard(self.mem_len);
+            std::ptr::write_bytes(mem, 0, self.mem_len);
             let owned = self.owned;
-            let mem = self.mem;
             let len = self.mem_len;
-            let rebuilt = Page::init_buf(mem, len, l, owned);
+            let mut rebuilt = Page::init_buf(mem, len, l, owned);
+            rebuilt.mapped = self.mapped;
             std::ptr::write(self as *mut Page, rebuilt);
         }
     }
@@ -1141,7 +1160,7 @@ impl Page {
 
         // SAFETY: rows/cells regions valid; we read within size bounds.
         unsafe {
-            let rows = self.rows.ptr(self.mem);
+            let rows = self.rows.ptr(self.mem());
             for y in 0..self.size.rows as usize {
                 let row = rows.add(y);
                 if (*row).blank()
@@ -1151,7 +1170,7 @@ impl Page {
                     return Err(IntegrityError::BlankRowHasContent);
                 }
                 let graphemes_start = graphemes_seen;
-                let cells = (*row).cells().ptr(self.mem);
+                let cells = (*row).cells().ptr(self.mem());
                 for x in 0..self.size.cols as usize {
                     let cell = cells.add(x);
 
@@ -1166,7 +1185,7 @@ impl Page {
 
                     if (*cell).style_id() != style::DEFAULT_ID {
                         // `get` asserts the id is live.
-                        let _ = self.styles.get(self.mem, (*cell).style_id());
+                        let _ = self.styles.get(self.mem(), (*cell).style_id());
                         if !(*row).styled() {
                             return Err(IntegrityError::UnmarkedStyleRow);
                         }
@@ -1181,7 +1200,7 @@ impl Page {
                             return Err(IntegrityError::UnmarkedHyperlinkRow);
                         }
                         *hyperlinks_seen.entry(id).or_insert(0) += 1;
-                        let _ = self.hyperlink_set.get(self.mem, id);
+                        let _ = self.hyperlink_set.get(self.mem(), id);
                     } else if self.lookup_hyperlink(cell).is_some() {
                         return Err(IntegrityError::UnmarkedHyperlinkCell);
                     }
@@ -1217,12 +1236,12 @@ impl Page {
             }
 
             for (&id, &seen) in &styles_seen {
-                if (self.styles.ref_count(self.mem, id) as usize) < seen {
+                if (self.styles.ref_count(self.mem(), id) as usize) < seen {
                     return Err(IntegrityError::MismatchedStyleRef);
                 }
             }
             for (&id, &seen) in &hyperlinks_seen {
-                if (self.hyperlink_set.ref_count(self.mem, id) as usize) < seen {
+                if (self.hyperlink_set.ref_count(self.mem(), id) as usize) < seen {
                     return Err(IntegrityError::MismatchedHyperlinkRef);
                 }
             }
@@ -1237,7 +1256,7 @@ impl Page {
     pub fn get_row(&self, y: usize) -> *mut Row {
         debug_assert!(y < self.size.rows as usize);
         // SAFETY: y in bounds; rows region valid.
-        unsafe { self.rows.ptr(self.mem).add(y) }
+        unsafe { self.rows.ptr(self.mem()).add(y) }
     }
 
     /// Rotate the rows `[y_start, y_end)` right by one: `[0 1 2 3]` becomes
@@ -1253,7 +1272,7 @@ impl Page {
         debug_assert!(y_start < y_end && y_end <= self.size.rows as usize);
         // SAFETY: range in bounds per caller contract; rows region valid.
         unsafe {
-            let base = self.rows.ptr(self.mem);
+            let base = self.rows.ptr(self.mem());
             let last = std::ptr::read(base.add(y_end - 1));
             let mut i = y_end - 1;
             while i > y_start {
@@ -1279,7 +1298,7 @@ impl Page {
         debug_assert!(y_start < y_end && y_end <= self.size.rows as usize);
         // SAFETY: range in bounds per caller contract; rows region valid.
         unsafe {
-            let base = self.rows.ptr(self.mem);
+            let base = self.rows.ptr(self.mem());
             let first = std::ptr::read(base.add(y_start));
             let mut i = y_start;
             while i < y_end - 1 {
@@ -1298,7 +1317,7 @@ impl Page {
     pub unsafe fn get_cells(&self, row: *const Row) -> *mut [Cell] {
         // SAFETY: row valid per caller; its cells offset addresses `cols` cells.
         unsafe {
-            let cells = (*row).cells().ptr(self.mem);
+            let cells = (*row).cells().ptr(self.mem());
             std::ptr::slice_from_raw_parts_mut(cells, self.size.cols as usize)
         }
     }
@@ -1308,8 +1327,8 @@ impl Page {
         debug_assert!(y < self.size.rows as usize && x < self.size.cols as usize);
         // SAFETY: x/y in bounds.
         unsafe {
-            let row = self.rows.ptr(self.mem).add(y);
-            let cell = (*row).cells().ptr(self.mem).add(x);
+            let row = self.rows.ptr(self.mem()).add(y);
+            let cell = (*row).cells().ptr(self.mem()).add(x);
             (row, cell)
         }
     }
@@ -1382,7 +1401,7 @@ impl Page {
         self.pause_integrity_checks(true);
         // SAFETY: row valid per caller contract.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let cells_base = (*row).cells().ptr(mem);
             let len = end - left;
             let full_row = len == self.size.cols as usize;
@@ -1492,7 +1511,7 @@ impl Page {
             debug_assert!((*cell).codepoint() > 0);
             debug_assert_eq!((*cell).content_tag(), ContentTag::Codepoint);
 
-            let mem = self.mem;
+            let mem = self.mem();
             let cell_offset = get_offset(mem, cell);
             let mut map = self.grapheme_map.map(mem);
 
@@ -1534,7 +1553,7 @@ impl Page {
     ) -> Result<(), GraphemeError> {
         // SAFETY: row/cell valid per caller contract.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let cell_offset = get_offset(mem, cell);
             let mut map = self.grapheme_map.map(mem);
 
@@ -1605,11 +1624,11 @@ impl Page {
     pub unsafe fn lookup_grapheme(&self, cell: *const Cell) -> Option<*const [u32]> {
         // SAFETY: cell valid per caller.
         unsafe {
-            let mem = self.mem;
-            let cell_offset = get_offset(self.mem, cell);
+            let mem = self.mem();
+            let cell_offset = get_offset(self.mem(), cell);
             let map = self.grapheme_map.map(mem);
             let slice = map.get(&cell_offset)?;
-            Some(slice.slice(self.mem) as *const [u32])
+            Some(slice.slice(self.mem()) as *const [u32])
         }
     }
 
@@ -1617,7 +1636,7 @@ impl Page {
     pub(crate) unsafe fn move_grapheme(&mut self, src: *mut Cell, dst: *mut Cell) {
         // SAFETY: cells valid per caller of the calling method.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let src_offset = get_offset(mem, src);
             let dst_offset = get_offset(mem, dst);
             let mut map = self.grapheme_map.map(mem);
@@ -1630,7 +1649,7 @@ impl Page {
     pub(crate) unsafe fn clear_grapheme(&mut self, cell: *mut Cell) {
         // SAFETY: cell valid per caller of the calling method.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let cell_offset = get_offset(mem, cell);
             let mut map = self.grapheme_map.map(mem);
             let slice = map.fetch_remove(&cell_offset).unwrap();
@@ -1644,7 +1663,7 @@ impl Page {
     pub(crate) unsafe fn update_row_grapheme_flag(&self, row: *mut Row) {
         // SAFETY: row valid per caller.
         unsafe {
-            let base = (*row).cells().ptr(self.mem);
+            let base = (*row).cells().ptr(self.mem());
             for i in 0..self.size.cols as usize {
                 if (*base.add(i)).has_grapheme() {
                     return;
@@ -1657,20 +1676,20 @@ impl Page {
     /// Number of unique cells with grapheme data. Port of `graphemeCount`.
     pub fn grapheme_count(&self) -> usize {
         // SAFETY: map region valid.
-        unsafe { self.grapheme_map.map(self.mem).count() as usize }
+        unsafe { self.grapheme_map.map(self.mem()).count() as usize }
     }
 
     /// Grapheme map capacity. Port of `graphemeCapacity`.
     pub fn grapheme_capacity(&self) -> usize {
         // SAFETY: map region valid.
-        unsafe { self.grapheme_map.map(self.mem).capacity() as usize }
+        unsafe { self.grapheme_map.map(self.mem()).capacity() as usize }
     }
 
     /// Recompute a row's styled flag. Port of `updateRowStyledFlag`.
     unsafe fn update_row_styled_flag(&self, row: *mut Row) {
         // SAFETY: row valid per caller.
         unsafe {
-            let base = (*row).cells().ptr(self.mem);
+            let base = (*row).cells().ptr(self.mem());
             for i in 0..self.size.cols as usize {
                 if (*base.add(i)).has_styling() {
                     return;
@@ -1690,8 +1709,8 @@ impl Page {
     pub unsafe fn lookup_hyperlink(&self, cell: *const Cell) -> Option<hyperlink::Id> {
         // SAFETY: cell valid per caller.
         unsafe {
-            let mem = self.mem;
-            let cell_offset = get_offset(self.mem, cell);
+            let mem = self.mem();
+            let cell_offset = get_offset(self.mem(), cell);
             self.hyperlink_map.map(mem).get(&cell_offset)
         }
     }
@@ -1707,16 +1726,16 @@ impl Page {
     /// `cell` valid for this page.
     pub unsafe fn hyperlink_key(&self, cell: *const Cell) -> Option<hyperlink::LinkKey> {
         // SAFETY: cell valid per caller; the resolved entry's string offsets are
-        // valid against this page's base (`self.mem`), same as `writeAtlas`'s
+        // valid against this page's base (`self.mem()`), same as `writeAtlas`'s
         // capacity pass reads them.
         unsafe {
             let id = self.lookup_hyperlink(cell)?;
             let entry = &*self.hyperlink_set_get(id);
-            let uri = entry.uri.slice(self.mem).to_vec();
+            let uri = entry.uri.slice(self.mem()).to_vec();
             Some(match entry.id {
                 hyperlink::EntryId::Implicit(counter) => hyperlink::LinkKey::Implicit(counter, uri),
                 hyperlink::EntryId::Explicit(slice) => {
-                    hyperlink::LinkKey::Explicit(slice.slice(self.mem).to_vec(), uri)
+                    hyperlink::LinkKey::Explicit(slice.slice(self.mem()).to_vec(), uri)
                 }
             })
         }
@@ -1730,7 +1749,7 @@ impl Page {
     pub unsafe fn clear_hyperlink(&mut self, cell: *mut Cell) {
         // SAFETY: cell valid per caller.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let cell_offset = get_offset(mem, cell);
             let mut map = self.hyperlink_map.map(mem);
             let Some(id) = map.fetch_remove(&cell_offset) else {
@@ -1747,7 +1766,7 @@ impl Page {
     pub(crate) unsafe fn update_row_hyperlink_flag(&self, row: *mut Row) {
         // SAFETY: row valid per caller.
         unsafe {
-            let base = (*row).cells().ptr(self.mem);
+            let base = (*row).cells().ptr(self.mem());
             for i in 0..self.size.cols as usize {
                 if (*base.add(i)).hyperlink() {
                     return;
@@ -1771,7 +1790,7 @@ impl Page {
     ) -> Result<(), OutOfMemory> {
         // SAFETY: row/cell valid per caller.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let cell_offset = get_offset(mem, cell);
             let mut map = self.hyperlink_map.map(mem);
             let gop = match map.get_or_put(cell_offset) {
@@ -1804,7 +1823,7 @@ impl Page {
     unsafe fn move_hyperlink(&mut self, src: *mut Cell, dst: *mut Cell) {
         // SAFETY: cells valid per caller of the calling method.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             let src_offset = get_offset(mem, src);
             let dst_offset = get_offset(mem, dst);
             let mut map = self.hyperlink_map.map(mem);
@@ -1816,7 +1835,7 @@ impl Page {
     /// Number of unique cells with hyperlink data. Port of `hyperlinkCount`.
     pub fn hyperlink_count(&self) -> usize {
         // SAFETY: map region valid.
-        unsafe { self.hyperlink_map.map(self.mem).count() as usize }
+        unsafe { self.hyperlink_map.map(self.mem()).count() as usize }
     }
 
     /// Hyperlink map capacity — the number of unique cells that can hold
@@ -1824,7 +1843,7 @@ impl Page {
     /// slot count. Port of `hyperlinkCapacity`.
     pub fn hyperlink_capacity(&self) -> usize {
         // SAFETY: map region valid.
-        unsafe { self.hyperlink_map.map(self.mem).max_load() as usize }
+        unsafe { self.hyperlink_map.map(self.mem()).max_load() as usize }
     }
 
     pub fn hyperlink_cells_free(&self) -> usize {
@@ -1841,14 +1860,14 @@ impl Page {
         debug_assert!(cells.len() <= self.hyperlink_cells_free());
         // SAFETY: cells, row and ID meet the caller contract.
         unsafe {
-            let mut map = self.hyperlink_map.map(self.mem);
+            let mut map = self.hyperlink_map.map(self.mem());
             for cell in cells {
-                map.put_assume_capacity_no_clobber(get_offset(self.mem, cell), id);
+                map.put_assume_capacity_no_clobber(get_offset(self.mem(), cell), id);
             }
             (*row).set_hyperlink(true);
             (*row).set_blank(false);
             self.hyperlink_set
-                .use_multiple(self.mem, id, cells.len() as hyperlink::Id);
+                .use_multiple(self.mem(), id, cells.len() as hyperlink::Id);
         }
         self.assert_integrity();
     }
@@ -1864,7 +1883,7 @@ impl Page {
     ) -> Result<hyperlink::Id, InsertHyperlinkError> {
         // SAFETY: string_alloc/set regions valid.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
 
             let uri_slice = self
                 .string_alloc
@@ -1917,7 +1936,7 @@ impl Page {
     /// can be `&mut`-borrowed for the operation without invalidating them under
     /// Stacked Borrows (a self-aliasing `*mut Page` would be invalidated).
     fn bind_hyperlink_ctx(&mut self) {
-        let base = self.mem;
+        let base = self.mem();
         let alloc: *mut StringAlloc = &raw mut self.string_alloc;
         let ctx = self.hyperlink_set.context_mut();
         ctx.dst_base = base;
@@ -1928,7 +1947,7 @@ impl Page {
     /// Rebind the hyperlink context for a cross-page clone: destination is this
     /// page; probe values live against `src_base`.
     fn bind_hyperlink_ctx_src(&mut self, src_base: *const u8) {
-        let base = self.mem;
+        let base = self.mem();
         let alloc: *mut StringAlloc = &raw mut self.string_alloc;
         let ctx = self.hyperlink_set.context_mut();
         ctx.dst_base = base;
@@ -1954,7 +1973,7 @@ impl Page {
     ) {
         // SAFETY: rows valid per caller.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
             self.clear_cells(dst_row, dst_left, dst_left + len);
 
             let src_base = (*src_row).cells().ptr(mem);
@@ -2034,7 +2053,7 @@ impl Page {
     pub unsafe fn swap_cells(&mut self, src: *mut Cell, dst: *mut Cell) {
         // SAFETY: cells valid per caller.
         unsafe {
-            let mem = self.mem;
+            let mem = self.mem();
 
             // Graphemes are keyed by cell offset so we do have to move them.
             // We do this first so that all our grapheme state is correct.
@@ -2094,8 +2113,8 @@ impl Page {
 
             // Pass 1: unique styles + grapheme bytes.
             for y in y_start..y_end {
-                let row = self.rows.ptr(self.mem).add(y);
-                let base = (*row).cells().ptr(self.mem);
+                let row = self.rows.ptr(self.mem()).add(y);
+                let base = (*row).cells().ptr(self.mem());
                 for x in 0..self.size.cols as usize {
                     let cell = base.add(x);
                     if (*cell).style_id() != style::DEFAULT_ID {
@@ -2118,8 +2137,8 @@ impl Page {
             let mut hyperlink_cells = 0usize;
             let mut string_bytes = 0usize;
             for y in y_start..y_end {
-                let row = self.rows.ptr(self.mem).add(y);
-                let base = (*row).cells().ptr(self.mem);
+                let row = self.rows.ptr(self.mem()).add(y);
+                let base = (*row).cells().ptr(self.mem());
                 for x in 0..self.size.cols as usize {
                     let cell = base.add(x);
                     if (*cell).hyperlink() {
@@ -2164,11 +2183,11 @@ impl Page {
                     capacity: self.styles.capacity(),
                 },
                 grapheme_bytes: Amount {
-                    used: self.grapheme_alloc.used_bytes(self.mem),
+                    used: self.grapheme_alloc.used_bytes(self.mem()),
                     capacity: self.grapheme_alloc.capacity_bytes(),
                 },
                 string_bytes: Amount {
-                    used: self.string_alloc.used_bytes(self.mem),
+                    used: self.string_alloc.used_bytes(self.mem()),
                     capacity: self.string_alloc.capacity_bytes(),
                 },
                 hyperlink_set: Amount {
@@ -2202,8 +2221,8 @@ impl Page {
             debug_assert!(y_start <= y_end && y_end <= (*other).size.rows as usize);
             debug_assert!(y_end - y_start <= self.size.rows as usize);
             for (i, y) in (y_start..y_end).enumerate() {
-                let src_row = (*other).rows.ptr((*other).mem).add(y);
-                let dst_row = self.rows.ptr(self.mem).add(i);
+                let src_row = (*other).rows.ptr((*other).mem()).add(y);
+                let dst_row = self.rows.ptr(self.mem()).add(i);
                 self.clone_partial_row_from(other, dst_row, src_row, 0, self.size.cols as usize)?;
             }
         }
@@ -2280,8 +2299,8 @@ impl Page {
         // SAFETY: rows valid per caller.
         unsafe {
             let same_page = std::ptr::eq(other, self as *const Page);
-            let mem = self.mem;
-            let other_mem = (*other).mem;
+            let mem = self.mem();
+            let other_mem = (*other).mem();
 
             let cell_len = (self.size.cols as usize).min((*other).size.cols as usize);
             let x_end = x_end_req.min(cell_len);
@@ -2409,19 +2428,19 @@ impl Page {
                 return Err(CloneFromError::HyperlinkMapOutOfMemory);
             }
             let id = (*other).lookup_hyperlink(src_cell).unwrap();
-            let mem = self.mem;
+            let mem = self.mem();
             let dst_id = if std::ptr::eq(other, self) {
                 self.hyperlink_set.use_id(mem, id);
                 id
             } else {
                 let other_link = *(*other).hyperlink_set_get(id);
-                self.bind_hyperlink_ctx_src((*other).mem);
+                self.bind_hyperlink_ctx_src((*other).mem());
                 if let Some(i) = self.hyperlink_set.lookup(mem, &other_link) {
                     self.hyperlink_set.use_id(mem, i);
                     i
                 } else {
                     let link = other_link
-                        .dupe((*other).mem, mem, &raw mut self.string_alloc)
+                        .dupe((*other).mem(), mem, &raw mut self.string_alloc)
                         .map_err(|_| CloneFromError::StringAllocOutOfMemory)?;
                     self.bind_hyperlink_ctx();
                     match self.hyperlink_set.add_with_id(mem, link, id) {
@@ -2452,7 +2471,7 @@ impl Page {
     /// `id` must be a live entry in this page's hyperlink set.
     pub(crate) unsafe fn hyperlink_set_get(&self, id: hyperlink::Id) -> *const PageEntry {
         // SAFETY: id valid per caller.
-        unsafe { self.hyperlink_set.get(self.mem, id) as *const PageEntry }
+        unsafe { self.hyperlink_set.get(self.mem(), id) as *const PageEntry }
     }
 
     /// Read-only access to a style set value by ID (for clone paths).
@@ -2462,7 +2481,7 @@ impl Page {
     /// `id` must be a live entry in this page's style set.
     unsafe fn styles_get(&self, id: style::Id) -> *const Style {
         // SAFETY: id valid per caller.
-        unsafe { self.styles.get(self.mem, id) as *const Style }
+        unsafe { self.styles.get(self.mem(), id) as *const Style }
     }
 
     /// Resolve an interned style id to a pointer to its [`Style`] value, without
@@ -2503,8 +2522,8 @@ impl Page {
     ) -> Result<(), ReflowManagedError> {
         // SAFETY: pointers valid per caller contract.
         unsafe {
-            let mem = self.mem;
-            let src_mem = (*src_page).mem;
+            let mem = self.mem();
+            let src_mem = (*src_page).mem();
 
             // Grapheme data.
             if (*src_cell).content_tag() == ContentTag::CodepointGrapheme {

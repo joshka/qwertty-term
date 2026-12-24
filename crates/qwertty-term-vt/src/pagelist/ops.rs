@@ -67,12 +67,18 @@ pub struct Cell {
 impl Cell {
     /// Dirty state. Port of `Cell.isDirty`.
     pub fn is_dirty(&self) -> bool {
-        unsafe { (*self.node).data.dirty || (*self.row).dirty() }
+        unsafe {
+            (*self.node).data.mem();
+            (*self.node).data.dirty || (*self.row).dirty()
+        }
     }
 
     /// The underlying page cell (copy).
     pub fn page_cell(&self) -> crate::page::Cell {
-        unsafe { *self.cell }
+        unsafe {
+            (*self.node).data.mem();
+            *self.cell
+        }
     }
 
     /// The absolute screen point of this cell. Port of `Cell.screenPoint`.
@@ -183,6 +189,7 @@ impl PageList {
 
     /// Grow, returning the new/reused node pointer (internal). Port of `grow`.
     pub(crate) fn grow_node(&mut self) -> Option<*mut Node> {
+        self.compression.mark();
         let last = self.pages.last;
         // Fast path: capacity in the last page.
         unsafe {
@@ -339,6 +346,7 @@ impl PageList {
             self.pages.remove(node);
             self.destroy_node(node);
 
+            self.compression.mark();
             (*new_node).data.assert_integrity();
             Ok(new_node)
         }
@@ -434,6 +442,7 @@ impl PageList {
 
     /// Scroll the viewport. Port of `scroll`.
     pub fn scroll(&mut self, behavior: Scroll) {
+        self.compression.restart();
         if self.explicit_max_size == 0 {
             self.viewport = Viewport::Active;
             self.assert_integrity();

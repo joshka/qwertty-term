@@ -37,6 +37,7 @@ pub enum Underline {
 
 /// A source-tracked SGR color. Port of `style.zig` `Style.Color`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
 pub enum Color {
     #[default]
     None,

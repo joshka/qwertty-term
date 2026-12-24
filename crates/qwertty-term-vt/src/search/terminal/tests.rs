@@ -195,3 +195,23 @@ fn refresh_drops_results_on_freed_pages() {
         assert!(search.viewport_matches().is_empty());
     }
 }
+
+#[test]
+fn feed_after_complete_discovers_prepended_snapshot_history() {
+    let mut t = Term::new(2);
+    t.feed("needle");
+    let mut search = TerminalSearch::new(b"needle");
+    t.run(&mut search);
+    for i in 1..=3 {
+        assert!(t.t().screen_mut().pages.prepend_history(
+            super::super::history_page(b"needle", b"needle", false),
+            true
+        ));
+        search.feed(t.t(), true);
+        t.run(&mut search);
+        assert_eq!(
+            search.active_screen_search().unwrap().matches_len(),
+            1 + i * 2
+        );
+    }
+}

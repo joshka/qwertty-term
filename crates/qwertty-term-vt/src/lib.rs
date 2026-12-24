@@ -11,6 +11,7 @@ pub mod apc;
 pub(crate) mod base64_stream;
 pub mod charsets;
 pub mod color;
+pub mod compress;
 pub mod csi;
 pub mod dcs;
 pub mod formatter;

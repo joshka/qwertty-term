@@ -30,6 +30,7 @@ use crate::page::size::CellCountInt;
 use crate::page::{Capacity, Cell as PageCell, Page, Row};
 use crate::point::{Coordinate, Point, Tag};
 
+mod compression;
 mod grow;
 mod iter;
 mod pin;
@@ -63,9 +64,8 @@ impl Node {
     }
 
     /// Read history without changing its residency.
-    #[allow(dead_code)] // Snapshot reader lands separately.
     pub(crate) fn preserved_page(&self) -> impl std::ops::Deref<Target = Page> + '_ {
-        &self.data
+        self.data.preserved()
     }
 
     fn new(data: Page, serial: u64) -> Box<Node> {
@@ -236,7 +236,7 @@ impl MemoryPool {
     }
 
     /// Reuse a standard buffer only after zeroing it and rebuilding all offsets.
-    /// Idle pages keep their contents untouched until this point.
+    /// Recommit the retained mapping and rebuild its offsets before use.
     fn allocate_node(&mut self, cap: Capacity, serial: u64) -> *mut Node {
         if crate::page::layout_total_size(cap) <= std_size()
             && let Some(mut node) = self.free_nodes.pop()
@@ -255,8 +255,9 @@ impl MemoryPool {
     /// # Safety
     /// `node` was produced by `create_node` and is no longer referenced.
     unsafe fn destroy_node(&mut self, node: *mut Node) {
-        let boxed = unsafe { Box::from_raw(node) };
+        let mut boxed = unsafe { Box::from_raw(node) };
         if self.free_nodes.len() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
+            boxed.data.release_to_pool();
             self.free_nodes.push(boxed);
         }
     }
@@ -347,6 +348,7 @@ pub struct PageList {
     pool: MemoryPool,
     pub(crate) pages: NodeList,
 
+    compression: compression::State,
     page_serial: u64,
     page_serial_epoch: u64,
     grow_hints: [Option<grow::GrowHint>; 3],
@@ -423,7 +425,7 @@ impl PageList {
             .iter()
             .map(|p| usize::from(p.size.rows))
             .sum::<usize>();
-        assert!(rows > 0 && total_rows >= usize::from(rows));
+        assert!(cols > 0 && rows > 0 && total_rows >= usize::from(rows));
         assert!(pages.iter().all(|p| p.size.cols > 0 && p.size.rows > 0));
         let page_size = pages.iter().map(Page::byte_len).sum();
         let mut nodes = NodeList::empty();
@@ -444,13 +446,18 @@ impl PageList {
         );
         list.explicit_max_lines = max_lines.unwrap_or(usize::MAX);
         list.total_rows = total_rows;
+        // Builder.finish tracks the active start, which can be mid-page.
+        let top = list.active_top_left();
+        unsafe {
+            *list.viewport_pin = top;
+        }
         list.assert_integrity();
         list
     }
 
     /// Transfer one older page if it fits both limits (PageAllocation.prepend).
     #[allow(dead_code)] // Snapshot reader lands separately.
-    pub(crate) fn prepend_history(&mut self, page: Page, _compress: bool) -> bool {
+    pub(crate) fn prepend_history(&mut self, page: Page, compress: bool) -> bool {
         let rows = usize::from(page.size.rows);
         let Some(total) = self.total_rows.checked_add(rows) else {
             return false;
@@ -469,12 +476,19 @@ impl PageList {
         self.page_serial += 1;
         // SAFETY: the fresh node is detached and now belongs to self.
         unsafe { self.pages.prepend(node) };
+        self.compression.mark();
         self.total_rows = total;
         self.page_size = bytes;
         if self.viewport == Viewport::Pin
             && let Some(offset) = &mut self.viewport_pin_row_offset
         {
             *offset += rows;
+        }
+        if compress && self.get_top_left(Tag::Viewport).node != node {
+            // SAFETY: this is the new exclusively owned history node.
+            unsafe {
+                (*node).data.compress();
+            }
         }
         self.assert_integrity();
         true
@@ -499,6 +513,7 @@ impl PageList {
             pool,
             pages,
             page_serial,
+            compression: compression::State::default(),
             page_serial_epoch: 0,
             grow_hints: [None; 3],
             page_size,

@@ -411,7 +411,16 @@ impl SlidingWindow {
     /// `node` must be a live node vended by the same `PageList`.
     pub(crate) fn append(&mut self, node: *mut Node) -> AppendResult {
         // SAFETY: the node is live per the caller, and so is its last row.
-        let (page, serial) = unsafe { (&(*node).data, (*node).serial) };
+        let (page, serial) = unsafe { ((*node).preserved_page(), (*node).serial) };
+        self.append_page(node, serial, &page)
+    }
+
+    fn append_page(
+        &mut self,
+        node: *mut Node,
+        serial: u64,
+        page: &crate::page::Page,
+    ) -> AppendResult {
         let last_row_wrapped = unsafe { (*page.get_row(page.size.rows as usize - 1)).wrap() };
         let (mut text, mut cell_map) = page_text(page);
         debug_assert_eq!(cell_map.len(), text.len());
@@ -451,11 +460,9 @@ impl SlidingWindow {
     /// As for [`append`](Self::append).
     pub(crate) fn append_if_wrapped(&mut self, node: *mut Node) -> Option<AppendResult> {
         // SAFETY: the node is live per the caller, and so is its last row.
-        let wrapped = unsafe {
-            let page = &(*node).data;
-            (*page.get_row(page.size.rows as usize - 1)).wrap()
-        };
-        wrapped.then(|| self.append(node))
+        let (page, serial) = unsafe { ((*node).preserved_page(), (*node).serial) };
+        let wrapped = unsafe { (*page.get_row(page.size.rows as usize - 1)).wrap() };
+        wrapped.then(|| self.append_page(node, serial, &page))
     }
 
     /// Swap the needle for one of the same length. Test-only, mirrors `testChangeNeedle`.

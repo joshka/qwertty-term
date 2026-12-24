@@ -45,3 +45,19 @@ pub use screen::{ScreenSearch, Select};
 pub use sliding_window::{Direction, SlidingWindow};
 pub use terminal::{Results, SelectScroll, Status, TerminalSearch, Tick};
 pub use viewport::ViewportSearch;
+
+#[cfg(test)]
+fn history_page(first: &[u8], last: &[u8], wrap: bool) -> crate::page::Page {
+    let page = crate::page::Page::init(crate::page::Capacity::new(10, 2));
+    for (y, line) in [first, last].into_iter().enumerate() {
+        for (x, &ch) in line.iter().enumerate() {
+            unsafe {
+                *page.get_row_and_cell(x, y).1 = crate::page::Cell::init(ch.into());
+            }
+        }
+    }
+    unsafe {
+        (*page.get_row(1)).set_wrap(wrap);
+    }
+    page
+}

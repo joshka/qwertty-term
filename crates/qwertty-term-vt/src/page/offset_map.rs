@@ -156,6 +156,10 @@ impl<K: MapKey, V: Copy, const MAX_LOAD: u8> OffsetHashMap<K, V, MAX_LOAD> {
             })
     }
 
+    pub(super) fn value_slots(&self) -> (Offset<V>, usize) {
+        (self.values, self.capacity as usize)
+    }
+
     /// Returns the buffer layout for a given capacity (rounded to a power of
     /// two by the caller). Port of `layoutForCapacity`.
     pub fn layout(capacity: Size) -> MapLayout {

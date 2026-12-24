@@ -396,7 +396,7 @@ mod tests {
     }
 
     #[test]
-    fn idle_buffer_is_untouched_until_reused_for_a_wider_page() {
+    fn idle_buffer_is_reclaimed_and_reused_for_a_wider_page() {
         let mut pool = super::super::MemoryPool::init(1);
         let node = pool.allocate_node(initial_capacity(80), 1);
         // SAFETY: the pool owns the detached node between destroy and allocate.
@@ -404,8 +404,7 @@ mod tests {
             let base = (*node).data.memory();
             *(*node).data.get_row_and_cell(0, 0).1 = crate::page::Cell::init(65);
             pool.destroy_node(node);
-            let idle = &pool.free_nodes[0].data;
-            assert_eq!((*idle.get_row_and_cell(0, 0).1).codepoint(), 65);
+            assert_eq!(pool.free_nodes.len(), 1);
             let reused = pool.allocate_node(initial_capacity(120), 2);
             assert_eq!(reused, node);
             assert_eq!((*reused).data.memory(), base);

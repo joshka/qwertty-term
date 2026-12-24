@@ -1,8 +1,7 @@
 //! Ports of the `screen.zig` tests.
 //!
 //! The two "reloadActive partial history cleanup" tests have no port: they inject allocation
-//! failures, which abort in Rust. "feed after complete discovers prepended history pages" needs a
-//! way to add restored history, which `PageList` doesn't have.
+//! failures, which abort in Rust.
 
 use super::*;
 use crate::point::Point;
@@ -616,4 +615,29 @@ fn naive_matches(t: &mut Term, needle: &str) -> Vec<(u16, u32, u16, u32)> {
         }
     }
     result
+}
+
+#[test]
+fn feed_after_complete_discovers_prepended_history() {
+    let mut t = Term::unlimited();
+    t.feed("st\r\nTest\r\n");
+    t.grow_to_pages(2);
+    t.newlines(2);
+    t.feed("Test");
+    let mut search = t.search("Test");
+    assert_eq!(search.matches_len(), 2);
+    assert!(search.select(t.screen(), Select::Prev));
+    let selected = search.selected_match().unwrap().untracked().start;
+    assert!(t.pages().prepend_history(
+        super::super::history_page(b"Test", b"xxxxxxxxTe", true),
+        true
+    ));
+    search.feed(t.screen());
+    search.search_all(t.screen());
+    assert_eq!(search.matches_len(), 4);
+    assert_eq!(
+        search.selected_match().unwrap().untracked().start.node,
+        selected.node
+    );
+    search.deinit(t.screen());
 }

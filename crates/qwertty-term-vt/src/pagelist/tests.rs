@@ -2598,6 +2598,7 @@ fn install_mixed_width_pages_and_prepend_history() {
     };
     let mut list = PageList::from_pages(80, 4, None, Some(1), vec![make(25, 3), make(80, 4)]);
     let active = list.active_top_left().node;
+    assert_eq!(unsafe { (*list.viewport_pin).node }, active);
     assert!(list.prepend_history(make(42, 2), false));
     assert_eq!(list.total_rows(), 9);
     assert_eq!(list.total_pages(), 3);
@@ -2607,4 +2608,42 @@ fn install_mixed_width_pages_and_prepend_history() {
     assert_eq!(unsafe { (*first.next).data.size.cols }, 25);
     assert!(!list.prepend_history(make(80, list.max_lines() as u16), false));
     assert_eq!(list.total_rows(), 9);
+}
+
+#[test]
+fn snapshot_builder_validates_dimensions_before_transfer() {
+    for (cols, rows, count) in [(0, 2, 1), (2, 0, 1), (2, 2, 0), (2, 3, 1)] {
+        assert!(
+            std::panic::catch_unwind(|| {
+                let pages = (0..count)
+                    .map(|_| super::Page::init(crate::page::Capacity::new(2, 2)))
+                    .collect();
+                PageList::from_pages(cols, rows, None, None, pages)
+            })
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn detached_history_respects_byte_limit_and_live_viewport() {
+    let mut list = PageList::init(80, 24, Some(2 * super::std_size()));
+    let make = || super::Page::init_at_least(super::initial_capacity(80), super::std_size());
+    let active = list.active_top_left().node;
+    let old = make();
+    assert_eq!(list.total_pages(), 1);
+    assert!(list.prepend_history(old, false));
+    list.scroll(Scroll::Row(3));
+    let pinned = list.get_top_left(Tag::Viewport);
+    assert_eq!(list.viewport_row_offset(), 3);
+    let before = list.page_size_bytes();
+    assert!(!list.prepend_history(make(), false));
+    assert_eq!(list.page_size_bytes(), before);
+    list.set_max_bytes(None);
+    let page = make();
+    let n = usize::from(page.size.rows);
+    assert!(list.prepend_history(page, false));
+    assert_eq!(list.active_top_left().node, active);
+    assert_eq!(list.get_top_left(Tag::Viewport).node, pinned.node);
+    assert_eq!(list.viewport_row_offset(), n + 3);
 }

@@ -72,6 +72,7 @@ impl PageList {
         pull_scrollback: bool,
         blank: Option<ResizeBlank>,
     ) {
+        self.compression.restart();
         self.invalidate_viewport_offset();
         if let Some(cols) = opts.cols.filter(|&cols| cols != self.cols) {
             self.min_max_lines = super::initial_capacity(cols).rows as usize;
@@ -410,6 +411,7 @@ impl PageList {
     /// Reset to an empty state, preserving tracked-pin pointer stability. Port of
     /// `reset`.
     pub fn reset(&mut self) {
+        self.compression.reset();
         self.page_serial_epoch = self.page_serial;
         self.grow_hints = [None; 3];
 
@@ -459,6 +461,7 @@ impl PageList {
 
     /// Physically erase rows in `[tl, bl]`. Port of `eraseRows`.
     fn erase_rows(&mut self, tl_pt: Point, bl_pt: Option<Point>) {
+        self.compression.mark();
         let mut erased = 0usize;
         let mut it = self.page_iterator(Direction::RightDown, tl_pt, bl_pt);
         while let Some(chunk) = unsafe { it.next() } {
@@ -530,6 +533,7 @@ impl PageList {
 
     /// Erase a single page (front/back only). Port of `erasePage`.
     pub(crate) fn erase_page(&mut self, node: *mut Node) {
+        self.compression.mark();
         unsafe {
             debug_assert!(!(*node).next.is_null() || !(*node).prev.is_null());
             debug_assert!((*node).prev.is_null() || (*node).next.is_null());
@@ -589,6 +593,7 @@ impl PageList {
 
     /// Fast-path erase of exactly one row, shifting following rows up. Port of `eraseRow`.
     pub fn erase_row(&mut self, pt: Point) {
+        self.compression.mark();
         let pn = self.pin(pt).unwrap();
         let mut node = pn.node;
         unsafe {
@@ -637,6 +642,7 @@ impl PageList {
     /// Erase one row, shifting only `limit` following rows up (leaving a blank).
     /// Port of `eraseRowBounded`.
     pub fn erase_row_bounded(&mut self, pt: Point, limit: usize) {
+        self.compression.mark();
         let pn = self.pin(pt).unwrap();
         let mut node = pn.node;
         unsafe {
@@ -803,6 +809,7 @@ impl PageList {
             }
 
             self.invalidate_node_layout(original_node);
+            self.compression.mark();
             for &tracked in &self.tracked_pins {
                 if (*tracked).node != original_node || (*tracked).y < p.y {
                     continue;
@@ -863,6 +870,7 @@ impl PageList {
             self.pages.insert_before(node, new_node);
             self.pages.remove(node);
             self.destroy_node(node);
+            self.compression.mark();
             (*new_node).data.assert_integrity();
             self.assert_integrity();
             Some(new_node)
@@ -941,6 +949,7 @@ impl PageList {
         unsafe { *viewport_pin = Pin::at(page_list.first) };
 
         let mut result = PageList {
+            compression: Default::default(),
             id: super::next_list_id(),
             pool,
             pages: page_list,
