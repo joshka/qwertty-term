@@ -50,6 +50,16 @@ Snapshot encoding was stubbed in this replay. Encoded lengths and derived reside
 can differ because native field layouts differ. See `production_page_row_counts_match_reference`,
 `virtual_bytes_follow_builder_clone_and_reset` and `erase_and_prune_mark_activity_once_per_operation`.
 
+## Resident page access
+
+Neither engine compresses during output. The 1.1 renderer schedules an incremental step
+after 250 ms idle (`renderer/Thread.zig:773–850`). Embedders request compression explicitly.
+Rust now checks residency before borrowing the encoded block and resolves row and cell
+pointers from a single base. Against the same pre-compression binary, the median time ratio
+on 20,000 lines fell from 1.14 to 1.03–1.04 for scrolling and 1.04 to 1.00–1.01 for plain
+output. Proof ran alternating pairs on macOS with some unrelated compiler activity.
+Inlining page growth gave no clear further gain and was left out.
+
 ## Verification and remaining work
 
 - Release, slow safety and reference gates passed. After core landed at `feff9eed`, the
