@@ -4509,6 +4509,7 @@ impl Controller {
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
         state.clipboard_write = config.clipboard_write();
+        state.paste_protection = config.paste_protection();
         state.scroll_multiplier = crate::scroll::ScrollMultiplier {
             precision: config.mouse_scroll_multiplier.precision,
             discrete: config.mouse_scroll_multiplier.discrete,
@@ -11716,8 +11717,12 @@ impl AppDelegate {
         // Turning it off in the config works without a restart.
         controller.apply_config(&crate::config::Config {
             clipboard_write: Some("deny".into()),
+            clipboard_paste_protection: false,
             ..Default::default()
         });
+        if controller.paste_is_unsafe(tab, surface, "rm -rf /\nyes") {
+            fail("a reload did not turn clipboard-paste-protection off".into());
+        }
         controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
         Self::spin(0.3);
         if controller.recorded_clipboard().len() != 1 {
