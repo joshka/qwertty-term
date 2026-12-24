@@ -80,7 +80,6 @@ impl PageList {
 
         if !opts.reflow {
             self.resize_without_reflow(opts, pull_scrollback);
-            self.widen_active_pages();
             self.enforce_lines();
             self.assert_integrity();
             return;
@@ -121,42 +120,8 @@ impl PageList {
         if self.viewport == Viewport::Pin && self.pin_is_active(unsafe { *self.viewport_pin }) {
             self.viewport = Viewport::Active;
         }
-        self.widen_active_pages();
         self.enforce_lines();
         self.assert_integrity();
-    }
-
-    /// Widen pages in the active area that are narrower than the list. A restored
-    /// snapshot can have narrow history, and adding rows can pull it into the
-    /// active area. The cursor addresses cells there without looking at the page
-    /// width. Upstream leaves those pages narrow and writes out of bounds.
-    fn widen_active_pages(&mut self) {
-        let cols = self.cols;
-        let mut it = self.page_iterator(Direction::RightDown, Point::active(0, 0), None);
-        while let Some(chunk) = unsafe { it.next() } {
-            if unsafe { (*chunk.node).data.size.cols } < cols {
-                self.resize_grow_cols(cols, chunk);
-            }
-        }
-    }
-
-    /// Clear the cells right of `cols` and make the page that wide.
-    ///
-    /// # Safety
-    /// The page must be at least `cols` wide, and `cols` must not be zero.
-    unsafe fn truncate_page(page: &mut Page, cols: CellCountInt) {
-        let width = page.size.cols as usize;
-        // SAFETY: every row and column range is within the page.
-        unsafe {
-            for y in 0..page.size.rows as usize {
-                let row = page.get_row(y);
-                // A truncated wide character must lose its head, too.
-                let split = (*page.get_cells(row))[cols as usize - 1].wide() == Wide::Wide;
-                page.clear_cells(row, cols as usize - usize::from(split), width);
-            }
-        }
-        page.size.cols = cols;
-        page.assert_integrity();
     }
 
     /// Resize without reflow (row/col truncation or padding). Port of
@@ -179,11 +144,21 @@ impl PageList {
                         self.page_iterator(Direction::RightDown, Point::screen(0, 0), None);
                     while let Some(chunk) = unsafe { it.next() } {
                         unsafe {
-                            let page = &mut (*chunk.node).data;
-                            // Restored history can already be narrower.
-                            if page.size.cols > cols {
-                                Self::truncate_page(page, cols);
+                            let rows = (*chunk.node).data.size.rows as usize;
+                            for y in 0..rows {
+                                let row = (*chunk.node).data.get_row(y);
+                                // A truncated wide character must lose its head, too.
+                                let page = &mut (*chunk.node).data;
+                                let cells = page.get_cells(row);
+                                let split = (*cells)[cols as usize - 1].wide() == Wide::Wide;
+                                page.clear_cells(
+                                    row,
+                                    cols as usize - usize::from(split),
+                                    page.size.cols as usize,
+                                );
                             }
+                            (*chunk.node).data.size.cols = cols;
+                            (*chunk.node).data.assert_integrity();
                         }
                     }
                     for &p in &self.tracked_pins {
@@ -277,17 +252,11 @@ impl PageList {
     /// Grow columns without reflow for a single page chunk. Port of
     /// `resizeWithoutReflowGrowCols`.
     fn resize_grow_cols(&mut self, cols: CellCountInt, chunk: Chunk) {
+        debug_assert!(cols > self.cols);
         let node = chunk.node;
         self.cols = cols;
 
         unsafe {
-            // Restored history can already be as wide, or wider.
-            if (*node).data.size.cols >= cols {
-                if (*node).data.size.cols > cols {
-                    Self::truncate_page(&mut (*node).data, cols);
-                }
-                return;
-            }
             // Fast path: capacity in the page (unless a stale spacer_head at old last col).
             if (*node).data.capacity.cols >= cols {
                 let old_cols = (*node).data.size.cols;
@@ -309,12 +278,12 @@ impl PageList {
 
         // Slow path: allocate wider page(s) and copy rows.
         let mut cap = match (unsafe { &(*node).data }).capacity.adjust_cols(cols) {
-            Ok(c) => c,
+            Ok(c) => c.limit_rows(),
             Err(_) => {
                 let mut cap = unsafe { (*node).data.capacity };
                 cap.cols = cols;
                 cap.rows = unsafe { (*node).data.size.rows }.min(cap.rows);
-                cap
+                cap.limit_rows()
             }
         };
 
@@ -324,8 +293,7 @@ impl PageList {
         // A failed backfill still owns its successful prefix. Remap those pins
         // now, before the source node is destroyed (PageList.zig:3370).
         unsafe {
-            // A narrow page above the active area would cut the rows off.
-            if !prev.is_null() && (*prev).data.size.cols == cols {
+            if !prev.is_null() {
                 let prev_start = (*prev).data.size.rows;
                 let _ = append_rows(&mut (*prev).data, &(*node).data, &mut copied);
                 for &p in &self.tracked_pins {
@@ -511,6 +479,8 @@ impl PageList {
                         self.invalidate_node_layout(chunk.node);
                         (*chunk.node).data.reinit();
                         (*chunk.node).data.size.rows = 0;
+                        // Reinitializing restores the capacity's width.
+                        (*chunk.node).data.size.cols = self.cols;
                         break;
                     }
                     erased += (*chunk.node).data.size.rows as usize;
@@ -1197,13 +1167,15 @@ mod tests {
     }
 
     #[test]
-    fn clone_pads_at_page_width() {
-        let mut s = PageList::init(2, 3, None);
-        // A restored page can be narrower than the list's desired width.
-        s.cols = 4;
-        let copy = s.clone(Point::active(0, 2), None, None);
-        assert_eq!(copy.total_rows(), 3);
-        assert_eq!(unsafe { (*copy.last_node()).data.size.cols }, 2);
+    fn erasing_the_only_page_keeps_the_width() {
+        let mut s = PageList::init(80, 5, Some(0));
+        s.resize(Resize {
+            cols: Some(40),
+            reflow: false,
+            ..Default::default()
+        });
+        s.erase_active(4);
+        assert_eq!(unsafe { (*s.first_node()).data.size.cols }, 40);
     }
 
     #[test]

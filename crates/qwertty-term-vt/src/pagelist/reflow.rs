@@ -147,12 +147,12 @@ impl PageList {
         let first_rewritten = {
             let page = unsafe { &(*self.pages.first).data };
             let cap = match page.capacity.adjust_cols(cols) {
-                Ok(c) => c,
+                Ok(c) => c.limit_rows(),
                 Err(_) => {
                     let mut cap = page.capacity;
                     cap.cols = cols;
                     cap.rows = page.size.rows.min(cap.rows);
-                    cap
+                    cap.limit_rows()
                 }
             };
             let node = self.create_page(cap);
@@ -289,7 +289,8 @@ impl ReflowCursor {
                         cols: list.cols,
                         rows: src.size.rows.min(Capacity::std().rows),
                         ..src.capacity
-                    });
+                    })
+                    .limit_rows();
                 self.cap_memo = Some((src, cap));
                 cap
             }
@@ -603,6 +604,10 @@ impl ReflowCursor {
                 },
                 ContentTag::BgColorPalette | ContentTag::BgColorRgb => {
                     *self.page_cell = *cell;
+                    // Upstream assumes that these never have a style or link.
+                    // A snapshot can give them one, and it isn't copied here.
+                    (*self.page_cell).set_style_id(crate::page::style_default_id());
+                    (*self.page_cell).set_hyperlink(false);
                     self.cursor_forward();
                     return Ok(WriteResult::Success);
                 }

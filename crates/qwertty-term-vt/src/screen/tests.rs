@@ -448,6 +448,7 @@ fn clone_partial() {
 // narrower (mid-reflow) destination page must clamp the retained columns to the
 // owning page so the cloned selection's pins stay valid.
 #[test]
+#[cfg(not(feature = "slow_runtime_safety"))] // The page list never has such a page.
 fn clone_clamps_clipped_selection_to_mixed_width_pages() {
     use crate::pagelist::Pin;
     use crate::screen::selection::Selection;

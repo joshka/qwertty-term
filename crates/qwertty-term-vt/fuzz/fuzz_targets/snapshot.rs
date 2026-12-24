@@ -1,12 +1,34 @@
 //! Exercise the raw transport, then repair checksums to reach record internals.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+use qwertty_term_vt::point::Point;
+use qwertty_term_vt::render::RenderState;
+use qwertty_term_vt::screen::Scroll;
 use qwertty_term_vt::snapshot_format::{DecodeOptions, LiveDecoder, State};
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::Terminal;
 
 fn corners(stream: &mut Stream<TerminalHandler>) {
     stream.feed(b"\x1b[1;65535HZ\x1b[65535;65535HZ\x1b[1K\x1b[H");
+}
+
+/// Everything that copies rows out of the page list.
+fn read(t: &mut Terminal) {
+    if usize::from(t.cols) * t.screen().pages.total_rows() > 1 << 20 {
+        return;
+    }
+    t.screen_mut().scroll(Scroll::Top);
+    RenderState::new().update(t);
+    let _ = t.snapshot();
+    let _ = t.snapshot_window_tracking(1);
+    if let Some(all) = t.screen().select_all() {
+        let _ = t.screen().selection_string(&all, true);
+    }
+    let mut copy = t
+        .screen()
+        .clone(Point::screen(0, 0), Some(Point::screen(0, 0)));
+    copy.cursor_absolute(t.cols - 1, 0);
+    t.screen_mut().scroll(Scroll::Active);
 }
 
 fn tick(t: &mut Terminal, now: u64) {
@@ -16,6 +38,7 @@ fn tick(t: &mut Terminal, now: u64) {
 fn exercise(data: &[u8]) {
     if let Ok(s) = State::decode(data) {
         if let Ok(mut stream) = s.resume(1 << 20) {
+            read(&mut stream.handler.terminal);
             stream.feed("hi界\r\n\x1b[2J\x1b[?1049l\x1b8x\r\n\n\n\n".as_bytes());
             let (cols, rows) = (stream.handler.terminal.cols, stream.handler.terminal.rows);
             // Pull history into the active area, then shrink without reflow.
@@ -37,6 +60,7 @@ fn exercise(data: &[u8]) {
         &mut input,
         DecodeOptions {
             max_continuation_bytes: 1 << 20,
+            compress_history: data.len() % 2 == 0,
             ..Default::default()
         },
     ) {
@@ -56,6 +80,7 @@ fn exercise(data: &[u8]) {
             }
         }
         t.resize(t.cols, t.rows.saturating_add(2));
+        read(&mut t);
         let mut stream = Stream::new(TerminalHandler::new(t));
         corners(&mut stream);
         let _ = State::capture(&stream.handler.terminal).encode();

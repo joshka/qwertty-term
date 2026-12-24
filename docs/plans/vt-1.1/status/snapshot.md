@@ -27,28 +27,49 @@ constructor sets `shell_redraws_prompt` to false, so set that on the Rust side f
   decoders, with the "cursor style capacity" error added in change `qtxkukpz`. Its cursor has a
   style, but its page only has room for one.
 - Snapshots from each engine restored in the other, then more output written to both and compared.
+- `DecodeOptions::compress_history` compresses history pages as they arrive.
 - Fuzzing of the decoder, both kinds of restore, and output, resizes, image deletion and animation
   after a restore: `cargo +nightly fuzz run snapshot` in `crates/qwertty-term-vt/fuzz`.
 
 ## Next
 
-- `DecodeOptions::compress_history` has no effect until `memory` lands page compression. One
-  libghostty-rs test waits for it.
 - Allocator failures are not tested.
 
 ## Decisions to justify
 
-- **Narrow history is widened when it reaches the active area.** A snapshot can hold history pages
-  narrower than the terminal, and adding rows can pull one down. 1.1.0 then indexes past the end of
-  the page. We must not do that from safe Rust. Undo: remove `widen_active_pages` in
-  `pagelist/resize.rs`.
-- **A page with more than 65,534 cells becomes several pages.** Reference counts for styles and links
-  are 16 bits wide, and 1.1.0 lets them overflow. The pages are added all or none, but use more bytes
-  of the scrollback limit. Undo: build one page in `grid/restore.rs`.
-- **A snapshot whose active area has a page narrower than the terminal is rejected.** 1.1.0 accepts
-  it for a resize that stopped halfway. Undo: widen the page in `restore.rs`.
-- **One page may not need more than 256 MiB,** because a few bytes can declare a huge page. 1.1.0 has
-  no such limit. History as a whole is bounded only by the terminal's scrollback limits. `decode`
-  holds every row in memory, so use `LiveDecoder` for a large history. Undo: raise `MAX_PAGE_BYTES`
-  in `snapshot_format/mod.rs`. Going over it returns `LimitExceeded`, never `Invalid`.
+- **Restored pages take the terminal's width.** Rows are padded or cut like a resize without reflow.
+  1.1.0 keeps the width of each page in the snapshot, but its renderer asserts that they match
+  (`render.zig:1208`) and other readers index past the end of a narrow page. Safe Rust must not do
+  that. 1.1.0 itself only writes another width if a resize runs out of memory halfway. What differs:
+  text past the terminal's width is lost, a narrow row that wraps gets blanks before the next row,
+  and a snapshot taken after such a restore has the new widths. Decoding a snapshot and encoding it
+  again still gives the same bytes. Undo: `native` in `grid/restore.rs`, after making every reader
+  in the crate use the width of the page.
+- **A page with more than 65,534 cells becomes several pages,** at restore and when a resize packs
+  rows into a large page. Reference counts for styles and links are 16 bits wide, and 1.1.0 lets them
+  overflow. The pages are added all or none, but use more bytes of the scrollback limit. Undo:
+  `Capacity::limit_rows`. A terminal over 49,000 columns wide can still overflow them without a
+  snapshot, as in 1.1.0.
+- **Restored pages may own 256 MiB, plus what the snapshot's rows pay for.** Otherwise a few KB can
+  declare over 1 GB of nearly empty pages. 1.1.0 has no such limit. A row pays for its own cells up
+  to 512 columns, plus 64 bytes for each stored cell and 192 for the row. So history of any length
+  fits in a terminal up to 512 columns wide. In a wider one, a history over 256 MiB with short lines
+  loses its oldest rows, as at a scrollback limit. `LiveDecoder` then reports zero rows for those
+  pages, but `restore` doesn't say so. Too much active area returns `LimitExceeded`. Undo: `Budget`
+  in `grid/restore.rs`.
+- **Decoding has its own limits.** One page may not need more than 256 MiB when decoded, and
+  `LiveDecoder` reads at most 512 MiB before READY. Going over returns `LimitExceeded`, never
+  `Invalid`. A decoded cell takes 64 bytes and can come from one byte, so decoding used about 45
+  times the input in one measurement. Callers who don't trust the source should limit its size.
+  `decode` holds every row, so use `LiveDecoder` for a large history. Undo: the constants in
+  `snapshot_format/mod.rs`.
+- **Pages are sized from their contents, not from the capacities in the snapshot.** Those can't be
+  trusted. When history already fills its byte limit and is rich in links, the new pages can be
+  larger, and the oldest rows are dropped: 3,779 rows became 3,372 with one unique link per line and
+  a 4 MiB limit. Undo: use the capacity from the wire in `grid/restore.rs`.
+- **A row of 65,535 cells that all share one style or link is rejected** with `LimitExceeded` in the
+  active area, and dropped with older rows in history. The 16-bit count has no room for the cursor.
+- **Reflow drops the style and link of a background-colour cell.** Terminal output never makes such
+  a cell, but a snapshot can. 1.1.0 copies the IDs without counting them (`PageList.zig:2425`), so
+  they later refer to nothing. Undo: `write_cell` in `pagelist/reflow.rs`, by copying both properly.
 - **Page counts and page boundaries are not compared.** Rows, resolved styles and links are.

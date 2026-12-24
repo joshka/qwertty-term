@@ -423,7 +423,6 @@ impl PageList {
 
     /// Install validated snapshot pages in chronological order. Page boundaries
     /// are significant because image placements refer to page-local rows.
-    #[allow(dead_code)] // Snapshot reader lands separately.
     pub(crate) fn from_pages(
         cols: u16,
         rows: u16,
@@ -436,7 +435,8 @@ impl PageList {
             .map(|p| usize::from(p.size.rows))
             .sum::<usize>();
         assert!(cols > 0 && rows > 0 && total_rows >= usize::from(rows));
-        assert!(pages.iter().all(|p| p.size.cols > 0 && p.size.rows > 0));
+        // Readers index a row by the list's width, so every page must have it.
+        assert!(pages.iter().all(|p| p.size.cols == cols && p.size.rows > 0));
         let page_size = pages.iter().map(Page::byte_len).sum();
         let mut nodes = NodeList::empty();
         // Builder.init preheats four pages. Standard mappings already
@@ -469,7 +469,6 @@ impl PageList {
     }
 
     /// Transfer one older page if it fits both limits (PageAllocation.prepend).
-    #[allow(dead_code)] // Snapshot reader lands separately.
     pub(crate) fn prepend_history(&mut self, page: Page, compress: bool) -> bool {
         let rows = usize::from(page.size.rows);
         let Some(total) = self.total_rows.checked_add(rows) else {
@@ -479,7 +478,7 @@ impl PageList {
             return false;
         };
         if rows == 0
-            || page.size.cols == 0
+            || page.size.cols != self.cols
             || bytes > self.max_size()
             || total - usize::from(self.rows) > self.max_lines()
         {
@@ -607,6 +606,9 @@ impl PageList {
         while !node.is_null() {
             unsafe {
                 actual_total += (*node).data.size.rows as usize;
+                if (*node).data.size.cols != self.cols {
+                    return Err(IntegrityError::PageWidthMismatch);
+                }
                 if (*node).serial() < self.page_serial_epoch {
                     return Err(IntegrityError::PageSerialInvalid);
                 }
@@ -880,6 +882,7 @@ fn init_pages(
 #[cfg(feature = "slow_runtime_safety")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum IntegrityError {
+    PageWidthMismatch,
     PageSerialInvalid,
     TotalRowsMismatch,
     TrackedPinInvalid,

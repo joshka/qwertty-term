@@ -285,7 +285,10 @@ fn single_row_margins_and_mixed_history() {
         .unwrap()
         .restore()
         .unwrap();
-    assert_eq!(State::capture(&t).screens[0].rows[0].cells.len(), 19);
+    assert_eq!(
+        State::capture(&t).screens[0].rows[0].cells.len(),
+        t.cols.into()
+    );
     t.index();
     t.print('y' as u32);
 }
@@ -388,6 +391,7 @@ fn limits_and_cursor_survive_resize_and_more_input() {
 mod after_restore {
     use super::*;
     use crate::kitty::animation::State as Playback;
+    use crate::page::Wide;
     use crate::page::style::Style;
     use crate::stream::{Stream, TerminalHandler};
     use crate::terminal::Options;
@@ -529,30 +533,100 @@ mod after_restore {
         }
     }
 
-    /// Many tiny pages own far more memory than one page may, but never touch it.
+    /// A short input can't own much more memory than the base budget. It loses
+    /// its oldest history, as if it had reached a scrollback limit.
     #[test]
     #[cfg(not(feature = "slow_runtime_safety"))] // Rechecks every page for each one added.
-    fn history_can_exceed_the_page_budget() {
+    fn tiny_history_pages_stay_within_the_budget() {
         let mut s = plain(80, 4);
         s.header.max_scrollback_bytes = None;
         s.header.max_scrollback_rows = None;
-        let count = MAX_PAGE_BYTES / crate::page::size_of_std_page() + 10;
         let sc = &mut s.screens[0];
         let mut row = sc.rows[0].clone();
-        row.cells = text('h', 3);
-        sc.rows.splice(0..0, vec![row; count]);
-        sc.history = vec![1; count];
-        sc.header.history_rows = count as u64;
-        let (t, rows) = live(&s);
-        assert_eq!(rows, count);
-        assert!(t.screen().pages.page_size_bytes() > MAX_PAGE_BYTES);
-        drop(t);
-        let s = State::decode(&s.encode().unwrap()).unwrap();
-        assert_eq!(s.restore().unwrap().screen().pages.total_rows(), count + 4);
+        row.cells = vec![];
+        sc.rows.splice(0..0, vec![row; 2000]);
+        sc.history = vec![1; 2000];
+        sc.header.history_rows = 2000;
+        let bytes = s.encode().unwrap();
+        for t in [
+            State::decode(&bytes).unwrap().restore().unwrap(),
+            live(&s).0,
+        ] {
+            let size = t.screen().pages.page_size_bytes();
+            assert!(size <= (256 << 20) + 64 * bytes.len(), "{size}");
+            assert!(t.screen().pages.total_rows() > 500);
+        }
     }
 
     #[test]
-    fn one_huge_page_exceeds_the_limit() {
+    fn tiny_active_pages_exceed_the_limit() {
+        let mut s = plain(1, 1000);
+        let sc = &mut s.screens[0];
+        sc.active = vec![1; 1000];
+        sc.header.page_count = 1000;
+        assert!(matches!(s.restore(), Err(Error::LimitExceeded)));
+        let bytes = s.encode().unwrap();
+        let result = LiveDecoder::ready(&mut &bytes[..], Default::default());
+        assert!(matches!(result, Err(Error::LimitExceeded)));
+    }
+
+    /// History pays for its own memory, so a long one is not cut short.
+    #[test]
+    fn history_pays_for_its_pages() {
+        for (cols, cells, fits) in [
+            (80, 0, true),
+            (200, 1, true),
+            (300, 6, true),
+            (500, 1, true),
+            (4000, 1, false),
+            (4000, 500, true),
+        ] {
+            let mut row = plain(cols, 1).screens[0].rows[0].clone();
+            row.cells = text('h', cells);
+            // As many rows as one standard page holds.
+            let rows = vec![row; 49_000 / (usize::from(cols) + 1)];
+            let result = grid::native(&rows, cols, false, &mut grid::Budget::empty());
+            assert_eq!(result.is_ok(), fits, "{cols} columns, {cells} cells");
+        }
+    }
+
+    #[test]
+    fn data_before_ready_is_limited_in_total() {
+        let mut bytes = record::ENVELOPE.to_vec();
+        for _ in 0..5 {
+            record::write(&mut bytes, 3, &vec![0; 1 << 20]).unwrap();
+        }
+        let result = LiveDecoder::ready(&mut &bytes[..], Default::default());
+        assert!(matches!(result, Err(Error::LimitExceeded)));
+    }
+
+    /// The page of a placement can be wider than the terminal.
+    #[test]
+    fn placements_past_the_last_column_move_to_it() {
+        let mut out = Stream::new(TerminalHandler::new(Terminal::new(Options {
+            cols: 20,
+            rows: 3,
+            ..Default::default()
+        })));
+        out.feed(b"\x1b[1;15H\x1b_Ga=T,f=32,s=1,v=1,i=1,p=2;/////w==\x1b\\\x1b[H");
+        let mut s = State::capture(&out.handler.terminal);
+        s.header = plain(10, 3).header;
+        s.screens.truncate(1);
+        let t = s.restore().unwrap();
+        let placements = &t.screen().kitty_images.placements;
+        assert_eq!(placements.len(), 1);
+        for p in placements.values() {
+            let crate::kitty::Location::Pin(pin) = p.location else {
+                panic!("not pinned");
+            };
+            // SAFETY: the page list tracks the pin and is still alive.
+            assert_eq!(unsafe { (*pin).x }, 9);
+        }
+    }
+
+    /// 65,535 blank columns cost three bytes, but only 80 are ever built.
+    #[test]
+    fn huge_blank_pages_are_cut_to_the_terminal() {
         let mut s = plain(80, 4);
         let sc = &mut s.screens[0];
         let mut row = sc.rows[0].clone();
@@ -561,11 +635,224 @@ mod after_restore {
         sc.rows.splice(0..0, vec![row; 1000]);
         sc.history = vec![1000];
         sc.header.history_rows = 1000;
-        assert!(matches!(s.restore(), Err(Error::LimitExceeded)));
+        for t in [s.restore().unwrap(), live(&s).0] {
+            assert_eq!(t.screen().pages.total_rows(), 1004);
+            assert!(t.screen().pages.page_size_bytes() < 2 << 20);
+        }
+    }
+
+    #[test]
+    fn pages_of_another_width_are_padded_or_cut() {
+        let wide = |w| Cell {
+            wide: w,
+            ..text('\u{754c}', 1).remove(0)
+        };
+        let spacer = |w| Cell {
+            wide: w,
+            ..Default::default()
+        };
+        let mut s = with_history(4, 6);
+        // The cut runs through a wide character.
+        let mut cells = text('x', 3);
+        cells.extend([wide(Wide::Wide), spacer(Wide::SpacerTail)]);
+        s.screens[0].rows[0].cells = cells;
+        for t in [s.restore().unwrap(), live(&s).0] {
+            let rows = State::capture(&t).screens.remove(0).rows;
+            assert_eq!((rows[0].cols, &rows[0].cells), (4, &text('x', 3)));
+        }
+        // The spacer no longer sits in the last column.
+        let mut s = with_history(4, 3);
+        let row = &mut s.screens[0].rows[0];
+        row.cells = text('x', 2);
+        row.cells.push(spacer(Wide::SpacerHead));
+        row.wrap = true;
+        for t in [s.restore().unwrap(), live(&s).0] {
+            let rows = State::capture(&t).screens.remove(0).rows;
+            assert_eq!((rows[0].cols, &rows[0].cells), (4, &text('x', 2)));
+        }
+        // The decoded snapshot itself keeps the widths, as 1.1.0 does.
         let bytes = s.encode().unwrap();
-        let mut input = &bytes[..];
-        let (mut d, mut t, _) = LiveDecoder::ready(&mut input, Default::default()).unwrap();
-        assert_eq!(d.advance(&mut input, &mut t), Err(Error::LimitExceeded));
+        assert_eq!(State::decode(&bytes).unwrap().encode().unwrap(), bytes);
+    }
+
+    /// Terminal output never makes such a cell, but a snapshot can.
+    #[test]
+    fn styled_background_cells_survive_a_reflow() {
+        let link = crate::page::hyperlink::LinkKey::Implicit(1, b"https://example.com".to_vec());
+        let mut cell = text('a', 1).remove(0);
+        cell.style.flags.bold = true;
+        cell.link = Some(std::sync::Arc::new(link));
+        let mut s = plain(4, 2);
+        for content in [
+            Content::Palette(3),
+            Content::Rgb(crate::color::Rgb::new(1, 2, 3)),
+        ] {
+            for row in &mut s.screens[0].rows {
+                row.cells = vec![
+                    Cell {
+                        content,
+                        ..cell.clone()
+                    };
+                    4
+                ];
+            }
+            for cols in [2, 28] {
+                let mut t = State::decode(&s.encode().unwrap())
+                    .unwrap()
+                    .restore()
+                    .unwrap();
+                t.resize(cols, 5);
+                let rows = State::capture(&t).screens.remove(0).rows;
+                let mut cells = rows.iter().flat_map(|r| &r.cells);
+                assert!(cells.clone().count() >= 8);
+                assert!(cells.all(|c| c.content == content && c.link.is_none()));
+                t.resize(3, 5);
+                State::capture(&t).encode().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn active_pages_of_another_width_are_restored() {
+        for width in [2, 9] {
+            let mut s = plain(5, 3);
+            for r in &mut s.screens[0].rows {
+                r.cols = width;
+                r.cells = text('a', 2);
+            }
+            let t = State::decode(&s.encode().unwrap()).unwrap();
+            let mut out = Stream::new(TerminalHandler::new(t.restore().unwrap()));
+            assert_active_width(&out.handler.terminal);
+            out.feed(b"\x1b[3;5HZ\x1b[1;5HY");
+            let rows = State::capture(&out.handler.terminal).screens.remove(0).rows;
+            assert_eq!(rows[1].cells, text('a', 2));
+            assert_eq!(rows[0].cells[4], text('Y', 1)[0]);
+        }
+    }
+
+    /// Restore pages of random widths, then use everything that reads rows.
+    #[test]
+    fn every_reader_works_after_a_restore_of_mixed_widths() {
+        for seed in 0..if cfg!(feature = "slow_runtime_safety") {
+            60
+        } else {
+            400
+        } {
+            let mut x = (seed + 1u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut random = move |n: u64| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) % n
+            };
+            let (cols, rows) = (1 + random(30) as u16, 1 + random(8) as u16);
+            let mut s = plain(cols, rows);
+            let sc = &mut s.screens[0];
+            let blank = sc.rows[0].clone();
+            let width = 1 + random(45) as u16;
+            for r in &mut sc.rows {
+                r.cols = width;
+                r.cells = text('a', random(u64::from(width) + 1) as usize);
+            }
+            for _ in 0..1 + random(4) {
+                let (width, n) = (1 + random(45) as u16, 1 + random(5) as u16);
+                for _ in 0..n {
+                    let mut row = blank.clone();
+                    row.cols = width;
+                    row.wrap = random(3) == 0;
+                    row.cells = text('n', random(u64::from(width) + 1) as usize);
+                    sc.rows.insert(0, row);
+                }
+                sc.history.push(n);
+                sc.header.history_rows += u64::from(n);
+            }
+            let s = State::decode(&s.encode().unwrap()).unwrap();
+            let t = if random(2) == 0 {
+                s.restore().unwrap()
+            } else {
+                live(&s).0
+            };
+            let mut out = Stream::new(TerminalHandler::new(t));
+            for _ in 0..8 {
+                read_everything(&mut out.handler.terminal);
+                match random(6) {
+                    0 | 1 => {
+                        let (c, r) = (1 + random(40) as u16, 1 + random(12) as u16);
+                        out.handler.terminal.resize(c, r);
+                    }
+                    2 => out.feed(b"\x1b[?7l"),
+                    3 => out.feed(b"\x1b[?7h"),
+                    4 => out.feed("\x1b[1;999HZ\x1b[999;999Hxy\u{754c}ab\r\n\n\n".as_bytes()),
+                    _ => out.feed(b"\x1b[H\x1bM\x1b[2J\x1b[999;1Hq\x1b[1@\x1b[2P"),
+                }
+                assert_active_width(&out.handler.terminal);
+            }
+        }
+    }
+
+    fn read_everything(t: &mut Terminal) {
+        use crate::point::{Point, Tag};
+        use crate::screen::{Scroll, selection::Selection};
+        let mut render = crate::render::RenderState::new();
+        for scroll in [Scroll::Top, Scroll::Active] {
+            t.screen_mut().scroll(scroll);
+            render.update(t);
+            let _ = t.snapshot_window(3);
+            let _ = t.snapshot_window_tracking(3);
+        }
+        let cols = usize::from(t.cols);
+        assert!(t.snapshot().all_rows.iter().all(|r| r.cells.len() == cols));
+        let _ = t.screen().dump_string(Tag::Screen, true);
+        let _ = State::capture(t).encode().unwrap();
+        let options = crate::formatter::Options::vt();
+        let mut text = crate::formatter::Output::new();
+        crate::formatter::TerminalFormatter::new(t, &options).format(&mut text);
+        let (last_x, last_y) = (t.cols - 1, t.screen().pages.total_rows() as u32 - 1);
+        // The top of a longer clone would be history, where 1.1.0 leaves the cursor.
+        let bottom = Point::screen(0, u32::from(t.rows) - 1);
+        let mut copy = t.screen().clone(Point::screen(0, 0), Some(bottom));
+        copy.cursor_absolute(last_x, 0);
+        copy.test_write_string("z");
+        let pages = &t.screen().pages;
+        let first = pages.pin(Point::screen(0, 0)).unwrap();
+        let last = pages.pin(Point::screen(last_x, last_y)).unwrap();
+        for rectangle in [false, true] {
+            let selection = Selection::init(first, last, rectangle);
+            let _ = t.screen().selection_string(&selection, true);
+        }
+        if let Some(all) = t.screen().select_all() {
+            t.screen_mut().select(Some(all));
+            let _ = t.screen().selection_string(&all, false);
+        }
+        crate::search::ScreenSearch::new(t.screen_mut(), b"n").search_all(t.screen_mut());
+    }
+
+    /// Every cell must be counted after rows are packed into other pages.
+    #[test]
+    #[cfg(not(feature = "slow_runtime_safety"))] // Rechecks 90,000 cells per write.
+    fn resized_large_pages_do_not_overflow_reference_counts() {
+        let mut s = plain(300, 300);
+        for r in &mut s.screens[0].rows {
+            r.cells = text('a', 300);
+            for c in &mut r.cells {
+                c.style.flags.bold = true;
+            }
+        }
+        s.screens[0].active = vec![300];
+        s.screens[0].header.page_count = 1;
+        for (cols, wrap) in [(150, "h"), (310, "h"), (310, "l"), (7, "h")] {
+            let mut out = Stream::new(TerminalHandler::new(s.restore().unwrap()));
+            out.feed(format!("\x1b[?7{wrap}").as_bytes());
+            out.handler.terminal.resize(cols, 300);
+            let pages = &out.handler.terminal.screen().pages;
+            let mut node = pages.first_node();
+            while !node.is_null() {
+                // SAFETY: the list is not changed while its nodes are walked.
+                let page = unsafe { &(*node).data };
+                assert!(usize::from(page.size.rows) * usize::from(page.size.cols) < 65_535);
+                node = unsafe { (*node).next };
+            }
+        }
     }
 
     /// Damaged input that only this decoder accepted. libghostty-vt 1.1.0
@@ -598,6 +885,69 @@ mod after_restore {
         let before = t.screen().pages.page_size_bytes();
         let _ = State::capture(&t).encode().unwrap();
         assert_eq!(t.screen().pages.page_size_bytes(), before);
+    }
+
+    #[test]
+    fn history_is_compressed_on_request_and_capture_leaves_it_so() {
+        if !crate::compress::can_reclaim() {
+            return;
+        }
+        let mut s = plain(80, 4);
+        let sc = &mut s.screens[0];
+        let mut row = sc.rows[0].clone();
+        row.cells = text('h', 70);
+        sc.rows.splice(0..0, vec![row; 600]);
+        sc.history = vec![300, 300];
+        sc.header.history_rows = 600;
+        let bytes = s.encode().unwrap();
+        for compress_history in [false, true] {
+            let mut input = &bytes[..];
+            let options = DecodeOptions {
+                compress_history,
+                ..Default::default()
+            };
+            let (mut d, mut t, _) = LiveDecoder::ready(&mut input, options).unwrap();
+            while d.advance(&mut input, &mut t).unwrap().is_some() {}
+            let want = if compress_history { 2 } else { 0 };
+            let pages = |t: &Terminal| t.screen().pages.memory_usage().compressed_pages;
+            assert_eq!(pages(&t), want);
+            let copy = State::capture(&t);
+            assert_eq!(State::decode(&copy.encode().unwrap()).unwrap(), s);
+            assert_eq!(pages(&t), want);
+        }
+    }
+
+    /// Saving a terminal must not change which pages are compressed, now or
+    /// after more scrolling and compression.
+    #[test]
+    fn encoding_does_not_change_later_compression() {
+        use crate::compress::CompressionMode;
+        if !crate::compress::can_reclaim() {
+            return;
+        }
+        let usage = |save: bool| {
+            let mut out = Stream::new(TerminalHandler::new(plain(80, 24).restore().unwrap()));
+            for i in 0..3000 {
+                out.feed(format!("line {i}\r\n").as_bytes());
+            }
+            let t = &mut out.handler.terminal;
+            t.compress(CompressionMode::Full);
+            let mut seen = Vec::new();
+            for delta in [0, -864, 400, -2000] {
+                t.screen_mut()
+                    .scroll(crate::screen::Scroll::DeltaRow(delta));
+                if save {
+                    State::capture(t).encode().unwrap();
+                }
+                seen.push(t.screen().pages.memory_usage());
+                t.compress(CompressionMode::Full);
+                seen.push(t.screen().pages.memory_usage());
+            }
+            seen
+        };
+        let want = usage(false);
+        assert!(want[0].compressed_pages > 1);
+        assert_eq!(usage(true), want);
     }
 
     fn assert_counts(t: &Terminal) {

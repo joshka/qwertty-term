@@ -10,13 +10,14 @@ use crate::{
 impl State {
     /// Rebuild a terminal without replaying the stream suffix.
     pub fn restore(&self) -> Result<Terminal> {
-        self.restore_inner(None, false)
+        self.restore_inner(None, false, &mut grid::Budget::new())
     }
 
     pub(super) fn restore_inner(
         &self,
         kitty_limit: Option<usize>,
         compress: bool,
+        budget: &mut grid::Budget,
     ) -> Result<Terminal> {
         self.check_layout()?;
         let h = &self.header;
@@ -32,11 +33,8 @@ impl State {
             let mut offset = start;
             for (i, &n) in snapshot.active.iter().enumerate() {
                 let rows = &snapshot.rows[offset..offset + usize::from(n)];
-                if rows.first().is_none_or(|r| r.cols < h.cols) {
-                    return Err(Error::Invalid("narrow active page"));
-                }
                 let last = i + 1 == snapshot.active.len();
-                active.extend(grid::native(rows, last)?);
+                active.extend(grid::native(rows, h.cols, last, budget)?);
                 offset += usize::from(n);
             }
             let bytes = if key == ScreenKey::Primary {
@@ -48,8 +46,8 @@ impl State {
             let mut pages = PageList::from_pages(h.cols, h.rows, bytes, lines, active);
             for &n in &snapshot.history {
                 let older = start - usize::from(n);
-                let p = grid::native(&snapshot.rows[older..start], false)?;
-                if !grid::prepend(&mut pages, p, compress) {
+                let rows = &snapshot.rows[older..start];
+                if !grid::prepend(&mut pages, rows, budget, compress)? {
                     break;
                 }
                 start = older;

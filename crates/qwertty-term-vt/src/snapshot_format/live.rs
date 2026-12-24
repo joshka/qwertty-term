@@ -8,7 +8,7 @@ use std::io::Read;
 pub struct DecodeOptions {
     pub max_continuation_bytes: usize,
     pub kitty_storage_limit: Option<usize>,
-    /// Reserved. It has no effect until history pages can be compressed.
+    /// Compress history pages as they arrive, except where they are in view.
     pub compress_history: bool,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -45,6 +45,7 @@ pub struct LiveDecoder {
     failed: bool,
     finished: bool,
     compress: bool,
+    budget: grid::Budget,
 }
 type HeaderBytes = [u8; 10];
 
@@ -111,13 +112,21 @@ impl LiveDecoder {
                 return Err(Error::Invalid("record before READY"));
             }
             append(input, h, &mut bytes)?;
+            if bytes.len() > MAX_READY_BYTES {
+                return Err(Error::LimitExceeded);
+            }
             if tag(&h) == 5 {
                 break;
             }
         }
         let mut decoder = Decoder::ready(&mut &bytes[..], options.max_continuation_bytes)?;
         let state = &mut decoder.state;
-        let t = state.restore_inner(options.kitty_storage_limit, options.compress_history)?;
+        let mut budget = grid::Budget::new();
+        let t = state.restore_inner(
+            options.kitty_storage_limit,
+            options.compress_history,
+            &mut budget,
+        )?;
         let mut result = Self {
             history_rows: [None; 2],
             image_count: [0; 2],
@@ -130,6 +139,7 @@ impl LiveDecoder {
             failed: false,
             finished: false,
             compress: options.compress_history,
+            budget,
         };
         for (i, s) in state.screens.iter_mut().enumerate() {
             let screen = t.screens.get(KEYS[i]).unwrap();
@@ -218,12 +228,10 @@ impl LiveDecoder {
         let mut applied = None;
         if target.apply
             && let Some(s) = screen
+            && grid::prepend(&mut s.pages, &rows, &mut self.budget, self.compress)?
         {
-            let pages = grid::native(&rows, false)?;
-            if grid::prepend(&mut s.pages, pages, self.compress) {
-                s.semantic_prompt.seen |= rows.iter().any(Row::has_prompt);
-                applied = Some(s);
-            }
+            s.semantic_prompt.seen |= rows.iter().any(Row::has_prompt);
+            applied = Some(s);
         }
         target.apply = applied.is_some();
         let progress = LiveProgress::Page {

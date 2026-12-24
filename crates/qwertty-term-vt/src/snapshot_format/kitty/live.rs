@@ -513,6 +513,8 @@ impl Placement {
                 let Ok(row) = u32::try_from(*start + i64::from(y)) else {
                     return Ok(());
                 };
+                // Its page may have been wider than the terminal.
+                let x = x.min(screen.pages.cols() - 1);
                 let Some(pin) = screen.pages.pin(Point::screen(x, row)) else {
                     return Ok(());
                 };

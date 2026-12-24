@@ -461,7 +461,8 @@ mod tests {
         let small = Page::init_at_least(Capacity::new(10, 2), std_size());
         assert!(small.raw_len() < small.byte_len());
         let tail = small.byte_len() - small.raw_len();
-        let big = Page::init(Capacity::new(512, 128));
+        let mut big = Page::init(Capacity::new(512, 128));
+        big.size.cols = 10;
         assert!(big.byte_len() > std_size());
         let base = big.memory();
         let active = page(65);

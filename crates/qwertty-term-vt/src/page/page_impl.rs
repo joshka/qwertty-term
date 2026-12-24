@@ -633,7 +633,20 @@ pub struct Capacity {
     pub string_bytes: StringBytesInt,
 }
 
+/// The most cells that may share one style or hyperlink. Reference counts are 16
+/// bits wide, and the cursor can hold one more.
+pub(crate) const MAX_CELL_REFS: usize = u16::MAX as usize - 1;
+
 impl Capacity {
+    /// Keep every cell countable by one style or link, with at least one row.
+    /// Only a page larger than the standard size can hold more. Upstream lets
+    /// the count overflow.
+    pub(crate) fn limit_rows(mut self) -> Self {
+        let max = (MAX_CELL_REFS / usize::from(self.cols).max(1)).max(1);
+        self.rows = usize::from(self.rows).min(max) as CellCountInt;
+        self
+    }
+
     /// A capacity with default side-table sizes. Port of `Capacity`'s field
     /// defaults (styles=16, hyperlink=4 items, grapheme/string bytes default).
     pub fn new(cols: CellCountInt, rows: CellCountInt) -> Self {

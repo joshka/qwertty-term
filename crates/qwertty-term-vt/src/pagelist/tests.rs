@@ -2590,22 +2590,25 @@ fn surviving_history_pin_and_cached_offset_follow_both_limits() {
 }
 
 #[test]
-fn install_mixed_width_pages_and_prepend_history() {
+fn install_pages_and_prepend_history() {
     let make = |cols, rows| {
         let mut p = super::Page::init(super::initial_capacity(cols));
         p.size.rows = rows;
         p
     };
-    let mut list = PageList::from_pages(80, 4, None, Some(1), vec![make(25, 3), make(80, 4)]);
+    let mut list = PageList::from_pages(80, 4, None, Some(1), vec![make(80, 3), make(80, 4)]);
     let active = list.active_top_left().node;
     assert_eq!(unsafe { (*list.viewport_pin).node }, active);
-    assert!(list.prepend_history(make(42, 2), false));
+    // Readers rely on every page having the list's width.
+    assert!(!list.prepend_history(make(42, 2), false));
+    assert!(!list.prepend_history(make(81, 2), false));
+    assert!(list.prepend_history(make(80, 2), false));
     assert_eq!(list.total_rows(), 9);
     assert_eq!(list.total_pages(), 3);
     assert_eq!(list.active_top_left().node, active);
     let first = unsafe { &*list.first_node() };
-    assert_eq!(first.preserved_page().size.cols, 42);
-    assert_eq!(unsafe { (*first.next).data.size.cols }, 25);
+    assert_eq!(first.preserved_page().size.rows, 2);
+    assert_eq!(unsafe { (*first.next).data.size.rows }, 3);
     assert!(!list.prepend_history(make(80, list.max_lines() as u16), false));
     assert_eq!(list.total_rows(), 9);
 }
