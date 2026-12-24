@@ -419,8 +419,9 @@ impl PageList {
         &self.tracked_pins
     }
 
-    /// Validate a pin (node present + x/y in bounds). Port of `pinIsValid`.
-    pub(crate) fn pin_is_valid(&self, p: Pin) -> bool {
+    /// Validate a pin (node present + x/y in bounds). Port of `pinIsValid`. The pin's page may be
+    /// gone or belong to another list: it is only followed once it was found here.
+    pub fn pin_is_valid(&self, p: Pin) -> bool {
         let mut node = self.pages.first;
         while !node.is_null() {
             if node == p.node {

@@ -67,6 +67,17 @@ pub enum SelectScroll {
     Never,
 }
 
+/// Results of a [`TerminalSearch`], for [`TerminalSearch::refresh`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Results {
+    /// The selected match.
+    Selected,
+    /// Every match on the active screen.
+    Matches,
+    /// [`TerminalSearch::viewport_matches`].
+    Viewport,
+}
+
 impl TerminalSearch {
     /// A search for `needle`, ignoring ASCII case. The first feed reads the terminal. Port of
     /// `TerminalSearch.init`.
@@ -187,6 +198,48 @@ impl TerminalSearch {
         // The viewport search only returns each match once.
         self.viewport_matches
             .get_or_insert_with(|| std::iter::from_fn(|| self.viewport.next()).collect())
+    }
+
+    /// Make sure that every page these results name still exists, so that they can be followed into
+    /// the terminal. Not upstream.
+    ///
+    /// Results are as of the last feed, and changing the terminal can free their pages. This feeds
+    /// the search if that happened, and does nothing otherwise.
+    pub fn refresh(&mut self, t: &mut Terminal, results: Results) {
+        if self.is_live(t, results) {
+            return;
+        }
+        self.feed(t, true);
+        if !self.is_live(t, results) {
+            // Nothing is known to get here. Starting over is always safe.
+            let new = TerminalSearch::new(self.needle());
+            std::mem::replace(self, new).deinit(t);
+            self.feed(t, true);
+        }
+    }
+
+    fn is_live(&mut self, t: &Terminal, results: Results) -> bool {
+        let key = self.active_key;
+        if results == Results::Viewport {
+            self.viewport_matches();
+        }
+        let Some(entry) = &self.screens[key as usize] else {
+            // Never fed, so there are no results.
+            return true;
+        };
+        let Some(screen) = t
+            .screens
+            .get(key)
+            .filter(|_| entry.is_valid(&t.screens, key))
+        else {
+            return false;
+        };
+        let pages = &screen.pages;
+        match results {
+            Results::Selected => Flattened::all_live(pages, entry.search.selected_match()),
+            Results::Matches => Flattened::all_live(pages, entry.search.matches()),
+            Results::Viewport => Flattened::all_live(pages, self.viewport_matches.iter().flatten()),
+        }
     }
 
     /// Select another match on the active screen, and return true if there is one. Port of

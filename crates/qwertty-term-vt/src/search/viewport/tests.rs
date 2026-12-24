@@ -175,3 +175,36 @@ fn fingerprint_detects_node_generation_changes() {
     assert!(fingerprint.update(pages));
     assert!(!fingerprint.update(pages));
 }
+
+/// Not upstream, which keeps matches on freed pages here: the search also reads the pages that the
+/// viewport's rows wrap from and onto, so it has to notice when those change.
+#[test]
+fn a_changed_page_next_to_the_viewport_is_searched_again() {
+    let mut t = Terminal::new(TermOptions {
+        cols: 10,
+        rows: 2,
+        max_scrollback: usize::MAX,
+        ..TermOptions::default()
+    });
+    while t.screen().pages.total_pages() < 4 {
+        feed(&mut t, "Fizz");
+    }
+    // SAFETY: the nodes are live, and there are four.
+    let (first, second, third) = unsafe {
+        let first = t.screen().pages.first_node();
+        let second = (*first).next;
+        (first, second, (*second).next)
+    };
+    // SAFETY: as above.
+    let row = unsafe { (*first).data.size.rows + (*second).data.size.rows / 2 };
+    t.scroll_viewport(ScrollViewport::Row(row.into()));
+
+    let mut search = ViewportSearch::init(b"Fizz");
+    assert!(search.update(&t.screen().pages));
+    assert!(!search.update(&t.screen().pages));
+    for node in [first, third] {
+        t.screen_mut().pages.invalidate_node_layout(node);
+        assert!(search.update(&t.screen().pages));
+        assert!(!search.update(&t.screen().pages));
+    }
+}

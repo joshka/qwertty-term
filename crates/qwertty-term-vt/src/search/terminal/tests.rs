@@ -174,3 +174,24 @@ fn two_letters_over_blank_pages() {
     t.run(&mut search);
     assert_eq!(search.active_screen_search().unwrap().matches_len(), 0);
 }
+
+/// Not upstream: refreshing feeds the search only if the results name pages that are gone.
+#[test]
+fn refresh_drops_results_on_freed_pages() {
+    for results in [Results::Selected, Results::Matches, Results::Viewport] {
+        let mut t = Term::new(2);
+        t.feed("Fizz\r\n\r\n\r\nFizz");
+        let mut search = TerminalSearch::new(b"Fizz");
+        t.run(&mut search);
+        assert!(search.select(t.t(), Select::Next, SelectScroll::Never));
+
+        t.feed("\r\nFizz");
+        search.refresh(t.t(), results);
+        assert_eq!(search.active_screen_search().unwrap().matches_len(), 2);
+
+        t.t().full_reset();
+        search.refresh(t.t(), results);
+        assert_eq!(search.active_screen_search().unwrap().matches_len(), 0);
+        assert!(search.viewport_matches().is_empty());
+    }
+}

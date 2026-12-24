@@ -43,5 +43,5 @@ pub use active::ActiveSearch;
 pub use pagelist::PageListSearch;
 pub use screen::{ScreenSearch, Select};
 pub use sliding_window::{Direction, SlidingWindow};
-pub use terminal::{SelectScroll, Status, TerminalSearch, Tick};
+pub use terminal::{Results, SelectScroll, Status, TerminalSearch, Tick};
 pub use viewport::ViewportSearch;
