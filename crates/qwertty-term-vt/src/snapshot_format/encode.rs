@@ -9,7 +9,7 @@ fn page(out: &mut Vec<u8>, rows: &[Row]) -> Result<()> {
 }
 
 impl Screen {
-    fn active_start(&self) -> usize {
+    pub(super) fn active_start(&self) -> usize {
         self.history.iter().map(|&n| usize::from(n)).sum()
     }
 

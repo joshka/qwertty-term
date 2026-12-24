@@ -154,3 +154,5 @@ impl State {
 mod tests;
 
 mod encode;
+
+mod restore;

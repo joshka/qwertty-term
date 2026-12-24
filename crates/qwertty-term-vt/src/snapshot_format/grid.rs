@@ -15,6 +15,8 @@ use crate::screen::Screen;
 mod encode;
 pub(super) use encode::encode;
 mod packing;
+mod restore;
+pub(super) use restore::native;
 mod tables;
 use packing::Packing;
 pub(super) use tables::{decode_link, decode_style};

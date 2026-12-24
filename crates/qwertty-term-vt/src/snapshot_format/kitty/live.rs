@@ -270,3 +270,292 @@ impl Graphics {
         }
     }
 }
+
+impl ImageInfo {
+    fn restore(self, flags: u8, data: Vec<u8>) -> Result<kitty::Image> {
+        let format = match self.format {
+            0 => Format::Rgb,
+            1 => Format::Rgba,
+            2 => Format::Png,
+            3 => Format::GrayAlpha,
+            4 => Format::Gray,
+            _ => return Err(Error::Invalid("Kitty image format")),
+        };
+        Ok(kitty::Image {
+            id: self.id,
+            number: self.number,
+            width: self.width,
+            height: self.height,
+            format,
+            transient: flags & 1 != 0,
+            implicit_id: flags & 2 != 0,
+            data,
+            ..Default::default()
+        })
+    }
+}
+
+impl From<Display> for command::Display {
+    fn from(d: Display) -> Self {
+        Self {
+            image_id: d.image_id,
+            image_number: d.image_number,
+            placement_id: d.placement_id,
+            x: d.x,
+            y: d.y,
+            width: d.width,
+            height: d.height,
+            x_offset: d.x_offset,
+            y_offset: d.y_offset,
+            columns: d.columns,
+            rows: d.rows,
+            cursor_movement: command::CursorMovementDefault(if d.cursor_movement == 0 {
+                CursorMovement::After
+            } else {
+                CursorMovement::None
+            }),
+            virtual_placement: d.virtual_placement != 0,
+            parent_id: d.parent_id,
+            parent_placement_id: d.parent_placement_id,
+            horizontal_offset: d.horizontal_offset,
+            vertical_offset: d.vertical_offset,
+            z: d.z,
+        }
+    }
+}
+
+impl Loading {
+    fn restore(&self, store: &kitty::ImageStorage) -> Result<kitty::LoadingImage> {
+        let mut image = self.info.restore(self.flags, vec![])?;
+        if self.compression == 1 {
+            image.compression = Compression::ZlibDeflate;
+        }
+        let frame = self.frame.map(|f| {
+            let [r, g, b, a] = f.background.to_be_bytes();
+            let cmd = command::AnimationFrameLoading {
+                transmission: command::Transmission {
+                    format: match f.format {
+                        0 => Format::Rgb,
+                        1 => Format::Rgba,
+                        2 => Format::Png,
+                        3 => Format::GrayAlpha,
+                        _ => Format::Gray,
+                    },
+                    medium: match f.medium {
+                        0 => command::Medium::Direct,
+                        1 => command::Medium::File,
+                        2 => command::Medium::TemporaryFile,
+                        _ => command::Medium::SharedMemory,
+                    },
+                    width: f.width,
+                    height: f.height,
+                    size: f.size,
+                    offset: f.offset,
+                    image_id: f.image_id,
+                    image_number: f.image_number,
+                    placement_id: f.placement_id,
+                    compression: if f.compression == 0 {
+                        Compression::None
+                    } else {
+                        Compression::ZlibDeflate
+                    },
+                    more_chunks: f.more_chunks != 0,
+                    usage: command::Usage {
+                        transient: f.usage != 0,
+                    },
+                    format_unknown: false,
+                },
+                x: f.x,
+                y: f.y,
+                create_frame: f.create_frame,
+                edit_frame: f.edit_frame,
+                gap_ms: f.gap_ms,
+                composition_mode: command::CompositionModeDefault(if f.composition_mode == 0 {
+                    command::CompositionMode::AlphaBlend
+                } else {
+                    command::CompositionMode::Overwrite
+                }),
+                background: command::Background { r, g, b, a },
+            };
+            kitty::image::FrameContext {
+                cmd,
+                image_generation: store.images.get(&f.image_id).map_or(0, |i| i.generation),
+            }
+        });
+        Ok(kitty::LoadingImage {
+            image,
+            data: self.data.clone(),
+            display: self.display.map(Into::into),
+            frame,
+            response: command::Response {
+                id: self.response.id,
+                image_number: self.response.image_number,
+                placement_id: self.response.placement_id,
+                frame: self.response.frame,
+                ..Default::default()
+            },
+            quiet: match self.quiet {
+                0 => Quiet::No,
+                1 => Quiet::Ok,
+                _ => Quiet::Failures,
+            },
+        })
+    }
+}
+impl Graphics {
+    pub(in crate::snapshot_format) fn restore(
+        &self,
+        screen: &mut Screen,
+        history: &[u16],
+        active: &[u16],
+    ) -> Result<()> {
+        let Some(s) = self.state() else { return Ok(()) };
+        let store = &mut screen.kitty_images;
+        if !store.enabled() {
+            return Ok(());
+        }
+
+        for i in &s.images {
+            let mut img = i
+                .info
+                .restore(i.flags, i.pixels.data.clone().unwrap_or_default())?;
+            img.pending_len = i.pixels.data.is_none().then_some(i.pixels.len as usize);
+            img.animation = i.animation.as_ref().map(|a| {
+                Box::new(kitty::animation::Animation {
+                    frames: a
+                        .frames
+                        .iter()
+                        .map(|f| kitty::animation::Frame {
+                            data: f.pixels.data.clone().unwrap_or_default(),
+                            pending_len: if f.pixels.data.is_none() {
+                                f.pixels.len as usize
+                            } else {
+                                0
+                            },
+                            gap_ms: f.gap_ms,
+                        })
+                        .collect(),
+                    root_gap_ms: a.root_gap_ms,
+                    current_index: a.current_index,
+                    max_loops: a.max_loops,
+                    current_loop: a.current_loop,
+                    state: match a.state {
+                        1 => kitty::animation::State::Loading,
+                        2 => kitty::animation::State::Running,
+                        _ => kitty::animation::State::Stopped,
+                    },
+                    frame_shown_at_ms: None,
+                })
+            });
+            if img.storage_size() <= store.total_limit {
+                store
+                    .add_image(&mut screen.pages, img)
+                    .map_err(|_| Error::LimitExceeded)?;
+            }
+        }
+        store.next_image_id = s.next_image_id;
+        store.next_internal_placement_id = s.next_internal_placement_id;
+        screen.kitty_loading = s.loading.as_ref().map(|l| l.restore(store)).transpose()?;
+
+        // Count backwards from the bottom, which survives history eviction.
+        let mut start = screen.pages.total_rows() as i64;
+        let mut resident = Vec::new();
+        for &rows in active.iter().rev() {
+            start -= i64::from(rows);
+            resident.push(start);
+        }
+        resident.reverse();
+        for p in &s.placements {
+            p.restore(screen, &resident)?;
+        }
+        for (index, &rows) in history.iter().enumerate() {
+            if start <= 0 {
+                break;
+            }
+            start -= i64::from(rows);
+            if let Some(group) = s.history.get(&index) {
+                for p in group {
+                    p.restore(screen, &[start])?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Placement {
+    pub(in crate::snapshot_format) fn restore(
+        &self,
+        screen: &mut Screen,
+        starts: &[i64],
+    ) -> Result<()> {
+        let store = &mut screen.kitty_images;
+        if !store.images.contains_key(&self.key.image_id) {
+            return Ok(());
+        }
+        let location = match self.location {
+            Location::Pin { page, x, y } => {
+                let start = starts
+                    .get(usize::from(page))
+                    .ok_or(Error::Invalid("Kitty pin page"))?;
+                let Ok(row) = u32::try_from(*start + i64::from(y)) else {
+                    return Ok(());
+                };
+                let Some(pin) = screen.pages.pin(Point::screen(x, row)) else {
+                    return Ok(());
+                };
+                kitty::Location::Pin(screen.pages.track_pin(pin))
+            }
+            Location::Virtual => kitty::Location::Virtual,
+            Location::Relative {
+                parent,
+                horizontal,
+                vertical,
+            } => {
+                let parent = kitty::PlacementKey::from(parent);
+                if !store.placements.contains_key(&parent) {
+                    return Ok(());
+                }
+                kitty::Location::Relative(kitty::storage::Relative {
+                    parent,
+                    horizontal_offset: horizontal,
+                    vertical_offset: vertical,
+                })
+            }
+        };
+        let key = self.key.into();
+        let g = self.geometry;
+        store.placements.insert(
+            key,
+            kitty::Placement {
+                location,
+                x_offset: g.x_offset,
+                y_offset: g.y_offset,
+                source_x: g.source_x,
+                source_y: g.source_y,
+                source_width: g.source_width,
+                source_height: g.source_height,
+                columns: g.columns,
+                rows: g.rows,
+                z: g.z,
+            },
+        );
+        Ok(())
+    }
+}
+
+impl From<PlacementKey> for kitty::PlacementKey {
+    fn from(k: PlacementKey) -> Self {
+        Self {
+            image_id: k.image_id,
+            placement_id: kitty::PlacementId {
+                tag: if k.tag == 0 {
+                    kitty::PlacementTag::Internal
+                } else {
+                    kitty::PlacementTag::External
+                },
+                id: k.id,
+            },
+        }
+    }
+}

@@ -1317,7 +1317,19 @@ impl Screen {
     /// re-resolution + `manual_style_update` dance, whose per-scroll bookkeeping
     /// exceeded the actual row work.
     pub(crate) fn cursor_scroll_region_up(&mut self, limit: usize) {
-        debug_assert!(limit >= 1);
+        // A restored region can contain just one row. Clear it in place
+        // without rotating rows or shifting any tracked pins.
+        if limit == 0 {
+            let blank = self.blank_cell();
+            // SAFETY: the tracked cursor owns a live row on this page.
+            unsafe {
+                let page = &mut *self.cursor_page();
+                page.fill_cells(self.cursor.page_row, 0, usize::from(page.size.cols), blank);
+                (*self.cursor.page_row).reset();
+                page.dirty = true;
+            }
+            return;
+        }
         debug_assert!(self.cursor.y as usize >= limit);
 
         // If the region crosses a page boundary, take the slow path. Rare: the

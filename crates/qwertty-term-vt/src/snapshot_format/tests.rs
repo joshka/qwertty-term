@@ -167,3 +167,53 @@ fn cursor_style_needs_a_usable_slot_after_one_growth() {
         assert_eq!(State::decode(&damaged).is_ok(), valid);
     }
 }
+
+#[test]
+fn restore_reference_frames() {
+    for bytes in [
+        complete(),
+        fixture(include_str!("testdata/live-v1.hex")),
+        fixture(include_str!("testdata/kitty-animation-v1.hex")),
+        fixture(include_str!("testdata/kitty-relative-v1.hex")),
+        fixture(include_str!("testdata/kitty-loading-v1.hex")),
+        fixture(include_str!("testdata/kitty-history-v1.hex")),
+    ] {
+        let state = State::decode(&bytes).unwrap();
+        let mut terminal = state.restore().unwrap();
+        let again = State::capture(&terminal);
+        assert_eq!(again.header, state.header);
+        assert_eq!(again.screens, state.screens);
+        terminal.resize(28, 5);
+        terminal.print('x' as u32);
+    }
+}
+
+#[test]
+fn resume_every_input_cut() {
+    use crate::stream::{Stream, TerminalHandler};
+    let input="abc\x1b[31m界e\u{301}\x1b]8;id=a;http://z\x1b\\link\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4\r\n\x1b[?1049hq".as_bytes();
+    for i in 0..=input.len() {
+        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(
+            crate::terminal::Options {
+                cols: 24,
+                rows: 4,
+                max_scrollback_bytes: Some(1 << 22),
+                ..Default::default()
+            },
+        )));
+        stream.set_continuation_max_bytes(1024);
+        stream.feed(&input[..i]);
+        let state = State::capture_stream(&stream).unwrap();
+        let mut restored = State::decode(&state.encode().unwrap())
+            .unwrap()
+            .resume(1024)
+            .unwrap();
+        stream.feed(&input[i..]);
+        restored.feed(&input[i..]);
+        assert_eq!(
+            State::capture_stream(&restored).unwrap(),
+            State::capture_stream(&stream).unwrap(),
+            "cut {i}"
+        );
+    }
+}
