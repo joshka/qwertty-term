@@ -1,5 +1,5 @@
 //! tmux format-variable parse/encode. Port of `terminal/tmux/output.zig`
-//! (Ghostty `2da015cd6`). ADR 004 slice 3.
+//! (Ghostty 1.1.0). ADR 004 slice 3.
 //!
 //! tmux exposes pane/window/session state through format variables like
 //! `#{cursor_x}`. We build a request string from a set of [`Variable`]s
@@ -48,8 +48,6 @@ pub enum Variable {
     KeypadFlag,
     /// Pane mouse all flag.
     MouseAllFlag,
-    /// Pane mouse any flag.
-    MouseAnyFlag,
     /// Pane mouse button flag.
     MouseButtonFlag,
     /// Pane mouse SGR flag.
@@ -143,7 +141,6 @@ impl Variable {
             KeypadCursorFlag => "keypad_cursor_flag",
             KeypadFlag => "keypad_flag",
             MouseAllFlag => "mouse_all_flag",
-            MouseAnyFlag => "mouse_any_flag",
             MouseButtonFlag => "mouse_button_flag",
             MouseSgrFlag => "mouse_sgr_flag",
             MouseStandardFlag => "mouse_standard_flag",
@@ -168,10 +165,8 @@ impl Variable {
         use Variable::*;
         match self {
             AlternateOn | BracketedPaste | CursorBlinking | CursorFlag | FocusFlag | InsertFlag
-            | KeypadCursorFlag | KeypadFlag | MouseAllFlag | MouseAnyFlag | MouseButtonFlag
-            | MouseSgrFlag | MouseStandardFlag | MouseUtf8Flag | OriginFlag | WrapFlag => {
-                ValueKind::Bool
-            }
+            | KeypadCursorFlag | KeypadFlag | MouseAllFlag | MouseButtonFlag | MouseSgrFlag
+            | MouseStandardFlag | MouseUtf8Flag | OriginFlag | WrapFlag => ValueKind::Bool,
             AlternateSavedX | AlternateSavedY | CursorX | CursorY | ScrollRegionLower
             | ScrollRegionUpper | SessionId | WindowId | PaneId | WindowWidth | WindowHeight => {
                 ValueKind::Usize
@@ -191,8 +186,8 @@ impl Variable {
         use Variable::*;
         Ok(match self {
             AlternateOn | BracketedPaste | CursorBlinking | CursorFlag | FocusFlag | InsertFlag
-            | KeypadCursorFlag | KeypadFlag | MouseAllFlag | MouseAnyFlag | MouseButtonFlag
-            | MouseSgrFlag | MouseStandardFlag | MouseUtf8Flag | OriginFlag | WrapFlag => {
+            | KeypadCursorFlag | KeypadFlag | MouseAllFlag | MouseButtonFlag | MouseSgrFlag
+            | MouseStandardFlag | MouseUtf8Flag | OriginFlag | WrapFlag => {
                 Value::Bool(value == b"1")
             }
 

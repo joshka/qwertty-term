@@ -943,6 +943,17 @@ impl<H: Handler> Stream<H> {
         self.feed_inner::<false>(input, Boundaries::empty());
     }
 
+    /// Feed input that isn't part of the stream, such as the contents of a restored screen. It is
+    /// parsed on its own, so it can't mix with a sequence that the stream is in the middle of.
+    pub fn feed_separate(&mut self, input: &[u8]) {
+        let parser = std::mem::take(&mut self.parser);
+        let utf8 = std::mem::replace(&mut self.utf8, Utf8Decoder::new());
+        let osc = std::mem::replace(&mut self.osc, osc::Parser::with_allocator());
+        let dcs = std::mem::take(&mut self.dcs);
+        self.feed(input);
+        (self.parser, self.utf8, self.osc, self.dcs) = (parser, utf8, osc, dcs);
+    }
+
     /// Compile boundary tracking out of the ordinary feed path.
     fn feed_inner<const UNTIL: bool>(
         &mut self,

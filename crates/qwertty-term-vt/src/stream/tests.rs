@@ -2576,6 +2576,17 @@ fn suppress_print_drops_ground_text_but_keeps_control_sequences() {
     assert_eq!(s.terminal().plain_string().trim_end(), "after");
 }
 
+#[test]
+fn feed_separate_keeps_a_partial_sequence() {
+    let mut s = term(20, 3);
+    s.feed(b"\x1b[3");
+    s.feed_separate(b"ab\x1b[4");
+    s.feed(b"1mX\xe5\xad");
+    s.feed_separate(b"c");
+    s.feed(b"\x97");
+    assert_eq!(s.terminal().plain_string(), "abXc\u{5b57}");
+}
+
 mod basic;
 mod controls;
 mod dec;

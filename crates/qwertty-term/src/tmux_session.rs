@@ -76,14 +76,17 @@ pub struct SessionUpdate {
     /// here (the Viewer sets its active pane optimistically, so the echo is a
     /// no-op).
     pub focus: Option<SurfaceId>,
+    /// The tmux window that became the session's current one in this batch, for example by
+    /// `select-window` in another client. The app doesn't follow it yet, as upstream's doesn't.
+    pub active_window: Option<usize>,
 }
 
 impl SessionUpdate {
     /// Whether this update carries nothing to act on (no commands, no plan, no
-    /// exit, no focus) — the common steady-state case for a plain `%output`
+    /// exit, no focus, no window) — the common steady-state case for a plain `%output`
     /// batch.
     pub fn is_empty(&self) -> bool {
-        self.commands.is_empty() && self.plan.is_none() && !self.exit && self.focus.is_none()
+        *self == SessionUpdate::default()
     }
 }
 
@@ -135,6 +138,7 @@ impl TmuxSession {
                 match action {
                     Action::Command(bytes) => update.commands.push(bytes),
                     Action::WindowsChanged => windows_changed = true,
+                    Action::ActiveWindow(id) => update.active_window = Some(id),
                     Action::Exit => update.exit = true,
                 }
             }

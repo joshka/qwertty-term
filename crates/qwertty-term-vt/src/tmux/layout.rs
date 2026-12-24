@@ -1,5 +1,5 @@
 //! tmux layout-string parser. Port of `terminal/tmux/layout.zig`
-//! (Ghostty `2da015cd6`). ADR 004 slice 2.
+//! (Ghostty 1.1.0). ADR 004 slice 2.
 //!
 //! A tmux window layout is a tree of panes and horizontal/vertical splits,
 //! serialized as e.g. `80x24,0,0{40x24,0,0,1,40x24,40,0,2}` and (over the wire)
@@ -10,7 +10,8 @@
 /// A node in a tmux layout tree. Port of `layout.zig`'s `Layout`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Layout {
-    /// Width and height of the node, in cells.
+    /// Width and height of the node, in cells. Parsing makes sure that both are at least 1, but not
+    /// that they fit a terminal.
     pub width: usize,
     pub height: usize,
     /// X/Y offset from the top-left corner of the window, in cells.
@@ -34,7 +35,7 @@ pub enum Content {
 /// Layout parse failure. Port of `ParseError` + `error.ChecksumMismatch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParseError {
-    /// The layout string was malformed.
+    /// The layout string was malformed, or a node in it has no width or no height.
     SyntaxError,
     /// The 4-char checksum prefix did not match the layout.
     ChecksumMismatch,
@@ -92,6 +93,11 @@ fn parse_next(s: &[u8], offset: &mut usize) -> Result<Layout, ParseError> {
         *offset += idx + 1; // consume `,`
         v
     };
+
+    // tmux never sends these, and a terminal can't have zero rows or columns.
+    if width == 0 || height == 0 {
+        return Err(ParseError::SyntaxError);
+    }
 
     // X: up to the next `,`.
     let x = {

@@ -94,7 +94,7 @@ platform-free model code** the GTK app can consume today — Linux needs view la
 - [x] **APC glyph protocol** (opt in with `Stream::set_glyph_protocol`). The engine decodes
       simple TrueType outlines, maintains session registrations and signals redraws.
 - [~] tmux control mode — engine parsers + DCS wiring done (slices 1–4); the native Viewer
-      **core landed** (slice 5a: `qwertty-term/src/tmux_viewer.rs` — session→windows→panes
+      **core landed** (slice 5a: `qwertty-term-vt/src/tmux/viewer.rs` — session→windows→panes
       tree, per-pane `Terminal`, `%output` routing, + `tmux_session.rs`/`tmux_reconcile.rs`).
       Remaining: the AppKit half (slice 5b, app-tails)
 - [x] OSC 21 kitty color protocol (set/reset/query, 8-bit `rgb:` replies) — the query

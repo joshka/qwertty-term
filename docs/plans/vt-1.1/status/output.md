@@ -1,6 +1,6 @@
 # Output lane
 
-Render state, formatter, search and highlights. Plan: [README](../README.md).
+Render state, formatter, search, highlights and tmux control mode. Plan: [README](../README.md).
 
 ## Done
 
@@ -27,12 +27,20 @@ Render state, formatter, search and highlights. Plan: [README](../README.md).
   `api` later found a case that it missed: matches could start on a freed page next to the viewport,
   and following one read freed memory. Upstream has the same bug. Fixed, with
   `TerminalSearch::refresh` for callers that follow matches after changing the terminal.
-- **Miri** runs the render and search tests without an error, with permissive provenance. MIRI_RESULT
+- **tmux** (`tmux/`): the control mode parser, layouts, variables and viewer at 1.1.0. The viewer
+  moved here from the app, so that Betamax can use it. Every upstream test that changed is ported.
+  `tests/tmux_attach.rs` attaches to a real tmux, and compares the text, cursor and history size of
+  three panes with what tmux reports: one with history, one without, and one on its alternate screen
+  in another window. The app's window lifecycle smokes pass too.
+- **Miri** found no error in 130 of the 133 render and search tests, with permissive provenance. Some
+  of the slowest ran with fewer repetitions. The other three, and the two tests added with
+  `TerminalSearch::refresh`, haven't finished.
 
 ## Next
 
-1. `proof` compares selections and overscan in the render state.
-2. `proof` measures the speed of the formatter and render state.
+1. Record the last five Miri results.
+2. `proof` compares selections and overscan in the render state.
+3. `proof` measures the speed of the formatter and render state.
 
 ## Blocking
 
@@ -40,14 +48,13 @@ Nothing.
 
 ## Known gaps
 
+- The app doesn't follow `Action::ActiveWindow`, when another client selects a window. Upstream's app
+  doesn't either.
 - "render update retries rows after OOM" isn't ported: allocation failure aborts in Rust. The tests
   of upstream's image caches have no counterpart, because there is no such cache here.
-- Seven search tests aren't ported. Three inject allocation failures or count allocations: the two
-  "reloadActive partial history cleanup" tests and "fingerprint only allocates on changes". Four
-  need features `PageList` doesn't have yet, compressed pages and restored history: "compressed
-  history match spanning page boundary remains compressed", "feed discovers pages prepended after
-  exhaustion", "feed after complete discovers prepended history pages" and "feed after complete
-  discovers prepended snapshot history".
+- Three search tests aren't ported, because they inject allocation failures or count allocations: the
+  two "reloadActive partial history cleanup" tests and "fingerprint only allocates on changes". The
+  four that need compressed pages or restored history are in the memory lane's change.
 - `TerminalSearch::viewport_matches` can miss text that was written in the active area and then
   scrolled out of it between two feeds, while the viewport didn't move. Upstream has the same logic.
   Fuzzing found no other wrong result.
@@ -79,3 +86,23 @@ Nothing.
   `unsafe`. OpenAI's safety filter stopped it twice. The coordinator chose a fresh Claude Opus agent
   instead, and let the render state land before that review because `api` and `proof` were waiting
   for it.
+- The tmux viewer moved from the app to `qwertty_term_vt::tmux::viewer`, though ADR 006 had it in the
+  app. Upstream has it there, and Betamax can use it without the app. It can move back until the
+  crate is published.
+- The tmux viewer differs from upstream where upstream shows the wrong thing with a real tmux. Undo
+  any of these if upstream settles on something else:
+  - `%output` is decoded. `Notification::Output` has the escaped bytes, as upstream's does, and
+    `unescape_output` decodes them.
+  - Captured lines start in the first column. tmux separates them with a bare line feed, so they made
+    a staircase, in our app too.
+  - Plain `capture-pane` returns the alternate screen while a program uses it, and `-a` returns the
+    primary one. Upstream assumes the opposite.
+  - tmux returns the first visible line as the history of a pane without any. A single line of
+    history that equals the first visible line is dropped, which can also drop a real one. Upstream's
+    "two pane flow with pane state" test has that case for its second pane, so our port of it uses two
+    lines there.
+  - `list-panes` has `-s`, so that panes outside the current window also get their state.
+  - A line of `list-panes` that can't be parsed is skipped. Upstream ends the session.
+  - Panes don't answer queries, because tmux does.
+  - The alternate screen isn't created until it is used, so the raw startup test accepts that it is
+    missing.

@@ -14,7 +14,7 @@ pub mod layout;
 pub mod output;
 pub mod viewer;
 
-pub use control::{BufferOverflow, ControlParser, Notification};
+pub use control::{BufferOverflow, ControlParser, Notification, unescape_output};
 pub use layout::{Checksum, Content, Layout};
 pub use output::{Value, ValueKind, Variable};
 pub use viewer::Viewer;

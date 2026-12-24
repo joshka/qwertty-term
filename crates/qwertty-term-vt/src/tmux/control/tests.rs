@@ -291,11 +291,98 @@ fn malformed_known_command_is_dropped_but_not_broken() {
     assert_eq!(put_newline(&mut c), Notification::WindowAdd { id: 9 });
 }
 
+// "tmux output with empty data"
 #[test]
-fn output_requires_nonempty_data() {
-    // `%output %42 ` (trailing space, empty data) fails `.+` -> no notification.
+fn output_with_empty_data() {
     let mut c = ControlParser::new();
     put_all_none(&mut c, "%output %42 ");
+    let (pane_id, data) = (42, Vec::new());
+    assert_eq!(put_newline(&mut c), Notification::Output { pane_id, data });
+}
+
+// "tmux output with invalid UTF-8"
+#[test]
+fn output_with_invalid_utf8() {
+    let mut c = ControlParser::new();
+    for &b in b"%output %42 a\xff\xc3b" {
+        assert_eq!(c.put(b), Ok(None));
+    }
+    let (pane_id, data) = (42, b"a\xff\xc3b".to_vec());
+    assert_eq!(put_newline(&mut c), Notification::Output { pane_id, data });
+}
+
+// "tmux output rejects an oversized id", "tmux output rejects malformed lines", and the same tests
+// for "window-close" and "session-window-changed"
+#[test]
+fn malformed_ids_are_dropped() {
+    let mut c = ControlParser::new();
+    for line in [
+        "%output %1111111111111111111111 foo",
+        "%output",
+        "%output %42",
+        "%output 42 foo",
+        "%output % foo",
+        "%output %4x2 foo",
+        "%window-close @1111111111111111111111",
+        "%window-close @7 extra",
+        "%session-window-changed $1 @1111111111111111111111",
+        "%session-window-changed $1 @2 extra",
+    ] {
+        put_all_none(&mut c, line);
+        assert_eq!(c.put(b'\n'), Ok(None), "{line}");
+        assert_eq!(c.state, State::Idle, "{line}");
+    }
+}
+
+// "tmux session-window-changed"
+#[test]
+fn session_window_changed() {
+    let mut c = ControlParser::new();
+    put_all_none(&mut c, "%session-window-changed $0 @3");
+    let (session_id, window_id) = (0, 3);
+    assert_eq!(
+        put_newline(&mut c),
+        Notification::SessionWindowChanged {
+            session_id,
+            window_id
+        }
+    );
+}
+
+// "tmux notification exactly max_bytes"
+#[test]
+fn notification_exactly_max_bytes() {
+    let line = "%sessions-changed";
+    let mut c = ControlParser::with_max_bytes(line.len());
+    // The second '%' arrives while the buffer still holds the first line upstream.
+    for _ in 0..2 {
+        put_all_none(&mut c, line);
+        assert_eq!(put_newline(&mut c), Notification::SessionsChanged);
+    }
+}
+
+// "tmux block terminator exactly max_bytes"
+#[test]
+fn block_terminator_exactly_max_bytes() {
+    let block = "hello\n%end 1578922740 269 1";
+    let mut c = ControlParser::with_max_bytes(block.len());
+    put_all_none(&mut c, "%begin 1578922740 269 1\n");
+    put_all_none(&mut c, block);
+    assert_eq!(
+        put_newline(&mut c),
+        Notification::BlockEnd(b"hello".to_vec())
+    );
+}
+
+// "tmux exceeding max_bytes"
+#[test]
+fn exceeding_max_bytes() {
+    let (last, line) = b"%sessions-changed".split_last().unwrap();
+    let mut c = ControlParser::with_max_bytes(line.len());
+    for &b in line {
+        assert_eq!(c.put(b), Ok(None));
+    }
+    assert_eq!(c.put(*last), Err(BufferOverflow));
     assert_eq!(c.put(b'\n'), Ok(None));
 }
 
@@ -303,7 +390,6 @@ fn output_requires_nonempty_data() {
 fn overflow_returns_error_once_then_drops() {
     let mut c = ControlParser::with_max_bytes(8);
     // Start a notification and accumulate up to the limit.
-    // The limit is checked at the *start* of put, against buffer length.
     let mut hit = false;
     for &b in b"%output %123456789" {
         match c.put(b) {
@@ -347,47 +433,20 @@ fn carriage_return_stripped_before_parse() {
     assert_eq!(put_newline(&mut c), Notification::WindowAdd { id: 3 });
 }
 
+/// Not upstream: the parser keeps the escapes, and `unescape_output` decodes them.
 #[test]
-fn output_octal_escapes_are_decoded() {
-    // tmux escapes control/non-printable bytes in %output as `\ooo` (3 octal
-    // digits): ESC=\033, LF=\012, CR=\015, backslash=\134, BEL=\007. The
-    // decoded Output.data must carry the raw bytes so the pane terminal
-    // interprets them (this was the "raw \033[1m on screen" bug).
+fn output_is_unescaped_separately() {
     let mut c = ControlParser::new();
-    put_all_none(&mut c, "%output %1 \\033[1mhi\\033[0m\\134\\007");
-    assert_eq!(
-        put_newline(&mut c),
-        Notification::Output {
-            pane_id: 1,
-            data: b"\x1b[1mhi\x1b[0m\\\x07".to_vec(),
-        }
-    );
-}
+    let escaped = r"\033[1mhi\033[0m\134\007\377";
+    put_all_none(&mut c, &format!("%output %1 {escaped}"));
+    let Notification::Output { data, .. } = put_newline(&mut c) else {
+        panic!("expected output");
+    };
+    assert_eq!(data, escaped.as_bytes());
+    assert_eq!(*unescape_output(&data), *b"\x1b[1mhi\x1b[0m\\\x07\xff");
 
-#[test]
-fn output_plain_ascii_passes_through() {
-    // No escapes -> verbatim (regression guard for the common case).
-    let mut c = ControlParser::new();
-    put_all_none(&mut c, "%output %42 foo bar baz");
-    assert_eq!(
-        put_newline(&mut c),
-        Notification::Output {
-            pane_id: 42,
-            data: b"foo bar baz".to_vec(),
-        }
-    );
-}
-
-#[test]
-fn output_lone_backslash_not_octal_is_literal() {
-    // A backslash not followed by 3 octal digits stays literal (defensive).
-    let mut c = ControlParser::new();
-    put_all_none(&mut c, "%output %1 a\\9b\\12");
-    assert_eq!(
-        put_newline(&mut c),
-        Notification::Output {
-            pane_id: 1,
-            data: b"a\\9b\\12".to_vec(),
-        }
-    );
+    // tmux never sends any of these.
+    for literal in ["foo bar", r"a\9b\12", r"\400", r"\", r"\08"] {
+        assert_eq!(*unescape_output(literal.as_bytes()), *literal.as_bytes());
+    }
 }
