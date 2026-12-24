@@ -42,3 +42,10 @@ The pending reply change is separate. With that change, 48 of 181 curated cases,
 and 14,390 generated cases differed before core integration. DECSTR still needs the core reset.
 Both release lanes passed 1,742 tests and failed only decrqss_responses and
 decrqss_largest_response on missing underline style and overline in Terminal::print_attributes.
+
+First stack alone passed 1,685 VT unit tests in release and with slow_runtime_safety. The expanded
+reference suite passed. Mode mismatches fell from 214 to 1 curated, 4,001 to 0 fuzz, 20,000 to 891
+base and 10,000 to 519 wide. Sampled remaining mode differences all reduce to DECSTR. Fuzz cell
+mismatches fell from 1,963 to 413. Baselines only decreased. The coordinator owns quiet speed runs.
+
+Three concurrent landings conflicted on baseline TSVs. Refresh them with the reply change.
