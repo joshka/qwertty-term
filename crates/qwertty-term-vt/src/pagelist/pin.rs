@@ -124,7 +124,7 @@ impl Pin {
     /// The pin must be valid (node live, x/y in bounds).
     pub(crate) unsafe fn mark_dirty(self) {
         unsafe {
-            let (row, _) = self.row_and_cell();
+            let row = (*self.node).data.get_row(self.y as usize);
             (*row).set_dirty(true);
         }
     }

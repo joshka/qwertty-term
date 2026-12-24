@@ -1323,6 +1323,7 @@ impl Page {
     // ---- accessors (page.zig:1030-1061) ----
 
     /// Get a mutable pointer to row `y`. Port of `getRow`.
+    #[inline]
     pub fn get_row(&self, y: usize) -> *mut Row {
         debug_assert!(y < self.size.rows as usize);
         // SAFETY: y in bounds; rows region valid.
@@ -1393,12 +1394,14 @@ impl Page {
     }
 
     /// Get pointers to the row and a cell at (x, y). Port of `getRowAndCell`.
+    #[inline]
     pub fn get_row_and_cell(&self, x: usize, y: usize) -> (*mut Row, *mut Cell) {
         debug_assert!(y < self.size.rows as usize && x < self.size.cols as usize);
         // SAFETY: x/y in bounds.
         unsafe {
-            let row = self.rows.ptr(self.mem()).add(y);
-            let cell = (*row).cells().ptr(self.mem()).add(x);
+            let base = self.mem();
+            let row = self.rows.ptr(base).add(y);
+            let cell = (*row).cells().ptr(base).add(x);
             (row, cell)
         }
     }
