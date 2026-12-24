@@ -897,3 +897,38 @@ fn drag_effect_streams_second_item_without_write_callback() {
     assert_eq!(h.event(), Seen::Drag(DragEvent::Cancel));
     h.quiet();
 }
+
+#[test]
+fn mime_lists_preserve_raw_bytes_across_packets() {
+    let mut h = Harness::both();
+    h.stream
+        .feed(b"\x1b]72;t=a:m=1;text/\xc3\x07\x1b]72;m=0;\xa9 raw/\xff\x07");
+    let names = vec![b"text/\xc3\xa9".to_vec(), b"raw/\xff".to_vec()];
+    assert_eq!(
+        h.event(),
+        Seen::Drop(DropEvent::Registration {
+            accepting: true,
+            mimes: names.clone(),
+        })
+    );
+    h.stream.feed(b"\x1b]72;t=m:o=1;text/\xc3\xa9 raw/\xff\x07");
+    assert_eq!(
+        h.event(),
+        Seen::Drop(DropEvent::Acceptance {
+            operation: Operation::Copy,
+            mimes: names.clone(),
+        })
+    );
+    h.enable();
+    h.stream.feed(b"\x1b]72;t=o:o=1;text/\xc3\xa9 raw/\xff\x07");
+    assert_eq!(
+        h.offer()
+            .items
+            .into_iter()
+            .map(|i| i.mime)
+            .collect::<Vec<_>>(),
+        names
+    );
+    h.stream.feed(b"\x1b]72;t=q:i=\xff\x07");
+    h.quiet();
+}

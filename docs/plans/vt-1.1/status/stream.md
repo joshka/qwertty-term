@@ -8,8 +8,6 @@ through `TerminalHandler::resize`. Snapshot owns continuation.
 
 ## Drag and drop
 
-Local changes `runposkx`, `lqxrsvnr` and `szvxtwll` build on the shared streaming decoder `lurpvwuz`.
-Hold for the coordinator's cut of the current engine, then integrate after clipboard.
 Enable `EffectKind::Drop` and `EffectKind::Drag` independently, and `WritePty` for wire replies.
 Hosts receive `drop_event` and `drag_event`, and call `drop_input` and `drag_input` on the handler.
 The engine performs no file or network access. A confirmed drop only permits requests for indices
@@ -31,8 +29,9 @@ the combined thumbnail budget and ignored remote packets. All 32 initial OSC 72 
 suite passed 2,564 tests in debug, release and slow_runtime_safety (two ignored). Formatting,
 pinned Clippy and debug and release reference suites passed before clipboard integration.
 
-Follow-up `kzvqtmns` also checks a reset during MIME acceptance and streaming the second item
-of a two-item offer without a PTY callback. All 34 focused OSC 72 tests passed.
+The 35 focused OSC 72 tests also cover reset during MIME acceptance, streaming the second
+item without a PTY callback, and raw MIME bytes split across packets. The OSC 72 parser now
+returns metadata and payload as byte vectors. Lossy UTF-8 conversion corrupted split characters.
 
 ## Decisions to justify
 

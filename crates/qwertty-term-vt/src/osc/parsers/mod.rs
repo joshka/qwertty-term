@@ -90,7 +90,7 @@ pub(super) fn dispatch(
         b"22" => mouse_shape::parse(rest),
         b"52" => clipboard_operation::parse(&text, terminator),
         b"66" => kitty_text_sizing::parse(rest),
-        b"72" => kitty_dnd_protocol::parse(&text, terminator),
+        b"72" => kitty_dnd_protocol::parse(rest, terminator),
         b"99" => kitty_desktop_notification::parse(rest, terminator),
         b"133" => semantic_prompt::parse(rest),
         b"777" => rxvt_extension::parse(rest),

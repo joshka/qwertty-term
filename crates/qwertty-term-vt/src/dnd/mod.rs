@@ -244,7 +244,7 @@ impl State {
         limits: Limits,
     ) -> Output {
         let mut out = Output::default();
-        let Some(raw) = Meta::parse(&cmd.metadata) else {
+        let Some(raw) = str::from_utf8(&cmd.metadata).ok().and_then(Meta::parse) else {
             return out;
         };
         let end = cmd.terminator;
@@ -282,7 +282,7 @@ impl State {
             ..state.chunk.unwrap_or(raw)
         };
         state.chunk = m.more.then_some(m);
-        let p = cmd.payload.as_deref().unwrap_or_default().as_bytes();
+        let p = cmd.payload.as_deref().unwrap_or_default();
         match m.kind {
             b'q' => reply(&mut out.bytes, "t=q", m.id, &[], false, end),
             b'a' | b'A' | b'm' | b'r' => state.target.command(m, p, continued, end, &mut out),
