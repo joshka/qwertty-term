@@ -1,0 +1,373 @@
+status	kind	file	test	evidence
+todo	changed	Command.zig	Command: os pre exec 1	
+todo	changed	Command.zig	Command: os pre exec 2	
+todo	changed	Command.zig	Command: rt pre exec 1	
+todo	changed	Command.zig	Command: rt pre exec 2	
+todo	changed	Command.zig	Command: rt post fork 1	
+todo	changed	Command.zig	Command: redirect stdout to file	
+todo	changed	Command.zig	Command: custom env vars	
+todo	changed	Command.zig	Command: custom working directory	
+todo	changed	Command.zig	Command: posix fork handles execveZ failure	
+todo	new	Command.zig	Command: posix child does not inherit fds without CLOEXEC	
+todo	new	Surface.zig	ScrollAmount.accumulate keeps the fraction of a cell left over	
+todo	new	Surface.zig	ScrollAmount.accumulate scrolls steadily in small steps	
+todo	new	Surface.zig	ScrollAmount.accumulate lets the opposite direction undo pending	
+todo	new	Surface.zig	queueIo frees allocated writes in readonly mode	
+todo	new	Surface.zig	Mouse.click_state holds every button	
+todo	new	Surface.zig	promptClickRelativeRow	
+todo	new	a11y/offsets.zig	diff: prefixSuffix on a plain single-character edit	
+todo	new	a11y/offsets.zig	diff: prefixSuffix pulls back off a shared multi-byte lead	
+todo	new	a11y/offsets.zig	diff: prefixSuffix when old is a prefix of new	
+todo	new	a11y/offsets.zig	diff: prefixSuffix on identical and empty inputs	
+todo	new	a11y/offsets.zig	diff: prefix and suffix never overlap	
+todo	new	a11y/offsets.zig	diff: scrollK detects a whole-line shift	
+todo	new	a11y/offsets.zig	diff: scrollK rejects a trailing-newline-only match	
+todo	new	a11y/offsets.zig	diff: scrollK returns 0 with no newline or no match	
+todo	new	a11y/offsets.zig	diff: scrollK detects a downward shift with the arguments swapped	
+todo	new	a11y/offsets.zig	diff: choose prefers a shift over replacing the viewport	
+todo	new	a11y/offsets.zig	diff: choose reports scrolling back as a downward shift	
+todo	new	a11y/offsets.zig	diff: choose handles a multi-line scroll back	
+todo	new	a11y/offsets.zig	diff: choose keeps typing echo as a replacement	
+todo	new	a11y/offsets.zig	diff: choose says nothing for identical snapshots	
+todo	new	a11y/offsets.zig	diff: choose survives a viewport with no overlap at all	
+todo	new	a11y/offsets.zig	diff: shift offsets stay on codepoint boundaries	
+todo	new	a11y/offsets.zig	diff: a downward shift describes a reachable edit	
+todo	new	a11y/offsets.zig	diff: an upward shift describes a reachable edit	
+todo	new	a11y/offsets.zig	grid: rowColToCp counts codepoints, not bytes	
+todo	new	a11y/offsets.zig	grid: rowColToCp clamps column, fails past the last row	
+todo	new	a11y/offsets.zig	grid: offsetAtGrid clamps instead of failing	
+todo	new	a11y/offsets.zig	grid: a wide character spans two columns	
+todo	new	a11y/offsets.zig	grid: widths are per row, and rows keep their own columns	
+todo	new	a11y/offsets.zig	grid: zero-width codepoints share their base character's cell	
+todo	new	a11y/offsets.zig	grid: missing widths degrade to one column per codepoint	
+todo	new	a11y/offsets.zig	grid: cpToGrid clamps an offset past the end	
+todo	new	a11y/offsets.zig	grid: a newline belongs to the row it terminates	
+todo	new	a11y/offsets.zig	grid: pointToGrid survives negative and non-finite input	
+todo	new	a11y/offsets.zig	extents: each row reports a distinct row index	
+todo	new	a11y/offsets.zig	extents: column and width are in cells, not bytes	
+todo	new	a11y/offsets.zig	extents: a wide character is two cells wide and shifts what follows	
+todo	new	a11y/offsets.zig	extents: width stops at the row end and never reports zero	
+todo	new	a11y/offsets.zig	contents: character granularity returns one whole codepoint	
+todo	new	a11y/offsets.zig	contents: character granularity past the end is empty	
+todo	new	a11y/offsets.zig	contents: word granularity runs to the start of the next word	
+todo	new	a11y/offsets.zig	contents: word granularity inside a run of spaces	
+todo	new	a11y/offsets.zig	contents: word granularity on spaces with no word before them	
+todo	new	a11y/offsets.zig	contents: stepping word by word reaches the end	
+todo	new	a11y/offsets.zig	contents: line granularity includes the trailing newline	
+todo	new	a11y/offsets.zig	contents: line granularity with multi-byte rows	
+todo	new	a11y/offsets.zig	contents: every granularity yields valid UTF-8 on multi-byte text	
+todo	new	a11y/offsets.zig	diff: events round-trip on the shapes we emit by name	
+todo	new	a11y/offsets.zig	diff: events round-trip over generated viewports	
+todo	new	a11y/text.zig	a11y text: rows joined by newline, trailing blanks trimmed	
+todo	new	a11y/text.zig	a11y text: printed trailing spaces are text	
+todo	new	a11y/text.zig	a11y text: every viewport row has a line, even blank ones	
+todo	new	a11y/text.zig	a11y text: widths report the columns each codepoint covers	
+todo	new	a11y/text.zig	a11y text: combining marks cover no columns	
+todo	new	a11y/text.zig	a11y text: intermediate blanks preserved as spaces	
+todo	new	a11y/text.zig	a11y text: cursor anchors past trailing blanks	
+todo	new	a11y/text.zig	a11y text: cursor inside an interior blank run lands on its column	
+todo	new	a11y/text.zig	a11y text: cursor on a wide character's spacer lands on the character	
+todo	new	a11y/text.zig	a11y text: the caret follows the cursor's row when scrolled back	
+todo	new	a11y/text.zig	a11y text: rebuilding into a used snapshot replaces it	
+todo	new	apprt/action.zig	ghostty.h WindowTheme	
+todo	new	apprt/action.zig	ghostty.h OpenConfig	
+todo	new	apprt/embedded.zig	validateWorkingDirectory	
+todo	new	apprt/embedded.zig	searchPermission uses effective credentials	
+todo	changed	apprt/gtk/adw_version.zig	versionAtLeast	
+todo	new	apprt/gtk/class/application.zig	colorScheme	
+todo	new	apprt/gtk/class/surface.zig	command and shell integration overrides	
+todo	new	apprt/gtk/class/tab_color_dialog.zig	choices: none first, then every accent color once	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notification IDs are stable per surface and content	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notifications replace and evict first entry	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notifications remove and drain independently	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notification removal swaps in the last entry	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notifications allocation failure preserves entries	
+todo	new	apprt/gtk/desktop_notifications.zig	desktop notifications cleanup releases storage and is repeatable	
+todo	changed	apprt/gtk/ext/actions.zig	adding actions to an object	
+todo	changed	apprt/gtk/gtk_version.zig	atLeast	
+todo	changed	apprt/gtk/gtk_version.zig	runtimeUntil	
+todo	new	apprt/gtk/key.zig	remap key	
+todo	new	apprt/gtk/key.zig	keysymFromTrigger	
+todo	changed	apprt/gtk/media.zig	bellMediaFile reuses one MediaFile per path	
+todo	new	apprt/gtk/scale.zig	deviceSize integer scale	
+todo	new	apprt/gtk/scale.zig	deviceSize fractional scale	
+todo	new	apprt/gtk/scale.zig	deviceSize rejects non-positive inputs	
+todo	new	apprt/gtk/scale.zig	snapOffset aligns fractional device origins	
+todo	new	apprt/gtk/scale.zig	snapOffset rejects non-positive scale	
+todo	new	apprt/gtk/scale.zig	snappedDeviceSize uses origin-aware device spans	
+todo	new	apprt/gtk/scale.zig	snappedDeviceSize integer scale with origin	
+todo	new	apprt/surface.zig	DesktopNotification init	
+todo	new	apprt/surface.zig	copyUtf8Z handles len at the final byte of every UTF-8 sequence length	
+todo	new	apprt/surface.zig	copyUtf8Z keeps a complete codepoint at the truncation boundary	
+todo	new	apprt/surface.zig	copyUtf8Z preserves UTF-8 that fits	
+todo	new	apprt/surface.zig	Message deinit frees allocated write requests	
+todo	new	benchmark/ApcParser.zig	ApcParser	
+todo	changed	benchmark/Benchmark.zig	Benchmark	
+todo	new	benchmark/HyperlinkMap.zig	HyperlinkMap	
+todo	new	benchmark/PageCompression.zig	PageCompression	
+todo	new	benchmark/PageCompression.zig	PageCompression store retains exact encoded allocations	
+todo	new	benchmark/ScrollbackCompression.zig	ScrollbackCompression	
+todo	new	benchmark/ScrollbackCompression.zig	ScrollbackCompression restores cold terminal pages	
+todo	new	benchmark/ScrollbackCompression.zig	ScrollbackCompression drains incremental compression steps	
+todo	new	benchmark/ScrollbackSearch.zig	ScrollbackSearch	
+todo	new	benchmark/ScrollbackSearch.zig	ScrollbackSearch finds matches in scrollback	
+todo	new	benchmark/ShaperRows.zig	ShaperRows	
+todo	new	benchmark/TerminalFormatter.zig	TerminalFormatter	
+todo	new	benchmark/TerminalFormatter.zig	TerminalFormatter roundtrip	
+todo	new	benchmark/TerminalFormatter.zig	TerminalFormatter terminal roundtrip	
+todo	new	benchmark/TerminalFormatter.zig	TerminalFormatter formats all emit formats and regions	
+todo	new	benchmark/TerminalFormatter.zig	TerminalFormatter pin map	
+todo	new	benchmark/TerminalResize.zig	TerminalResize	
+todo	new	benchmark/TerminalSnapshot.zig	TerminalSnapshot	
+todo	new	benchmark/TerminalSnapshot.zig	TerminalSnapshot decode round trip	
+todo	new	benchmark/TerminalSnapshot.zig	TerminalSnapshot report	
+todo	new	benchmark/TerminalSnapshot.zig	TerminalSnapshot kitty images round trip	
+todo	new	benchmark/TerminalSnapshot.zig	TerminalSnapshot decode READY prefix	
+todo	changed	benchmark/TerminalStream.zig	TerminalStream	
+todo	new	cli/CommaSplitter.zig	splitter rejects oversized Unicode escape with letters	
+todo	new	cli/CommaSplitter.zig	splitter rejects oversized Unicode escape with uppercase letters	
+todo	new	cli/CommaSplitter.zig	splitter rejects oversized quoted Unicode escape with letters	
+todo	new	cli/CommaSplitter.zig	splitter rejects oversized quoted Unicode escape with uppercase letters	
+todo	changed	cli/Pager.zig	pager: non-tty	
+todo	changed	cli/action.zig	detect direct match	
+todo	changed	cli/action.zig	detect invalid match	
+todo	changed	cli/action.zig	detect multiple actions	
+todo	changed	cli/action.zig	detect no match	
+todo	changed	cli/action.zig	detect special case action	
+todo	changed	cli/action.zig	detect special case fallback	
+todo	changed	cli/action.zig	detect special case abort_if_no_action	
+todo	changed	cli/args.zig	parse: simple	
+todo	changed	cli/args.zig	parse: quoted value	
+todo	changed	cli/args.zig	parse: empty value resets to default	
+todo	changed	cli/args.zig	parse: positional arguments are invalid	
+todo	changed	cli/args.zig	parse: diagnostic tracking	
+todo	changed	cli/args.zig	parse: compatibility handler	
+todo	changed	cli/args.zig	parse: compatibility renamed	
+todo	changed	cli/args.zig	ArgsIterator	
+todo	new	cli/args.zig	LineIterator refills after ignored line at buffer boundary	
+todo	new	cli/boo.zig	boo frames decompress	
+todo	changed	cli/ghostty.zig	parse action none	
+todo	changed	cli/ghostty.zig	parse action version	
+todo	changed	cli/ghostty.zig	parse action plus	
+todo	changed	cli/ghostty.zig	parse action plus ignores -e	
+todo	new	cli/new_tab.zig	new-tab: --help and -h request help	
+todo	new	cli/new_tab.zig	new-tab: --help after -e is part of the command	
+todo	new	cli/new_window.zig	new-window: --help and -h request help	
+todo	new	cli/new_window.zig	new-window: --help after -e is part of the command	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache clear	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache operations	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache cleans up temp files	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache prune	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache prune missing file	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache reads duplicate keys	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache reads survive allocation failure	
+todo	changed	cli/ssh-cache/DiskCache.zig	disk cache add survives allocation failure	
+todo	new	cli/ssh-cache/DiskCache.zig	isFailure	
+todo	changed	cli/ssh-cache/DiskCache.zig	isValidUser	
+todo	new	cli/ssh-cache/DiskCache.zig	splitHostPort	
+todo	changed	cli/ssh-cache/DiskCache.zig	isValidCacheKey	
+todo	new	cli/ssh.zig	ConnectionArgs.parse	
+todo	new	cli/ssh.zig	Configuration.parse: session settings	
+todo	new	cli/ssh.zig	Configuration.opensTerminal	
+todo	new	cli/ssh.zig	Configuration.parse: typical ssh -G output	
+todo	new	cli/ssh.zig	Configuration.parse: hostname before user	
+todo	new	cli/ssh.zig	Configuration.parse: missing hostname returns null	
+todo	new	cli/ssh.zig	Configuration.parse: missing user returns null	
+todo	new	cli/ssh.zig	Configuration.parse: empty input returns null	
+todo	new	cli/ssh.zig	Configuration.parse: IPv6 hostname	
+todo	new	cli/ssh.zig	Configuration.parse: non-default port	
+todo	new	cli/ssh.zig	Configuration.parse: port before hostname	
+todo	new	cli/ssh.zig	Configuration.parse: IPv6 hostname with non-default port	
+todo	new	cli/ssh.zig	Configuration.parse: result is a valid cache key	
+todo	changed	cli/ssh_cache.zig	matchesQuery	
+todo	changed	cli/ssh_cache.zig	runInner rejects multiple actions	
+todo	new	cli/ssh_cache.zig	runInner fails cleanly when the cache is unusable	
+todo	new	cli/toggle_quick_terminal.zig	toggle-quick-terminal: --help and -h request help	
+todo	new	cli/toggle_quick_terminal.zig	toggle-quick-terminal: --class	
+todo	new	config/Config.zig	window-close-tab-focus	
+todo	changed	config/Config.zig	WorkingDirectory finalize	
+todo	new	config/Config.zig	parseCLI truncated UTF-8	
+todo	new	config/Config.zig	RepeatableCommand clone rebuilds the C mirror	
+todo	changed	config/Config.zig	parse Theme	
+todo	changed	config/Config.zig	clone can then change conditional state	
+todo	changed	config/Config.zig	working-directory expands tilde	
+todo	changed	config/Config.zig	theme loading	
+todo	changed	config/Config.zig	theme loading preserves conditional state	
+todo	changed	config/Config.zig	theme priority is lower than config	
+todo	changed	config/Config.zig	theme loading correct light/dark	
+todo	new	config/Config.zig	scrollback limits	
+todo	new	config/Config.zig	clipboard write limit	
+todo	new	config/Config.zig	compatibility: scrollback-limit renamed to bytes	
+todo	new	config/Config.zig	compatibility: copy-on-select true and false	
+todo	new	config/Config.zig	copy-on-select default uses the selection clipboard on Linux and macOS	
+todo	new	config/RepeatableStringMap.zig	RepeatableStringMap: formatConfig long value	
+todo	changed	config/command.zig	Command: parseCLI errors	
+todo	changed	config/command.zig	Command: parseCLI direct	
+todo	new	config/limit.zig	Limit default and parsing	
+todo	new	config/limit.zig	Limit optional	
+todo	new	config/limit.zig	Limit formatting	
+todo	new	config/string.zig	parse: hex escapes are bytes	
+todo	new	config/string.zig	codepointIterator: truncated UTF-8	
+todo	new	config/string.zig	codepointIterator: truncated UTF-8 after valid prefix	
+todo	new	config/string.zig	codepointIterator: valid two-byte UTF-8 at end	
+todo	changed	config/url.zig	url regex	
+todo	changed	font/DeferredFace.zig	fontconfig	
+todo	changed	font/DeferredFace.zig	coretext	
+todo	new	font/SharedGrid.zig	getIndex: face that fails to load is treated as no font	
+todo	changed	font/SharedGrid.zig	renderGlyph error after cache insert rolls back cache entry	
+todo	changed	font/discovery.zig	fontconfig	
+todo	changed	font/discovery.zig	fontconfig codepoint	
+todo	changed	font/discovery.zig	coretext	
+todo	changed	font/discovery.zig	coretext codepoint	
+todo	changed	font/discovery.zig	coretext sorting	
+todo	changed	font/discovery.zig	windows	
+todo	changed	font/glyf_rasterize_png_test.zig	glyf_rasterize: bubbletea glyph protocol examples match reference image	
+todo	new	font/nerd_font_attributes.zig	Constraints lookup table	
+todo	new	font/opentype/svg.zig	SVG document list offset past end	
+todo	changed	font/shaper/coretext.zig	run iterator	
+todo	changed	font/shaper/coretext.zig	run iterator: empty cells with background set	
+todo	changed	font/shaper/coretext.zig	shape	
+todo	changed	font/shaper/coretext.zig	shape nerd fonts	
+todo	changed	font/shaper/coretext.zig	shape inconsolata ligs	
+todo	changed	font/shaper/coretext.zig	shape monaspace ligs	
+todo	changed	font/shaper/coretext.zig	shape left-replaced lig in last run	
+todo	changed	font/shaper/coretext.zig	shape left-replaced lig in early run	
+todo	changed	font/shaper/coretext.zig	shape U+3C9 with JB Mono	
+todo	changed	font/shaper/coretext.zig	shape emoji width	
+todo	changed	font/shaper/coretext.zig	shape emoji width long	
+todo	changed	font/shaper/coretext.zig	shape variation selector VS15	
+todo	changed	font/shaper/coretext.zig	shape variation selector VS16	
+todo	new	font/shaper/coretext.zig	shape emoji modifier implies emoji presentation	
+todo	new	font/shaper/coretext.zig	shape emoji modifier without a color font	
+todo	changed	font/shaper/coretext.zig	shape with empty cells in between	
+todo	changed	font/shaper/coretext.zig	shape Combining characters	
+todo	changed	font/shaper/coretext.zig	shape Devanagari string	
+todo	changed	font/shaper/coretext.zig	shape Tai Tham vowels (position differs from advance)	
+todo	changed	font/shaper/coretext.zig	shape Tai Tham letters (position.y differs from advance)	
+todo	changed	font/shaper/coretext.zig	shape Javanese ligatures	
+todo	changed	font/shaper/coretext.zig	shape Chakma vowel sign with ligature (vowel sign renders first)	
+todo	changed	font/shaper/coretext.zig	shape Bengali ligatures with out of order vowels	
+todo	changed	font/shaper/coretext.zig	shape box glyphs	
+todo	changed	font/shaper/coretext.zig	shape selection boundary	
+todo	changed	font/shaper/coretext.zig	shape cursor boundary	
+todo	changed	font/shaper/coretext.zig	shape cursor boundary and colored emoji	
+todo	changed	font/shaper/coretext.zig	shape cell attribute change	
+todo	changed	font/shaper/coretext.zig	shape high plane sprite font codepoint	
+todo	new	font/shaper/coretext.zig	shape after grid is replaced at the same address	
+todo	changed	font/shaper/feature.zig	FeatureList.fromString	
+todo	changed	font/shaper/harfbuzz.zig	run iterator	
+todo	changed	font/shaper/harfbuzz.zig	run iterator: empty cells with background set	
+todo	changed	font/shaper/harfbuzz.zig	shape	
+todo	changed	font/shaper/harfbuzz.zig	shape inconsolata ligs	
+todo	changed	font/shaper/harfbuzz.zig	shape monaspace ligs	
+todo	changed	font/shaper/harfbuzz.zig	shape arabic forced LTR	
+todo	changed	font/shaper/harfbuzz.zig	shape emoji width	
+todo	changed	font/shaper/harfbuzz.zig	shape emoji width long	
+todo	new	font/shaper/harfbuzz.zig	shaper selects font for entire grapheme	
+todo	changed	font/shaper/harfbuzz.zig	shape variation selector VS15	
+todo	changed	font/shaper/harfbuzz.zig	shape variation selector VS16	
+todo	new	font/shaper/harfbuzz.zig	shape emoji modifier implies emoji presentation	
+todo	new	font/shaper/harfbuzz.zig	shape emoji modifier without a color font	
+todo	changed	font/shaper/harfbuzz.zig	shape Devanagari string	
+todo	changed	font/shaper/harfbuzz.zig	shape Tibetan characters	
+todo	changed	font/shaper/harfbuzz.zig	shape Chakma vowel sign with ligature (vowel sign renders first)	
+todo	changed	font/shaper/harfbuzz.zig	shape Bengali ligatures with out of order vowels	
+todo	changed	font/shaper/harfbuzz.zig	shape box glyphs	
+todo	changed	font/shaper/harfbuzz.zig	shape selection boundary	
+todo	changed	font/shaper/harfbuzz.zig	shape cursor boundary	
+todo	changed	font/shaper/harfbuzz.zig	shape cell attribute change	
+todo	new	font/shaper/run.zig	run iterator: row erased with background	
+todo	new	font/shaper/run.zig	run iterator: row erased with background before a spacer head	
+todo	changed	main_c.zig	ghostty_string_s c string	
+todo	changed	main_c.zig	ghostty_string_s zig string	
+todo	new	os/TempDir.zig	close retains temporary directory	
+todo	new	os/cf_release_thread.zig	deinit releases what's still in the mailbox	
+todo	changed	os/desktop.zig	desktop environment	
+todo	changed	os/homedir.zig	expandHomeUnix	
+todo	changed	os/hostname.zig	isLocal returns true when hostname is local	
+todo	new	os/i18n.zig	_ returns msgid at comptime	
+todo	changed	os/kernel_info.zig	read /proc/sys/kernel/osrelease	
+todo	changed	os/macos.zig	cacheDir paths	
+todo	new	os/open.zig	macOS untrusted links have no generic opener fallback	
+todo	changed	os/path.zig	expand: hostname	
+todo	changed	os/path.zig	expand: does not exist	
+todo	changed	os/path.zig	expand: slash	
+todo	new	os/path.zig	expand: reject path without room for null terminator	
+todo	new	os/stderr.zig	write	
+todo	changed	os/string_encoding.zig	singles percent	
+todo	changed	os/xdg.zig	cache directory paths	
+todo	changed	os/xdg.zig	fallback when xdg env empty	
+todo	changed	os/xdg.zig	fallback when xdg env empty and subdir	
+todo	changed	renderer/cell.zig	Contents	
+todo	new	renderer/cell.zig	Contents resize grows and shrinks	
+todo	changed	renderer/cell.zig	Contents clear retains other content	
+todo	changed	renderer/cell.zig	Contents clear last added content	
+todo	changed	renderer/cursor.zig	cursor: default uses configured style	
+todo	changed	renderer/cursor.zig	cursor: blinking disabled	
+todo	changed	renderer/cursor.zig	cursor: explicitly not visible	
+todo	changed	renderer/cursor.zig	cursor: always block with preedit	
+todo	new	renderer/image.zig	kitty renderer ignores pending payloads and removes replaced placements	
+todo	new	renderer/image.zig	kitty renderer uses the intersected source rectangle	
+todo	new	renderer/image.zig	kitty renderer positions relative placements from the parent pin	
+todo	new	renderer/image.zig	kitty renderer relative placement with negative offsets	
+todo	new	renderer/image.zig	kitty renderer positions relative placements from virtual parent placeholders	
+todo	new	renderer/image.zig	kitty renderer skips updates for rows without placeholder cells	
+todo	new	renderer/image.zig	kitty renderer skips updates for rows without placeholder cells with fixed placements	
+todo	new	renderer/image.zig	kitty renderer unloads the texture of a deleted image without placements	
+todo	new	renderer/image.zig	kitty renderer uploads the current animation frame	
+todo	new	renderer/link.zig	renderCellMap inactive links don't allocate	
+todo	new	renderer/shadertoy.zig	custom shader selection uniform layout matches compiled GLSL	
+todo	changed	renderer/shadertoy.zig	shadertoy to msl	
+todo	changed	renderer/shadertoy.zig	shadertoy to glsl	
+todo	changed	surface_mouse.zig	keyToMouseShape	
+todo	new	surface_mouse.zig	modsToMouseShape	
+todo	new	synthetic/Kitty.zig	kitty	
+todo	new	synthetic/Utf8.zig	utf8 wide codepoints and spaces	
+todo	new	synthetic/cli/Ascii.zig	Ascii lines	
+todo	new	synthetic/cli/Erase.zig	Erase	
+todo	new	synthetic/cli/Erase.zig	Erase scroll clear and erase rate	
+todo	new	synthetic/cli/Erase.zig	Erase line clears	
+todo	new	synthetic/cli/Erase.zig	Erase invalid options	
+todo	new	synthetic/cli/Hyperlink.zig	Hyperlink	
+todo	new	synthetic/cli/Hyperlink.zig	Hyperlink invalid options	
+todo	new	synthetic/cli/Kitty.zig	Kitty	
+todo	new	synthetic/cli/Styled.zig	Styled	
+todo	new	synthetic/cli/Styled.zig	Styled styled output	
+todo	new	synthetic/cli/Styled.zig	Styled multiple attributes per SGR	
+todo	new	synthetic/cli/Styled.zig	Styled unicode output	
+todo	new	synthetic/cli/Styled.zig	Styled invalid options	
+todo	new	synthetic/cli/Utf8.zig	Utf8 wide only	
+todo	changed	termio/Exec.zig	execCommand darwin: shell command	
+todo	changed	termio/Exec.zig	execCommand darwin: direct command	
+todo	changed	termio/Exec.zig	execCommand: shell command, empty passwd	
+todo	changed	termio/Exec.zig	execCommand: shell command, error passwd	
+todo	changed	termio/Exec.zig	execCommand: direct command, error passwd	
+todo	changed	termio/Exec.zig	execCommand: direct command, config freed	
+todo	changed	termio/Exec.zig	execCommand windows: bare cmd.exe resolves via COMSPEC	
+todo	changed	termio/Exec.zig	execCommand windows: bare non-cmd shell is passed through	
+todo	changed	termio/Exec.zig	execCommand windows: shell with args is split on whitespace	
+todo	changed	termio/Exec.zig	execCommand windows: direct command is passed through unchanged	
+todo	new	termio/Exec.zig	init frees the env when it fails	
+todo	changed	termio/shell_integration.zig	force shell	
+todo	changed	termio/shell_integration.zig	bash	
+todo	changed	termio/shell_integration.zig	bash: unsupported options	
+todo	changed	termio/shell_integration.zig	bash: inject flags	
+todo	changed	termio/shell_integration.zig	bash: rcfile	
+todo	changed	termio/shell_integration.zig	bash: HISTFILE	
+todo	changed	termio/shell_integration.zig	bash: ENV	
+todo	changed	termio/shell_integration.zig	bash: additional arguments	
+todo	changed	termio/shell_integration.zig	bash: missing resources	
+todo	changed	termio/shell_integration.zig	xdg: empty XDG_DATA_DIRS	
+todo	changed	termio/shell_integration.zig	xdg: existing XDG_DATA_DIRS	
+todo	changed	termio/shell_integration.zig	xdg: missing resources	
+todo	changed	termio/shell_integration.zig	nushell	
+todo	changed	termio/shell_integration.zig	nushell: unsupported options	
+todo	changed	termio/shell_integration.zig	nushell: missing resources	
+todo	changed	termio/shell_integration.zig	zsh	
+todo	changed	termio/shell_integration.zig	zsh: ZDOTDIR	
+todo	changed	termio/shell_integration.zig	zsh: missing resources	
+todo	new	termio/stream_handler.zig	osc7Host accepts hostnames that are not RFC 1123	
+todo	new	termio/stream_handler.zig	osc7Host requires a host	
+todo	new	termio/stream_handler.zig	kitty clipboard read: targets-only never consumes a one-time grant	
+todo	new	termio/stream_handler.zig	kitty clipboard write: oversized text replies EFBIG	
+todo	new	termio/stream_handler.zig	tmux active_window notification is handled	

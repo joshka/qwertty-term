@@ -65,21 +65,26 @@ impl ReferenceTerminal {
     /// zero keeps no history. See docs/analysis/libghostty-vt-c-api.md.
     pub fn with_scrollback(cols: u16, rows: u16, max_scrollback: usize) -> Self {
         assert!(cols > 0 && rows > 0, "grid dimensions must be non-zero");
-        let options = ffi::GhosttyTerminalOptions {
-            cols,
-            rows,
-            max_scrollback,
-        };
         let mut handle: ffi::GhosttyTerminal = std::ptr::null_mut();
         // SAFETY: null allocator selects the default allocator; `handle`
-        // is a valid out-pointer; options are validated above.
-        let result = unsafe { ffi::ghostty_terminal_new(std::ptr::null(), &mut handle, options) };
+        // is a valid out-pointer; the grid size is validated above.
+        let result =
+            unsafe { ffi::ghostty_terminal_new(std::ptr::null(), &mut handle, cols, rows) };
         assert_eq!(
             result,
             ffi::GHOSTTY_SUCCESS,
             "ghostty_terminal_new failed: {result}"
         );
         assert!(!handle.is_null());
+        // SAFETY: handle is valid; the option reads a `size_t`.
+        let result = unsafe {
+            ffi::ghostty_terminal_set(
+                handle,
+                ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+                &raw const max_scrollback as *const c_void,
+            )
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "setting scrollback failed");
         let mut terminal = Self {
             handle,
             reply_buf: Box::new(Vec::new()),
@@ -221,28 +226,41 @@ impl ReferenceTerminal {
     /// Run the libghostty-vt terminal formatter with the given emit format
     /// (`trim = true`) and return its output.
     fn format_with_emit(&self, emit: std::ffi::c_int) -> String {
-        let options = ffi::GhosttyFormatterTerminalOptions {
-            emit,
-            trim: true,
-            ..Default::default()
-        };
-
         let mut formatter: ffi::GhosttyFormatter = std::ptr::null_mut();
-        // SAFETY: handle is valid and outlives the formatter (freed below);
-        // options is a properly sized struct with a null selection.
+        // SAFETY: handle is valid and outlives the formatter (freed below).
         let result = unsafe {
-            ffi::ghostty_formatter_terminal_new(
-                std::ptr::null(),
-                &mut formatter,
-                self.handle,
-                options,
-            )
+            ffi::ghostty_formatter_terminal_new(std::ptr::null(), &mut formatter, self.handle)
         };
         assert_eq!(
             result,
             ffi::GHOSTTY_SUCCESS,
             "ghostty_formatter_terminal_new failed: {result}"
         );
+
+        let trim = true;
+        let extras: u32 = 0;
+        for (option, value) in [
+            (
+                ffi::GHOSTTY_FORMATTER_OPT_EMIT,
+                &raw const emit as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_FORMATTER_OPT_TRIM,
+                &raw const trim as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_FORMATTER_OPT_EXTRAS,
+                &raw const extras as *const c_void,
+            ),
+        ] {
+            // SAFETY: formatter is valid; each value has the type its option reads.
+            let result = unsafe { ffi::ghostty_formatter_set(formatter, option, value) };
+            assert_eq!(
+                result,
+                ffi::GHOSTTY_SUCCESS,
+                "formatter option {option} failed"
+            );
+        }
 
         // Query the required size, then format into an exactly-sized buffer.
         let mut needed: usize = 0;

@@ -1,0 +1,73 @@
+status	sha	date	churn	also	subject	evidence
+todo	fdf8dfd7b	2026-07-30	518		terminal/snapshot: define v0 record framing	
+todo	b4fd26f0d	2026-07-30	712		terminal/snapshot: hyperlink and style encoding	
+todo	805c3b0ba	2026-07-30	697		terminal/snapshot: start page encoding	
+todo	d44baa914	2026-07-30	51	api	terminal/snapshot: setup the snapshot main	
+todo	2fc238ed0	2026-07-30	875	memory	terminal/snapshot: decode directly into pages	
+todo	406f5e7d8	2026-07-30	1250		terminal/snapshot: encode sparse page grids	
+todo	83ffa74e2	2026-07-30	540		terminal/snapshot: page records	
+todo	e8e56e782	2026-07-30	194		terminal/snapshot: small edits	
+todo	6508cbbb4	2026-07-30	1704		terminal/snapshot: screen record	
+todo	f50bdfab2	2026-07-30	173		terminal/snapshot: screen plus active encoding	
+todo	d34fd0593	2026-07-30	674		terminal/snapshot: screen decoding	
+todo	7d91b8776	2026-07-30	789		terminal/snapshot: history record	
+todo	0288bec3c	2026-07-30	1807		terminal/snapshot: terminal record	
+todo	83e482700	2026-07-30	257		terminal/snapshot: ready/finish checkpoints	
+todo	86ec14633	2026-07-30	546	core	terminal/snapshot: full encode/decode	
+todo	b867a0f59	2026-07-30	930	protocols,stream,core	terminal/snapshot: use lib.Enum enums where possible	
+todo	43ec9b373	2026-07-30	361		terminal/snapshot: harden hyperlink decoding, allow invalid hyperlinks for page	
+todo	92c8dfd50	2026-07-30	985		terminal/snapshot: clean up tests	
+todo	32f11a466	2026-07-30	1053		terminal/snapshot: test fixtures	
+todo	13bc78b7f	2026-07-30	296		terminal/snapshot: grid tests	
+todo	38d92c50c	2026-07-30	1588		terminal/snapshot: kaitai verification	
+todo	f8ac0ca98	2026-07-31	103		terminal/snapshot: accept kitty placeholder cells, track rows	
+todo	a508720a8	2026-07-31	601		terminal/snapshot: grid decode robustness principle	
+todo	465488d6b	2026-07-31	473		terminal/snapshot: screen robustness	
+todo	a44eb8335	2026-07-31	720		terminal/snapshot: style/hyperlink robustness in page and screen	
+todo	7c64181b6	2026-07-31	117		terminal/snapshot: history robustness	
+todo	9d1c6a921	2026-07-31	345		terminal/snapshot: terminal robustness	
+todo	58e92098a	2026-07-31	248		terminal/snapshot: snapshot robustness	
+todo	f0fe788fc	2026-07-31	907		terminal/snapshot: less buffering, better stream writing	
+todo	d37e1fe18	2026-07-31	160		terminal/snapshot: format doesn't require EOF	
+todo	e2e74fecb	2026-07-31	407		terminal/snapshot: move history size hints to screen record	
+todo	05d493484	2026-07-31	64		terminal/snapshot: better root export	
+todo	70e41e96d	2026-08-02	1241		terminal/snapshot: pty continuation	
+todo	ed0f54fb8	2026-08-02	1846		terminal/snapshot: 8-byte grid cells with blank elision	
+todo	9cc061c28	2026-08-02	7		terminal/snapshot: hardware-accelerated CRC32C	
+todo	9f6656347	2026-08-02	11		terminal/snapshot: gate page verification on slow runtime safety	
+todo	3e5d12835	2026-08-02	79		terminal/snapshot: stage PAGE payloads while decoding	
+todo	9e3019f19	2026-08-02	972		terminal/snapshot: variable-width grid cell encoding	
+todo	e37865bed	2026-08-02	1269	app	terminal/snapshot: add incremental decoder	
+todo	d14847183	2026-08-02	54		terminal/snapshot: preserve mixed-width pending wrap	
+todo	cbc9f360b	2026-08-03	30		terminal/snapshot: report invalid decoder states	
+todo	e89ff37aa	2026-08-03	69		terminal/snapshot: encode screen pages safely	
+todo	9a5279db6	2026-08-03	83		terminal/snapshot: release decoded style table refs	
+todo	418b5d180	2026-08-03	58		terminal/snapshot: harden grapheme suffix decode	
+todo	b5290e74c	2026-08-03	66		terminal/snapshot: release decoded hyperlink table refs	
+todo	f99896bf8	2026-08-03	114		terminal/snapshot: preserve style reader errors	
+todo	cafe7d5da	2026-08-03	70		terminal/snapshot: clamp decoded saved cursors	
+todo	7d9aaa297	2026-08-03	8		terminal/snapshot: clarify incremental history errors	
+todo	219173ab3	2026-08-06	555	api	terminal/snapshot: remove BLAKE3 digests	
+todo	c1a61fddd	2026-08-15	62		terminal/snapshot: borrow fully buffered record payloads	
+todo	973f619a2	2026-08-15	219		terminal/snapshot: vectorize grid row encoding	
+todo	593762cfa	2026-08-15	157		terminal/snapshot: batch grapheme suffix codec	
+todo	2aaad3ca9	2026-08-15	94		terminal/snapshot: vectorize grid cell decoding	
+todo	7c1014ef6	2026-08-15	51		terminal/snapshot: resolve wide pairs in a per-row pass	
+todo	47a518262	2026-08-15	32		terminal/snapshot: skip remap tables for pages without styles	
+todo	1359973ae	2026-08-15	146		terminal/snapshot: single-pass style entry codec	
+todo	128ec7cd0	2026-08-21	43	stream	terminal: rename paste_events mode to kitty_paste_events	
+todo	ee8095d37	2026-08-25	5		terminal/snapshot: use stack fallback for record scratch	
+todo	6f3a4fade	2026-10-09	68		terminal/snapshot: validate page capacity hints against max page size	
+todo	8f78fe4c1	2026-10-20	35		snapshot/grid: fix corrupt metadata panic	
+todo	781c58e96	2026-10-20	586	app,api	terminal: skip snapshot records with unknown tags	
+todo	5a31f469b	2026-10-20	372		terminal: decode snapshot records from a header the caller reads	
+todo	f48c2606c	2026-10-21	3917		terminal: snapshot Kitty graphics images and placements	
+todo	04f20eb16	2026-10-21	1882	api,output	terminal: snapshot Kitty graphics pixel payloads	
+todo	7fdd2df67	2026-10-21	1362	app	terminal: stage snapshot Kitty pixel payloads by need and store them raw	
+todo	e07a6f0eb	2026-10-22	256	stream	terminal: continuations must restart at C1 sequence introducers	
+todo	a227276b7	2026-11-02	14		terminal: clear the blank hint where a snapshot test writes cells	
+todo	9b848b0f5	2026-11-10	118	memory	libghostty: restored snapshot keeps final page capacity max size	
+todo	130288ffb	2026-11-23	88		libghostty: restored snapshot keeps a pending wrap at any column	
+todo	57f843b35	2026-12-08	46	stream,api	terminal: add mode 9001 (win32-input-mode) to the mode table	
+todo	966318548	2026-12-09	104	memory,core	terminal: fix out-of-bounds read in large bitmap allocations	
+todo	da95e03be	2026-12-09	310		libghostty: restored snapshot keeps long graphemes on a full page	

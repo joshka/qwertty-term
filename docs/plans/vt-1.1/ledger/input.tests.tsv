@@ -1,0 +1,43 @@
+status	kind	file	test	evidence
+todo	changed	input/Binding.zig	action: format	
+todo	changed	input/key.zig	w3c	
+todo	new	input/key_encode.zig	kitty: alt+backspace emits CSI u	
+todo	new	input/key_encode.zig	kitty: text fallback on release	
+todo	new	input/key_encode.zig	kitty: text fallback on repeat	
+todo	new	input/key_encode.zig	legacy: alt+escape with modify other state 2	
+todo	new	input/key_encode.zig	legacy: alt+unicode	
+todo	new	input/key_encode.zig	legacy: alt+unicode only unshifted	
+todo	new	input/key_encode.zig	legacy: alt+unicode without unshifted	
+todo	changed	input/key_encode.zig	legacy: alt+ф	
+todo	new	input/key_encode.zig	legacy: ctrl+alt+shift+backspace	
+todo	new	input/key_encode.zig	legacy: ctrl+char with modify other state 2	
+todo	new	input/key_encode.zig	legacy: ctrl+char without modify other state 2	
+todo	changed	input/key_encode.zig	legacy: alt+digit with modify other state 2 and macos-option-as-alt = false	
+todo	new	input/key_encode.zig	legacy: keypad 1 with modify other state 2	
+todo	new	input/key_encode.zig	legacy: f13 through f25	
+todo	new	input/key_encode.zig	legacy: help and context menu	
+todo	changed	input/key_encode.zig	legacy: super-only on macOS with text	
+todo	changed	input/key_encode.zig	legacy: super and other mods on macOS with text	
+todo	new	input/key_encode.zig	win32: letters with modifiers	
+todo	new	input/key_encode.zig	win32: digits and punctuation	
+todo	new	input/key_encode.zig	win32: enter, tab, escape, backspace and space	
+todo	new	input/key_encode.zig	win32: arrow, editing and function keys	
+todo	new	input/key_encode.zig	win32: keypad	
+todo	new	input/key_encode.zig	win32: modifier and lock keys alone	
+todo	new	input/key_encode.zig	win32: repeat	
+todo	new	input/key_encode.zig	win32: other layouts	
+todo	new	input/key_encode.zig	win32: punctuation on other layouts	
+todo	new	input/key_encode.zig	win32: Windows key data	
+todo	new	input/key_encode.zig	win32: text that no single key typed	
+todo	new	input/key_encode.zig	win32: macOS Option	
+todo	new	input/key_encode.zig	win32: kitty flags take precedence	
+todo	new	input/keycodes.zig	every key in the raw table maps to its code	
+todo	new	input/mouse_encode.zig	utf8 encodes extended mouse buttons	
+todo	changed	input/paste.zig	isSafe	
+todo	new	input/paste.zig	isSafeWith	
+todo	new	input/paste.zig	encodeWriter bracketed	
+todo	new	input/paste.zig	encodeWriter unbracketed	
+todo	new	input/paste.zig	encodeWriter empty	
+todo	new	input/paste.zig	encodeWriter chunks through a small writer buffer	
+todo	new	input/paste.zig	encodeWriter too small	
+todo	new	input/paste.zig	max_frame_size	

@@ -1,0 +1,19 @@
+status	sha	date	churn	also	subject	evidence
+todo	df23bef0e	2026-08-04	375	app	i18n: translation support for command palete and Latvian translation for it	
+todo	8cfbaf545	2026-08-04	6		config: formatted action should be parsable into the original	
+todo	b67f8ef51	2026-08-04	2		config: don't escape Binding.Action.String	
+todo	25b2d8a38	2026-08-05	24	app	input,apprt: add new_tab_to_new_window action	
+todo	a14eba747	2026-08-06	4		input: update toggle_maximize documentation	
+todo	c011ad870	2026-08-06	2		Update wording	
+todo	bd647035e	2026-08-16	52		input: don't emit fallback text on key release	
+todo	4406cea3e	2026-09-04	94		input: encode ctrl keys with modifyOtherKeys 2	
+todo	636a2f35b	2026-09-04	67		input: preserve numeric keypad output with MOK2	
+todo	e7bdda991	2026-09-04	63		input: encode F13 through F25	
+todo	37e3cdd2d	2026-09-04	25		input: encode alt+escape with MOK2	
+todo	cc3fd8a77	2026-09-04	39		input: encode help and context menu keys	
+todo	587e08f3f	2026-09-04	134		input: encode non-ASCII alt prefixes as UTF-8	
+todo	e55c687a4	2026-10-01	17		input: encode ctrl+alt+shift+backspace in legacy mode	
+todo	157c44f64	2026-10-04	20		input: UTF-8 encode the button in 1005 mouse reports	
+todo	bcc1b9faf	2026-10-27	2		i18n: don't localize the "Ghostty" command's title	
+todo	b295cbfc5	2026-12-09	1273	api	Add win32-input-mode key encoding	
+todo	ba53121d5	2026-12-10	214		input: fixes for win32 key records on non-US layouts	

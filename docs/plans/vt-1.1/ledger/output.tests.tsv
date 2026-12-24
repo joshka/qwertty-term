@@ -1,0 +1,146 @@
+status	kind	file	test	evidence
+todo	changed	terminal/formatter.zig	Page plain single wide char soft-wrapped unwrapped	
+todo	changed	terminal/formatter.zig	PageList plain single line	
+todo	changed	terminal/formatter.zig	PageList plain spanning two pages	
+todo	changed	terminal/formatter.zig	PageList soft-wrapped line spanning two pages without unwrap	
+todo	changed	terminal/formatter.zig	PageList soft-wrapped line spanning two pages with unwrap	
+todo	new	terminal/formatter.zig	PageList selection ending on spacer head	
+todo	changed	terminal/formatter.zig	PageList VT spanning two pages	
+todo	changed	terminal/formatter.zig	PageList plain with x offset on single page	
+todo	changed	terminal/formatter.zig	PageList plain with x offset spanning two pages	
+todo	changed	terminal/formatter.zig	PageList plain with start_x only	
+todo	changed	terminal/formatter.zig	PageList plain with end_x only	
+todo	new	terminal/formatter.zig	PageList VT without trim keeps trailing blank rows	
+todo	new	terminal/formatter.zig	PageList VT without trim keeps a blank screen	
+todo	new	terminal/formatter.zig	PageList VT without trim keeps trailing blank rows across pages	
+todo	changed	terminal/formatter.zig	TerminalFormatter plain with pin_map	
+todo	changed	terminal/formatter.zig	TerminalFormatter plain multiline with pin_map	
+todo	changed	terminal/formatter.zig	TerminalFormatter vt with palette and pin_map	
+todo	changed	terminal/formatter.zig	TerminalFormatter with selection and pin_map	
+todo	changed	terminal/formatter.zig	Screen plain single line	
+todo	changed	terminal/formatter.zig	Screen plain multiline	
+todo	changed	terminal/formatter.zig	Screen plain with selection	
+todo	changed	terminal/formatter.zig	Screen vt with cursor position	
+todo	new	terminal/formatter.zig	Terminal vt cursor preserves pending wrap	
+todo	new	terminal/formatter.zig	Terminal vt cursor preserves pending wrap over a blank cell	
+todo	new	terminal/formatter.zig	Terminal vt cursor preserves pending wrap after a wide character	
+todo	changed	terminal/formatter.zig	Screen vt with style	
+todo	changed	terminal/formatter.zig	Screen vt with hyperlink	
+todo	new	terminal/formatter.zig	Page VT with hyperlinks	
+todo	new	terminal/formatter.zig	Page VT with explicit hyperlink id	
+todo	new	terminal/formatter.zig	Page VT with hyperlink across rows	
+todo	new	terminal/formatter.zig	Page VT steps over blank cells in a hyperlink	
+todo	new	terminal/formatter.zig	Page VT unwrap closes a hyperlink before blank cells	
+todo	new	terminal/formatter.zig	Page VT switches between hyperlinks without closing	
+todo	new	terminal/formatter.zig	Page VT closes a hyperlink on a row without hyperlinks	
+todo	new	terminal/formatter.zig	Terminal vt restores hyperlinks of cells	
+todo	changed	terminal/formatter.zig	Screen vt with protection	
+todo	changed	terminal/formatter.zig	Screen vt with kitty keyboard	
+todo	changed	terminal/formatter.zig	Screen vt with charsets	
+todo	new	terminal/formatter.zig	Terminal vt without trim keeps blank rows at the bottom	
+todo	new	terminal/formatter.zig	Terminal vt with cursor in origin mode	
+todo	new	terminal/formatter.zig	Terminal vt cursor preserves pending wrap at the right margin	
+todo	new	terminal/formatter.zig	Terminal vt with cursor in origin mode without the region	
+todo	changed	terminal/formatter.zig	Terminal vt with tabstops	
+todo	new	terminal/formatter.zig	Page html trailing blank lines	
+todo	new	terminal/formatter.zig	Page VT steps over a gap	
+todo	new	terminal/formatter.zig	Page VT erases cells that only have a background	
+todo	new	terminal/formatter.zig	Page VT keeps rows that only have a background	
+todo	new	terminal/formatter.zig	Page VT unwrap writes blanks before a wrapped wide character	
+todo	new	terminal/formatter.zig	Terminal vt restores gaps and cells that only have a background	
+todo	new	terminal/formatter.zig	Page HTML hyperlink href is only written for allowed URIs	
+todo	new	terminal/formatter.zig	Page HTML hyperlink href percent-encodes bytes outside printable ASCII	
+todo	changed	terminal/render.zig	incremental updates match full rebuild	
+todo	new	terminal/render.zig	incremental updates match full rebuild with overscan	
+todo	new	terminal/render.zig	endUpdate skips unchanged style runs	
+todo	changed	terminal/render.zig	bg color cells	
+todo	new	terminal/render.zig	grapheme runs	
+todo	new	terminal/render.zig	selection starting on wide char spacer tail	
+todo	new	terminal/render.zig	selection ending on wide char spacer head	
+todo	new	terminal/render.zig	flattened highlights require matching page serial	
+todo	new	terminal/render.zig	overscan zero request unchanged	
+todo	new	terminal/render.zig	overscan row_data layout	
+todo	new	terminal/render.zig	overscan request change forces redraw	
+todo	new	terminal/render.zig	overscan row ids stable	
+todo	new	terminal/render.zig	overscan row ids and dirty on in-place rewrite	
+todo	new	terminal/render.zig	overscan cursor in overscan row	
+todo	new	terminal/render.zig	overscan selection on overscan rows	
+todo	new	terminal/render.zig	placeholders: runs	
+todo	new	terminal/render.zig	placeholders: resolved virtual placements	
+todo	new	terminal/render.zig	placeholders: only dirty rows are resolved again	
+todo	new	terminal/render.zig	placeholders: relative placement rooted at a virtual placement	
+todo	new	terminal/render.zig	fixed: pin placement in viewport	
+todo	new	terminal/render.zig	fixed: scrolled partially above the viewport	
+todo	new	terminal/render.zig	fixed: pin on a page above the captured rows	
+todo	new	terminal/render.zig	fixed: rowIndexOfPin walks pages above and below	
+todo	new	terminal/render.zig	fixed: region scroll moves the placement without a generation change	
+todo	new	terminal/render.zig	fixed: viewport scroll does not rebuild roots	
+todo	new	terminal/render.zig	fixed: dirty row with only fixed placements skips the slow path	
+todo	new	terminal/render.zig	fixed: garbage pin is skipped	
+todo	new	terminal/render.zig	fixed: screen switch rebuilds roots	
+todo	new	terminal/render.zig	fixed: relative child at parent plus positive offsets	
+todo	new	terminal/render.zig	fixed: relative child with negative offsets	
+todo	new	terminal/render.zig	fixed: relative chain two levels deep	
+todo	new	terminal/render.zig	fixed: relative to a parent above the captured rows	
+todo	new	terminal/render.zig	fixed: relative to a parent below the captured rows	
+todo	new	terminal/render.zig	fixed: relative with a broken chain is not drawn	
+todo	new	terminal/render.zig	fixed: relative to a parent with a garbage pin is not drawn	
+todo	new	terminal/render.zig	fixed: relative moves with its parent on a region scroll	
+todo	new	terminal/render.zig	placeholders: relative rooted at a virtual placement in an overscan row	
+todo	new	terminal/render.zig	placements_generation: zero without images	
+todo	new	terminal/render.zig	placements_generation: stable on a quiet update	
+todo	new	terminal/render.zig	placements_generation: stable across a dirty row with only fixed placements	
+todo	new	terminal/render.zig	placements_generation: stable across a dirty row that has no placeholders while virtual runs exist elsewhere	
+todo	new	terminal/render.zig	placements_generation: changes when a placeholder row is overwritten with text	
+todo	new	terminal/render.zig	placements_generation: changes when a placeholder run is added	
+todo	new	terminal/render.zig	placements_generation: changes on viewport scroll with a fixed placement	
+todo	new	terminal/render.zig	placements_generation: changes on a storage mutation	
+todo	new	terminal/render.zig	placements_generation: changes on a region scroll that moves a fixed placement	
+todo	new	terminal/render.zig	render update retries rows after OOM	
+todo	changed	terminal/search/active.zig	simple search	
+todo	changed	terminal/search/active.zig	clear screen and search	
+todo	changed	terminal/search/pagelist.zig	simple search	
+todo	changed	terminal/search/pagelist.zig	feed multiple pages with matches	
+todo	changed	terminal/search/pagelist.zig	feed multiple pages no matches	
+todo	changed	terminal/search/pagelist.zig	feed iteratively through multiple matches	
+todo	changed	terminal/search/pagelist.zig	feed with match spanning page boundary	
+todo	new	terminal/search/pagelist.zig	compressed history match spanning page boundary remains compressed	
+todo	changed	terminal/search/pagelist.zig	feed with match spanning page boundary with newline	
+todo	changed	terminal/search/pagelist.zig	feed with pruned page	
+todo	new	terminal/search/pagelist.zig	feed keeps its tracked pin within a shorter page	
+todo	new	terminal/search/pagelist.zig	feed discovers pages prepended after exhaustion	
+todo	changed	terminal/search/screen.zig	simple search	
+todo	changed	terminal/search/screen.zig	active change contents	
+todo	changed	terminal/search/screen.zig	select next	
+todo	new	terminal/search/screen.zig	select after resize resets stale flattened results	
+todo	changed	terminal/search/screen.zig	select in active changes contents completely	
+todo	changed	terminal/search/screen.zig	select prev	
+todo	changed	terminal/search/screen.zig	select prev then next	
+todo	changed	terminal/search/screen.zig	select after all matches disappear drops the selection	
+todo	new	terminal/search/screen.zig	select after partial history erase drops a pruned selection	
+todo	new	terminal/search/screen.zig	select after history compaction ignores replaced results	
+todo	new	terminal/search/screen.zig	select after partial history page erase ignores shifted results	
+todo	new	terminal/search/screen.zig	reload defers pruning unselected history results	
+todo	new	terminal/search/screen.zig	reload after partial history page erase drops shifted selection first	
+todo	new	terminal/search/screen.zig	select after history page split ignores moved results	
+todo	new	terminal/search/screen.zig	feed after complete discovers prepended history pages	
+todo	new	terminal/search/sliding_window.zig	SlidingWindow empty needle has no matches	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow single append match on boundary	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow two pages match across boundary reversed	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow single append match on boundary reversed	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow single append soft wrapped	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow single append reversed soft wrapped	
+todo	changed	terminal/search/sliding_window.zig	SlidingWindow append whitespace only node	
+todo	new	terminal/search/terminal.zig	starts feed required and runs to complete	
+todo	new	terminal/search/terminal.zig	viewport matches are cached until the next feed	
+todo	new	terminal/search/terminal.zig	select after active screen removal	
+todo	new	terminal/search/terminal.zig	select scrolls the viewport only when needed	
+todo	new	terminal/search/terminal.zig	deinit after the terminal is gone	
+todo	new	terminal/search/terminal.zig	no matches selects nothing	
+todo	new	terminal/search/terminal.zig	feed after complete discovers prepended snapshot history	
+todo	changed	terminal/search/viewport.zig	simple search	
+todo	new	terminal/search/viewport.zig	fingerprint detects node generation changes	
+todo	new	terminal/search/viewport.zig	fingerprint only allocates on changes	
+todo	changed	terminal/search/viewport.zig	clear screen and search	
+todo	changed	terminal/search/viewport.zig	clear screen and search dirty tracking	
+todo	changed	terminal/search/viewport.zig	history search, no active area	

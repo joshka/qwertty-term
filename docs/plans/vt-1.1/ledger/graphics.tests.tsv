@@ -1,0 +1,213 @@
+status	kind	file	test	evidence
+todo	new	terminal/kitty/graphics_animation.zig	animation gap helpers	
+todo	changed	terminal/kitty/graphics_command.zig	transmission command	
+todo	new	terminal/kitty/graphics_command.zig	transmission command with transient hint	
+todo	new	terminal/kitty/graphics_command.zig	feedSlice matches per-byte feed	
+todo	new	terminal/kitty/graphics_command.zig	feedSlice across slice boundaries	
+todo	new	terminal/kitty/graphics_command.zig	feedSlice respects max_bytes	
+todo	changed	terminal/kitty/graphics_command.zig	delete command	
+todo	new	terminal/kitty/graphics_command.zig	ignore unknown keys (non-letter)	
+todo	changed	terminal/kitty/graphics_command.zig	delete range command 1	
+todo	changed	terminal/kitty/graphics_command.zig	delete range command 2	
+todo	changed	terminal/kitty/graphics_command.zig	delete range command 3	
+todo	changed	terminal/kitty/graphics_command.zig	delete range command 4	
+todo	changed	terminal/kitty/graphics_command.zig	delete range command 5	
+todo	new	terminal/kitty/graphics_command.zig	delete range command 6	
+todo	new	terminal/kitty/graphics_command.zig	unknown format value is deferred to execution	
+todo	new	terminal/kitty/graphics_command.zig	zero format value is rgba	
+todo	new	terminal/kitty/graphics_command.zig	known format values are not unknown	
+todo	new	terminal/kitty/graphics_command.zig	quiet value above two suppresses all responses	
+todo	new	terminal/kitty/graphics_command.zig	cursor movement value above one moves the cursor	
+todo	new	terminal/kitty/graphics_command.zig	virtual placement value above one is virtual	
+todo	new	terminal/kitty/graphics_command.zig	animation frame composition value above one alpha blends	
+todo	new	terminal/kitty/graphics_command.zig	animation compose value above one overwrites	
+todo	new	terminal/kitty/graphics_command.zig	animation control action above three is ignored	
+todo	new	terminal/kitty/graphics_command.zig	unknown flag key values still fail parsing	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx query validates image data	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx valid query does not replace or store image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx image id and number are mutually exclusive for every action	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx conflicting identifiers are rejected before mutation	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx chunked success response uses initial identifiers	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx chunked error response uses initial identifiers	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx delete aborts chunked image load	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx chunked load past the storage limit is abandoned	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx chunked animation frame past the storage limit is abandoned	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx first chunk past the storage limit is rejected	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx first animation frame chunk past the storage limit is rejected	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx replacing chunked load past the storage limit is abandoned	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx non-direct transmission abandons chunked image load	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx uppercase id delete preserves image when placement does not match	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx retransmit same id removes existing placements	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx chunked retransmit same id keeps image until it ends	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx display clamps cell offsets	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx placement bounds cursor movement for untrusted dimensions	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx placement moves cursor past a tall image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx unknown format responds with EINVAL	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx unknown format on query responds with EINVAL	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx zero format is rgba	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx unknown format with q=3 has no response	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx out of range display keys are tolerated	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx number-based transmission assigns smallest free id	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx number-based id assignment does not replace client image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx implicit id assignment does not replace client image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement with missing parent image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement with missing parent placement	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement cannot parent itself	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement cycle	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement chain depth limit	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement does not move cursor	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx virtual placement with parent rejected before image lookup	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx deleting a parent deletes relative placements transitively	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx retransmitting parent image deletes relative placements	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement parent fallback picks lowest external id	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx placements created after a full reset are retained	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx relative placement with pruned parent is ENOPARENT	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx uppercase delete frees image of cascaded placements	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: new frame with default gap responds with frame number	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: frame gap normalization on create	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: background fill and offset composition	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: create from base frame with overwrite	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: alpha blend composes over base frame	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: edit root frame bumps generation	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: edit frame gap without data change	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: frame errors	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: excess frame data is truncated	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: chunked frame transmission	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: chunked frame continuation without a=f	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: non-direct transmission abandons chunked frame load	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: control command sets gap current state and loops	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: control command ignores invalid values	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: control command missing image responds ENOENT	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: compose frames	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: compose current frame bumps generation	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: compose errors	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: delete frame promotes root and fixes current	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: uppercase frame delete removes non-animated image	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: deleting current frame refreshes display	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: retransmitting base image resets animation	
+todo	new	terminal/kitty/graphics_exec.zig	kittygfx animation: control negative gap makes frame gapless	
+todo	new	terminal/kitty/graphics_image.zig	temporary file path must be inside directory	
+todo	new	terminal/kitty/graphics_image.zig	shared memory names	
+todo	new	terminal/kitty/graphics_image.zig	image load rejects shared memory names containing NUL	
+todo	new	terminal/kitty/graphics_image.zig	image load accepts shared memory names without a leading slash	
+todo	new	terminal/kitty/graphics_image.zig	shared memory range with offset and size	
+todo	new	terminal/kitty/graphics_image.zig	shared memory range rejects out of bounds offset	
+todo	new	terminal/kitty/graphics_image.zig	shared memory range validates dimensions before multiplication	
+todo	new	terminal/kitty/graphics_image.zig	image load: rgba, zlib compressed, inflates past the deflate window	
+todo	changed	terminal/kitty/graphics_image.zig	image load: rgb, zlib compressed, direct, chunked	
+todo	changed	terminal/kitty/graphics_image.zig	image load: rgb, zlib compressed, direct, chunked with zero initial chunk	
+todo	changed	terminal/kitty/graphics_image.zig	image load: temporary file without correct path	
+todo	new	terminal/kitty/graphics_image.zig	image load: temporary file outside directory prefix is rejected	
+todo	new	terminal/kitty/graphics_image.zig	image load: temporary file in /tmp on macOS	
+todo	changed	terminal/kitty/graphics_image.zig	image load: rgb, not compressed, temporary file	
+todo	changed	terminal/kitty/graphics_image.zig	image load: rgb, not compressed, regular file	
+todo	new	terminal/kitty/graphics_image.zig	image load: regular file size reads exactly requested bytes	
+todo	new	terminal/kitty/graphics_image.zig	image load: regular file size rejects short data	
+todo	new	terminal/kitty/graphics_image.zig	image load: rgb, not compressed, relative regular file	
+todo	new	terminal/kitty/graphics_image.zig	image load: blocklist applies to opened file after symlink swap	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows UNC path is rejected before open	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows device namespace paths are rejected before open	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows reserved device names are rejected before open	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows local file accepted in forward slash and upper case spellings	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows temporary file with differently spelled directory	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows canonical path check accepts a local file opened through a device spelling	
+todo	new	terminal/kitty/graphics_image.zig	image load: windows canonical path check rejects a file reached through a UNC share	
+todo	changed	terminal/kitty/graphics_image.zig	image load: png, not compressed, regular file	
+todo	new	terminal/kitty/graphics_image.zig	image load: png, zlib compressed, direct	
+todo	new	terminal/kitty/graphics_image.zig	image load: png rejects oversized decoder allocation	
+todo	new	terminal/kitty/graphics_image.zig	image load: png rejects oversized Wuffs image before allocation	
+todo	changed	terminal/kitty/graphics_image.zig	limits: file medium blocked by limits	
+todo	changed	terminal/kitty/graphics_image.zig	limits: file medium allowed by limits	
+todo	changed	terminal/kitty/graphics_image.zig	limits: temporary file medium blocked by limits	
+todo	changed	terminal/kitty/graphics_image.zig	limits: temporary file medium allowed by limits	
+todo	new	terminal/kitty/graphics_pixel.zig	rgba conversion	
+todo	new	terminal/kitty/graphics_pixel.zig	fill background	
+todo	new	terminal/kitty/graphics_pixel.zig	compose rect overwrite with clipping	
+todo	new	terminal/kitty/graphics_pixel.zig	compose rect entirely out of bounds	
+todo	new	terminal/kitty/graphics_pixel.zig	alpha blend source-over semantics	
+todo	new	terminal/kitty/graphics_pixel.zig	compose canvas rect	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: add placement with zero placement id	
+todo	new	terminal/kitty/graphics_storage.zig	storage: replacing placement releases tracked pin	
+todo	new	terminal/kitty/graphics_storage.zig	storage: adding placement reclaims garbage placements	
+todo	new	terminal/kitty/graphics_storage.zig	storage: placement count limit permits replacement	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete all visible placements and matching images	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete all placements and images preserves limit	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete all visible placements preserves scrollback	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete all includes placements spanning into active area	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete all placements	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete all placements by image id	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete all placements by image id and unused images	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete placement by specific id	
+todo	new	terminal/kitty/graphics_storage.zig	storage: uppercase id delete preserves image when placement does not match	
+todo	new	terminal/kitty/graphics_storage.zig	storage: uppercase id delete frees image after placement matches	
+todo	new	terminal/kitty/graphics_storage.zig	storage: uppercase id delete without placement frees unplaced image	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete intersecting cursor	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete intersecting cursor checks interior row column	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete intersecting cell checks interior row column	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete intersecting cursor plus unused	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete intersecting cursor hits multiple	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete by column	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete by column 1x1	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete by row	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete by row 1x1	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete images by range 1	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete images by range 2	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete images by range 3	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: delete images by range 4	
+todo	new	terminal/kitty/graphics_storage.zig	storage: uppercase range deletes unplaced image data	
+todo	new	terminal/kitty/graphics_storage.zig	storage: delete images by empty range	
+todo	new	terminal/kitty/graphics_storage.zig	storage: erase display preserves scrollback and reclaims unplaced images	
+todo	new	terminal/kitty/graphics_storage.zig	storage: erase scrollback removes placements in history	
+todo	new	terminal/kitty/graphics_storage.zig	storage: partial history erase keeps later history placements	
+todo	new	terminal/kitty/graphics_storage.zig	storage: cell offsets stay within explicit destination rectangle	
+todo	new	terminal/kitty/graphics_storage.zig	storage: cell offsets clamp to cell bounds	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: aspect ratio calculation when only columns or rows specified	
+todo	new	terminal/kitty/graphics_storage.zig	storage: default source rectangle is intersected before sizing	
+todo	new	terminal/kitty/graphics_storage.zig	storage: explicit source rectangle is intersected before sizing	
+todo	new	terminal/kitty/graphics_storage.zig	storage: placement geometry handles untrusted dimensions	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: generation stamps on image add and replace	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: generation bumps on placement and delete	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: generation bumps when setLimit evicts or disables	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: imageByNumber returns most recently transmitted	
+todo	changed	terminal/kitty/graphics_storage.zig	storage: no-op delete does not mark a mutation	
+todo	new	terminal/kitty/graphics_storage.zig	storage: evicts images in priority order	
+todo	new	terminal/kitty/graphics_storage.zig	storage: eviction releases placement pins	
+todo	new	terminal/kitty/graphics_storage.zig	storage: pending image completes once and preserves age	
+todo	new	terminal/kitty/graphics_storage.zig	storage: stale pending completion loses to delete replacement and eviction	
+todo	new	terminal/kitty/graphics_storage.zig	storage: replacement reuses pending reservation and removes placements	
+todo	new	terminal/kitty/graphics_storage.zig	storage: pending completion survives a change of displayed frame	
+todo	new	terminal/kitty/graphics_storage.zig	storage: pending animation frames	
+todo	new	terminal/kitty/graphics_storage.zig	storage: pending images share exact eviction ordering	
+todo	new	terminal/kitty/graphics_storage.zig	storage: nextImageId number matches Kitty get_free_client_id	
+todo	new	terminal/kitty/graphics_storage.zig	storage: nextImageId implicit skips in-use ids and zero	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins placement inside region scrolls and clips at top	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins placement straddling region does not move	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins placement below region does not move	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins reverse index clips at bottom	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins scaled placement clips proportionally	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins left/right margins respect columns	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins insert/delete lines do not move placements	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll without margins moves placement into scrollback	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins large scroll deletes inside placement	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins straddling placement pin inside region restored	
+todo	new	terminal/kitty/graphics_storage.zig	storage: scroll margins multi-line scroll up with scrollback	
+todo	new	terminal/kitty/graphics_storage.zig	storage: resolveChain accumulates offsets to the pin root	
+todo	new	terminal/kitty/graphics_storage.zig	storage: resolveChain finds virtual roots	
+todo	new	terminal/kitty/graphics_storage.zig	storage: eviction removes orphaned relative placements	
+todo	new	terminal/kitty/graphics_storage.zig	storage: placeholderTarget lookup	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick advances and schedules	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick loading state parks on last frame	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick exhausts loop budget	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick ignores ineligible animations	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick skips the walk while idle	
+todo	new	terminal/kitty/graphics_storage.zig	storage: animation tick re-anchors a restarted clock	
+todo	new	terminal/kitty/graphics_unicode.zig	unicode diacritic lookup matches table	
+todo	changed	terminal/kitty/graphics_unicode.zig	unicode render placement: dog 4x2	
+todo	changed	terminal/kitty/graphics_unicode.zig	unicode render placement: dog 2x2 with blank cells	
+todo	changed	terminal/kitty/graphics_unicode.zig	unicode render placement: dog 1x1	
+todo	new	terminal/kitty/windows.zig	checkPath rejects UNC paths	
+todo	new	terminal/kitty/windows.zig	checkPath rejects device and NT namespaces	
+todo	new	terminal/kitty/windows.zig	checkPath accepts plain local paths	
+todo	new	terminal/kitty/windows.zig	checkPath rejects reserved device names in any component	
+todo	new	terminal/kitty/windows.zig	checkCanonicalPath requires a drive-absolute local path	
+todo	new	terminal/kitty/windows.zig	isDriveAbsolute	

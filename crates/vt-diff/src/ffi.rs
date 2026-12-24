@@ -2,8 +2,7 @@
 //! used by the differential harness.
 //!
 //! Source of truth: `include/ghostty/vt/{terminal,formatter,types}.h` in the
-//! ghostty checkout (commit 77190bd02; the C API layouts are unchanged from the
-//! prior `2da015cd6` pin — verified by the differential harness). Struct layouts
+//! ghostty checkout (tag `vt-1.1.0`). Struct layouts
 //! below must match the C definitions exactly; all enums are C `int` on the Zig side.
 //!
 //! See `docs/analysis/libghostty-vt-c-api.md` for API semantics, ownership
@@ -41,11 +40,19 @@ pub const GHOSTTY_FORMATTER_FORMAT_VT: c_int = 1;
 pub const GHOSTTY_FORMATTER_FORMAT_HTML: c_int = 2;
 
 /// `GhosttyTerminalOption` (terminal.h) — keys for `ghostty_terminal_set`.
-pub const GHOSTTY_TERMINAL_OPT_USERDATA: c_int = 0;
+pub const GHOSTTY_TERMINAL_OPT_USERDATA: c_int = 1;
 /// Callback invoked when the terminal needs to write reply bytes back to the
 /// pty (DECRQM/DSR/DA/kitty-keyboard-query/etc.). Round-2 addition: wires up
 /// the reply channel the harness previously left unregistered.
-pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: c_int = 1;
+pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: c_int = 2;
+/// Scrollback byte budget (`size_t *`).
+pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
+
+/// `GhosttyFormatterOption` (formatter.h) — keys for `ghostty_formatter_set`.
+pub const GHOSTTY_FORMATTER_OPT_EMIT: c_int = 1;
+pub const GHOSTTY_FORMATTER_OPT_TRIM: c_int = 3;
+/// Bit flags for the terminal state emitted besides the grid (`uint32_t *`). Defaults to all.
+pub const GHOSTTY_FORMATTER_OPT_EXTRAS: c_int = 5;
 
 /// Opaque `struct GhosttyTerminalImpl` behind `GhosttyTerminal`.
 #[repr(C)]
@@ -70,112 +77,6 @@ pub struct GhosttyAllocator {
     _opaque: [u8; 0],
 }
 
-/// `GhosttySelection` (selection.h). Only passed as a NULL pointer here.
-#[repr(C)]
-pub struct GhosttySelection {
-    _opaque: [u8; 0],
-}
-
-/// `GhosttyTerminalOptions` (terminal.h). Passed **by value** to
-/// `ghostty_terminal_new`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct GhosttyTerminalOptions {
-    /// Width in cells; must be > 0.
-    pub cols: u16,
-    /// Height in cells; must be > 0.
-    pub rows: u16,
-    /// Maximum scrollback lines retained.
-    pub max_scrollback: usize,
-}
-
-/// `GhosttyFormatterScreenExtra` (formatter.h). Sized struct: `size` must be
-/// `size_of::<Self>()`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct GhosttyFormatterScreenExtra {
-    pub size: usize,
-    pub cursor: bool,
-    pub style: bool,
-    pub hyperlink: bool,
-    pub protection: bool,
-    pub kitty_keyboard: bool,
-    pub charsets: bool,
-}
-
-impl Default for GhosttyFormatterScreenExtra {
-    fn default() -> Self {
-        Self {
-            size: size_of::<Self>(),
-            cursor: false,
-            style: false,
-            hyperlink: false,
-            protection: false,
-            kitty_keyboard: false,
-            charsets: false,
-        }
-    }
-}
-
-/// `GhosttyFormatterTerminalExtra` (formatter.h). Sized struct.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct GhosttyFormatterTerminalExtra {
-    pub size: usize,
-    pub palette: bool,
-    pub modes: bool,
-    pub scrolling_region: bool,
-    pub tabstops: bool,
-    pub pwd: bool,
-    pub keyboard: bool,
-    pub screen: GhosttyFormatterScreenExtra,
-}
-
-impl Default for GhosttyFormatterTerminalExtra {
-    fn default() -> Self {
-        Self {
-            size: size_of::<Self>(),
-            palette: false,
-            modes: false,
-            scrolling_region: false,
-            tabstops: false,
-            pwd: false,
-            keyboard: false,
-            screen: GhosttyFormatterScreenExtra::default(),
-        }
-    }
-}
-
-/// `GhosttyFormatterTerminalOptions` (formatter.h). Passed **by value** to
-/// `ghostty_formatter_terminal_new`. Sized struct.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct GhosttyFormatterTerminalOptions {
-    pub size: usize,
-    /// One of the `GHOSTTY_FORMATTER_FORMAT_*` constants.
-    pub emit: c_int,
-    /// Unwrap soft-wrapped lines.
-    pub unwrap: bool,
-    /// Trim trailing whitespace on non-blank lines.
-    pub trim: bool,
-    pub extra: GhosttyFormatterTerminalExtra,
-    /// Restrict output to a selection; NULL formats the whole screen.
-    pub selection: *const GhosttySelection,
-}
-
-impl Default for GhosttyFormatterTerminalOptions {
-    fn default() -> Self {
-        Self {
-            size: size_of::<Self>(),
-            emit: GHOSTTY_FORMATTER_FORMAT_PLAIN,
-            unwrap: false,
-            trim: false,
-            extra: GhosttyFormatterTerminalExtra::default(),
-            selection: std::ptr::null(),
-        }
-    }
-}
-
 /// `GhosttyTerminalWritePtyFn` (terminal.h). Called synchronously during
 /// `ghostty_terminal_vt_write` whenever the reference engine produces reply
 /// bytes (DECRQM `$y`, DSR/CPR, kitty-keyboard query, DECRQSS, etc.). `data`
@@ -192,7 +93,8 @@ unsafe extern "C" {
     pub fn ghostty_terminal_new(
         allocator: *const GhosttyAllocator,
         terminal: *mut GhosttyTerminal,
-        options: GhosttyTerminalOptions,
+        cols: u16,
+        rows: u16,
     ) -> c_int;
 
     /// Free a terminal. NULL is a no-op.
@@ -228,7 +130,13 @@ unsafe extern "C" {
         allocator: *const GhosttyAllocator,
         formatter: *mut GhosttyFormatter,
         terminal: GhosttyTerminal,
-        options: GhosttyFormatterTerminalOptions,
+    ) -> c_int;
+
+    /// Set a formatter option; `value` points at the type documented for it.
+    pub fn ghostty_formatter_set(
+        formatter: GhosttyFormatter,
+        option: c_int,
+        value: *const c_void,
     ) -> c_int;
 
     /// Format current terminal state into `buf`. With `buf == NULL`, returns
@@ -242,20 +150,4 @@ unsafe extern "C" {
 
     /// Free a formatter. NULL is a no-op.
     pub fn ghostty_formatter_free(formatter: GhosttyFormatter);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Layouts must match the C structs compiled on this target
-    /// (LP64 macOS: size_t = 8, int = 4, bool = 1).
-    #[test]
-    fn struct_layouts_match_c() {
-        assert_eq!(size_of::<GhosttyTerminalOptions>(), 16);
-        assert_eq!(size_of::<GhosttyFormatterScreenExtra>(), 16);
-        assert_eq!(size_of::<GhosttyFormatterTerminalExtra>(), 32);
-        assert_eq!(size_of::<GhosttyFormatterTerminalOptions>(), 56);
-        assert_eq!(align_of::<GhosttyFormatterTerminalOptions>(), 8);
-    }
 }

@@ -2,14 +2,13 @@
 
 qwertty-term is a full Rust rewrite of [Ghostty](https://ghostty.org): a native macOS
 terminal emulator plus a family of reusable, embeddable crates. It is a byte-faithful port
-of Ghostty's Zig (pinned at commit `77190bd02`, source at `~/local/ghostty`), verified by
-differential testing against the original. (The pin was bumped from `2da015cd6` →
-`77190bd02` on 2026-07-15 to adopt the scroll-region optimizations; the 14-commit delta is
-mostly perf commits already mirrored as new work, plus the scroll-region `no_scrollback`
-semantics. Per-file provenance comments that cite `2da015cd6` record where that code was
-*originally* ported from and are left as historical notes; the differential **oracle** —
-the authority — is now built at `77190bd02`. The three font/sprite cursor-height commits in
-the delta are tracked for separate verification in `docs/threads/status/issues.md`.)
+of Ghostty's Zig, verified by differential testing against the original.
+
+The port is moving from Ghostty commit `77190bd02` to the `vt-1.1.0` tag (`58deb5fb9`). The
+reference library that `vt-diff` compares against is already built from `vt-1.1.0`, so
+differences are expected until that work is done. **`docs/plans/vt-1.1/README.md` has the plan,
+the lanes, the work ledger and the landing steps; read it first.** Comments that cite older
+commits record where that code was originally ported from.
 
 **Start here:** `docs/rewrite-prompt.md` (the constitution), then `docs/threads/README.md`
 (the parallel-thread model + PR/gate/status protocol), then `docs/handoff.md` /
@@ -76,7 +75,7 @@ scripts/bench-vtebench.sh [--terminal ghostty --app-path <bundle>]   # + docs/be
 scripts/bench-doomfire.sh
 
 # Build the Ghostty reference lib (for `vt-diff --features reference`)
-cd ~/local/ghostty && mise exec zig@0.15.2 -- zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
+cd ~/local/ghostty-vt-1.1.0 && mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
 ```
 
 **The gate** (must pass before `jj describe`/PR): `cargo check --workspace --all-targets`
