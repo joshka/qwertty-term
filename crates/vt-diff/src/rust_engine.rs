@@ -8,12 +8,16 @@
 
 use std::collections::BTreeSet;
 
+use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::osc::Redraw;
+use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, RenderState};
+use qwertty_term_vt::snapshot_format::State as Snapshot;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{Options, Terminal};
+use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
 use crate::case::{Case, Engine, Step};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
+use crate::render::{Drawing, Update, UpdateLog};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
@@ -147,20 +151,40 @@ impl Engine for RustTerminal {
     fn run(case: &Case) -> State {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
         terminal.set_pixels();
+        let mut render = RustRender::default();
+        render.update(&mut terminal);
         for step in &case.steps {
             match step {
                 Step::Feed(bytes) => terminal.feed(bytes),
                 Step::Resize(cols, rows) => {
-                    terminal.resize(*cols, *rows);
-                    terminal.set_pixels();
+                    terminal.resize_with_cells(*cols, *rows);
                 }
             }
+            render.update(&mut terminal);
         }
-        terminal.state()
+        let mut state = terminal.state();
+        let snapshot = Snapshot::capture(terminal.terminal());
+        crate::hidden::record(snapshot, &mut state);
+        state.set(Aspect::Render, render.drawing().text());
+        render.log.finish(&mut state);
+        state
     }
 }
 
 impl RustTerminal {
+    /// Resize as an embedder does, which also reports the size if mode 2048 is set.
+    fn resize_with_cells(&mut self, cols: u16, rows: u16) {
+        let (width, height) = CELL_SIZE;
+        self.stream
+            .handler
+            .resize(TerminalResize {
+                cols,
+                rows,
+                cell_size_px: Some(CellSize { width, height }),
+            })
+            .expect("the grid size is valid");
+    }
+
     /// Set the pixel size that [`CELL_SIZE`] gives the current grid.
     fn set_pixels(&mut self) {
         let terminal = &mut self.stream.handler.terminal;
@@ -387,4 +411,94 @@ fn rust_style(style: &qwertty_term_vt::page::style::Style) -> String {
         color(style.underline_color),
         flags,
     )
+}
+
+/// The Rust render state, updated by [`RustTerminal::run`] after every step.
+#[derive(Default)]
+struct RustRender {
+    state: RenderState,
+    log: UpdateLog,
+}
+
+impl RustRender {
+    fn update(&mut self, terminal: &mut RustTerminal) {
+        self.state.update(&mut terminal.stream.handler.terminal);
+        self.log.push(Update {
+            dirty: self.state.dirty as u32,
+            rows: self
+                .state
+                .row_data
+                .iter()
+                .map(|row| (row.dirty, [row.id().serial, u64::from(row.id().y)]))
+                .collect(),
+            images: self.state.image_placements_generation(),
+        });
+        self.state.clean();
+    }
+
+    fn drawing(&self) -> Drawing {
+        let state = &self.state;
+        let mut rows = String::new();
+        for (y, row) in state.row_data.iter().enumerate() {
+            let start = rows.len();
+            for (x, cell) in row.cells().iter().enumerate() {
+                let mut text = cell_text(&InspectCell {
+                    cell: *cell,
+                    extra_codepoints: row.grapheme(x).to_vec(),
+                    style: row.style(x),
+                    link: None,
+                });
+                text.link = cell.hyperlink().then(Vec::new);
+                text.write(x, &mut rows);
+            }
+            if rows.len() > start {
+                rows.insert_str(start, &format!("{y}"));
+                rows.push('\n');
+            }
+        }
+        let rgb = |c: qwertty_term_vt::color::Rgb| (c.r, c.g, c.b);
+        let cursor = &state.cursor;
+        let images = state.image_placement_iterator().map(|p| {
+            let ImageProtocol::Kitty { kind, placement_id } = p.protocol;
+            let kind = match kind {
+                KittyPlacementKind::Virtual => 0,
+                KittyPlacementKind::Relative => 1,
+                KittyPlacementKind::Fixed => 2,
+            };
+            let values = [
+                p.layer as i64,
+                p.z.into(),
+                p.x.into(),
+                p.y.into(),
+                p.cols.into(),
+                p.rows.into(),
+                p.offset_x.into(),
+                p.offset_y.into(),
+                p.width.into(),
+                p.height.into(),
+                p.source_x.into(),
+                p.source_y.into(),
+                p.source_width.into(),
+                p.source_height.into(),
+                placement_id.into(),
+                kind,
+            ];
+            (p.image_id, values)
+        });
+        Drawing {
+            size: (state.cols, state.rows),
+            cursor: cursor.viewport.map(|v| (v.x, v.y, v.wide_tail)),
+            cursor_look: (
+                cursor.visual_style as u32,
+                cursor.visible,
+                cursor.blinking,
+                cursor.password_input,
+            ),
+            foreground: rgb(state.colors.foreground),
+            background: rgb(state.colors.background),
+            cursor_color: state.colors.cursor.map(rgb),
+            rows,
+            images: images.collect(),
+        }
+    }
 }

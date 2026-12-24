@@ -54,7 +54,7 @@ impl Case {
 
 /// An engine that can run a [`Case`].
 pub trait Engine {
-    /// Run every step on a new terminal and capture its state.
+    /// Run every step on a new terminal, updating a render state after each, and capture both.
     fn run(case: &Case) -> State;
 }
 

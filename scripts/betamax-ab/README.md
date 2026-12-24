@@ -26,6 +26,14 @@ $A/target/release/examples/vt_ab show target/betamax-ab/keys.log 41 /tmp/a
 $B/target/release/examples/vt_ab show target/betamax-ab/keys.log 41 /tmp/b
 ```
 
+The tapes are mild. The vt-diff corpus is not, and `corpus_sessions.py` makes a session from each case
+in it, with a frame after every few bytes:
+
+```sh
+python3 scripts/betamax-ab/corpus_sessions.py crates/vt-diff/corpus target/betamax-ab-corpus
+LOGS=target/betamax-ab-corpus scripts/betamax-ab/run.sh compare $A $B
+```
+
 `vt_ab bytes <file> <log>` makes a session from any file of terminal output.
 
 Recordings stay in `target/`. They contain this computer's paths and shell output, so do not commit

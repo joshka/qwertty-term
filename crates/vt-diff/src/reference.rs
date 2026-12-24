@@ -6,6 +6,7 @@ use std::ffi::c_void;
 use crate::case::{Case, Engine, Step};
 use crate::ffi;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
+use crate::render::{Drawing, ImageValues, Update, UpdateLog};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
@@ -55,6 +56,24 @@ unsafe extern "C" fn write_pty_trampoline(
 }
 
 impl ReferenceTerminal {
+    /// The complete state, through a 1.1 binary snapshot.
+    fn snapshot(&self) -> qwertty_term_vt::snapshot_format::State {
+        let mut data = std::ptr::null_mut();
+        let mut len = 0;
+        // SAFETY: the handle is live and a null allocator is the default one.
+        let result = unsafe {
+            ffi::ghostty_snapshot_encode_alloc(self.handle, std::ptr::null(), &mut data, &mut len)
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "snapshot failed");
+        // SAFETY: the call above returned `len` bytes at `data`, freed once after decoding.
+        unsafe {
+            let bytes = std::slice::from_raw_parts(data, len);
+            let state = qwertty_term_vt::snapshot_format::State::decode(bytes);
+            ffi::ghostty_free(std::ptr::null(), data, len);
+            state.expect("a reference snapshot decodes")
+        }
+    }
+
     /// Create a terminal with the given grid size and no scrollback.
     ///
     /// Zero scrollback keeps the formatter's screen dump identical to the
@@ -91,6 +110,16 @@ impl ReferenceTerminal {
             )
         };
         assert_eq!(result, ffi::GHOSTTY_SUCCESS, "setting scrollback failed");
+        let continuation = 64usize << 20;
+        // SAFETY: the handle is live and this option reads a `size_t`.
+        let result = unsafe {
+            ffi::ghostty_terminal_set(
+                handle,
+                ffi::GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES,
+                (&raw const continuation).cast(),
+            )
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "tracking input failed");
         let mut terminal = Self {
             handle,
             reply_buf: Box::new(Vec::new()),
@@ -360,13 +389,20 @@ impl Engine for ReferenceTerminal {
     fn run(case: &Case) -> State {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
         terminal.resize_with_cells(case.cols, case.rows, CELL_SIZE);
+        let mut render = ReferenceRender::new();
+        render.update(&terminal);
         for step in &case.steps {
             match step {
                 Step::Feed(bytes) => terminal.feed(bytes),
                 Step::Resize(cols, rows) => terminal.resize_with_cells(*cols, *rows, CELL_SIZE),
             }
+            render.update(&terminal);
         }
-        terminal.state()
+        let mut state = terminal.state();
+        crate::hidden::record(terminal.snapshot(), &mut state);
+        state.set(Aspect::Render, render.drawing().text());
+        std::mem::take(&mut render.log).finish(&mut state);
+        state
     }
 }
 
@@ -772,6 +808,41 @@ fn cell_text(grid_ref: &ffi::GhosttyGridRef) -> CellText {
     if cell == 0 {
         return CellText::default();
     }
+    let mut style = ffi::GhosttyStyle::default();
+    // SAFETY: the reference is live and `style` is the documented type.
+    let result = unsafe { ffi::ghostty_grid_ref_style(grid_ref, &mut style) };
+    assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+    let graphemes = || {
+        let mut buf = [0u32; 256];
+        let mut len = 0;
+        // SAFETY: `buf` has room for `buf.len()` codepoints.
+        let result = unsafe {
+            ffi::ghostty_grid_ref_graphemes(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        buf[..len].to_vec()
+    };
+    let link = || {
+        let mut buf = vec![0u8; 4096];
+        let mut len = 0;
+        // SAFETY: `buf` has room for `buf.len()` bytes.
+        let result = unsafe {
+            ffi::ghostty_grid_ref_hyperlink_uri(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "URI over 4096 bytes?");
+        buf.truncate(len);
+        buf
+    };
+    raw_cell_text(cell, &style, graphemes, link)
+}
+
+/// Print a cell. `graphemes` and `link` are called only for a cell that has them.
+fn raw_cell_text(
+    cell: ffi::GhosttyCell,
+    style: &ffi::GhosttyStyle,
+    graphemes: impl FnOnce() -> Vec<u32>,
+    link: impl FnOnce() -> Vec<u8>,
+) -> CellText {
     let number = |key| {
         // SAFETY: callers use keys documented as 32-bit values or int-sized enums.
         read(0u32, |out| unsafe { ffi::ghostty_cell_get(cell, key, out) }).expect("cell value")
@@ -800,41 +871,17 @@ fn cell_text(grid_ref: &ffi::GhosttyGridRef) -> CellText {
             .expect("cell color");
             vec![u32::from(c.r), u32::from(c.g), u32::from(c.b)]
         }
-        1 => {
-            let mut buf = [0u32; 256];
-            let mut len = 0;
-            // SAFETY: `buf` has room for `buf.len()` codepoints.
-            let result = unsafe {
-                ffi::ghostty_grid_ref_graphemes(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
-            };
-            assert_eq!(result, ffi::GHOSTTY_SUCCESS);
-            buf[..len].to_vec()
-        }
+        1 => graphemes(),
         _ => vec![number(ffi::GHOSTTY_CELL_DATA_CODEPOINT)],
     };
-    let mut style = ffi::GhosttyStyle::default();
-    // SAFETY: the reference is live and `style` is the documented type.
-    let result = unsafe { ffi::ghostty_grid_ref_style(grid_ref, &mut style) };
-    assert_eq!(result, ffi::GHOSTTY_SUCCESS);
-    let link = flag(ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK).then(|| {
-        let mut buf = vec![0u8; 4096];
-        let mut len = 0;
-        // SAFETY: `buf` has room for `buf.len()` bytes.
-        let result = unsafe {
-            ffi::ghostty_grid_ref_hyperlink_uri(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
-        };
-        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "URI over 4096 bytes?");
-        buf.truncate(len);
-        buf
-    });
     CellText {
         content,
         value,
         wide: number(ffi::GHOSTTY_CELL_DATA_WIDE),
         protected: flag(ffi::GHOSTTY_CELL_DATA_PROTECTED),
         semantic: number(ffi::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT),
-        style: reference_style(&style),
-        link,
+        style: reference_style(style),
+        link: flag(ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK).then(link),
     }
 }
 
@@ -850,4 +897,205 @@ fn reference_style(style: &ffi::GhosttyStyle) -> String {
         color(style.underline_color),
         style.flags,
     )
+}
+
+/// The reference's render state, updated by [`ReferenceTerminal::run`] after every step.
+struct ReferenceRender {
+    state: *mut c_void,
+    rows: *mut c_void,
+    cells: *mut c_void,
+    images: *mut c_void,
+    log: UpdateLog,
+}
+
+impl ReferenceRender {
+    fn new() -> Self {
+        let make = |new: unsafe extern "C" fn(*const c_void, *mut *mut c_void) -> i32| {
+            let mut handle = std::ptr::null_mut();
+            // SAFETY: a null allocator is the default one, and `handle` outlives the call.
+            let result = unsafe { new(std::ptr::null(), &mut handle) };
+            assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+            handle
+        };
+        Self {
+            state: make(ffi::ghostty_render_state_new),
+            rows: make(ffi::ghostty_render_state_row_iterator_new),
+            cells: make(ffi::ghostty_render_state_row_cells_new),
+            images: make(ffi::ghostty_render_state_image_iterator_new),
+            log: UpdateLog::default(),
+        }
+    }
+
+    fn get<T>(&self, key: i32, initial: T) -> T {
+        // SAFETY: callers pass the type that `render.h` documents for the key.
+        read(initial, |out| unsafe {
+            ffi::ghostty_render_state_get(self.state, key, out)
+        })
+        .expect("render state value")
+    }
+
+    /// Go to the next row, returning whether there is one.
+    fn next_row(&self) -> bool {
+        // SAFETY: the iterator is live, and the state has not changed since it was filled.
+        unsafe { ffi::ghostty_render_state_row_iterator_next(self.rows) }
+    }
+
+    fn row<T>(&self, key: i32, initial: T) -> T {
+        // SAFETY: as `get`, for the row that `next_row` moved to.
+        read(initial, |out| unsafe {
+            ffi::ghostty_render_state_row_get(self.rows, key, out)
+        })
+        .expect("render row value")
+    }
+
+    fn update(&mut self, terminal: &ReferenceTerminal) {
+        // SAFETY: both handles are live.
+        let result = unsafe { ffi::ghostty_render_state_update(self.state, terminal.handle) };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        self.get(ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, self.rows);
+        let mut rows = Vec::new();
+        while self.next_row() {
+            rows.push((
+                self.row(ffi::GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, false),
+                self.row(ffi::GHOSTTY_RENDER_STATE_ROW_DATA_ID, [0; 2]),
+            ));
+        }
+        self.log.push(Update {
+            dirty: self.get(ffi::GHOSTTY_RENDER_STATE_DATA_DIRTY, 0),
+            rows,
+            images: self.get(
+                ffi::GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION,
+                0,
+            ),
+        });
+        // SAFETY: the handle is live.
+        let result = unsafe { ffi::ghostty_render_state_clean(self.state) };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+    }
+
+    fn drawing(&self) -> Drawing {
+        let mut rows = String::new();
+        self.get(ffi::GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, self.rows);
+        let mut y = 0;
+        while self.next_row() {
+            self.row(ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, self.cells);
+            let start = rows.len();
+            let mut x = 0;
+            // SAFETY: the cells were filled from the current row of an unchanged state.
+            while unsafe { ffi::ghostty_render_state_row_cells_next(self.cells) } {
+                self.cell().write(x, &mut rows);
+                x += 1;
+            }
+            if rows.len() > start {
+                rows.insert_str(start, &format!("{y}"));
+                rows.push('\n');
+            }
+            y += 1;
+        }
+        let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
+        let color = |key| rgb(self.get(key, ffi::GhosttyColorRgb::default()));
+        let has_cursor = self.get(
+            ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE,
+            false,
+        );
+        let has_color = self.get(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR_HAS_VALUE, false);
+        Drawing {
+            size: (
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_COLS, 0),
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_ROWS, 0),
+            ),
+            cursor: has_cursor.then(|| {
+                (
+                    self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X, 0),
+                    self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y, 0),
+                    self.get(
+                        ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_WIDE_TAIL,
+                        false,
+                    ),
+                )
+            }),
+            cursor_look: (
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE, 0),
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE, false),
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_BLINKING, false),
+                self.get(ffi::GHOSTTY_RENDER_STATE_DATA_CURSOR_PASSWORD_INPUT, false),
+            ),
+            foreground: color(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_FOREGROUND),
+            background: color(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_BACKGROUND),
+            cursor_color: has_color.then(|| color(ffi::GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR)),
+            rows,
+            images: self.images(),
+        }
+    }
+
+    /// The current cell of the current row.
+    fn cell(&self) -> CellText {
+        let get = |key, out| {
+            // SAFETY: callers pass the type that `render.h` documents for the key.
+            unsafe { ffi::ghostty_render_state_row_cells_get(self.cells, key, out) }
+        };
+        let raw = read(0u64, |out| {
+            get(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, out)
+        })
+        .expect("raw cell");
+        if raw == 0 {
+            return CellText::default();
+        }
+        let style = read(ffi::GhosttyStyle::default(), |out| {
+            get(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, out)
+        });
+        let graphemes = || {
+            let mut points = [0u32; 256];
+            let buffer = ffi::GhosttyCodepointBuffer {
+                ptr: points.as_mut_ptr(),
+                cap: points.len(),
+                len: 0,
+            };
+            let len = read(buffer, |out| {
+                get(ffi::GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF, out)
+            })
+            .expect("graphemes")
+            .len;
+            points[..len].to_vec()
+        };
+        // The render state has no URI, only whether there is one.
+        raw_cell_text(raw, &style.expect("cell style"), graphemes, Vec::new)
+    }
+
+    fn images(&self) -> Vec<(u32, ImageValues)> {
+        self.get(ffi::GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, self.images);
+        let mut images = Vec::new();
+        // SAFETY: the iterator is live and was filled from an unchanged state.
+        while unsafe { ffi::ghostty_render_state_image_iterator_next(self.images) } {
+            let value = |key| {
+                // SAFETY: these keys are all documented as 32-bit values.
+                read(0u32, |out| unsafe {
+                    ffi::ghostty_render_state_image_get(self.images, key, out)
+                })
+                .expect("image value")
+            };
+            let mut values = [0; 16];
+            for (key, slot) in (ffi::GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER..).zip(&mut values) {
+                *slot = match key {
+                    // The z-index, column and row are signed.
+                    5..=7 => i64::from(value(key) as i32),
+                    _ => i64::from(value(key)),
+                };
+            }
+            images.push((value(ffi::GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID), values));
+        }
+        images
+    }
+}
+
+impl Drop for ReferenceRender {
+    fn drop(&mut self) {
+        // SAFETY: each handle came from the matching `_new` and is not used again.
+        unsafe {
+            ffi::ghostty_render_state_image_iterator_free(self.images);
+            ffi::ghostty_render_state_row_cells_free(self.cells);
+            ffi::ghostty_render_state_row_iterator_free(self.rows);
+            ffi::ghostty_render_state_free(self.state);
+        }
+    }
 }

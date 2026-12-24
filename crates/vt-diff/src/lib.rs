@@ -32,7 +32,9 @@ pub use rust_engine::RustTerminal;
 #[cfg(feature = "reference")]
 pub mod ffi;
 
+mod hidden;
 #[cfg(feature = "reference")]
 mod reference;
+mod render;
 #[cfg(feature = "reference")]
 pub use reference::ReferenceTerminal;

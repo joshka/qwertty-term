@@ -47,6 +47,10 @@ aspects! {
     Screen = "screen", "core";
     /// Row counts and scrollbar.
     Scrollback = "scrollback", "memory";
+    /// Tab stops, margins, saved and default modes, and other terminal-wide settings.
+    Settings = "settings", "core";
+    /// Per-screen settings such as the saved cursor and charsets, and the screen not showing.
+    Screens = "screens", "core";
     /// Every terminal mode the reference knows.
     Modes = "modes", "stream";
     /// Kitty keyboard flags, mouse shape and mouse tracking.
@@ -59,6 +63,12 @@ aspects! {
     Reply = "reply", "stream";
     /// Kitty images and placements.
     Images = "images", "graphics";
+    /// What there is to draw, as the render state has it.
+    Render = "render", "output";
+    /// What each update of the render state said had changed.
+    Dirty = "dirty", "output";
+    /// Which rows kept their identity in each update of the render state.
+    RowIds = "row-ids", "core";
     /// Formatter output as plain text.
     Plain = "format-plain", "output";
     /// Formatter output as escape sequences.

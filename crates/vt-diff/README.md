@@ -58,6 +58,14 @@ difference in how the formatter writes blanks does not hide one in which cells w
 and `rows` come from the stored grid of the active screen, including scrollback, and not from a
 formatter.
 
+Five areas go beyond what is on the screen:
+
+- `render` is everything the 1.1 render state has to draw at the end.
+- `dirty` is what each update of it said had changed. The state is updated after every step.
+- `row-ids` is which rows kept their identity in each update.
+- `settings` and `screens` are state that a program cannot see directly, such as tab stops, margins,
+  the saved cursor and the screen that is not showing. They come from the 1.1 binary snapshot.
+
 The product name in the XTVERSION reply is left out, because it differs on purpose.
 
 `tests/input_encoding.rs` compares key, mouse and paste encoding on 1.6 million random events. It has

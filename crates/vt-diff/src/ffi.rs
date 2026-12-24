@@ -48,6 +48,9 @@ pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: c_int = 2;
 /// Scrollback byte budget (`size_t *`).
 pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 
+/// Longest unfinished escape sequence to keep, so that a snapshot can be taken inside one.
+pub const GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: c_int = 32;
+
 /// More `GhosttyTerminalData` keys.
 pub const GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
 pub const GHOSTTY_TERMINAL_DATA_SCROLLBAR: c_int = 9;
@@ -238,7 +241,90 @@ pub type GhosttyTerminalWritePtyFn = unsafe extern "C" fn(
     len: usize,
 );
 
+/// `GhosttyRenderStateData`, `...RowData`, `...RowCellsData` and `...ImageData` (render.h).
+pub const GHOSTTY_RENDER_STATE_DATA_COLS: c_int = 1;
+pub const GHOSTTY_RENDER_STATE_DATA_ROWS: c_int = 2;
+pub const GHOSTTY_RENDER_STATE_DATA_DIRTY: c_int = 3;
+pub const GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR: c_int = 4;
+pub const GHOSTTY_RENDER_STATE_DATA_COLOR_BACKGROUND: c_int = 5;
+pub const GHOSTTY_RENDER_STATE_DATA_COLOR_FOREGROUND: c_int = 6;
+pub const GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR: c_int = 7;
+pub const GHOSTTY_RENDER_STATE_DATA_COLOR_CURSOR_HAS_VALUE: c_int = 8;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VISUAL_STYLE: c_int = 10;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VISIBLE: c_int = 11;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_BLINKING: c_int = 12;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_PASSWORD_INPUT: c_int = 13;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_HAS_VALUE: c_int = 14;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_X: c_int = 15;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_Y: c_int = 16;
+pub const GHOSTTY_RENDER_STATE_DATA_CURSOR_VIEWPORT_WIDE_TAIL: c_int = 17;
+pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR: c_int = 22;
+pub const GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION: c_int = 23;
+pub const GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY: c_int = 1;
+pub const GHOSTTY_RENDER_STATE_ROW_DATA_CELLS: c_int = 3;
+pub const GHOSTTY_RENDER_STATE_ROW_DATA_ID: c_int = 7;
+pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW: c_int = 1;
+pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE: c_int = 2;
+pub const GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_BUF: c_int = 4;
+pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID: c_int = 2;
+pub const GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER: c_int = 4;
+
+/// `GhosttyCodepointBuffer` (types.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyCodepointBuffer {
+    pub ptr: *mut u32,
+    pub cap: usize,
+    pub len: usize,
+}
+
 unsafe extern "C" {
+    pub fn ghostty_render_state_new(allocator: *const c_void, out: *mut *mut c_void) -> c_int;
+    pub fn ghostty_render_state_row_iterator_new(
+        allocator: *const c_void,
+        out: *mut *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_render_state_row_cells_new(
+        allocator: *const c_void,
+        out: *mut *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_render_state_image_iterator_new(
+        allocator: *const c_void,
+        out: *mut *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_render_state_free(handle: *mut c_void);
+    pub fn ghostty_render_state_row_iterator_free(handle: *mut c_void);
+    pub fn ghostty_render_state_row_cells_free(handle: *mut c_void);
+    pub fn ghostty_render_state_image_iterator_free(handle: *mut c_void);
+    pub fn ghostty_render_state_row_iterator_next(handle: *mut c_void) -> bool;
+    pub fn ghostty_render_state_row_cells_next(handle: *mut c_void) -> bool;
+    pub fn ghostty_render_state_image_iterator_next(handle: *mut c_void) -> bool;
+    pub fn ghostty_render_state_get(handle: *mut c_void, data: c_int, out: *mut c_void) -> c_int;
+    pub fn ghostty_render_state_row_get(
+        handle: *mut c_void,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_render_state_row_cells_get(
+        handle: *mut c_void,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_render_state_image_get(
+        handle: *mut c_void,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
+    pub fn ghostty_snapshot_encode_alloc(
+        terminal: GhosttyTerminal,
+        allocator: *const c_void,
+        out: *mut *mut u8,
+        len: *mut usize,
+    ) -> c_int;
+    pub fn ghostty_render_state_update(state: *mut c_void, terminal: GhosttyTerminal) -> c_int;
+    pub fn ghostty_render_state_clean(state: *mut c_void) -> c_int;
+
     /// Create a terminal. `allocator` may be NULL for the default allocator.
     pub fn ghostty_terminal_new(
         allocator: *const GhosttyAllocator,
