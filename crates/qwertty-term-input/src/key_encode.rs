@@ -480,8 +480,8 @@ fn kitty(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
     let Some(entry) = entry else {
         // No entry found. If we have UTF-8 text this is a pure text event
         // (e.g. composed/IME text), so send it as-is so programs can still
-        // receive it.
-        if !event.utf8.is_empty() {
+        // receive it. Release events never insert text.
+        if event.action != Action::Release && !event.utf8.is_empty() {
             out.extend_from_slice(event.utf8.as_bytes());
         }
         return;
@@ -632,33 +632,10 @@ fn legacy(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
         }
     }
 
-    // If we match a control sequence, we output that directly. For ctrlSeq we
-    // have to use all mods because we want it to only match ctrl+<char>.
-    if let Some(char) = ctrl_seq(event.key, &event.utf8, event.unshifted_codepoint, all_mods) {
-        // C0 sequences support alt-as-esc prefixing.
-        if binding_mods.alt {
-            out.push(0x1B);
-            out.push(char);
-            return;
-        }
-
-        out.push(char);
-        return;
-    }
-
-    // If we have no UTF8 text then the only possibility is the alt-prefix
-    // handling of unshifted codepoints... so we process that.
-    let utf8 = &event.utf8;
-    if utf8.is_empty() {
-        if let Some(byte) = legacy_alt_prefix(event, binding_mods, all_mods, opts) {
-            out.push(0x1B);
-            out.push(byte);
-        }
-        return;
-    }
-
     // In modify other keys state 2, we send the CSI 27 sequence for any char
-    // with a modifier. Ctrl sequences like Ctrl+a are already handled above.
+    // with a modifier. This must happen before converting Ctrl+<char> to a C0
+    // byte because mode 2 encodes those keys, too.
+    let utf8 = &event.utf8;
     if opts.modify_other_keys_state_2 {
         'modify_other: {
             let mut chars = utf8.chars();
@@ -723,6 +700,27 @@ fn legacy(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
         }
     }
 
+    // If we match a control sequence, we output that directly. For ctrlSeq we
+    // have to use all mods because we want it to only match ctrl+<char>.
+    if let Some(char) = ctrl_seq(event.key, &event.utf8, event.unshifted_codepoint, all_mods) {
+        // C0 sequences support alt-as-esc prefixing.
+        if binding_mods.alt {
+            out.push(0x1B);
+            out.push(char);
+            return;
+        }
+
+        out.push(char);
+        return;
+    }
+
+    // If we have no UTF8 text then the only possibility is the alt-prefix
+    // handling of unshifted codepoints... so we process that.
+    if utf8.is_empty() {
+        legacy_alt_prefix(out, event, binding_mods, all_mods, opts);
+        return;
+    }
+
     // Let's see if we should apply fixterms to this codepoint. At this stage
     // of key processing, we only need to apply fixterms to unicode codepoints
     // if we have ctrl set.
@@ -768,9 +766,7 @@ fn legacy(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
 
     // If we have alt-pressed and alt-esc-prefix is enabled, then we need to
     // prefix the utf8 sequence with an esc.
-    if let Some(byte) = legacy_alt_prefix(event, binding_mods, all_mods, opts) {
-        out.push(0x1B);
-        out.push(byte);
+    if legacy_alt_prefix(out, event, binding_mods, all_mods, opts) {
         return;
     }
 
@@ -785,56 +781,68 @@ fn legacy(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
     out.extend_from_slice(utf8.as_bytes());
 }
 
-/// Alt-as-ESC-prefix handling for legacy encoding. Returns the byte that
-/// should be prefixed with ESC, or `None` if alt-prefixing does not apply.
-/// Port of `key_encode.legacyAltPrefix`.
+/// Alt-as-ESC-prefix handling for legacy encoding. Writes ESC followed by the
+/// key's text and returns `true`, or returns `false` if alt-prefixing does not
+/// apply. Port of `key_encode.legacyAltPrefix`.
 fn legacy_alt_prefix(
+    out: &mut Vec<u8>,
     event: &KeyEvent,
     binding_mods: Mods,
     mods: Mods,
     opts: &Options,
-) -> Option<u8> {
+) -> bool {
     // This only takes effect with alt pressed.
     if !binding_mods.alt || !opts.alt_esc_prefix {
-        return None;
+        return false;
     }
 
     // On macOS, we only handle option like alt in certain circumstances.
     // Otherwise, macOS does a unicode translation and we allow that to happen.
     if cfg!(target_os = "macos") {
         match opts.macos_option_as_alt {
-            OptionAsAlt::False => return None,
+            OptionAsAlt::False => return false,
             OptionAsAlt::Left => {
                 if mods.sides.alt == ModSide::Right {
-                    return None;
+                    return false;
                 }
             }
             OptionAsAlt::Right => {
                 if mods.sides.alt == ModSide::Left {
-                    return None;
+                    return false;
                 }
             }
             OptionAsAlt::True => {}
         }
     }
 
-    // Otherwise, we require utf8 to already have the byte represented.
-    let utf8 = event.utf8.as_bytes();
+    // A single byte is already the exact text we want to prefix. In
+    // particular, this preserves shifted ASCII punctuation.
+    let utf8 = event.utf8.as_str();
     if utf8.len() == 1 {
-        // `std.math.cast(u8, ...)` on a single byte is always in range.
-        return Some(utf8[0]);
+        out.push(0x1B);
+        out.extend_from_slice(utf8.as_bytes());
+        return true;
     }
 
-    // If UTF8 isn't set, we allow unshifted codepoints through if they fit in
-    // a byte.
-    if event.unshifted_codepoint > 0
-        && let Ok(byte) = u8::try_from(event.unshifted_codepoint)
-    {
-        return Some(byte);
-    }
+    // On macOS, Option may translate the text into a different Unicode value,
+    // so use the physical key's unshifted codepoint. Elsewhere, prefix the
+    // complete UTF-8 text, falling back to the unshifted codepoint.
+    let macos_unshifted = cfg!(target_os = "macos") && event.unshifted_codepoint > 0;
+    let mut buf = [0u8; 4];
+    let value: &str = if !macos_unshifted && !utf8.is_empty() {
+        utf8
+    } else if event.unshifted_codepoint > 0 {
+        match char::from_u32(event.unshifted_codepoint) {
+            Some(c) => c.encode_utf8(&mut buf),
+            None => return false,
+        }
+    } else {
+        return false;
+    };
 
-    // Else, we can't figure out the byte to alt-prefix so we exit.
-    None
+    out.push(0x1B);
+    out.extend_from_slice(value.as_bytes());
+    true
 }
 
 /// Determines whether the key should be encoded in the xterm "PC-style
@@ -2283,10 +2291,11 @@ mod tests {
             },
             Options {
                 alt_esc_prefix: true,
+                macos_option_as_alt: OptionAsAlt::True,
                 ..Options::default()
             },
         );
-        assert_eq!(out, "\u{444}".as_bytes());
+        assert_eq!(out, "\x1B\u{444}".as_bytes());
     }
 
     // Port of test "legacy: ctrl+c".
@@ -3133,5 +3142,214 @@ mod tests {
             .seq_int(),
             8
         );
+    }
+
+    fn alt() -> Mods {
+        Mods {
+            alt: true,
+            ..Mods::default()
+        }
+    }
+
+    fn ctrl() -> Mods {
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        }
+    }
+
+    fn mok2() -> Options {
+        Options {
+            modify_other_keys_state_2: true,
+            ..Options::default()
+        }
+    }
+
+    // Port of test "kitty: alt+backspace emits CSI u".
+    #[test]
+    fn kitty_alt_backspace_emits_csi_u() {
+        let out = kitty_encode(
+            KeyEvent {
+                mods: alt(),
+                consumed_mods: alt(),
+                ..ev(Key::Backspace)
+            },
+            KittyFlags {
+                disambiguate: true,
+                ..KittyFlags::DISABLED
+            },
+        );
+        assert_eq!(out, b"\x1b[127;3u");
+    }
+
+    fn unidentified_bang(action: Action, report_all: bool) -> Vec<u8> {
+        kitty_encode(
+            KeyEvent {
+                action,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+                utf8: "!".to_string(),
+                ..ev(Key::Unidentified)
+            },
+            KittyFlags {
+                report_all,
+                ..KittyFlags::ALL
+            },
+        )
+    }
+
+    // Port of test "kitty: text fallback on release".
+    #[test]
+    fn kitty_text_fallback_on_release() {
+        for report_all in [false, true] {
+            assert_eq!(unidentified_bang(Action::Release, report_all), b"");
+        }
+    }
+
+    // Port of test "kitty: text fallback on repeat".
+    #[test]
+    fn kitty_text_fallback_on_repeat() {
+        assert_eq!(unidentified_bang(Action::Repeat, false), b"!");
+    }
+
+    // Port of test "legacy: alt+escape with modify other state 2".
+    #[test]
+    fn legacy_alt_escape_with_modify_other_state_2() {
+        let event = KeyEvent {
+            mods: alt(),
+            ..ev(Key::Escape)
+        };
+        assert_eq!(
+            legacy_encode(event.clone(), Options::default()),
+            b"\x1b\x1b"
+        );
+        assert_eq!(legacy_encode(event, mok2()), b"\x1b[27;3;27~");
+    }
+
+    fn alt_text(utf8: &str, unshifted_codepoint: u32) -> Vec<u8> {
+        legacy_encode(
+            KeyEvent {
+                utf8: utf8.to_string(),
+                unshifted_codepoint,
+                mods: alt(),
+                ..ev(Key::Unidentified)
+            },
+            Options {
+                alt_esc_prefix: true,
+                macos_option_as_alt: OptionAsAlt::True,
+                ..Options::default()
+            },
+        )
+    }
+
+    // Port of test "legacy: alt+unicode".
+    #[test]
+    fn legacy_alt_unicode() {
+        for text in ["é", "ő", "界", "😀"] {
+            let cp = text.chars().next().unwrap() as u32;
+            assert_eq!(alt_text(text, cp), format!("\x1b{text}").into_bytes());
+        }
+    }
+
+    // Port of test "legacy: alt+unicode only unshifted".
+    #[test]
+    fn legacy_alt_unicode_only_unshifted() {
+        assert_eq!(alt_text("", '界' as u32), "\x1b界".as_bytes());
+    }
+
+    // Port of test "legacy: alt+unicode without unshifted".
+    #[test]
+    fn legacy_alt_unicode_without_unshifted() {
+        assert_eq!(alt_text("😀", 0), "\x1b😀".as_bytes());
+    }
+
+    // Port of test "legacy: ctrl+alt+shift+backspace".
+    #[test]
+    fn legacy_ctrl_alt_shift_backspace() {
+        let event = KeyEvent {
+            mods: Mods {
+                ctrl: true,
+                alt: true,
+                shift: true,
+                ..Mods::default()
+            },
+            ..ev(Key::Backspace)
+        };
+        assert_eq!(
+            legacy_encode(event.clone(), Options::default()),
+            b"\x1b\x08"
+        );
+        assert_eq!(legacy_encode(event, mok2()), b"\x1b[27;8;127~");
+    }
+
+    // Port of tests "legacy: ctrl+char with modify other state 2" and
+    // "... without modify other state 2".
+    #[test]
+    fn legacy_ctrl_char_with_and_without_modify_other_state_2() {
+        let event = KeyEvent {
+            mods: ctrl(),
+            utf8: "p".to_string(),
+            ..ev(Key::KeyP)
+        };
+        assert_eq!(legacy_encode(event.clone(), mok2()), b"\x1b[27;5;112~");
+        assert_eq!(legacy_encode(event, Options::default()), b"\x10");
+    }
+
+    // Port of test "legacy: keypad 1 with modify other state 2".
+    #[test]
+    fn legacy_keypad_1_with_modify_other_state_2() {
+        let event = KeyEvent {
+            mods: ctrl(),
+            utf8: "1".to_string(),
+            ..ev(Key::Numpad1)
+        };
+        assert_eq!(legacy_encode(event.clone(), mok2()), b"1");
+        let application = Options {
+            keypad_key_application: true,
+            ..mok2()
+        };
+        assert_eq!(legacy_encode(event, application), b"\x1bO5q");
+    }
+
+    /// The `CSI <code> ~` keys, plain and with ctrl under modifyOtherKeys 2.
+    fn assert_tilde_keys(cases: &[(Key, u8)]) {
+        for &(key, code) in cases {
+            let plain = legacy_encode(ev(key), Options::default());
+            assert_eq!(plain, format!("\x1b[{code}~").into_bytes(), "{key:?}");
+            let event = KeyEvent {
+                mods: ctrl(),
+                ..ev(key)
+            };
+            let modified = legacy_encode(event, mok2());
+            assert_eq!(modified, format!("\x1b[{code};5~").into_bytes(), "{key:?}");
+        }
+    }
+
+    // Port of test "legacy: f13 through f25".
+    #[test]
+    fn legacy_f13_through_f25() {
+        assert_tilde_keys(&[
+            (Key::F13, 25),
+            (Key::F14, 26),
+            (Key::F15, 28),
+            (Key::F16, 29),
+            (Key::F17, 31),
+            (Key::F18, 32),
+            (Key::F19, 33),
+            (Key::F20, 34),
+            (Key::F21, 42),
+            (Key::F22, 43),
+            (Key::F23, 44),
+            (Key::F24, 45),
+            (Key::F25, 46),
+        ]);
+    }
+
+    // Port of test "legacy: help and context menu".
+    #[test]
+    fn legacy_help_and_context_menu() {
+        assert_tilde_keys(&[(Key::Help, 28), (Key::ContextMenu, 29)]);
     }
 }

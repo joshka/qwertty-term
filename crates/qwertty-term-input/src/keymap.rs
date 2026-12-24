@@ -716,4 +716,12 @@ mod tests {
             }
         }
     }
+
+    // Port of `test "every key in the raw table maps to its code"`.
+    #[test]
+    fn every_table_key_round_trips_its_w3c_code() {
+        for e in ENTRIES {
+            assert_eq!(Key::from_w3c(&e.key.w3c()), Some(e.key));
+        }
+    }
 }

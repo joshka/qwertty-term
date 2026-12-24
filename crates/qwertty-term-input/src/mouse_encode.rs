@@ -206,14 +206,14 @@ pub fn encode(event: Event, opts: &Options, last_cell: &mut Option<(i64, i64)>) 
 
         MouseFormat::Utf8 => {
             out.extend_from_slice(b"\x1B[M");
-
-            // The button code always fits in a single byte.
-            out.push(32u8.wrapping_add(button_code));
+            // Buttons 8-11 put the code above 127, so it is UTF-8 encoded too.
+            let mut buf = [0u8; 4];
+            let button = char::from(32u8.wrapping_add(button_code));
+            out.extend_from_slice(button.encode_utf8(&mut buf).as_bytes());
 
             let x_cp = cell.0 as u32 + 33;
             let y_cp = cell.1 as u32 + 33;
 
-            let mut buf = [0u8; 4];
             let ch = char::from_u32(x_cp).expect("x codepoint is a valid char");
             out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             let ch = char::from_u32(y_cp).expect("y codepoint is a valid char");
@@ -661,6 +661,23 @@ mod tests {
         assert_eq!(it.next(), Some(char::from_u32(333).unwrap()));
         assert_eq!(it.next(), Some(char::from_u32(433).unwrap()));
         assert_eq!(it.next(), None);
+    }
+
+    // Port of `test "utf8 encodes extended mouse buttons"`.
+    #[test]
+    fn utf8_encodes_extended_mouse_buttons() {
+        let mut last = None;
+        let result = encode(
+            Event {
+                action: Action::Press,
+                button: Some(Button::Eight),
+                mods: Mods::default(),
+                pos: Pos { x: 2.0, y: 3.0 },
+            },
+            &opts(MouseEvent::Any, MouseFormat::Utf8, test_size()),
+            &mut last,
+        );
+        assert_eq!(result, "\x1B[M\u{A0}#$".as_bytes());
     }
 
     // Port of `test "x10 coordinate limit"`.

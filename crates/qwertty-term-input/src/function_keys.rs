@@ -249,17 +249,30 @@ fn kp_default(suffix: &str) -> Vec<Entry> {
 }
 
 /// Returns the entries for a keypad key. The suffix is the final character
-/// of the sent sequence, such as `"r"` for numpad_2.
+/// of the sent sequence, such as `"r"` for numpad_2; `normal` is what the key
+/// sends in numeric keypad mode.
 ///
 /// Port of `function_keys.kpKeys`.
-fn kp_keys(suffix: &str) -> Vec<Entry> {
+fn kp_keys(suffix: &str, normal: &str) -> Vec<Entry> {
     let mut pc = pc_style(|code| format!("\x1bO{code}{suffix}"));
     for entry in &mut pc {
         entry.keypad = KeypadMode::Application;
     }
     let mut result = kp_default(suffix);
     result.extend(pc);
+    result.push(Entry {
+        keypad: KeypadMode::Normal,
+        sequence: normal.to_string(),
+        ..Entry::default()
+    });
     result
+}
+
+/// A `CSI <code> ~` key: every modifier combination, then the bare sequence.
+fn tilde(code: u32) -> Vec<Entry> {
+    let mut v = pc_style(|mods| format!("\x1b[{code};{mods}~"));
+    v.push(seq(&format!("\x1b[{code}~")));
+    v
 }
 
 /// Returns entries that are dependent on cursor key settings. Port of
@@ -402,27 +415,39 @@ pub fn entries_for(key: Key) -> Vec<Entry> {
             v
         }
 
+        Key::Help => tilde(28),
+        Key::ContextMenu => tilde(29),
+        Key::F13 => tilde(25),
+        Key::F14 => tilde(26),
+        Key::F15 => tilde(28),
+        Key::F16 => tilde(29),
+        Key::F17 => tilde(31),
+        Key::F18 => tilde(32),
+        Key::F19 => tilde(33),
+        Key::F20 => tilde(34),
+        Key::F21 => tilde(42),
+        Key::F22 => tilde(43),
+        Key::F23 => tilde(44),
+        Key::F24 => tilde(45),
+        Key::F25 => tilde(46),
+
         // Keypad keys
-        Key::Numpad0 => kp_keys("p"),
-        Key::Numpad1 => kp_keys("q"),
-        Key::Numpad2 => kp_keys("r"),
-        Key::Numpad3 => kp_keys("s"),
-        Key::Numpad4 => kp_keys("t"),
-        Key::Numpad5 => kp_keys("u"),
-        Key::Numpad6 => kp_keys("v"),
-        Key::Numpad7 => kp_keys("w"),
-        Key::Numpad8 => kp_keys("x"),
-        Key::Numpad9 => kp_keys("y"),
-        Key::NumpadDecimal => kp_keys("n"),
-        Key::NumpadDivide => kp_keys("o"),
-        Key::NumpadMultiply => kp_keys("j"),
-        Key::NumpadSubtract => kp_keys("m"),
-        Key::NumpadAdd => kp_keys("k"),
-        Key::NumpadEnter => {
-            let mut v = kp_keys("M");
-            v.push(seq("\r"));
-            v
-        }
+        Key::Numpad0 => kp_keys("p", "0"),
+        Key::Numpad1 => kp_keys("q", "1"),
+        Key::Numpad2 => kp_keys("r", "2"),
+        Key::Numpad3 => kp_keys("s", "3"),
+        Key::Numpad4 => kp_keys("t", "4"),
+        Key::Numpad5 => kp_keys("u", "5"),
+        Key::Numpad6 => kp_keys("v", "6"),
+        Key::Numpad7 => kp_keys("w", "7"),
+        Key::Numpad8 => kp_keys("x", "8"),
+        Key::Numpad9 => kp_keys("y", "9"),
+        Key::NumpadDecimal => kp_keys("n", "."),
+        Key::NumpadDivide => kp_keys("o", "/"),
+        Key::NumpadMultiply => kp_keys("j", "*"),
+        Key::NumpadSubtract => kp_keys("m", "-"),
+        Key::NumpadAdd => kp_keys("k", "+"),
+        Key::NumpadEnter => kp_keys("M", "\r"),
         Key::NumpadUp => {
             let mut v = pc_style(|code| format!("\x1b[1;{code}A"));
             v.extend(cursor_key("\x1b[A", "\x1bOA"));
@@ -522,6 +547,17 @@ pub fn entries_for(key: Key) -> Vec<Entry> {
             Entry {
                 mods: Mods {
                     alt: true,
+                    ctrl: true,
+                    ..Mods::default()
+                },
+                modify_other_keys: ModifyKeys::Set,
+                sequence: "\x1b\x08".to_string(),
+                ..Entry::default()
+            },
+            Entry {
+                mods: Mods {
+                    alt: true,
+                    shift: true,
                     ctrl: true,
                     ..Mods::default()
                 },
@@ -1105,7 +1141,17 @@ pub fn entries_for(key: Key) -> Vec<Entry> {
                     alt: true,
                     ..Mods::default()
                 },
+                modify_other_keys: ModifyKeys::Set,
                 sequence: "\x1b\x1b".to_string(),
+                ..Entry::default()
+            },
+            Entry {
+                mods: Mods {
+                    alt: true,
+                    ..Mods::default()
+                },
+                modify_other_keys: ModifyKeys::SetOther,
+                sequence: "\x1b[27;3;27~".to_string(),
                 ..Entry::default()
             },
             Entry {

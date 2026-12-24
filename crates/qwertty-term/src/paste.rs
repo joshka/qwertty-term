@@ -4,7 +4,7 @@
 //! dialog and performs the paste.
 //!
 //! Port of upstream `input/paste.zig` `isSafe` + the paste-protection gate in
-//! `Surface.zig` (~L5862): a paste is unsafe when it contains a newline (the
+//! `Surface.zig` (~L5862): a paste is unsafe when it contains `\n` or `\r` (the
 //! "copy/paste attack" — text with newlines auto-executes commands) or a
 //! bracketed-paste **end** sequence (`ESC [ 201 ~`, which could break out of a
 //! bracketed frame). Bracketed pastes (the running program enabled bracketed
@@ -34,10 +34,10 @@ impl Default for PasteProtection {
 /// could prematurely close a bracketed frame).
 const BRACKET_END: &str = "\x1b[201~";
 
-/// Whether `data` is intrinsically safe to paste: no newline and no bracketed-
-/// paste end sequence. Port of `paste.isSafe`.
+/// Whether `data` is intrinsically safe to paste: no line terminator and no
+/// bracketed-paste end sequence. Port of `paste.isSafe`.
 pub fn is_safe(data: &str) -> bool {
-    !data.contains('\n') && !data.contains(BRACKET_END)
+    !data.contains(['\r', '\n']) && !data.contains(BRACKET_END)
 }
 
 /// Whether pasting `data` should be gated behind a confirmation dialog.
@@ -78,6 +78,7 @@ mod tests {
     fn is_safe_flags_newline_and_bracket_end() {
         assert!(is_safe("ls -la"));
         assert!(!is_safe("rm -rf /\nyes"));
+        assert!(!is_safe("rm -rf /\r"));
         assert!(!is_safe("payload\x1b[201~more"));
         assert!(is_safe("")); // empty is safe
     }
