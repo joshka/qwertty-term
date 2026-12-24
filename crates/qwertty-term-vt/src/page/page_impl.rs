@@ -716,7 +716,7 @@ pub struct Layout {
 
 impl Layout {
     fn meta_align() -> usize {
-        StyleSet::base_align()
+        align_of::<u128>()
             .max(GraphemeAlloc::BASE_ALIGN)
             .max(GraphemeMap::base_align())
             .max(StringAlloc::BASE_ALIGN)
@@ -734,7 +734,10 @@ impl Layout {
         let cells_start = align_forward(rows_end, CELLS_ALIGN);
         let cells_end = cells_start + cells_count * size_of::<Cell>();
 
-        let styles_layout = StyleSet::layout(cap.styles as usize);
+        // Ghostty's packed u128 style makes each set item 32 bytes. The
+        // field-based Rust item is smaller. Preserve the upstream budget so
+        // fitting a page and pruning whole pages retain exactly the same rows.
+        let styles_layout = StyleSet::layout_for::<u128>(cap.styles as usize);
         let styles_start = align_forward(cells_end, Self::meta_align());
         let styles_end = styles_start + styles_layout.total_size;
 
@@ -3190,6 +3193,21 @@ mod tests {
         let thin = cap.adjust_cols(1).unwrap();
         assert_eq!(thin.rows, u16::MAX);
         assert!(Layout::compute(thin).total_size < Layout::compute(cap).total_size);
+    }
+
+    #[test]
+    fn production_page_row_counts_match_reference() {
+        // Native arm64 macOS libghostty-vt 1.1, including its non-test
+        // grapheme budget and a 400 KiB page. These widths expose a one-row
+        // difference if we charge the native Rust style item size.
+        for (cols, rows) in [(25, 1845), (41, 1142), (58, 813), (121, 393)] {
+            let cap = Capacity {
+                cols,
+                grapheme_bytes: 8192,
+                ..Capacity::std()
+            };
+            assert_eq!(cap.fit_rows(409600).unwrap().rows, rows, "{cols} columns");
+        }
     }
 
     #[test]
