@@ -132,9 +132,15 @@ impl WriteState {
         Ok(self.contents())
     }
 
-    /// The bytes of data held, however many types share them.
-    pub(crate) fn len(&self) -> usize {
-        self.spool.len()
+    /// The bytes of data in all [`contents`](Self::contents), or the bytes held
+    /// if that is more: data that was sent again is still there.
+    pub(crate) fn expanded_len(&self) -> usize {
+        self.contents()
+            .iter()
+            .fold(0usize, |len, content| {
+                len.saturating_add(content.data.len())
+            })
+            .max(self.spool.len())
     }
 
     /// What [`commit`](Self::commit) returned. Only valid after it.

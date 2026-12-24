@@ -1226,6 +1226,48 @@ mod queue {
     }
 
     #[test]
+    fn aliases_count_towards_the_limit() {
+        let mut s = start(ALL);
+        let alias = "type=walias:mime=dGV4dC9wbGFpbg==;VEVYVA==";
+        // "Ghost" and one alias are 10 bytes.
+        for (max, status) in [(9, Some("EFBIG")), (10, None)] {
+            s.handler.set_clipboard_write_max_bytes(Some(max));
+            send(&mut s, &["type=write:id=9", GHOST, alias, COMMIT]);
+            let refusal = status.map(|s| joined(&[&format!("type=write:status={s}:id=9")]));
+            assert_eq!(output(&mut s), refusal.unwrap_or_default());
+            let taken = s.handler.take_clipboard_requests().len();
+            assert_eq!(taken, usize::from(status.is_none()));
+        }
+    }
+
+    #[test]
+    fn a_refused_copy_keeps_the_one_before() {
+        let mut s = start(ALL);
+        s.handler.set_clipboard_write_max_bytes(Some(8));
+        send(&mut s, &["type=write", GHOST, COMMIT]);
+        // "old" still fits beside "Ghost", "too long" does not.
+        s.feed(b"\x1b]52;c;b2xk\x07\x1b]52;c;dG9vIGxvbmc=\x07");
+        let write = take_write(&mut s);
+        assert_eq!(write.contents(), [content(TEXT, b"old")]);
+    }
+
+    #[test]
+    fn debug_output_of_packets_hides_passwords_and_data() {
+        let raw = "type=wdata:pw=aHVudGVyMg==:name=YXBw";
+        let shown = format!("{:?}", Metadata::parse(raw).unwrap());
+        assert!(shown.contains("has_password: true"));
+        assert!(!shown.contains("hunter2"), "{shown}");
+        let command = KittyClipboardProtocol {
+            metadata: raw.to_owned(),
+            payload: Some("R2hvc3Q=".to_owned()),
+            terminator: Terminator::St,
+        };
+        let shown = format!("{command:?}");
+        assert!(!shown.contains("aHVudGVyMg"), "{shown}");
+        assert!(!shown.contains("R2hvc3Q"), "{shown}");
+    }
+
+    #[test]
     fn a_paste_event_allows_one_read_without_asking() {
         let mut s = start(ALL);
         let paste = |s: &mut Stream<TerminalHandler>| {

@@ -267,14 +267,15 @@ impl TerminalHandler {
             return Err(data);
         };
         // Copying many times in a row leaves only the last copy.
-        if let WriteData::Osc52(location, _) = data
-            && let Some(ClipboardRequest::Write(last)) = queue.requests.last()
-            && matches!(last.data, WriteData::Osc52(l, _) if l == location)
-        {
-            queue.requests.pop();
-        }
-        let waiting: usize = queue
-            .requests
+        let replaces_last = matches!(
+            (&data, queue.requests.last()),
+            (
+                WriteData::Osc52(new, _),
+                Some(ClipboardRequest::Write(WriteRequest { data: WriteData::Osc52(old, _), .. })),
+            ) if new == old
+        );
+        let kept = &queue.requests[..queue.requests.len() - usize::from(replaces_last)];
+        let waiting: usize = kept
             .iter()
             .map(|request| match request {
                 ClipboardRequest::Read(_) => 0,
@@ -282,10 +283,13 @@ impl TerminalHandler {
             })
             .sum();
         // One write is always accepted: it has been held to its own limit.
-        if queue.requests.len() >= MAX_QUEUED
+        if kept.len() >= MAX_QUEUED
             || (waiting > 0 && data.len() > max_bytes.saturating_sub(waiting))
         {
             return Err(data);
+        }
+        if replaces_last {
+            queue.requests.pop();
         }
         queue.requests.push(ClipboardRequest::Write(WriteRequest {
             owner: queue.owner.clone(),
@@ -395,6 +399,13 @@ impl TerminalHandler {
             // The embedder may have stopped serving writes since this one began.
             Ok(_) => match self.write_refusal() {
                 Some(status) => status,
+                // Aliases cost a program nothing, so they count here too. The
+                // callbacks get them like in 1.1.0, whatever their size.
+                None if self.queue().is_some()
+                    && write.expanded_len() > self.clipboard_write_max_bytes() =>
+                {
+                    ClipboardStatus::Efbig
+                }
                 None => {
                     let password = write.meta.usable_password();
                     let granted = self.clipboard.grants.check(password, Direction::Write);

@@ -1,6 +1,8 @@
 //! OSC 5522: kitty clipboard protocol. Port of
 //! `osc/parsers/kitty_clipboard_protocol.zig`.
 
+use std::fmt;
+
 use crate::osc::kitty_metadata::first;
 use crate::osc::{Command, Terminator};
 
@@ -101,11 +103,23 @@ fn is_valid_identifier(s: &str) -> bool {
 }
 
 /// OSC 5522 command payload. Port of `kitty_clipboard_protocol.zig` `OSC`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct KittyClipboardProtocol {
     pub metadata: String,
     pub payload: Option<String>,
     pub terminator: Terminator,
+}
+
+impl fmt::Debug for KittyClipboardProtocol {
+    /// Shows sizes only: the metadata can hold a password, and the payload is
+    /// clipboard contents.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KittyClipboardProtocol")
+            .field("metadata_len", &self.metadata.len())
+            .field("payload_len", &self.payload.as_ref().map(String::len))
+            .field("terminator", &self.terminator)
+            .finish()
+    }
 }
 
 impl KittyClipboardProtocol {

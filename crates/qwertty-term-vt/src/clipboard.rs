@@ -264,10 +264,12 @@ pub(crate) enum WriteData {
 }
 
 impl WriteData {
+    /// The bytes of data, counting what types share once for each of them. A
+    /// clipboard gets a copy for each type.
     pub(crate) fn len(&self) -> usize {
         match self {
             WriteData::Osc52(_, text) => text.len(),
-            WriteData::Kitty(state, _) => state.len(),
+            WriteData::Kitty(state, _) => state.expanded_len(),
         }
     }
 }

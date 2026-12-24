@@ -44,6 +44,8 @@ Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
     may be gone, and its shell would read the reply as typed text.
   - At most 16 requests wait to be taken, holding at most the size limit of one write. The rest are
     denied. Of OSC 52 writes in a row to one clipboard, only the last is kept.
+  - Aliases count towards the size limit of a write, because a clipboard gets a copy for each. In
+    Ghostty 64 aliases of 64 MiB become about 4 GiB.
   - With `clipboard-read = deny`, a paste in mode 5522 pastes text. Ghostty sends a paste event and
     then refuses the read, so nothing is pasted.
 - A reply to a clipboard read is sent after the callback returns, not from inside the reply call as
