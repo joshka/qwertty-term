@@ -86,6 +86,9 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSColorSpace",
     "NSRunningApplication",
     "NSPasteboard",
+    "NSPasteboardItem",
+    "NSImageView",
+    "NSCell",
     "NSGraphics",
     "objc2-quartz-core",
     "objc2-core-foundation",
@@ -109,6 +112,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSProcessInfo",
     "NSDate",
     "NSTimer",
+    "block2",
     "NSRunLoop",
     "NSUserDefaults",
     "NSURL",
@@ -138,3 +142,5 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "std",
     "CFRunLoop",
 ] }
+# Tells visible characters from invisible ones in the clipboard prompt.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }

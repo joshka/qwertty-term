@@ -1,19 +1,19 @@
-//! OSC 52: programs copying text to the clipboard, for example tmux, or Neovim over ssh.
+//! The clipboard settings, and text that programs in `tmux -CC` panes copy with OSC 52. Programs in
+//! other panes use the engine's [`qwertty_term_vt::clipboard`] requests.
 //!
-//! Writing follows upstream's `clipboardWrite` (`Surface.zig:2320`), and is allowed by default as
-//! upstream does. The engine refuses reads. Clipboard contents are private, so never log them.
+//! Clipboard contents are private, so never log them.
 
-/// Whether programs may write to the clipboard (`clipboard-write`, `Config.zig:2481`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ClipboardWrite {
-    #[default]
+/// Whether programs may read or write the clipboard (`clipboard-read` and `clipboard-write`,
+/// `Config.zig:2480`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
     Allow,
     Ask,
     Deny,
 }
 
-impl ClipboardWrite {
-    /// Parse the config value. An unknown one asks, so a misspelled `deny` doesn't allow writes.
+impl Access {
+    /// Parse the config value. An unknown one asks, so a misspelled `deny` doesn't allow anything.
     pub fn parse(value: &str) -> Self {
         match value.trim() {
             "allow" => Self::Allow,
@@ -44,52 +44,39 @@ pub fn text(kind: u8, data: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::Engine;
-
-    /// What a program's output puts on the clipboard.
-    fn copied(output: &str) -> Option<String> {
-        let mut engine = Engine::new(20, 5);
-        engine.write(output.as_bytes());
-        let (kind, data) = engine.take_clipboard()?;
-        text(kind, &data)
-    }
 
     #[test]
     fn writes_are_decoded() {
-        for (output, expected) in [
-            ("\x1b]52;c;aGVsbG8=\x07", Some("hello")),
-            ("\x1b]52;c;aGVsbG8\x07", Some("hello")),
-            // tmux names no clipboard.
-            ("\x1b]52;;Y2Fmw6kK\x1b\\", Some("café\n")),
-            ("\x1b]52;c;\x07", Some("")),
-            ("\x1b]52;c;not base64\x07", None),
-            ("\x1b]52;s;aGVsbG8=\x07", None),
-            ("\x1b]52;p;aGVsbG8=\x07", None),
+        for (kind, data, expected) in [
+            (b'c', "aGVsbG8=", Some("hello")),
+            (b'c', "aGVsbG8", Some("hello")),
+            (b'c', "Y2Fmw6kK", Some("café\n")),
+            (b'c', "", Some("")),
+            (b'c', "not base64", None),
+            (b's', "aGVsbG8=", None),
+            (b'p', "aGVsbG8=", None),
         ] {
-            assert_eq!(copied(output).as_deref(), expected, "{output:?}");
+            assert_eq!(text(kind, data).as_deref(), expected, "{data:?}");
         }
-    }
-
-    #[test]
-    fn reads_are_refused() {
-        let mut engine = Engine::new(20, 5);
-        engine.write(b"\x1b]52;c;?\x07");
-        assert_eq!(engine.take_clipboard(), None);
-        assert_eq!(engine.take_output(), b"");
     }
 
     #[test]
     fn config_values() {
         for (value, expected) in [
-            ("allow", ClipboardWrite::Allow),
-            ("ask", ClipboardWrite::Ask),
-            ("deny", ClipboardWrite::Deny),
-            ("dney", ClipboardWrite::Ask),
+            ("allow", Access::Allow),
+            ("ask", Access::Ask),
+            ("deny", Access::Deny),
+            ("dney", Access::Ask),
         ] {
             let config = crate::config::parse(&format!("clipboard-write = \"{value}\"")).unwrap();
             assert_eq!(config.clipboard_write(), expected);
+            assert_eq!(config.clipboard_read(), Access::Ask);
+            let config = crate::config::parse(&format!("clipboard-read = \"{value}\"")).unwrap();
+            assert_eq!(config.clipboard_read(), expected);
+            assert_eq!(config.clipboard_write(), Access::Allow);
         }
         let config = crate::config::parse("").unwrap();
-        assert_eq!(config.clipboard_write(), ClipboardWrite::Allow);
+        assert_eq!(config.clipboard_read(), Access::Ask);
+        assert_eq!(config.clipboard_write(), Access::Allow);
     }
 }

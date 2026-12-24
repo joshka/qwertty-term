@@ -317,7 +317,7 @@ fn real_tmux_panes_track_layout_across_split() {
             copied = session.take_clipboard();
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(copied, Some((b'c', "aGVsbG8=".to_string())));
+        assert_eq!(copied.map(|(_, text)| text).as_deref(), Some("hello"));
     }));
 
     cleanup(&sock);

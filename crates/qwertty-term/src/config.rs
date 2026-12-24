@@ -25,6 +25,8 @@ use std::{env, fs, path::PathBuf};
 
 use serde::Deserialize;
 
+use crate::osc52::Access;
+
 /// The config keys the app understands. Field names are the TOML keys directly
 /// (hyphenated, matching ghostty's own option-name convention).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -212,10 +214,19 @@ pub struct Config {
     /// separate and always work.
     #[serde(rename = "link-osc8")]
     pub link_osc8: bool,
-    /// Whether programs may write to the clipboard with OSC 52: `allow` (the default), `ask` or
-    /// `deny` (upstream `clipboard-write`). Read with [`Config::clipboard_write`].
+    /// Whether programs may read the clipboard: `ask` (the default), `allow` or `deny` (upstream
+    /// `clipboard-read`). Read with [`Config::clipboard_read`].
+    #[serde(rename = "clipboard-read")]
+    pub clipboard_read: Option<String>,
+    /// Whether programs may write to the clipboard: `allow` (the default), `ask` or `deny`
+    /// (upstream `clipboard-write`). Read with [`Config::clipboard_write`].
     #[serde(rename = "clipboard-write")]
     pub clipboard_write: Option<String>,
+    /// The most bytes that one Kitty clipboard (OSC 5522) write may have, or `unlimited` (upstream
+    /// `clipboard-write-limit-bytes`, default 64 MiB). Read with
+    /// [`Config::clipboard_write_limit_bytes`].
+    #[serde(rename = "clipboard-write-limit-bytes")]
+    pub clipboard_write_limit_bytes: Option<ByteLimit>,
     /// Require confirmation before pasting text that appears unsafe (contains a
     /// newline or a bracketed-paste end sequence) — the copy/paste-attack guard
     /// (upstream `clipboard-paste-protection`, `Config.zig:2372`, default true).
@@ -469,7 +480,9 @@ impl Default for Config {
             click_repeat_interval: 0,
             // All clipboard-hardening keys default on (upstream defaults).
             link_osc8: true,
+            clipboard_read: None,
             clipboard_write: None,
+            clipboard_write_limit_bytes: None,
             clipboard_paste_protection: true,
             clipboard_paste_bracketed_safe: true,
             clipboard_trim_trailing_spaces: true,
@@ -691,12 +704,29 @@ impl Config {
         std::time::Duration::from_secs_f64(self.notify_on_command_finish_after.max(0.0))
     }
 
+    /// The parsed `clipboard-read` setting.
+    pub fn clipboard_read(&self) -> Access {
+        self.clipboard_read
+            .as_deref()
+            .map_or(Access::Ask, Access::parse)
+    }
+
     /// The parsed `clipboard-write` setting.
-    pub fn clipboard_write(&self) -> crate::osc52::ClipboardWrite {
+    pub fn clipboard_write(&self) -> Access {
         self.clipboard_write
             .as_deref()
-            .map(crate::osc52::ClipboardWrite::parse)
-            .unwrap_or_default()
+            .map_or(Access::Allow, Access::parse)
+    }
+
+    /// The parsed `clipboard-write-limit-bytes` setting. `None` is unlimited.
+    pub fn clipboard_write_limit_bytes(&self) -> Option<usize> {
+        const DEFAULT: usize = 64 * 1024 * 1024;
+        match &self.clipboard_write_limit_bytes {
+            Some(ByteLimit::Bytes(bytes)) => Some(usize::try_from(*bytes).unwrap_or(usize::MAX)),
+            Some(ByteLimit::Named(name)) if name.trim() == "unlimited" => None,
+            // Don't take a misspelled `unlimited` for no limit.
+            Some(ByteLimit::Named(_)) | None => Some(DEFAULT),
+        }
     }
 
     /// The parsed `confirm-close-surface` mode (default `OnRunning`).
@@ -876,6 +906,14 @@ impl Config {
             .map(WindowTheme::parse)
             .unwrap_or_default()
     }
+}
+
+/// A size limit: a number of bytes, or `unlimited`.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum ByteLimit {
+    Bytes(u64),
+    Named(String),
 }
 
 /// The `[mouse-scroll-multiplier]` config table. Field defaults match
@@ -1242,9 +1280,13 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # underlined and don't open. URLs in the text itself still do.
 # link-osc8 = true
 
-# Whether programs may write to the clipboard (OSC 52): "allow", "ask" or "deny".
-# Programs can never read it.
+# Whether programs may read and write the clipboard (OSC 52 and the Kitty
+# clipboard protocol, OSC 5522): "allow", "ask" or "deny".
+# clipboard-read = "ask"
 # clipboard-write = "allow"
+# The most bytes one Kitty clipboard write may have (default 64 MiB), or
+# "unlimited". 0 refuses every write that isn't empty.
+# clipboard-write-limit-bytes = 67108864
 
 # Clipboard hardening (all default true): confirm before pasting unsafe
 # (multiline) text; trust bracketed pastes as safe; trim trailing whitespace
@@ -1780,6 +1822,23 @@ mod tests {
         // Below the 10×4 minimum clamps up.
         let tiny = parse("window-width = 3\nwindow-height = 1\n").unwrap();
         assert_eq!(tiny.initial_window_cells(), Some((10, 4)));
+    }
+
+    #[test]
+    fn parses_clipboard_write_limit() {
+        for (toml, expected) in [
+            ("", Some(64 * 1024 * 1024)),
+            ("clipboard-write-limit-bytes = 0", Some(0)),
+            ("clipboard-write-limit-bytes = 1024", Some(1024)),
+            ("clipboard-write-limit-bytes = \"unlimited\"", None),
+            (
+                "clipboard-write-limit-bytes = \"unlimitd\"",
+                Some(64 * 1024 * 1024),
+            ),
+        ] {
+            let config = parse(toml).unwrap();
+            assert_eq!(config.clipboard_write_limit_bytes(), expected, "{toml:?}");
+        }
     }
 
     #[test]
