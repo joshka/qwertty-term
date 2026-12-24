@@ -184,7 +184,15 @@ impl Engine {
     /// have (`None` is unlimited).
     pub fn set_clipboard_access(&mut self, access: ClipboardAccess, max_bytes: Option<usize>) {
         self.stream.handler.set_clipboard_queue(Some(access));
+        // The engine takes `None` for its own default.
+        let max_bytes = Some(max_bytes.unwrap_or(usize::MAX));
         self.stream.handler.set_clipboard_write_max_bytes(max_bytes);
+    }
+
+    /// The most bytes one Kitty clipboard write may have.
+    #[cfg(test)]
+    pub fn clipboard_write_max_bytes(&self) -> usize {
+        self.stream.handler.clipboard_write_max_bytes()
     }
 
     /// Take what programs asked of the clipboard since the last call.

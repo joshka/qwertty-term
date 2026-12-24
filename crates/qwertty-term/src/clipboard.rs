@@ -9,12 +9,13 @@
 
 use std::ffi::OsString;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use objc2::Message;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString};
 use objc2_foundation::{NSData, NSString, NSURL};
-use objc2_uniform_type_identifiers::UTType;
+use objc2_uniform_type_identifiers::{UTType, UTTypeText};
 
 use qwertty_term_vt::clipboard::is_text_mime;
 
@@ -26,13 +27,20 @@ pub fn pasteboard() -> Retained<NSPasteboard> {
     static PRIVATE_NAME: OnceLock<Option<String>> = OnceLock::new();
     let private = PRIVATE_NAME.get_or_init(|| {
         let names = std::env::vars_os().map(|(name, _)| name);
-        (cfg!(test) || is_smoke(names))
-            .then(|| NSPasteboard::pasteboardWithUniqueName().name().to_string())
+        (cfg!(test) || is_smoke(names)).then(private_name)
     });
     match private {
         Some(name) => NSPasteboard::pasteboardWithName(&NSString::from_str(name)),
         None => NSPasteboard::generalPasteboard(),
     }
+}
+
+/// A new name for a private pasteboard. The system's own unique names come from the time, so two
+/// processes can get the same one.
+fn private_name() -> String {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    format!("qwertty-term-private-{}-{count}", std::process::id())
 }
 
 /// Whether environment variables with these names start a smoke.
@@ -57,28 +65,35 @@ pub fn write(text: &str) -> bool {
     write_data(&pasteboard(), &[(TEXT, text.as_bytes())])
 }
 
-/// Replace the contents of `pasteboard` with these `(MIME type, data)` pairs. None clears it. If
-/// several pairs are the same type on the pasteboard, the first one counts, because that is the
-/// text a prompt shows. Returns whether the write succeeded.
+/// Replace the contents of `pasteboard` with the [`writable`] ones of these `(MIME type, data)`
+/// pairs. None clears it. Returns whether the write succeeded.
 pub fn write_data(pasteboard: &NSPasteboard, contents: &[(&str, &[u8])]) -> bool {
     pasteboard.clearContents();
-    let mut written = Vec::new();
-    contents.iter().fold(true, |ok, (mime, data)| {
-        let pasteboard_type = type_of(mime);
-        if written.contains(&pasteboard_type) {
-            return ok;
-        }
+    writable(contents).iter().fold(true, |ok, (mime, data)| {
         let data = NSData::with_bytes(data);
-        let set = pasteboard.setData_forType(Some(&data), &pasteboard_type);
-        written.push(pasteboard_type);
-        set && ok
+        type_of(mime).is_some_and(|t| pasteboard.setData_forType(Some(&data), &t)) && ok
     })
+}
+
+/// The pairs that [`write_data`] writes, so that a prompt shows these and no others. If several are
+/// the same type on the pasteboard, that is the first one.
+pub fn writable<'a>(contents: &[(&'a str, &'a [u8])]) -> Vec<(&'a str, &'a [u8])> {
+    let mut types = Vec::new();
+    let is_new = |(mime, _): &&(&str, &[u8])| {
+        type_of(mime).is_some_and(|t| {
+            let is_new = !types.contains(&t);
+            types.push(t);
+            is_new
+        })
+    };
+    contents.iter().filter(is_new).copied().collect()
 }
 
 /// The data for a MIME type, if `pasteboard` has it. Copied files are also text (their paths,
 /// escaped for a shell) and a `text/uri-list`.
 pub fn read_data(pasteboard: &NSPasteboard, mime: &str) -> Option<Vec<u8>> {
-    if is_text_mime(mime.as_bytes()) {
+    let pasteboard_type = type_of(mime)?;
+    if *pasteboard_type == *unsafe { NSPasteboardTypeString } {
         let items = pasteboard.pasteboardItems()?;
         let texts: Vec<String> = items
             .iter()
@@ -100,7 +115,7 @@ pub fn read_data(pasteboard: &NSPasteboard, mime: &str) -> Option<Vec<u8>> {
             .collect();
         return (!urls.is_empty()).then(|| urls.into_bytes());
     }
-    Some(pasteboard.dataForType(&type_of(mime))?.to_vec())
+    Some(pasteboard.dataForType(&pasteboard_type)?.to_vec())
 }
 
 /// The MIME types that `pasteboard` has. This doesn't read any data, because a program may see the
@@ -130,13 +145,62 @@ pub fn available_mimes(pasteboard: &NSPasteboard) -> Vec<String> {
     result
 }
 
-/// The pasteboard type for a MIME type.
-fn type_of(mime: &str) -> Retained<NSString> {
+/// Whether programs may use this name: a MIME type or one of the usual names for text. The
+/// pasteboard's own names, such as `public.utf8-plain-text`, would let a program use a type without
+/// the prompt knowing it.
+pub fn is_mime(name: &str) -> bool {
+    let is_token = |part: &str| {
+        let is_token_char = |c: char| c.is_ascii_alphanumeric() || "!#$&^_.+-".contains(c);
+        !part.is_empty() && part.chars().all(is_token_char)
+    };
+    let essence = name.split(';').next().unwrap_or_default().trim_end();
+    let mut parts = essence.split('/');
+    is_text_mime(name.as_bytes())
+        || (parts.next().is_some_and(is_token)
+            && parts.next().is_some_and(is_token)
+            && parts.next().is_none())
+}
+
+/// The pasteboard type for a MIME type, or `None` if the name [isn't one](is_mime).
+fn type_of(mime: &str) -> Option<Retained<NSString>> {
     if is_text_mime(mime.as_bytes()) {
-        return unsafe { NSPasteboardTypeString }.retain();
+        return Some(unsafe { NSPasteboardTypeString }.retain());
     }
-    let mime = NSString::from_str(mime);
-    UTType::typeWithMIMEType(&mime).map_or(mime, |t| t.identifier())
+    let name = is_mime(mime).then(|| NSString::from_str(mime))?;
+    Some(UTType::typeWithMIMEType(&name).map_or(name, |t| t.identifier()))
+}
+
+/// `data` as text, if apps would take this type for text.
+pub fn as_text(mime: &str, data: &[u8]) -> Option<String> {
+    let pasteboard_type = type_of(mime)?;
+    // SAFETY: this is an immutable constant of the framework.
+    let is_text = UTType::typeWithIdentifier(&pasteboard_type)
+        .is_some_and(|t| t.conformsToType(unsafe { UTTypeText }));
+    // Types that macOS doesn't know, such as `text/plain; charset=utf-8`.
+    let has_text_name = mime
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("text/"));
+    if !is_text && !has_text_name {
+        return None;
+    }
+    if !pasteboard_type.to_string().contains("utf16") {
+        return Some(String::from_utf8_lossy(data).into_owned());
+    }
+    let (data, is_big_endian) = match data {
+        [0xfe, 0xff, rest @ ..] => (rest, true),
+        [0xff, 0xfe, rest @ ..] => (rest, false),
+        _ => (data, false),
+    };
+    let units = data.chunks(2).map(|unit| match *unit {
+        [a, b] if is_big_endian => u16::from_be_bytes([a, b]),
+        [a, b] => u16::from_le_bytes([a, b]),
+        _ => 0xfffd,
+    });
+    Some(
+        char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
 }
 
 fn mime_of(pasteboard_type: &NSString) -> Option<String> {
@@ -173,7 +237,8 @@ pub(crate) struct PrivatePasteboard(Retained<NSPasteboard>);
 #[cfg(test)]
 impl PrivatePasteboard {
     pub(crate) fn new() -> Self {
-        Self(NSPasteboard::pasteboardWithUniqueName())
+        let name = NSString::from_str(&private_name());
+        Self(NSPasteboard::pasteboardWithName(&name))
     }
 
     pub(crate) fn retained(&self) -> Retained<NSPasteboard> {
@@ -250,6 +315,55 @@ mod tests {
         assert_eq!(read_data(&board, "text/plain"), None);
         assert!(write_data(&board, &[]));
         assert!(available_mimes(&board).is_empty());
+    }
+
+    #[test]
+    fn only_mime_types_are_names() {
+        for name in [
+            "text/plain",
+            "UTF8_STRING",
+            "image/svg+xml",
+            "text/plain; charset=utf-8",
+            "application/x-a.b",
+        ] {
+            assert!(is_mime(name), "{name}");
+        }
+        let board = PrivatePasteboard::new();
+        for name in [
+            "public.utf8-plain-text",
+            "NSStringPboardType",
+            "CorePasteboardFlavorType 0x54455854",
+            "a b/c",
+            "a/b/c",
+            "/",
+            "",
+        ] {
+            assert!(!is_mime(name), "{name}");
+            assert!(write_data(&board, &[(name, b"x"), ("text/html", b"y")]));
+            assert_eq!(read_text(&board), None, "{name}");
+            assert_eq!(read_data(&board, name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn finds_text_by_its_pasteboard_type() {
+        for mime in [
+            "text/plain",
+            "STRING",
+            "TEXT/PLAIN;charset=utf-8",
+            "Text/Html",
+            "text/x-unknown",
+            "application/json",
+        ] {
+            assert_eq!(as_text(mime, b"abc").as_deref(), Some("abc"), "{mime}");
+        }
+        for mime in ["image/png", "application/x-unknown", "public.html"] {
+            assert_eq!(as_text(mime, b"abc"), None, "{mime}");
+        }
+        for data in [b"a\0b\0", &b"\xff\xfea\0b\0"[..], b"\xfe\xff\0a\0b"] {
+            let text = as_text("text/plain;charset=utf-16", data);
+            assert_eq!(text.as_deref(), Some("ab"), "{data:?}");
+        }
     }
 
     #[test]

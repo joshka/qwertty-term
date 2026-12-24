@@ -32,6 +32,10 @@ use crate::osc52::Access;
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
+    /// Whether a file or a clipboard option couldn't be read, so that this lacks something the user
+    /// wrote. That may have been a `deny`, so programs don't get to use the clipboard unasked.
+    #[serde(skip)]
+    pub is_incomplete: bool,
     /// A ghostty theme name (or absolute path to a theme file), resolved via
     /// [`crate::theme::load_theme`] into the engine's startup palette + fg/bg/
     /// cursor/selection colors (see `crate::app::Controller::new`).
@@ -437,6 +441,7 @@ pub const DEFAULT_QUICK_TERMINAL_ANIMATION_DURATION: f64 = 0.2;
 impl Default for Config {
     fn default() -> Self {
         Config {
+            is_incomplete: false,
             theme: None,
             copy_on_select: false,
             font_size: None,
@@ -704,18 +709,23 @@ impl Config {
         std::time::Duration::from_secs_f64(self.notify_on_command_finish_after.max(0.0))
     }
 
-    /// The parsed `clipboard-read` setting.
+    /// The parsed `clipboard-read` setting. Never `allow` if the config [is
+    /// incomplete](Self::is_incomplete).
     pub fn clipboard_read(&self) -> Access {
-        self.clipboard_read
-            .as_deref()
-            .map_or(Access::Ask, Access::parse)
+        self.clipboard_access(self.clipboard_read.as_deref(), Access::Ask)
     }
 
-    /// The parsed `clipboard-write` setting.
+    /// The parsed `clipboard-write` setting. Never `allow` if the config [is
+    /// incomplete](Self::is_incomplete).
     pub fn clipboard_write(&self) -> Access {
-        self.clipboard_write
-            .as_deref()
-            .map_or(Access::Allow, Access::parse)
+        self.clipboard_access(self.clipboard_write.as_deref(), Access::Allow)
+    }
+
+    fn clipboard_access(&self, setting: Option<&str>, default: Access) -> Access {
+        match setting.map_or(default, Access::parse) {
+            Access::Allow if self.is_incomplete => Access::Ask,
+            access => access,
+        }
     }
 
     /// The parsed `clipboard-write-limit-bytes` setting. `None` is unlimited.
@@ -1429,16 +1439,26 @@ fn load_merged(overrides: &[String]) -> Config {
         create_default_config(primary);
     }
 
-    let mut merged = toml::Table::new();
-    for path in &existing {
-        load_file_into(&mut merged, path);
-    }
-    apply_cli_overrides(&mut merged, overrides);
+    merge_files(&existing, overrides)
+}
 
-    toml::Value::Table(merged).try_into().unwrap_or_else(|err| {
-        eprintln!("failed to load merged config: {err}");
-        Config::default()
-    })
+/// Load `files`, lowest priority first, and apply `overrides`.
+fn merge_files(files: &[PathBuf], overrides: &[String]) -> Config {
+    let mut merged = toml::Table::new();
+    let mut is_complete = true;
+    for path in files {
+        is_complete &= load_file_into(&mut merged, path);
+    }
+    is_complete &= apply_cli_overrides(&mut merged, overrides);
+
+    let config: Option<Config> = toml::Value::Table(merged)
+        .try_into()
+        .inspect_err(|err| eprintln!("failed to load merged config: {err}"))
+        .ok();
+    Config {
+        is_incomplete: !is_complete || config.is_none(),
+        ..config.unwrap_or_default()
+    }
 }
 
 /// Whether the user has put something at `path`, even if it can't be read, such as
@@ -1459,8 +1479,10 @@ fn is_present(path: &Path) -> bool {
 /// (missing is silently skipped), and a **cycle** (a file already loaded) is
 /// skipped with a warning. The merge is last-wins for scalars and **appends** for
 /// arrays (so `keybind` accumulates across files). Any per-file read/parse error
-/// is warned and skipped — a bad include never fails startup.
-fn load_file_into(merged: &mut toml::Table, root: &Path) {
+/// is warned and skipped — a bad include never fails startup. Returns whether
+/// everything was loaded.
+fn load_file_into(merged: &mut toml::Table, root: &Path) -> bool {
+    let mut is_complete = true;
     let mut queue: VecDeque<(PathBuf, bool)> = VecDeque::new();
     queue.push_back((root.to_path_buf(), false));
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -1477,6 +1499,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
             Err(err) => {
                 if !optional || is_present(&path) {
                     eprintln!("config-file: cannot read {}: {err}", path.display());
+                    is_complete = false;
                 }
                 continue;
             }
@@ -1485,6 +1508,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
             Ok(table) => table,
             Err(err) => {
                 eprintln!("failed to parse {}: {err}", path.display());
+                is_complete = false;
                 continue;
             }
         };
@@ -1501,17 +1525,14 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
         }
         merge_tables(merged, table);
     }
+    is_complete
 }
 
 /// Test-only thin wrapper: load a single file (plus includes) into a fresh
 /// [`Config`], bypassing the default-location search and CLI overrides.
 #[cfg(test)]
 fn load_from(root: &Path) -> Config {
-    let mut merged = toml::Table::new();
-    load_file_into(&mut merged, root);
-    toml::Value::Table(merged)
-        .try_into()
-        .unwrap_or_else(|_| Config::default())
+    merge_files(&[root.to_path_buf()], &[])
 }
 
 /// Keys whose value must be a *list* even from a single CLI flag, so a
@@ -1575,16 +1596,22 @@ fn parse_cli_override(arg: &str) -> Result<(&str, toml::Value), String> {
 /// (CLI beats files); repeatable keys ([`CLI_ARRAY_KEYS`]) append. Values are
 /// coerced by trying the raw text as a TOML literal (numbers/bools/quoted
 /// strings) and falling back to a bare string, so `--font-size=16` becomes an
-/// integer while `--theme=Nord` becomes a string.
-fn apply_cli_overrides(merged: &mut toml::Table, args: &[String]) {
+/// integer while `--theme=Nord` becomes a string. Returns whether all the
+/// clipboard options were applied.
+fn apply_cli_overrides(merged: &mut toml::Table, args: &[String]) -> bool {
+    let mut is_complete = true;
     for arg in args {
         match parse_cli_override(arg) {
             Ok((key, value)) => {
                 merge_tables(merged, toml::Table::from_iter([(key.to_string(), value)]));
             }
-            Err(problem) => eprintln!("{problem}"),
+            Err(problem) => {
+                eprintln!("{problem}");
+                is_complete &= !arg.contains("clipboard-");
+            }
         }
     }
+    is_complete
 }
 
 /// Coerce a raw CLI value string into a TOML scalar: parse it as a TOML literal
@@ -2463,6 +2490,59 @@ mod tests {
         assert_eq!(config.theme.as_deref(), Some("Override"));
         // …and `keybind` accumulates across both files.
         assert_eq!(config.keybind, vec!["a=text:x", "b=text:y"]);
+    }
+
+    #[test]
+    fn a_config_that_fails_to_load_allows_no_clipboard_use() {
+        // Several checkouts may run this at the same time.
+        let dir = scratch_dir(&format!("incomplete_{}", std::process::id()));
+        let load = |name: &str, contents: &str| {
+            let path = dir.join(name);
+            fs::write(&path, contents).unwrap();
+            path
+        };
+        let access = |config: &Config| (config.clipboard_read(), config.clipboard_write());
+
+        for bad in [
+            "clipboard-write = deny",
+            "clipboard-read = false",
+            "clipboard-write = [\"deny\"]",
+            "font-size = \"big\"",
+            "config-file = \"missing.toml\"",
+            "config-file = \"?broken.toml\"",
+        ] {
+            load("broken.toml", "clipboard-write = deny");
+            let config = load_from(&load("config.toml", bad));
+            assert!(config.is_incomplete, "{bad}");
+            assert_eq!(access(&config), (Access::Ask, Access::Ask), "{bad}");
+        }
+
+        // Another file may allow it, but the broken one may have denied it.
+        let allow = "clipboard-read = \"allow\"\nclipboard-write = \"allow\"";
+        let deny = "clipboard-read = \"deny\"\nclipboard-write = \"deny\"";
+        let broken = load("broken.toml", "clipboard-write = deny");
+        let good = [load("allow.toml", allow), load("deny.toml", deny)];
+        for (file, expected) in good.into_iter().zip([Access::Ask, Access::Deny]) {
+            for files in [[file.clone(), broken.clone()], [broken.clone(), file]] {
+                let config = merge_files(&files, &[]);
+                assert_eq!(access(&config), (expected, expected), "{files:?}");
+            }
+        }
+
+        // The same goes for a bad option on the command line, but not for one of another kind.
+        let with_option = |option: &str| merge_files(&[], &[option.to_string()]);
+        assert_eq!(
+            with_option("--clipboard-write=false").clipboard_write(),
+            Access::Ask
+        );
+        for good in ["--clipboard-write=allow", "--font-size=big"] {
+            let config = with_option(good);
+            assert!(!config.is_incomplete, "{good}");
+            assert_eq!(config.clipboard_write(), Access::Allow, "{good}");
+        }
+        let config = load_from(&load("config.toml", "config-file = \"?missing.toml\""));
+        assert!(!config.is_incomplete);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

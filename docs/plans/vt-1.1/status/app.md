@@ -41,10 +41,22 @@ decision. For now they can only copy with OSC 52.
 - The clipboard prompt names the tab. Upstream shows it as a sheet on the window instead. The
   program chooses the title, so it is shortened, quoted and cleaned. As upstream does, the prompt
   leaves out the program's own name.
-- A clipboard prompt counts as denied after 60 seconds, and after a denial the pane gets no new
-  prompt for 2 seconds. Upstream has neither. One prompt is open at a time for the whole app.
-- The prompt shows all the text in a write, and if a write has several plain texts, only the first
-  is used. Upstream shows one text.
+- If a pane other than the tab's focused one asks, the prompt says so and shows that pane's title.
+- A clipboard prompt counts as denied after 60 seconds. After a denial the pane gets no new prompt
+  for 2 seconds, and each further denial doubles that, up to an hour, until the user allows
+  something. All panes of a `tmux -CC` session count as one. Upstream has none of this. One prompt
+  is open at a time for the whole app.
+- A prompt can also open for a pane in the background. Upstream waits until the pane has focus.
+- The prompt shows exactly what will be written, with all its text. If several entries are the same
+  type on the pasteboard, only the first is written. Upstream shows one text.
+- The prompt writes out invisible characters in text as `\u{…}`. Upstream shows the text as it is.
+- A write that uses one of the pasteboard's own type names, such as `public.utf8-plain-text`, is
+  refused with `ENOSYS`, and a read of one finds nothing. Upstream accepts those names.
+- If the config has errors, a reload keeps the clipboard settings, and at startup nothing is allowed
+  without asking. Other settings still fall back to their defaults. Upstream skips only the bad line.
+- Images of more than 64 Mi pixels aren't shown in the prompt, only listed with their size.
+- `objc2-image-io` is a new dependency, from the family the app already uses. It reads an image's
+  size without decoding it and makes the small version for the prompt.
 - `unicode-properties` is a new direct dependency of the app (already in the lockfile), to clean the
   title.
 - `rustix` is a new direct dependency of the app, for this machine's name.

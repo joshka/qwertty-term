@@ -140,7 +140,18 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 block2 = "0.6"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "CFData",
+    "CFDictionary",
+    "CFNumber",
     "CFRunLoop",
+    "CFString",
 ] }
 # Tells visible characters from invisible ones in the clipboard prompt.
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+# Makes a small preview of an image for the clipboard prompt without decoding a huge one.
+objc2-image-io = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "objc2-core-graphics",
+    "CGImageProperties",
+    "CGImageSource",
+] }

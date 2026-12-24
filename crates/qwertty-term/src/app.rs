@@ -59,7 +59,7 @@ use objc2_foundation::{
 use objc2_quartz_core::CADisplayLink;
 use objc2_quartz_core::{CALayer, CATransaction};
 
-use crate::clipboard_prompt::{self, Action, Place};
+use crate::clipboard_prompt::{self, Action, Pane, Place};
 use crate::engine::Engine;
 use crate::font::{self, FontGrid};
 use crate::font_size::FontSize;
@@ -2145,8 +2145,30 @@ impl ControllerState {
             .filter(|windows| windows.count() > 1)
             .and_then(|windows| windows.iter().position(|window| window == tab.window))
             .map(|index| index + 1);
-        let title = tab.last_title.borrow().clone();
-        Some(Place::Tab { number, title })
+        Some(Place::Tab(number))
+    }
+
+    /// The pane that asks for the clipboard, as the prompt describes it.
+    fn clipboard_pane(&self, wanted: &ClipboardUse) -> Option<Pane> {
+        let tab = self.tabs.get(&wanted.tab)?;
+        let surface = tab.surfaces.get(&wanted.surface)?;
+        let own_title = match surface.display_source() {
+            // A tmux pane's terminal is part of the session.
+            Some(source) => self
+                .tabs
+                .get(&source.control_tab)
+                .and_then(|tab| tab.surfaces.get(&source.control_surface)?.tmux_session())
+                .and_then(|session| session.pane_terminal(wanted.surface)?.get_title())
+                .map(|title| String::from_utf8_lossy(title).into_owned()),
+            None => surface.engine().title(),
+        };
+        Some(Pane::new(
+            wanted.surface,
+            tab.tree.focused(),
+            &tab.last_title.borrow(),
+            own_title.as_deref(),
+            wanted.is_tmux(),
+        ))
     }
 }
 
@@ -4577,7 +4599,13 @@ impl Controller {
     /// size), cursor style, and window padding. Those take effect on restart or
     /// for new surfaces until wired.
     pub fn reload_config(&self) {
-        self.apply_config(&crate::config::load());
+        let config = crate::config::load();
+        if config.is_incomplete {
+            eprintln!(
+                "qwertty-term: the config has errors, so clipboard settings stay as they are"
+            );
+        }
+        self.apply_config(&config);
     }
 
     fn apply_config(&self, config: &crate::config::Config) {
@@ -6102,7 +6130,7 @@ impl Controller {
             let prompt = {
                 let state = &mut *self.0.borrow_mut();
                 let clipboard = &mut state.program_clipboard;
-                clipboard.tmux_copy(&state.tabs, tab, pane, text, now)
+                clipboard.tmux_copy(&state.tabs, tab, pane, control, text, now)
             };
             if let Some(id) = prompt {
                 self.open_clipboard_prompt(id);
@@ -6130,15 +6158,18 @@ impl Controller {
         if !self.keep_clipboard_prompt_open(id) {
             return;
         }
-        let (alert, mtm) = {
+        let alert = {
             let state = self.0.borrow();
-            let Some(wanted) = state.program_clipboard.prompt(id) else {
-                return;
-            };
-            let Some(place) = state.clipboard_place(wanted.tab) else {
-                return;
-            };
-            (clipboard_alert(state.mtm, wanted, &place), state.mtm)
+            state.program_clipboard.prompt(id).and_then(|wanted| {
+                let place = state.clipboard_place(wanted.tab)?;
+                let pane = state.clipboard_pane(wanted)?;
+                Some((clipboard_alert(state.mtm, wanted, place, &pane), state.mtm))
+            })
+        };
+        let Some((alert, mtm)) = alert else {
+            // An open prompt would keep all others from opening.
+            self.answer_clipboard_prompt(id, Answer::Deny);
+            return;
         };
 
         let controller = self.clone();
@@ -6169,16 +6200,14 @@ impl Controller {
         timer.invalidate();
         alert.window().orderOut(None);
 
-        let answer = if response == objc2_app_kit::NSAlertSecondButtonReturn {
-            // The checkbox is only shown if the answer can be remembered.
-            let remember = alert.showsSuppressionButton()
-                && alert
-                    .suppressionButton()
-                    .is_some_and(|b| b.state() == objc2_app_kit::NSControlStateValueOn);
-            Answer::Allow { remember }
-        } else {
-            Answer::Deny
-        };
+        let is_checked = alert
+            .suppressionButton()
+            .is_some_and(|b| b.state() == objc2_app_kit::NSControlStateValueOn);
+        let answer = clipboard_prompt::answer(response, alert.showsSuppressionButton(), is_checked);
+        self.answer_clipboard_prompt(id, answer);
+    }
+
+    fn answer_clipboard_prompt(&self, id: PromptId, answer: Answer) {
         let state = &mut *self.0.borrow_mut();
         let now = std::time::Instant::now();
         let clipboard = &mut state.program_clipboard;
@@ -13003,7 +13032,8 @@ fn resize_fail(msg: String) -> ! {
 fn clipboard_alert(
     mtm: MainThreadMarker,
     wanted: &ClipboardUse,
-    place: &Place,
+    place: Place,
+    pane: &Pane,
 ) -> Retained<objc2_app_kit::NSAlert> {
     let action = wanted.action();
     let contents = wanted.contents();
@@ -13013,25 +13043,31 @@ fn clipboard_alert(
         Action::Read => "Allow a program to read the clipboard?",
         Action::Write => "Allow a program to replace the clipboard?",
     }));
-    let message = clipboard_prompt::message(action, place, wanted.is_tmux());
+    let message = clipboard_prompt::message(action, place, pane);
     alert.setInformativeText(&NSString::from_str(&message));
-    // Only the user's own image is decoded here, not one that a program wants to write.
+    // A program can write an image and then ask to read it, so none of them is trusted.
     let image = match action {
         Action::Read => contents
             .iter()
             .filter(|(mime, _)| mime.starts_with("image/"))
-            .find_map(|(_, data)| {
-                let data = objc2_foundation::NSData::with_bytes(data);
-                objc2_app_kit::NSImage::initWithData(objc2_app_kit::NSImage::alloc(), &data)
+            .find_map(|(_, data)| clipboard_prompt::thumbnail(data))
+            .map(|image| {
+                // An empty size means the image's own.
+                let size = NSSize::new(0.0, 0.0);
+                objc2_app_kit::NSImage::initWithCGImage_size(
+                    objc2_app_kit::NSImage::alloc(),
+                    &image,
+                    size,
+                )
             }),
         Action::Write => None,
     };
     let preview = clipboard_prompt::preview(&contents);
     let view = clipboard_preview_view(mtm, &preview, image.as_deref());
     alert.setAccessoryView(Some(&view));
-    // Return presses the first button.
-    alert.addButtonWithTitle(&NSString::from_str("Deny"));
-    alert.addButtonWithTitle(&NSString::from_str("Allow"));
+    for title in clipboard_prompt::BUTTONS {
+        alert.addButtonWithTitle(&NSString::from_str(title));
+    }
     if wanted.can_remember() {
         alert.setShowsSuppressionButton(true);
         if let Some(button) = alert.suppressionButton() {
