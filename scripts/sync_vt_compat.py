@@ -27,6 +27,11 @@ CRATE = Path(__file__).resolve().parent.parent / "crates/qwertty-term-vt-compat"
 PATCHES = [
     ("src/lib.rs", "pub use libghostty_vt_sys as ffi;", "pub mod ffi;"),
     ("src/ffi/layouts.rs", "use crate::bindings::*;", "use crate::ffi::types::*;"),
+    (
+        "src/lib.rs",
+        "pub mod error;\n",
+        "pub mod error;\n#[cfg(feature = \"extra\")]\npub mod extra;\n",
+    ),
     # `Infallible` only coerces like `!` on toolchains newer than the one CI pins.
     ("src/error.rs", "        nope\n", "        match nope {}\n"),
     # Clippy 1.97 asks for this one.

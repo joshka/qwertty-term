@@ -10,36 +10,36 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
   (369 passed, 11 ignored by Betamax). `proof` is comparing frames on both engines.
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
-  render state. The only differences are options that are still missing and cells made of random bits.
-- 193 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
-  references, selections and selection gestures, search, formatter, SGR and OSC parsers, clipboard,
-  paste, key and mouse encoding, reports, styles, cells and `sys` hooks. The rest return `Error::Unsupported`.
+  render state. The only differences are options that are still missing and cells made of random
+  bits.
+- 195 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, page
+  compression, grid references, selections and selection gestures, search, formatter, SGR and OSC
+  parsers, clipboard, paste, key and mouse encoding, reports, styles, cells and `sys` hooks. The
+  rest return `Error::Unsupported`.
 - The formatter, parsers, selection gestures and search give the same output as the real library on
   random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions,
   1,500 clipboard and paste sessions).
-- 22 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same as
-  with the real library, apart from the random one-time password in a paste. The compression and
-  snapshot ones need the parts below.
+- 22 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same
+  as with the real library, apart from the random one-time password in a paste. The compression and
+  snapshot ones have not been rerun, or need the parts below.
+- The `extra` module, behind a Cargo feature that is off by default, has the features that 1.1.0 has
+  no API for: reading registered glyphs, OSC 99 notifications (approved by Josh) and tmux control
+  mode.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 170 pass. `conformance-pending.txt` gives the reason for each of
-  the other 18: 17 need the engine parts below, and one cannot pass by design.
+  real library passes all 188. Here 171 pass. `conformance-pending.txt` gives the reason for each of
+  the other 17: 16 need the engine parts below, and one cannot pass by design.
 
 ## Next
 
 This lane adds the libghostty-rs side of each remaining feature as soon as its engine part is on
 `vt-1.1`. The side for all of them is written.
 
-| Feature                                | Engine lane    | Functions here                  | Tests waiting |
-| -------------------------------------- | -------------- | ------------------------------- | ------------- |
-| Restoring snapshots, and continuations | snapshot       | 14                              | 15            |
-| Page compression                       | memory         | 2, and `compress_history`       | 1             |
-| Glyph protocol                         | graphics       | one option                      | 1             |
-| Drag and drop, tmux control mode       | stream, output | none: 1.1.0 has no API for them | 0             |
+| Feature                                | Engine lane | Functions here                | Tests waiting |
+| -------------------------------------- | ----------- | ----------------------------- | ------------- |
+| Restoring snapshots, and continuations | snapshot    | 14                            | 16            |
+| Drag and drop                          | stream      | none: 1.1.0 has no API for it | 0             |
 
-libghostty 1.1.0 has no function that reads registered glyphs, and none for drag and drop or tmux
-control mode. libghostty-rs has none either. For Betamax to use those three, this crate needs
-additions of its own. The plan is a separate module behind a Cargo feature that is off by default, so
-the normal API stays the same as libghostty-rs.
+Drag and drop goes into the `extra` module.
 
 ## Changes Betamax needs
 
@@ -49,7 +49,8 @@ the same source passes Betamax's tests on the real 1.1.0 library. They are in lo
 
 - Callbacks are traits on one value. Replace `on_pty_write`, `on_size`, `on_device_attributes`,
   `on_color_scheme`, `on_render_hold` and `on_title_changed` closures with a struct that implements
-  `OnPtyWrite` and so on, then call `register_effects(value)?.with_on_pty_write()?` and the rest once.
+  `OnPtyWrite` and so on, then call `register_effects(value)?.with_on_pty_write()?` and the rest
+  once.
 - Title capture was installed later than the other callbacks. Registering again would replace them
   all, so it is always registered and has an `enabled` flag.
 - `Terminal<'static, 'static>` has one lifetime: `Terminal<'_>`.
@@ -65,28 +66,45 @@ After that, switching engines is one line:
 None of this is needed to switch engines, and nothing in Betamax has been changed for it. The file
 names are in `crates/betamax-core/src`.
 
-- **Paste.** `Paste` in a tape writes the text straight to the program (`runner/mod.rs`, two places).
-  Add a `paste` method to `TerminalSession` that calls `Terminal::paste`. The bytes come back through
-  the existing `on_pty_write` reply. Programs that turn on bracketed paste would then get it, and
-  other programs get newlines as carriage returns. Text that could run commands is refused unless
-  `with_allow_unsafe(true)` is set, which a tape probably wants. This changes what existing tapes send.
+- **Paste.** `Paste` in a tape writes the text straight to the program (`runner/mod.rs`, two
+  places). Add a `paste` method to `TerminalSession` that calls `Terminal::paste`. The bytes come
+  back through the existing `on_pty_write` reply. Programs that turn on bracketed paste would then
+  get it, and other programs get newlines as carriage returns. Text that could run commands is
+  refused unless `with_allow_unsafe(true)` is set, which a tape probably wants. This changes what
+  existing tapes send.
 - **Clipboard.** Implement `OnClipboardWrite` and `OnClipboardRead` on `SessionEffects`
   (`ghostty/engine.rs`), and move the tape's clipboard from a local variable in `runner/mod.rs` to
-  where they can reach it. A program's copy could then be pasted or checked by the tape, and a program
-  could read what the tape copied. Decide whether reads are allowed by default. Installing the read
-  callback also turns on paste events for programs that ask for them.
-- **Snapshots.** A new way to open `GhosttySession` from a saved terminal, and a command or option to
-  save one. Call `set_continuation_max_bytes` before the first write, or saving in the middle of a
-  sequence fails. Callbacks, theme and limits must be set again after restoring. The state of
+  where they can reach it. A program's copy could then be pasted or checked by the tape, and a
+  program could read what the tape copied. Decide whether reads are allowed by default. Installing
+  the read callback also turns on paste events for programs that ask for them.
+- **Snapshots.** A new way to open `GhosttySession` from a saved terminal, and a command or option
+  to save one. Call `set_continuation_max_bytes` before the first write, or saving in the middle of
+  a sequence fails. Callbacks, theme and limits must be set again after restoring. The state of
   `InlineImages` (Sixel and iTerm2 images) is Betamax's own and is not in the snapshot.
 - **Page compression.** Call `Terminal::compress(CompressionMode::Incremental)` when a recording is
-  idle, until it stops returning `Pending`. Betamax keeps at most 10,000 rows, so expect little gain.
-- **Glyph protocol.** `enable_glyph_protocol(true)` is one line, but do not add only that: programs
-  would be told that their glyphs are supported, and Betamax would draw the font's own. It first needs
-  the addition above to read the outlines, and `ghostty/renderer.rs` has to draw them.
-- **Drag and drop.** Needs the addition above, and tape commands to drop text or files on a program.
-- **tmux control mode.** Needs the addition above, and a way to draw several panes. Recording tmux in
-  its normal mode already works and needs none of this.
+  idle, until it stops returning `Pending`. Betamax keeps at most 10,000 rows, so expect little
+  gain.
+
+These need the crate's `extra` feature. A build that uses it cannot switch back to libghostty-rs. The
+events are taken after each write instead of arriving in callbacks.
+
+- **Glyph protocol.** Do not call only `enable_glyph_protocol(true)`: programs would be told that
+  their glyphs are supported, and Betamax would draw the font's own. `ghostty/renderer.rs` also has
+  to look up private use codepoints with `Terminal::registered_glyph`, draw the outline it returns,
+  and draw every row again when `glyph_generation` changes.
+- **Notifications.** Call `enable_kitty_notifications(true)` and take the sequences after each
+  write. Betamax has to join the parts of a notification, decode base64 and answer the program.
+- **tmux control mode.** Call `enable_tmux(true)`, pass what `take_tmux_notifications` returns to a
+  `tmux::Viewer`, and write the viewer's commands to the program. `pane_rects` gives the place of
+  each pane, and `lend_pane` a terminal to draw it with. Recording tmux in its normal mode already
+  works and needs none of this.
+- **Drag and drop.** Not here yet. It also needs tape commands to drop text or files on a program.
+
+## Open differences
+
+- **Pages hold slightly fewer rows than in 1.1.0** (214 instead of 216 for 41 columns), and the memory
+  usage counts fewer virtual bytes. So a full scrollback keeps a few rows more or less than in 1.1.0.
+  Compressing pages does not change this. It is with the `memory` lane.
 
 ## Blocking
 
@@ -116,17 +134,29 @@ Nothing outside this effort.
     freeing the gesture releases its reference in the terminal.
   - Gesture events and `set_selection` reject references that are not on the terminal's active
     screen, with "invalid value".
-- **Parser limits cannot be set from inside a callback.** The write that made the callback is using
-  the parser, so this returns "invalid value". Only the C-style functions can get here.
+- **Parser limits and the glyph protocol cannot be set from inside a callback.** The write that made
+  the callback is using the parser, so this returns "invalid value". Only the C-style functions can
+  get here.
 - **The Kitty graphics handle is the terminal's handle**, and the images are looked up on each use.
   A pointer to the images would not stay valid under Rust's aliasing rules.
 - **The functions export no symbols**, so a program can link this crate and the real library
   together and compare them.
+- **The `extra` module** is this crate's own API. libghostty 1.1.0 and libghostty-rs have none for
+  these features, so there is nothing to match. Events wait in a list instead of arriving in
+  callbacks, because that needs no change to the copied callback code and no new `unsafe` callbacks.
+  A program that turns a feature on and never takes its events lets the list grow.
+- **`lend_pane` puts a tmux pane's terminal in a handle for the length of one call**, so that the
+  render state and every other reading function work on it. Whatever still refers to the pane at the
+  end is released first. The pane goes back even if the caller panics. It is lent read-only, so it
+  can't be searched.
+- **The engine has two callbacks that 1.1.0 lacks**, for OSC 99 and tmux. The one for tmux is needed
+  because the engine only queues tmux messages for programs without callbacks. Both are off by
+  default.
 - **Custom allocators** are used only for buffers the caller frees with them, and for the text of a
   paste, so that an allocator's limit still makes a large paste fail. The engine always uses the
   global allocator.
-- **libghostty-rs's tests are off in `cargo test`** until they pass, because most need functions that
-  are missing. The conformance script runs them.
+- **libghostty-rs's tests are off in `cargo test`** until they pass, because most need functions
+  that are missing. The conformance script runs them.
 - **Win32 key input is not supported**, because `qwertty-term-input` does not have it. Turning it on
   returns an error.
 - **Image and row iterators copy their placements** when they are filled. The C library hands out
@@ -145,11 +175,9 @@ Nothing outside this effort.
 - **Formatted output with the working directory has a NUL before the string terminator**, because
   1.1.0 prints the terminator of its stored string. It looks like a bug there. We match it, and
   parsers ignore the byte. `terminal_vt_pwd` now expects it.
-- **`invalid_utf8_title_is_ignored` moved from the OSC parser to the stream.** The parser reports such
-  a title, as in 1.1.0, and the stream ignores it.
+- **`invalid_utf8_title_is_ignored` moved from the OSC parser to the stream.** The parser reports
+  such a title, as in 1.1.0, and the stream ignores it.
 - **`ghostty_type_json` stays unsupported.** It describes the C headers to callers that cannot read
   them, such as WebAssembly hosts. The Rust API has no way to call it.
 - **`image_iterator_allocation_failure_is_reported` cannot pass by design.** It expects the
   iterator to come from the caller's allocator. See "Custom allocators".
-- **Memory usage counts every page as resident**, because the engine does not compress pages, and it
-  leaves out idle pooled pages.

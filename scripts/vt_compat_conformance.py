@@ -41,7 +41,7 @@ def write_manifest() -> None:
 def main() -> int:
     write_manifest()
     out = subprocess.run(
-        ["cargo", "test", "--offline", "--features", "log,png,tracing", "--no-fail-fast"],
+        ["cargo", "test", "--offline", "--features", "extra,log,png,tracing", "--no-fail-fast"],
         cwd=WORK,
         env=os.environ | {"CARGO_TARGET_DIR": str(ROOT / "target")},
         stdout=subprocess.PIPE,

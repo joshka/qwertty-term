@@ -122,6 +122,8 @@ pub mod build_info;
 pub mod color;
 pub mod effect;
 pub mod error;
+#[cfg(feature = "extra")]
+pub mod extra;
 pub mod fmt;
 pub mod focus;
 pub mod grid_ref;

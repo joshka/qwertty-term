@@ -48,6 +48,8 @@ pub(super) struct Wrapper {
     pub(super) searches: RefCell<HashSet<*mut SearchState>>,
     /// Selection gestures, likewise.
     pub(super) gestures: RefCell<HashSet<*mut GestureState>>,
+    #[cfg(feature = "extra")]
+    pub(super) extras: super::extra::Extras,
 }
 
 impl Drop for Wrapper {
@@ -68,6 +70,32 @@ impl Drop for Wrapper {
 }
 
 impl Wrapper {
+    /// Exchange the engine's terminal with `other`.
+    ///
+    /// Everything that tracks a place in the current one is released and detached first.
+    ///
+    /// # Safety
+    ///
+    /// Nothing else may be using the terminal.
+    #[cfg(feature = "extra")]
+    pub(super) unsafe fn swap(&self, other: &mut EngineTerminal) {
+        // SAFETY: Each of these removes itself from its set before it is freed. The rest is upheld
+        // by the caller.
+        unsafe {
+            for tracked in self.tracked.take() {
+                (*tracked).untrack();
+                Tracked::detach(tracked);
+            }
+            for search in self.searches.take() {
+                SearchState::release(search);
+            }
+            for gesture in self.gestures.take() {
+                GestureState::release(gesture);
+            }
+            core::mem::swap(&mut self.handler().terminal, other);
+        }
+    }
+
     fn new(terminal: EngineTerminal, allocator: *const Allocator) -> Self {
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
@@ -77,6 +105,8 @@ impl Wrapper {
             tracked: RefCell::default(),
             searches: RefCell::default(),
             gestures: RefCell::default(),
+            #[cfg(feature = "extra")]
+            extras: super::extra::Extras::default(),
         }
     }
 
@@ -372,7 +402,8 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     if unsafe { w.callbacks.set(option, value) } {
         return Result::SUCCESS;
     }
-    if let O::UNKNOWN_MAX_BYTES | O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option
+    if let O::UNKNOWN_MAX_BYTES | O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY | O::GLYPH_PROTOCOL =
+        option
         && !w.active.get().is_null()
     {
         // These belong to the parser, which the write that made this callback is using.
@@ -388,14 +419,9 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         return Result::SUCCESS;
     }
     if option == O::GLYPH_PROTOCOL {
-        // SAFETY: This option points to a `bool`.
-        let on = unsafe { setting(value) }.unwrap_or(false);
-        // The engine does not have the protocol, so it is always off.
-        return if on {
-            Result::UNSUPPORTED
-        } else {
-            Result::SUCCESS
-        };
+        // SAFETY: This option points to a `bool`. The rest is as above.
+        unsafe { (*w.stream.get()).set_glyph_protocol(setting(value).unwrap_or(false)) };
+        return Result::SUCCESS;
     }
     if let O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option {
         // SAFETY: As above.

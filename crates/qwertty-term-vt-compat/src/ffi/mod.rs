@@ -21,6 +21,8 @@
 mod basic;
 mod clipboard;
 mod effects;
+#[cfg(feature = "extra")]
+pub(crate) mod extra;
 mod formatter;
 mod gesture;
 mod grid;

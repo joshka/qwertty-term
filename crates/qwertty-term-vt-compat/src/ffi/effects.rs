@@ -167,6 +167,14 @@ impl Effects for Bridge {
                 .clipboard_write
                 .get()
                 .is_some(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::Tmux => unsafe { &*self.0 }.extras.tmux.get(),
+            // SAFETY: As in `Bridge::call`.
+            #[cfg(feature = "extra")]
+            EffectKind::KittyNotification => unsafe { &*self.0 }.extras.notifications.get(),
+            #[cfg(not(feature = "extra"))]
+            EffectKind::Tmux | EffectKind::KittyNotification => false,
             EffectKind::Drop | EffectKind::Drag => false,
             _ => true,
         }
@@ -178,6 +186,28 @@ impl Effects for Bridge {
             |c| &c.write_pty,
             |f, t, u| unsafe { f(t, u, bytes.as_ptr(), bytes.len()) },
         );
+    }
+
+    #[cfg(feature = "extra")]
+    fn kitty_notification(
+        &mut self,
+        _ctx: &mut TerminalHandler,
+        notification: &qwertty_term_vt::osc::KittyDesktopNotification,
+    ) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.notification_events };
+        events.borrow_mut().push(notification.clone());
+    }
+
+    #[cfg(feature = "extra")]
+    fn tmux(
+        &mut self,
+        _ctx: &mut TerminalHandler,
+        notification: &qwertty_term_vt::tmux::Notification,
+    ) {
+        // SAFETY: As in `Bridge::call`.
+        let events = unsafe { &(*self.0).extras.tmux_events };
+        events.borrow_mut().push(notification.clone());
     }
 
     fn clipboard_write(

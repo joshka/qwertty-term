@@ -17,12 +17,7 @@ snapshot::tests::ready_retains_continuation_before_history_is_restored
 snapshot::tests::truncated_snapshot_is_invalid_value
 snapshot::tests::zero_limit_leaves_tracking_disabled
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
-
-# Needs snapshots, as above, and page compression, which the engine does not have either.
 snapshot::tests::decode_compresses_history_when_enabled
-
-# The engine does not have the glyph protocol.
-terminal::tests::glyph_protocol_enabled_setting_updates
 
 # By design: objects do not come from the caller's allocator. See "Custom allocators" in
 # docs/plans/vt-1.1/status/api.md.

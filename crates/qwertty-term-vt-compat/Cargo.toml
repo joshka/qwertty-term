@@ -18,6 +18,10 @@ test = false
 doctest = false
 
 [[test]]
+name = "extra"
+required-features = ["extra"]
+
+[[test]]
 name = "png_decoder_panic"
 test = false
 
@@ -33,6 +37,8 @@ test = false
 default = ["kitty-graphics"]
 allocator_api = ["dep:rustversion"]
 kitty-graphics = []
+# Engine features that libghostty has no API for. See `src/extra.rs`.
+extra = []
 png = ["dep:png"]
 log = ["dep:log"]
 tracing = ["dep:tracing"]
