@@ -180,6 +180,16 @@ where
     /// Compute the layout for a desired table capacity. Port of `Layout.init`,
     /// T-aware (item alignment known).
     pub fn layout(cap: usize) -> SetLayout {
+        Self::layout_for::<T>(cap)
+    }
+
+    /// Reserve the upstream item footprint when the native value fits into
+    /// a smaller slot. Actual accesses still use a contiguous array of T items.
+    pub(super) fn layout_for<Stored>(cap: usize) -> SetLayout {
+        const {
+            assert!(size_of::<Item<T, Id>>() <= size_of::<Item<Stored, Id>>());
+            assert!(align_of::<Item<T, Id>>() <= align_of::<Item<Stored, Id>>());
+        }
         assert!(cap <= Id::MAX.to_usize() + 1);
 
         if cap == 0 {
@@ -199,8 +209,8 @@ where
 
         let table_start = 0;
         let table_end = table_start + table_cap * size_of::<Id>();
-        let items_start = align_forward(table_end, align_of::<Item<T, Id>>());
-        let items_end = items_start + items_cap * size_of::<Item<T, Id>>();
+        let items_start = align_forward(table_end, align_of::<Item<Stored, Id>>());
+        let items_end = items_start + items_cap * size_of::<Item<Stored, Id>>();
         let total_size = items_end;
 
         SetLayout {
