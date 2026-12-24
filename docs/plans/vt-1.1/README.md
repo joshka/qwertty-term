@@ -127,14 +127,21 @@ jj new
 scripts/land-vt-1.1.sh
 ```
 
-Before landing, run the full gate from `docs/threads/README.md`, with clippy on the toolchain CI pins
-(`cargo +1.97.0 clippy`), because newer ones report extra lints. The script rebases onto the
-latest `vt-1.1`, re-checks the result and pushes. Land small and often, at least after each
+Before landing, run on your own changes: `cargo fmt --all -- --check`, `cargo +1.97.0 clippy` and
+tests for each crate you changed, the vt release and `slow_runtime_safety` lanes if you changed the
+engine, and `cargo test -p vt-diff --features reference`. Clippy uses the toolchain CI pins because
+newer ones report extra lints. The script then rebases onto the latest `vt-1.1`, checks that the whole
+workspace builds, re-tests the engine and pushes.
+
+The coordinator runs the full gate from `docs/threads/README.md` on the combined branch, and always
+before it goes to `main`. That includes the speed floors in `qwertty-term-termio`, which fail on a
+busy machine and are measured on a quiet one. A lane is not blocked by them unless it changed that
+crate or the path they measure. Land small and often, at least after each
 subsystem, because the other lanes build on it. The coordinator moves `vt-1.1` to `main`, after
 running the tests on this Mac. Lanes do not merge to `main`, and nobody publishes a crate.
 
-The machine is shared by every lane. Use `-p <crate>` while you iterate, run the workspace-wide
-gate only before landing, and do not run benchmarks while other lanes are building; ask `proof`.
+The machine is shared by every lane. Use `-p <crate>`, set
+`CARGO_BUILD_JOBS=3`, leave workspace-wide test runs to the coordinator, and do not run benchmarks while other lanes are building; ask `proof`.
 
 Work written by Codex needs one review by Claude Opus before each landing, against the Zig file and
 not only the diff. Ask for it with `delegate_task`. Claude's work needs a review only where it adds

@@ -2,7 +2,7 @@
 # Land the current jj workspace's changes on the shared `vt-1.1` integration branch.
 #
 # Run it from your own work/<name> checkout with your change(s) described and @ empty on top.
-# Run the full gate first (docs/plans/vt-1.1/README.md); this rebases onto whatever landed since,
+# Run the lane checks first (docs/plans/vt-1.1/README.md); this rebases onto whatever landed since,
 # re-checks the combination, and pushes. One landing runs at a time; others wait their turn.
 set -euo pipefail
 
