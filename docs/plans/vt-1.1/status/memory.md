@@ -10,7 +10,7 @@ The new reuse path rebuilds the requested layout. The original stale-width test 
 
 ## Compression and history import
 
-History import landed in `1e7cb66372cc`. Compression follows in `qrynkkxt`.
+History import landed in `1e7cb66372cc` and compression in `8c2cc9f21657`.
 `PageList::from_pages` installs decoded pages oldest first. `prepend_history` enforces
 both budgets. `Terminal::compress` operates on primary history and `compression_activity`
 reports the scheduling token. The API lane owns the C entry points. Snapshot owns capture
@@ -35,6 +35,20 @@ through `Node::preserved_page`, which also lets search leave compressed history 
   remap failure path, erase activity and a second decode on wrapped search. Sent the snapshot
   and compatibility findings to those owners. Four search tests exercise cold matches and
   prepended pages, including delivery to a completed terminal search one page at a time.
+
+## Scrollback retention follow-up
+
+The standard style set now budgets 104 packed items at 32 bytes each. Rust's 28-byte
+items previously left 416 extra bytes for rows. At 41 columns this moved eviction by one
+row per page. Native macOS arm64 matched all 432 row counts in the API retention probe
+(12 sizes, six workloads, six checkpoints). The pool reserves untouched mappings and
+accounts for them on reset, clone and import. Erase and prune mark activity once each.
+
+With the API compression wrapper from `tuuqqswu`, all 840 randomized steps agreed on
+rows, page counts, virtual bytes, compressed page counts, activity, result and drain steps.
+Snapshot encoding was stubbed in this replay. Encoded lengths and derived resident bytes
+can differ because native field layouts differ. See `production_page_row_counts_match_reference`,
+`virtual_bytes_follow_builder_clone_and_reset` and `erase_and_prune_mark_activity_once_per_operation`.
 
 ## Verification and remaining work
 
