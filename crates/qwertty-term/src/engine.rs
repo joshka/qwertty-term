@@ -31,6 +31,10 @@ pub struct Engine {
     cell_size: Option<CellSize>,
     /// When the clock for Kitty animations started.
     animation_clock: Instant,
+    /// The last OSC 7 value seen, so [`Engine::write`] can tell when it changes.
+    reported_pwd: Vec<u8>,
+    /// The last local directory reported. A report from another host leaves it alone.
+    local_pwd: Option<String>,
 }
 
 // SAFETY (M2 chunk E, `docs/analysis/termio-hub.md` §3.3): `qwertty-term-vt`'s
@@ -132,6 +136,8 @@ impl Engine {
             stream: Stream::new(handler),
             cell_size: None,
             animation_clock: Instant::now(),
+            reported_pwd: Vec::new(),
+            local_pwd: None,
         }
     }
 
@@ -146,6 +152,21 @@ impl Engine {
     /// Feed PTY output bytes into the parser/terminal.
     pub fn write(&mut self, bytes: &[u8]) {
         self.stream.feed(bytes);
+        self.update_pwd();
+    }
+
+    fn update_pwd(&mut self) {
+        let reported = self.terminal().get_pwd().unwrap_or_default();
+        if reported == self.reported_pwd {
+            return;
+        }
+        let reported = reported.to_vec();
+        if reported.is_empty() {
+            self.local_pwd = None;
+        } else if let Some(path) = pwd_path_from_osc7(&reported, &local_hostname()) {
+            self.local_pwd = Some(path);
+        }
+        self.reported_pwd = reported;
     }
 
     /// Drain any reply bytes (DSR/DA/CPR/DECRQSS/…) queued in response to fed
@@ -687,14 +708,10 @@ impl Engine {
         })
     }
 
-    /// The OSC 7 working directory as a filesystem path, if the running shell
-    /// has reported one. The stored value is a `file://host/path` URL (or a bare
-    /// path); [`pwd_path_from_osc7`] extracts the local path. Used to spawn a new
-    /// tab's shell in the current tab's directory.
+    /// The working directory that the shell last reported for this machine (OSC 7), if any. Used to
+    /// start a new tab, split or restored session in the same directory.
     pub fn pwd(&self) -> Option<String> {
-        let raw = self.terminal().get_pwd()?;
-        let s = std::str::from_utf8(raw).ok()?;
-        pwd_path_from_osc7(s)
+        self.local_pwd.clone()
     }
 
     // -- input-affecting modes ------------------------------------------------
@@ -776,27 +793,61 @@ impl Engine {
     }
 }
 
-/// Extract the local filesystem path from an OSC 7 value. OSC 7 carries a
-/// `file://<host>/<path>` URL; we take the path component (everything from the
-/// first `/` after the authority). A bare path (no scheme) is returned as-is.
-/// Returns `None` for an empty result. Percent-decoding is handled minimally
-/// (only `%20` → space, the common case) — full RFC 3986 decoding is deferred.
-pub fn pwd_path_from_osc7(value: &str) -> Option<String> {
-    let path = if let Some(rest) = value.strip_prefix("file://") {
-        // rest = "<host>/<path>"; the path starts at the first '/'.
-        match rest.find('/') {
-            Some(i) => &rest[i..],
-            None => rest,
-        }
-    } else {
-        value
-    };
-    let decoded = path.replace("%20", " ");
-    if decoded.is_empty() {
-        None
-    } else {
-        Some(decoded)
+/// The local path in an OSC 7 value, or `None` if it isn't one or names a host other than
+/// `local_host`. Any program can send OSC 7, including one at the other end of an ssh session.
+///
+/// Like upstream's `reportPwd` (`termio/stream_handler.zig:1551`), this takes `file://`, with
+/// percent-escapes, and `kitty-shell-cwd://`, with the path as it is. It also takes `file:///path`
+/// and a bare absolute path, which upstream refuses.
+pub fn pwd_path_from_osc7(value: &[u8], local_host: &[u8]) -> Option<String> {
+    if value.starts_with(b"/") {
+        return String::from_utf8(value.to_vec()).ok();
     }
+    let (rest, encoded) = if let Some(rest) = value.strip_prefix(b"kitty-shell-cwd://") {
+        (rest, false)
+    } else {
+        (value.strip_prefix(b"file://")?, true)
+    };
+    let (host, path) = rest.split_at(rest.iter().position(|&b| b == b'/')?);
+    let host = percent_decode(host);
+    if !(host.is_empty() || host == b"localhost" || host == local_host) {
+        return None;
+    }
+    let path = if encoded {
+        // A query or fragment isn't part of the path.
+        let end = path.iter().position(|b| matches!(b, b'?' | b'#'));
+        percent_decode(&path[..end.unwrap_or(path.len())])
+    } else {
+        path.to_vec()
+    };
+    String::from_utf8(path).ok()
+}
+
+/// Decode `%XX` escapes. Anything that isn't a valid escape stays as it is.
+fn percent_decode(bytes: &[u8]) -> Vec<u8> {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if let [b'%', hi, lo, ..] = bytes[i..]
+            && let (Some(hi), Some(lo)) = (hex(hi), hex(lo))
+        {
+            out.push(hi << 4 | lo);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// This machine's name, as `gethostname` returns it. Shells put the same name in OSC 7.
+fn local_hostname() -> Vec<u8> {
+    #[cfg(unix)]
+    return rustix::system::uname().nodename().to_bytes().to_vec();
+    #[cfg(not(unix))]
+    Vec::new()
 }
 
 /// Clamp a requested dimension into the engine's supported `u16` range (at least
@@ -942,23 +993,47 @@ mod tests {
 
     #[test]
     fn osc7_path_extraction() {
-        assert_eq!(
-            pwd_path_from_osc7("file://host/Users/me").as_deref(),
-            Some("/Users/me")
-        );
-        assert_eq!(
-            pwd_path_from_osc7("file:///Users/me").as_deref(),
-            Some("/Users/me")
-        );
-        assert_eq!(
-            pwd_path_from_osc7("file://host/a/b%20c").as_deref(),
-            Some("/a/b c")
-        );
-        assert_eq!(
-            pwd_path_from_osc7("/bare/path").as_deref(),
-            Some("/bare/path")
-        );
-        assert_eq!(pwd_path_from_osc7(""), None);
+        let path = |value: &str| pwd_path_from_osc7(value.as_bytes(), b"my host");
+        for (value, expected) in [
+            ("file:///Users/me", Some("/Users/me")),
+            ("file://localhost/Users/me", Some("/Users/me")),
+            ("file://my%20host/a/b%20c", Some("/a/b c")),
+            (
+                "file://localhost/caf%C3%A9/100%25/%23%3f",
+                Some("/café/100%/#?"),
+            ),
+            ("file://localhost/50%/%zz", Some("/50%/%zz")),
+            ("file://localhost/a?query", Some("/a")),
+            ("kitty-shell-cwd://my host/a b", Some("/a b")),
+            // The path isn't encoded, so nothing in it is special.
+            ("kitty-shell-cwd://my host/a%20b?c#d", Some("/a%20b?c#d")),
+            ("/bare/path", Some("/bare/path")),
+            ("file://elsewhere/tmp", None),
+            ("kitty-shell-cwd://elsewhere/tmp", None),
+            ("https://localhost/tmp", None),
+            ("file://localhost", None),
+            ("relative", None),
+            ("", None),
+        ] {
+            assert_eq!(path(value).as_deref(), expected, "{value}");
+        }
+        assert_eq!(pwd_path_from_osc7(b"file://localhost/%ff", b""), None);
+    }
+
+    #[test]
+    fn pwd_accepts_this_host_and_keeps_the_last_local_directory() {
+        let mut engine = Engine::new(80, 24);
+        let host = String::from_utf8(local_hostname()).unwrap();
+        assert!(!host.is_empty());
+        engine.write(format!("\x1b]7;kitty-shell-cwd://{host}/a b\x07").as_bytes());
+        assert_eq!(engine.pwd().as_deref(), Some("/a b"));
+
+        // As in an ssh session.
+        engine.write(b"\x1b]7;file://elsewhere.example/tmp\x07");
+        assert_eq!(engine.pwd().as_deref(), Some("/a b"));
+
+        engine.write(b"\x1b]7;\x07");
+        assert_eq!(engine.pwd(), None);
     }
 
     #[test]
