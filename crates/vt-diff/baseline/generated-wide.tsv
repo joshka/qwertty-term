@@ -1,16 +1,16 @@
 # Known differences from the reference. Only remove lines or lower counts.
 # To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
 # aspect	lane	generated-wide
-cells	core	3443
-rows	core	2791
-cursor	core	644
+cells	core	3258
+rows	core	2506
+cursor	core	552
 pen	core	527
-scrollback	memory	1123
+scrollback	memory	763
 modes	stream	10000
 input	stream	57
 colors	stream	133
-reply	stream	3569
-images	graphics	963
-format-plain	output	2789
-format-vt	output	7863
-format-html	output	4733
+reply	stream	3567
+images	graphics	773
+format-plain	output	2691
+format-vt	output	7848
+format-html	output	4666

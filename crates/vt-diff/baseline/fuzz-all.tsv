@@ -1,10 +1,10 @@
 # Known differences from the reference. Only remove lines or lower counts.
 # To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
 # aspect	lane	fuzz-all
-cells	core	1963
-rows	core	541
+cells	core	1962
+rows	core	540
 cursor	core	1315
-scrollback	memory	40
+scrollback	memory	13
 modes	stream	4001
 colors	stream	2
 metadata	protocols	65

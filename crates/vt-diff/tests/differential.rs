@@ -185,6 +185,38 @@ fn assert_agree_resize(
     assert_eq!(rd.cursor, ud.cursor, "CURSOR diverged for `{label}`");
 }
 
+/// Cross several pages and force spacer heads between linked, styled wide cells.
+#[test]
+fn resize_linked_wide_graphemes_across_pages() {
+    let mut input = String::new();
+    for i in 0..900 {
+        use std::fmt::Write;
+        write!(
+            input,
+            "\x1b]8;;https://example.org/{i}\x1b\\\x1b[1m界界e\u{301}界界\x1b[m\x1b]8;;\x1b\\\r\n"
+        )
+        .unwrap();
+    }
+    for budget in [0, 8 * 1024 * 1024] {
+        let mut reference = ReferenceTerminal::with_scrollback(80, 12, budget);
+        let mut rust = RustTerminal::with_scrollback(80, 12, budget);
+        reference.feed(input.as_bytes());
+        rust.feed(input.as_bytes());
+        for cols in [7, 81] {
+            reference.resize(cols, 12);
+            rust.resize(cols, 12);
+            reference.feed(b"end");
+            rust.feed(b"end");
+            let expected = reference.text();
+            if budget != 0 {
+                assert!(expected.lines().count() >= 900);
+            }
+            assert_eq!(rust.text(), expected, "cols={cols}, budget={budget}");
+            assert_eq!(rust.cursor(), reference.cursor());
+        }
+    }
+}
+
 /// Field crash: resize the terminal larger (window-appearance), then enter the
 /// alternate screen and move the cursor to the far corner. Before the fix the
 /// Rust port panicked in `cursor_absolute` in release builds because the

@@ -7,9 +7,7 @@ cells	core	reset_behaviors/decstr_resets_decom
 cells	core	reset_behaviors/decstr_resets_region
 cells	core	reset_behaviors/sgr_after_decstr
 rows	core	real_apps/git_log_color
-rows	core	reflow_1_1/prompt_redraw
 cursor	core	kitty_graphics_1_1/clear_then_replace
-cursor	core	reflow_1_1/alternate_screen
 cursor	core	reflow_1_1/dense_styles
 cursor	core	reset_behaviors/decstr_resets_decom
 pen	core	reset_behaviors/sgr_after_decstr
