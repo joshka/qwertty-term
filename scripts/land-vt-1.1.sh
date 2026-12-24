@@ -40,15 +40,20 @@ if [[ -n $(jj log --no-graph -r "($stack) & (conflicts() | description(exact:\"\
   exit 1
 fi
 
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo test -p qwertty-term-vt --lib
-cargo test -p vt-diff
-# Fails for a difference from libghostty-vt that is not in crates/vt-diff/baseline/, and lowers the
-# baseline for the ones that were fixed. Only this script does that, so lanes never conflict on it.
-if ! VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference; then
-  jj restore crates/vt-diff/baseline
-  exit 1
+# Documents and scripts cannot break the build, so do not hold the lock for one.
+code=$(jj diff --from 'vt-1.1@origin' --to @- --name-only | sed -E '/^(docs|scripts)\//d')
+if [[ -n $code ]]; then
+  cargo fmt --all -- --check
+  cargo check --workspace --all-targets
+  cargo test -p qwertty-term-vt --lib
+  cargo test -p vt-diff
+  # Fails for a difference from libghostty-vt that is not in crates/vt-diff/baseline/, and lowers
+  # the baseline for the ones that were fixed. Only this script does that, so lanes never conflict
+  # on it.
+  if ! VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference; then
+    jj restore crates/vt-diff/baseline
+    exit 1
+  fi
 fi
 if [[ $(jj log --no-graph -r @ -T 'if(empty, "empty", "full")') != empty ]]; then
   jj describe -m "vt-diff: lower the known differences"
