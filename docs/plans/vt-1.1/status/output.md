@@ -32,16 +32,17 @@ Render state, formatter, search, highlights and tmux control mode. Plan: [README
   `tests/tmux_attach.rs` attaches to a real tmux, and compares the text, cursor and history size of
   three panes with what tmux reports: one with history, one without, and one on its alternate screen
   in another window. The app's window lifecycle smokes pass too.
-- **Speed**: `proof` measured this lane's work faster than `main`, except formatting wide text. That
-  is fixed, and now takes about half the time it did on `main`, as long as in 1.1.0. Updating a
-  screen with many styles takes about 1.25 times as long as in 1.1.0, down from 1.6.
-- **Miri** found no error in 130 of the 133 render and search tests, with permissive provenance. Some
-  of the slowest ran with fewer repetitions. The other three, and the two tests added with
-  `TerminalSearch::refresh`, haven't finished.
+- **Speed**, measured by `proof`: formatting takes 0.32 to 0.53 of the time on `main`, and 0.88 to
+  1.15 of 1.1.0's. Updating every row of the render state takes 0.53 to 0.57 of 1.1.0's time, or
+  1.22 with many styles.
+- **Miri** found no error in the 133 render and search tests that existed at the first run, with
+  permissive provenance. The slowest ran with fewer repetitions, and three search tests with much
+  smaller inputs. It also passed the two tests for freed pages in a search, and the two that cover
+  the formatter's `unsafe` code.
 
 ## Next
 
-1. Record the last five Miri results, and run the formatter's new `unsafe` code under Miri.
+Nothing.
 
 ## Blocking
 
