@@ -45,7 +45,6 @@ pub struct LiveDecoder {
     failed: bool,
     finished: bool,
     compress: bool,
-    budget: usize,
 }
 type HeaderBytes = [u8; 10];
 
@@ -72,7 +71,7 @@ fn length(h: &HeaderBytes) -> usize {
 fn append(input: &mut impl Read, h: HeaderBytes, buf: &mut Vec<u8>) -> Result<()> {
     let start = buf.len();
     let n = length(&h);
-    if n > MAX_BYTES.saturating_sub(start + 10) {
+    if n > MAX_RECORD_BYTES {
         return Err(Error::LimitExceeded);
     }
     buf.extend(h);
@@ -131,7 +130,6 @@ impl LiveDecoder {
             failed: false,
             finished: false,
             compress: options.compress_history,
-            budget: MAX_BYTES,
         };
         for (i, s) in state.screens.iter_mut().enumerate() {
             let screen = t.screens.get(KEYS[i]).unwrap();
@@ -213,8 +211,7 @@ impl LiveDecoder {
         let name = KEYS[self.current];
         let target = &mut self.targets[self.current];
         self.remaining -= 1;
-        let mut scratch = MAX_BYTES;
-        let (cap, rows) = grid::decode_page(p, &mut scratch)?;
+        let (cap, rows) = grid::decode_page(p)?;
         target.graphics.page(cap.rows, cap.cols, true);
         target.apply &= t.cols == self.cols && t.screens.generation(name) == target.generation;
         let screen = t.screens.get_mut(name);
@@ -222,7 +219,7 @@ impl LiveDecoder {
         if target.apply
             && let Some(s) = screen
         {
-            let pages = grid::native(&rows, &mut self.budget, false)?;
+            let pages = grid::native(&rows, false)?;
             if grid::prepend(&mut s.pages, pages, self.compress) {
                 s.semantic_prompt.seen |= rows.iter().any(Row::has_prompt);
                 applied = Some(s);

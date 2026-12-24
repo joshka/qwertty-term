@@ -529,6 +529,57 @@ mod after_restore {
         }
     }
 
+    /// Many tiny pages own far more memory than one page may, but never touch it.
+    #[test]
+    #[cfg(not(feature = "slow_runtime_safety"))] // Rechecks every page for each one added.
+    fn history_can_exceed_the_page_budget() {
+        let mut s = plain(80, 4);
+        s.header.max_scrollback_bytes = None;
+        s.header.max_scrollback_rows = None;
+        let count = MAX_PAGE_BYTES / crate::page::size_of_std_page() + 10;
+        let sc = &mut s.screens[0];
+        let mut row = sc.rows[0].clone();
+        row.cells = text('h', 3);
+        sc.rows.splice(0..0, vec![row; count]);
+        sc.history = vec![1; count];
+        sc.header.history_rows = count as u64;
+        let (t, rows) = live(&s);
+        assert_eq!(rows, count);
+        assert!(t.screen().pages.page_size_bytes() > MAX_PAGE_BYTES);
+        drop(t);
+        let s = State::decode(&s.encode().unwrap()).unwrap();
+        assert_eq!(s.restore().unwrap().screen().pages.total_rows(), count + 4);
+    }
+
+    #[test]
+    fn one_huge_page_exceeds_the_limit() {
+        let mut s = plain(80, 4);
+        let sc = &mut s.screens[0];
+        let mut row = sc.rows[0].clone();
+        row.cols = u16::MAX;
+        row.cells = vec![];
+        sc.rows.splice(0..0, vec![row; 1000]);
+        sc.history = vec![1000];
+        sc.header.history_rows = 1000;
+        assert!(matches!(s.restore(), Err(Error::LimitExceeded)));
+        let bytes = s.encode().unwrap();
+        let mut input = &bytes[..];
+        let (mut d, mut t, _) = LiveDecoder::ready(&mut input, Default::default()).unwrap();
+        assert_eq!(d.advance(&mut input, &mut t), Err(Error::LimitExceeded));
+    }
+
+    /// Damaged input that only this decoder accepted. libghostty-vt 1.1.0
+    /// rejects it because the cursor's page has room for one style.
+    #[test]
+    fn damaged_reference_sample_is_rejected() {
+        let bytes = fixture(include_str!("testdata/damaged-cursor-style.hex"));
+        assert_eq!(
+            State::decode(&bytes),
+            Err(Error::Invalid("cursor style capacity"))
+        );
+        assert!(LiveDecoder::ready(&mut &bytes[..], Default::default()).is_err());
+    }
+
     #[test]
     fn restored_pages_have_room_and_count_like_pool_pages() {
         let mut t = plain(80, 4).restore().unwrap();

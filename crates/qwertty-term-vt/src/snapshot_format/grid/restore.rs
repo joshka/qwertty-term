@@ -11,20 +11,17 @@ const MAX_REFS: usize = u16::MAX as usize - 1;
 /// never writes such a page, but accepts it and lets the count overflow.
 ///
 /// `fill` leaves room for new rows in the last page (PageList.fillPooled).
-pub(in crate::snapshot_format) fn native(
-    rows: &[Row],
-    budget: &mut usize,
-    fill: bool,
-) -> Result<Vec<Page>> {
+pub(in crate::snapshot_format) fn native(rows: &[Row], fill: bool) -> Result<Vec<Page>> {
     let cols = rows.first().ok_or(Error::Invalid("empty page"))?.cols;
     if cols == 0 {
         return Err(Error::Invalid("page dimensions"));
     }
     let chunks = rows.chunks((MAX_REFS / usize::from(cols)).max(1));
     let last = chunks.len() - 1;
+    let mut budget = crate::snapshot_format::MAX_PAGE_BYTES;
     chunks
         .enumerate()
-        .map(|(i, rows)| build(rows, budget, fill && i == last))
+        .map(|(i, rows)| build(rows, &mut budget, fill && i == last))
         .collect()
 }
 

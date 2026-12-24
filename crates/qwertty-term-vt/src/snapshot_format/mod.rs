@@ -4,9 +4,14 @@
 
 mod record;
 
-// Wire lengths can describe sparse grids many orders of magnitude larger
-// than their transport. Account for owned rows/cells before materializing.
-const MAX_BYTES: usize = 256 * 1024 * 1024;
+// A few wire bytes can describe a huge sparse page. Account for its rows and
+// cells before materializing them. The budget is for one page, so that history
+// of any length can be restored. The scrollback limits bound the total.
+const MAX_PAGE_BYTES: usize = 256 * 1024 * 1024;
+
+// A record's bytes are only stored as they arrive, so this just stops an endless
+// one. It has to fit the pixels of the largest Kitty image, 400 MiB.
+const MAX_RECORD_BYTES: usize = 512 * 1024 * 1024;
 
 fn charge(budget: &mut usize, n: usize) -> Result<()> {
     *budget = budget.checked_sub(n).ok_or(Error::LimitExceeded)?;

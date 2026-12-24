@@ -20,7 +20,6 @@ impl State {
     ) -> Result<Terminal> {
         self.check_layout()?;
         let h = &self.header;
-        let mut budget = MAX_BYTES;
         if usize::from(h.cols) * usize::from(h.rows) * self.screens.len() > 16 * 1024 * 1024 {
             return Err(Error::LimitExceeded);
         }
@@ -37,7 +36,7 @@ impl State {
                     return Err(Error::Invalid("narrow active page"));
                 }
                 let last = i + 1 == snapshot.active.len();
-                active.extend(grid::native(rows, &mut budget, last)?);
+                active.extend(grid::native(rows, last)?);
                 offset += usize::from(n);
             }
             let bytes = if key == ScreenKey::Primary {
@@ -49,7 +48,7 @@ impl State {
             let mut pages = PageList::from_pages(h.cols, h.rows, bytes, lines, active);
             for &n in &snapshot.history {
                 let older = start - usize::from(n);
-                let p = grid::native(&snapshot.rows[older..start], &mut budget, false)?;
+                let p = grid::native(&snapshot.rows[older..start], false)?;
                 if !grid::prepend(&mut pages, p, compress) {
                     break;
                 }

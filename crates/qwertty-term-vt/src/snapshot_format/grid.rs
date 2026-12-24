@@ -423,14 +423,10 @@ impl Header {
 
 #[cfg(test)]
 pub(super) fn decode(input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
-    let mut budget = super::MAX_BYTES;
-    decode_page(input, &mut budget).map(|(_, rows)| rows)
+    decode_page(input).map(|(_, rows)| rows)
 }
 
-pub(super) fn decode_page(
-    mut input: &[u8],
-    budget: &mut usize,
-) -> Result<(page::Capacity, Vec<Row>)> {
+pub(super) fn decode_page(mut input: &[u8]) -> Result<(page::Capacity, Vec<Row>)> {
     let Header { cap, styles, links } = Header::read(&mut input)?;
     let (cols, rows) = (cap.cols, cap.rows);
     if cols == 0 || rows == 0 {
@@ -440,6 +436,8 @@ pub(super) fn decode_page(
     if page::layout_total_size(cap) > page::size::MAX_PAGE_SIZE {
         return Err(Error::Invalid("page size"));
     }
+    let mut limit = super::MAX_PAGE_BYTES;
+    let budget = &mut limit;
     super::charge(budget, input.len() + usize::from(rows) * size_of::<Row>())?;
     let mut tables = Tables::read(&mut input, cap, styles, links)?;
     let mut result = Vec::new();

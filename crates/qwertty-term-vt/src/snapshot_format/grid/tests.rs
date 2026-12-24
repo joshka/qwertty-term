@@ -451,8 +451,7 @@ fn restore_full_hyperlink_map() {
     let mut c = text('x');
     c.link = Some(link);
     let rows = vec![row(200, vec![c; 200]); 300];
-    let mut budget = 64 << 20;
-    let pages = native(&rows, &mut budget, false).unwrap();
+    let pages = native(&rows, false).unwrap();
     let page = pages.last().unwrap();
     let (_, last) = page.get_row_and_cell(199, usize::from(page.size.rows) - 1);
     // SAFETY: last is the in-bounds bottom-right cell of the last live page.
