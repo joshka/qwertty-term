@@ -1,5 +1,10 @@
-# Known differences from the reference. Only remove lines or lower counts.
-# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
-# aspect	lane	fuzz-all
-dirty	output	4
-row-ids	core	3
+# Cases that differ from the reference. Lines should only ever be removed.
+# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
+# aspect	lane	fingerprint	case
+dirty	output	151a5ac8777084fc	parser-cmin/id_000693,src_000688,time_627418,execs_7806362,op_havoc,rep_60
+dirty	output	e156cd346c34daf0	parser-cmin/id_000770,src_000487,time_875695,execs_9730443,op_havoc,rep_47
+dirty	output	fe02378da152a64e	parser-cmin/id_000774,src_000772,time_887940,execs_9827041,op_havoc,rep_32
+dirty	output	b052ac99295608c8	stream-cmin/id_002504,src_002440,time_135658,execs_416227,op_havoc,rep_5
+row-ids	core	c9b79166fa96dbc8	parser-cmin/id_000693,src_000688,time_627418,execs_7806362,op_havoc,rep_60
+row-ids	core	352ea270e5e9a2b6	parser-cmin/id_000770,src_000487,time_875695,execs_9730443,op_havoc,rep_47
+row-ids	core	829a0fd678947c56	parser-cmin/id_000774,src_000772,time_887940,execs_9827041,op_havoc,rep_32

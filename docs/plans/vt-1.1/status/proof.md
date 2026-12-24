@@ -38,27 +38,56 @@ do not exist here yet.
 
 ## Betamax on this engine
 
-Replayed through the `api` crate before it landed, against libghostty-vt 1.1.0:
+Engine commit `844450e0`, through the `api` crate, against libghostty-vt 1.1.0:
 
-- Example tapes: 57 of 57 identical (1,972 captures, 1,366 distinct frames).
-- One session per `vt-diff` corpus case, which reaches rarer sequences: 191 of 218 identical. The
-  rest are query replies and DECSTR (`stream`), the cursor column after two reflow cases, and one
-  replaced kitty image.
+| Sessions                                   | Identical  |
+| ------------------------------------------ | ---------- |
+| Betamax's example tapes                    | 57 of 57   |
+| One per `vt-diff` corpus case              | 222 of 222 |
+| Generated streams with resizes and queries | 600 of 600 |
+
+Betamax's own tests were run at `4bf3161b`: 369 pass and none fail on either engine.
+
+## Review of the comparison tools
+
+A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. Until those
+12 are run again, a count of 0 below means only that nothing visible to the suite differs.
+
+Fixed so far:
+
+- Baselines name each case and what it produced, so a fix cannot hide a regression.
+- A panic in a split write fails.
+- Titles, directories, links and formatter output are compared as bytes. This exposed no new
+  difference, because `protocols` and `output` had already fixed the ones the review found.
+- Title reports are on in both engines.
+- The fuzzer inputs are pinned.
+
+Still open: encoder options taken from terminal state, images without a placement, bells and title
+events, characters beyond U+FFFF, pastes over 32 bytes, and three gaps in the Betamax script.
+
+## Differences now
+
+Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`). Every other area is
+0. Neither area changes what is drawn:
+
+- `dirty`: nearly all are the redraw hint 1.1.0 gives for rows with image placeholders. A few clears
+  of blank rows mark one row fewer.
+- `row-ids`: after a resize with an open hyperlink, 1.1.0 gives every row a new identity and this
+  engine gives one only to some.
 
 ## Next
 
-1. Run Betamax's own tests on the `api` crate.
-2. Compare options that are off by default: title reports, checksum reports, size and attribute
-   callbacks. Also viewport scrolling, tracked pins and scrollback limits changed at run time.
-3. Speed, once other lanes have stopped building.
+1. The open review items, then the 12 breakages again.
+2. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
+3. Snapshots through `State::decode` and `State::capture`, `feed_until` stop positions, and a
+   placement whose pin became garbage.
+4. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
 
 - `qwertty-term-vt` has a hidden `inspect` module that copies the stored grid out. The snapshot API
   merges details that have to be compared, such as the two kinds of wide spacer. Undo by deleting
   it and reading the binary snapshot instead.
-- Generated suites record how many cases differ, not which. A fix can therefore hide one new
-  failure. The alternative is a baseline of over a megabyte that every lane would conflict on.
 - Betamax is compared by replaying recorded calls, not by running tapes twice, because timing alone
   changes the frames. This does not cover Betamax choosing different calls on the other engine, for
   example when a wait never matches. Betamax's own tests cover that.

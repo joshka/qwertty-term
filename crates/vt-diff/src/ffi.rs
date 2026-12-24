@@ -50,6 +50,8 @@ pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 
 /// Longest unfinished escape sequence to keep, so that a snapshot can be taken inside one.
 pub const GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: c_int = 32;
+/// Whether CSI 21 t may report the title (`bool *`). Off by default.
+pub const GHOSTTY_TERMINAL_OPT_TITLE_REPORT: c_int = 33;
 
 /// More `GhosttyTerminalData` keys.
 pub const GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;

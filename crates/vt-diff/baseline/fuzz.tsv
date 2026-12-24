@@ -1,3 +1,3 @@
-# Known differences from the reference. Only remove lines or lower counts.
-# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
-# aspect	lane	fuzz
+# Cases that differ from the reference. Lines should only ever be removed.
+# To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
+# aspect	lane	fingerprint	case

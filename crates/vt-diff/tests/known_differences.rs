@@ -3,55 +3,60 @@
 
 #![cfg(feature = "reference")]
 
-use std::collections::{BTreeMap, BTreeSet};
-
-use vt_diff::ratchet::{check_counts, check_named};
+use vt_diff::ratchet::{Found, check, fingerprint};
 use vt_diff::suites::{corpus, fuzz_corpus, in_parallel};
-use vt_diff::{Aspect, Case, Difference, compare, generate, shrink};
+use vt_diff::{Aspect, Case, Difference, Step, compare, generate, shrink};
 
-/// Compare named cases and fail with a report for each new difference.
-fn check_cases(suite: &str, cases: &[(String, Case)]) {
-    let results = in_parallel(cases.len(), |i| compare(&cases[i].1));
-    let found: BTreeSet<_> = results
-        .iter()
-        .zip(cases)
-        .flat_map(|(differences, (name, _))| differences.iter().map(|d| (d.aspect, name.clone())))
-        .collect();
-    let Err(new) = check_named(suite, &found) else {
+/// Compare cases and fail with shrunk examples of what the baseline does not allow.
+fn check_suite(suite: &str, count: usize, case: impl Fn(usize) -> (String, Case) + Sync) {
+    let results = in_parallel(count, |i| {
+        let (name, case) = case(i);
+        let differences: Vec<_> = compare(&case)
+            .iter()
+            .map(|d| (d.aspect, fingerprint(d)))
+            .collect();
+        (name, differences)
+    });
+    let mut found = Found::new();
+    let mut index = std::collections::BTreeMap::new();
+    for (i, (name, differences)) in results.into_iter().enumerate() {
+        for (aspect, fingerprint) in differences {
+            found.insert((aspect, name.clone()), fingerprint);
+        }
+        assert!(index.insert(name, i).is_none(), "{suite}: duplicate case");
+    }
+    let Err(new) = check(suite, &found) else {
         return;
     };
-    let mut report = format!("{suite}: {} new differences\n", new.len());
-    for (aspect, name) in new.iter().take(10) {
-        let i = cases.iter().position(|(n, _)| n == name).expect("case");
-        let difference = results[i].iter().find(|d| d.aspect == *aspect);
-        report.push_str(&format!("\n{name}\n"));
-        report.push_str(&difference.expect("difference").describe());
-    }
-    panic!("{report}");
-}
-
-/// Compare generated cases and fail with shrunk examples for each aspect whose count rose.
-fn check_generated(suite: &str, count: u32, case: impl Fn(u32) -> Case + Sync) {
-    let results = in_parallel(count as usize, |i| compare(&case(i as u32)));
-    let mut found = BTreeMap::new();
-    for difference in results.iter().flatten() {
-        *found.entry(difference.aspect).or_default() += 1;
-    }
-    let Err(new) = check_counts(suite, &found) else {
-        return;
-    };
-    let mut report = format!("{suite}: more cases differ than in the baseline\n");
-    for (aspect, change) in new {
-        report.push_str(&format!("\n{aspect} ({} lane): {change}\n", aspect.lane()));
-        let differs = |i: &usize| results[*i].iter().any(|d| d.aspect == aspect);
-        for i in (0..results.len()).filter(differs).take(3) {
-            let (case, difference) = shrink_for(&case(i as u32), aspect);
-            report.push_str(&format!("case {i}: {}\n", case.describe()));
+    let mut report = format!("{suite}: {} new or changed differences\n", new.len());
+    for &aspect in Aspect::ALL {
+        let new: Vec<_> = new.iter().filter(|n| n.aspect == aspect).collect();
+        if new.is_empty() {
+            continue;
+        }
+        report.push_str(&format!(
+            "\n{aspect} ({} lane): {} cases\n",
+            aspect.lane(),
+            new.len()
+        ));
+        for new in new.iter().take(3) {
+            let what = if new.changed { "changed" } else { "new" };
+            let (shrunk, difference) = shrink_for(&case(index[&new.case]).1, aspect);
+            report.push_str(&format!(
+                "{what} case {}: {}\n",
+                new.case,
+                shrunk.describe()
+            ));
             report.push_str(&difference.describe());
         }
     }
     report.push_str("\nTo group every failing case by cause, run the `triage` example.\n");
     panic!("{report}");
+}
+
+/// Compare generated cases, which are named by their number.
+fn check_generated(suite: &str, count: u32, case: impl Fn(u32) -> Case + Sync) {
+    check_suite(suite, count as usize, |i| (i.to_string(), case(i as u32)));
 }
 
 fn shrink_for(case: &Case, aspect: Aspect) -> (Case, Difference) {
@@ -73,21 +78,22 @@ fn scale() -> u32 {
 fn corpus_cases() {
     let cases = corpus();
     assert!(cases.len() > 180, "only {} corpus cases", cases.len());
-    check_cases("corpus", &cases);
+    check_suite("corpus", cases.len(), |i| cases[i].clone());
 }
 
 #[test]
 fn fuzz_inputs() {
     let cases = fuzz_corpus(false).expect("a libghostty-vt 1.1.0 checkout has the fuzz corpus");
-    check_cases("fuzz", &cases);
+    check_suite("fuzz", cases.len(), |i| cases[i].clone());
 }
 
-/// About 3,900 minimized inputs, too many to list by name.
+/// The minimized inputs as well, one write per sequence.
 #[test]
 fn fuzz_inputs_all() {
     let cases = fuzz_corpus(true).expect("a libghostty-vt 1.1.0 checkout has the fuzz corpus");
-    check_generated("fuzz-all", cases.len() as u32, |i| {
-        generate::split_sequences(&cases[i as usize].1)
+    check_suite("fuzz-all", cases.len(), |i| {
+        let (name, case) = &cases[i];
+        (name.clone(), generate::split_sequences(case))
     });
 }
 
@@ -101,8 +107,8 @@ fn generated_wide() {
     check_generated("generated-wide", 10_000, generate::wide_case);
 }
 
-/// A sweep of new cases, `VT_DIFF_SCALE` times as many as the default. The baseline has no counts
-/// for these, so this reports how many differ and what they look like.
+/// A sweep of new cases, `VT_DIFF_SCALE` times as many as the default. The baseline does not
+/// list these, so this reports how many differ and what they look like.
 #[test]
 #[ignore = "for looking for new differences, not for a gate"]
 fn generated_long() {
@@ -112,18 +118,46 @@ fn generated_long() {
     });
 }
 
+/// A case as `describe` prints it, with `\{write}` where one write ends and another starts.
+fn writes(case: &Case) -> String {
+    let mut out = format!("{} {} {} | ", case.cols, case.rows, case.scrollback);
+    for (i, step) in case.steps.iter().enumerate() {
+        match step {
+            Step::Feed(bytes) => {
+                if i > 0 {
+                    out.push_str("\\{write}");
+                }
+                out.push_str(&vt_diff::encode_escaped_stream(bytes));
+            }
+            Step::Resize(cols, rows) => out.push_str(&format!("\\{{resize {cols}x{rows}}}")),
+        }
+    }
+    out
+}
+
 /// Where a write ends must not change the result. What each update of the render state said had
 /// changed is left out, because there is one update per write.
 #[test]
 fn writes_can_be_split_or_joined() {
     let failures: Vec<_> = in_parallel(5_000, |i| {
         let case = generate::wide_case(i as u32);
-        let whole = vt_diff::run_rust(&case).ok()?;
+        let run = |case: &Case| {
+            vt_diff::run_rust(case)
+                .map_err(|panic| format!("case {i} panicked: {panic}\n{}\n", writes(case)))
+        };
+        let whole = match run(&case) {
+            Ok(state) => state,
+            Err(report) => return Some(report),
+        };
         for other in [
             generate::split_writes(&case, i as u32),
             generate::join_writes(&case),
         ] {
-            let differences = whole.differences(&vt_diff::run_rust(&other).ok()?);
+            let split = match run(&other) {
+                Ok(state) => state,
+                Err(report) => return Some(report),
+            };
+            let differences = whole.differences(&split);
             // These depend on when the render state updates, which is after every write. `Render`
             // is here because 1.1.0 does not mark a row dirty for a combining character that
             // arrives in a later write than its base, so the render state keeps the old cell.
@@ -131,8 +165,8 @@ fn writes_can_be_split_or_joined() {
             let real = differences.iter().find(|d| !per_write.contains(&d.aspect));
             if let Some(difference) = real {
                 return Some(format!(
-                    "case {i}: {}\n{}",
-                    case.describe(),
+                    "case {i}, whole as `reference`: {}\n{}",
+                    writes(&other),
                     difference.describe()
                 ));
             }

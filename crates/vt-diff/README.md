@@ -32,24 +32,25 @@ VT_DIFF_UPDATE=1 cargo test -p vt-diff --release --features reference
 
 ## Known differences
 
-`baseline/` lists what differs today, one file per suite. A test fails only for a difference that is
-not listed, and `VT_DIFF_UPDATE=1` never adds one. `VT_DIFF_UPDATE=accept-new` does. Use it when a
-suite gains cases or compares something new, and say why in the commit.
+`baseline/` lists every case that differs today, one file per suite, with a fingerprint of what each
+engine produced. A test fails for a case that is not listed, or that now differs in another way.
+`VT_DIFF_UPDATE=1` only removes cases that were fixed. `VT_DIFF_UPDATE=accept-new` also adds and
+changes them. Use it when a suite gains cases or compares something new, and say why in the commit.
 
-If two lanes both lower a baseline and the file conflicts, take either side and run the update again.
+If a baseline conflicts, take either side and run the update again.
 
-| Suite          | Cases                                       | Baseline                  |
-| -------------- | ------------------------------------------- | ------------------------- |
-| corpus         | `corpus/`, written by hand or captured      | area and case             |
-| fuzz           | Ghostty's hand-written fuzzer inputs        | area and case             |
-| fuzz-all       | also its 3,900 minimized ones               | number of cases, per area |
-| generated-base | 20,000 short streams on small grids         | number of cases, per area |
-| generated-wide | 10,000 longer ones with resizes and queries | number of cases, per area |
+| Suite          | Cases                                       | Named by  |
+| -------------- | ------------------------------------------- | --------- |
+| corpus         | `corpus/`, written by hand or captured      | path      |
+| fuzz           | Ghostty's hand-written fuzzer inputs        | file name |
+| fuzz-all       | also its 3,900 minimized ones               | file name |
+| generated-base | 20,000 short streams on small grids         | number    |
+| generated-wide | 10,000 longer ones with resizes and queries | number    |
 
-A count can hide one new failure behind one fix. The suites that list cases cannot.
+The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
 
 `writes_can_be_split_or_joined` checks the Rust engine against itself: where a write ends must not
-change the result.
+change the result. A panic fails it.
 
 ## What is compared
 
@@ -65,6 +66,9 @@ Five areas go beyond what is on the screen:
 - `row-ids` is which rows kept their identity in each update.
 - `settings` and `screens` are state that a program cannot see directly, such as tab stops, margins,
   the saved cursor and the screen that is not showing. They come from the 1.1 binary snapshot.
+
+Text is compared byte for byte, and bytes that are not UTF-8 are shown as `\xff`. Title reports are
+turned on in both engines; they are off by default.
 
 The product name in the XTVERSION reply is left out, because it differs on purpose.
 

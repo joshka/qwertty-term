@@ -67,6 +67,19 @@ pub fn encode_escaped_stream(bytes: &[u8]) -> String {
     out
 }
 
+/// Text that keeps every byte: like [`encode_escaped_stream`], but only backslashes and bytes that
+/// are not UTF-8 are escaped.
+pub(crate) fn escape_invalid_utf8(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for chunk in bytes.utf8_chunks() {
+        out.push_str(&chunk.valid().replace('\\', "\\\\"));
+        for b in chunk.invalid() {
+            out.push_str(&format!("\\x{b:02x}"));
+        }
+    }
+    out
+}
+
 fn push_utf8(out: &mut Vec<u8>, ch: char) {
     let mut buf = [0; 4];
     out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());

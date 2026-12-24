@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::ffi::c_void;
 
 use crate::case::{Case, Engine, Step};
+use crate::esc::escape_invalid_utf8;
 use crate::ffi;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, ImageValues, Update, UpdateLog};
@@ -120,6 +121,20 @@ impl ReferenceTerminal {
             )
         };
         assert_eq!(result, ffi::GHOSTTY_SUCCESS, "tracking input failed");
+        let title_report = true;
+        // SAFETY: the handle is live and this option reads a `bool`.
+        let result = unsafe {
+            ffi::ghostty_terminal_set(
+                handle,
+                ffi::GHOSTTY_TERMINAL_OPT_TITLE_REPORT,
+                (&raw const title_report).cast(),
+            )
+        };
+        assert_eq!(
+            result,
+            ffi::GHOSTTY_SUCCESS,
+            "allowing title reports failed"
+        );
         let mut terminal = Self {
             handle,
             reply_buf: Box::new(Vec::new()),
@@ -252,19 +267,19 @@ impl ReferenceTerminal {
     /// trailing whitespace is trimmed from non-blank lines, but trailing
     /// blank lines for empty grid rows may be present.
     pub fn raw_text(&self) -> String {
-        self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN)
+        lossy(self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN))
     }
 
     /// Styled dump of the active screen via the libghostty-vt **VT** formatter:
     /// the screen re-emitted as VT sequences INCLUDING SGR attributes. Mirror of
     /// [`RustTerminal::formatter_vt_text`](crate::RustTerminal::formatter_vt_text).
     pub fn raw_text_vt(&self) -> String {
-        self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_VT)
+        lossy(self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_VT))
     }
 
     /// Run the libghostty-vt terminal formatter with the given emit format
     /// (`trim = true`) and return its output.
-    fn format_with_emit(&self, emit: std::ffi::c_int) -> String {
+    fn format_with_emit(&self, emit: std::ffi::c_int) -> Vec<u8> {
         let mut formatter: ffi::GhosttyFormatter = std::ptr::null_mut();
         // SAFETY: handle is valid and outlives the formatter (freed below).
         let result = unsafe {
@@ -308,7 +323,7 @@ impl ReferenceTerminal {
             ffi::ghostty_formatter_format_buf(formatter, std::ptr::null_mut(), 0, &mut needed)
         };
         let text = if result == ffi::GHOSTTY_SUCCESS && needed == 0 {
-            String::new()
+            Vec::new()
         } else {
             assert_eq!(
                 result,
@@ -333,8 +348,7 @@ impl ReferenceTerminal {
                 "ghostty_formatter_format_buf failed: {result}"
             );
             buf.truncate(written);
-            // Hyperlinks keep the bytes the program sent, which need not be UTF-8.
-            String::from_utf8_lossy(&buf).into_owned()
+            buf
         };
 
         // SAFETY: formatter is valid and not used after this call.
@@ -406,6 +420,11 @@ impl Engine for ReferenceTerminal {
     }
 }
 
+/// Hyperlinks keep the bytes the program sent, which need not be UTF-8.
+fn lossy(bytes: Vec<u8>) -> String {
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// Call a C getter that fills `value`. Returns `None` if it reports that there is no value.
 fn read<T>(mut value: T, get: impl FnOnce(*mut c_void) -> std::ffi::c_int) -> Option<T> {
     match get(&raw mut value as *mut c_void) {
@@ -424,7 +443,7 @@ impl ReferenceTerminal {
         })
     }
 
-    fn get_string(&self, key: std::ffi::c_int) -> String {
+    fn get_escaped(&self, key: std::ffi::c_int) -> String {
         let empty = ffi::GhosttyString {
             ptr: std::ptr::null(),
             len: 0,
@@ -433,7 +452,7 @@ impl ReferenceTerminal {
             Some(s) if s.len > 0 => {
                 // SAFETY: the string is valid until the terminal changes; it is copied here.
                 let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
-                String::from_utf8_lossy(bytes).into_owned()
+                crate::encode_escaped_stream(bytes)
             }
             _ => String::new(),
         }
@@ -554,21 +573,26 @@ impl ReferenceTerminal {
         state.set(
             Aspect::Metadata,
             format!(
-                "title {:?}\npwd {:?}",
-                self.get_string(ffi::GHOSTTY_TERMINAL_DATA_TITLE),
-                self.get_string(ffi::GHOSTTY_TERMINAL_DATA_PWD)
+                "title {}\npwd {}",
+                self.get_escaped(ffi::GHOSTTY_TERMINAL_DATA_TITLE),
+                self.get_escaped(ffi::GHOSTTY_TERMINAL_DATA_PWD)
             ),
         );
         state.set(Aspect::Reply, reply_text(self.output()));
         state.set(Aspect::Images, self.images_text());
-        state.set(Aspect::Plain, self.raw_text());
+        let formatted = |emit| self.format_with_emit(emit);
+        state.set(
+            Aspect::Plain,
+            escape_invalid_utf8(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_PLAIN)),
+        );
         state.set(
             Aspect::Vt,
-            crate::encode_escaped_stream(self.raw_text_vt().as_bytes()).replace("\\n", "\n"),
+            crate::encode_escaped_stream(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_VT))
+                .replace("\\n", "\n"),
         );
         state.set(
             Aspect::Html,
-            self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_HTML),
+            escape_invalid_utf8(&formatted(ffi::GHOSTTY_FORMATTER_FORMAT_HTML)),
         );
         state
     }

@@ -183,7 +183,7 @@ impl CellText {
             let _ = write!(out, "[{}]", self.style);
         }
         if let Some(link) = &self.link {
-            let _ = write!(out, "<{}>", String::from_utf8_lossy(link));
+            let _ = write!(out, "<{}>", crate::encode_escaped_stream(link));
         }
     }
 }

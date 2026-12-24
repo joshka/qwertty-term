@@ -16,6 +16,7 @@ use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
 use crate::case::{Case, Engine, Step};
+use crate::esc::escape_invalid_utf8;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, Update, UpdateLog};
 use crate::state::{
@@ -54,8 +55,10 @@ impl RustTerminal {
         // The C constructor turns this off, because an embedder may not have
         // Ghostty's shell integration. A reset turns it on in both.
         terminal.flags.shell_redraws_prompt = Redraw::False;
+        let mut handler = TerminalHandler::new(terminal);
+        handler.set_title_reporting(true);
         Self {
-            stream: Stream::new(TerminalHandler::new(terminal)),
+            stream: Stream::new(handler),
         }
     }
 
@@ -71,6 +74,16 @@ impl RustTerminal {
 
     fn terminal(&self) -> &Terminal {
         &self.stream.handler.terminal
+    }
+
+    /// The formatter's exact output, which need not be UTF-8.
+    fn format_bytes(&self, opts: &qwertty_term_vt::formatter::Options) -> Vec<u8> {
+        use qwertty_term_vt::formatter::{Output, TerminalExtra, TerminalFormatter};
+        let mut out = Output::new();
+        let mut formatter = TerminalFormatter::new(self.terminal(), opts);
+        formatter.extra = TerminalExtra::none();
+        formatter.format(&mut out);
+        out.into_bytes()
     }
 
     /// Plain-text dump produced by the **ported formatter**
@@ -194,7 +207,7 @@ impl RustTerminal {
 
     /// Capture every aspect of the terminal's state.
     pub fn state(&mut self) -> State {
-        use qwertty_term_vt::formatter::{Options, TerminalExtra};
+        use qwertty_term_vt::formatter::Options;
         use qwertty_term_vt::inspect::screen_rows;
         use qwertty_term_vt::modes::mode_from_int;
         use qwertty_term_vt::terminal::ScreenKey;
@@ -279,21 +292,25 @@ impl RustTerminal {
         state.set(
             Aspect::Metadata,
             format!(
-                "title {:?}\npwd {:?}",
-                String::from_utf8_lossy(t.get_title().unwrap_or_default()),
-                String::from_utf8_lossy(t.get_pwd().unwrap_or_default())
+                "title {}\npwd {}",
+                crate::encode_escaped_stream(t.get_title().unwrap_or_default()),
+                crate::encode_escaped_stream(t.get_pwd().unwrap_or_default())
             ),
         );
         state.set(Aspect::Reply, reply_text(self.output()));
         state.set(Aspect::Images, self.images_text());
-        state.set(Aspect::Plain, self.formatter_raw_text());
+        let formatted = |opts: &Options| self.format_bytes(opts);
+        state.set(
+            Aspect::Plain,
+            escape_invalid_utf8(&formatted(&Options::plain())),
+        );
         state.set(
             Aspect::Vt,
-            crate::encode_escaped_stream(self.formatter_vt_text().as_bytes()).replace("\\n", "\n"),
+            crate::encode_escaped_stream(&formatted(&Options::vt())).replace("\\n", "\n"),
         );
         state.set(
             Aspect::Html,
-            t.format(&Options::html(), &TerminalExtra::none()),
+            escape_invalid_utf8(&formatted(&Options::html())),
         );
         state
     }

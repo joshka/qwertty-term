@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::case::{Case, Step};
+use crate::ratchet::{FNV_START, fnv};
 
 /// Every case under `corpus/`, by its path.
 pub fn corpus() -> Vec<(String, Case)> {
@@ -74,6 +75,17 @@ fn parse_steps(text: &str) -> Vec<Step> {
     steps
 }
 
+/// Directory, number of inputs and hash of their names and contents, so that a missing input fails
+/// instead of looking like a fixed one.
+const FUZZ_INPUTS: &[(&str, usize, u64)] = &[
+    ("stream-initial", 24, 0x224d_94ad_0940_20c8),
+    ("stream-cmin", 3_271, 0x8863_e62c_23c1_0fd9),
+    ("parser-initial", 50, 0xe652_25f8_e3ae_856e),
+    ("parser-cmin", 616, 0x64d5_8209_e4b5_5a16),
+    ("osc-initial", 20, 0x093a_e0e9_96f0_a61f),
+    ("osc-cmin", 20, 0x093a_e0e9_96f0_a61f),
+];
+
 /// The fuzzing corpus that ships with Ghostty, by path. `None` if there is no checkout.
 ///
 /// Looks in `$GHOSTTY_FUZZ_CORPUS_DIR`, then in `~/local/ghostty-vt-1.1.0`. With `all`, includes
@@ -89,13 +101,16 @@ pub fn fuzz_corpus(all: bool) -> Option<Vec<(String, Case)>> {
     } else {
         &["initial"]
     };
+    if !root.is_dir() {
+        return None;
+    }
     let mut out = Vec::new();
     for parser in ["stream", "parser", "osc"] {
         for kind in kinds {
             let dir = format!("{parser}-{kind}");
-            let Ok(entries) = fs::read_dir(root.join(&dir)) else {
-                continue;
-            };
+            let entries = fs::read_dir(root.join(&dir)).expect("read fuzz corpus directory");
+            let mut hash = FNV_START;
+            let start = out.len();
             let mut paths: Vec<_> = entries
                 .map(|entry| entry.expect("read fuzz corpus entry").path())
                 .filter(|path| path.is_file())
@@ -104,11 +119,17 @@ pub fn fuzz_corpus(all: bool) -> Option<Vec<(String, Case)>> {
             for path in paths {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let bytes = fs::read(&path).expect("read fuzz input");
+                hash = fnv(fnv(hash, name.as_bytes()), &bytes);
                 out.push((format!("{dir}/{name}"), Case::feed(80, 24, bytes)));
             }
+            let found = (dir.as_str(), out.len() - start, hash);
+            assert!(
+                FUZZ_INPUTS.contains(&found),
+                "fuzz inputs are not those of vt-1.1.0: {found:x?}"
+            );
         }
     }
-    (!out.is_empty()).then_some(out)
+    Some(out)
 }
 
 /// Run `f` for every index below `count` on several threads, and return the results in order.
