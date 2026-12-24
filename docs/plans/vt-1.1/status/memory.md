@@ -10,17 +10,17 @@ The new reuse path rebuilds the requested layout. The original stale-width test 
 
 ## Verification and remaining work
 
-- Release and slow safety suites passed. The first landing lowered generated scrollback
-  failures from 1,123 to 763 and full fuzz scrollback failures from 40 to 13. Curated prompt
-  row and alternate cursor differences cleared. Recheck after core lands pending wrap, prompt
-  handling and editing commands. Graphics placement movement is included in these counts.
+- Release, slow safety and reference gates passed. After core landed at `feff9eed`, the
+  10,000 wide cases had 217 scrollback differences, down from 744. The full fuzz set had none.
+  Each reduced case involved one missing stream dispatch (98 DECDC, 40 DECIC, 79 DECSTR).
+  A local probe reproduced all 217 and cleared all 217 by dispatching those three commands
+  to the existing Terminal methods. Stream owns that change.
 - Snapshot findings fixed in `00842753021a`. See `column_shrink_clears_split_wide_character`
   for non-reflow shrink and `grapheme_length_limits` for append and batch writes of 100
   suffixes retaining the first 64. Both live probes matched decoded 1.1 headers and screens
-  on fa3e39cf plus this change (alternate 10×4 to 5×4 after four 界, and a with 100 U+0301).
-- In 5,000 additional resize sequences on grids 1–15 columns wide, 227 scrollback counts
-  differed. Applying only the pending-wrap correction from Screen.zig in a local probe
-  reduced that to zero. Repeat when core lands resize.
+  on `f1f2241d` (alternate 10×4 to 5×4 after four 界, and a with 100 U+0301).
+- On 5,000 extra sequences of resizes, CRLF, ASCII and wide text on grids 1–15 columns wide,
+  scrollback differences fell from 227 to zero after core landed pending-wrap handling.
 - Removing history now clears the discarded flag on the internal viewport pin. Tests cover
   uncached and cached offsets, surviving anchors and partial erasure.
 - Opus review caught independent link-map growth, fragmented URI cloning and blank tracking.
@@ -29,8 +29,8 @@ The new reuse path rebuilds the requested layout. The original stale-width test 
   Plain feed 2.05 to 2.08, styled 15.6 to 8.0, two resizes plain 0.97 to 0.15 and styled
   1.11 to 0.39. Proof owns quiet-machine measurements and the coordinator runs workspace floors.
 - Zero clears, trailing blank scans and scroll clear now skip known blank rows. Nonzero fills
-  still run. Core owns screen clears, prompt search and printing. Keep dirty writes conservative
-  until every writer invalidates the blank hint independently.
+  still run. Core landed the screen and terminal skips. Writers must use `mark_written`
+  because setting the dirty flag alone now preserves the blank hint.
 
 ## Upstream test audit
 
