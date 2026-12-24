@@ -19,6 +19,7 @@
 )]
 
 mod basic;
+mod clipboard;
 mod effects;
 mod formatter;
 mod gesture;
@@ -38,6 +39,7 @@ mod terminal;
 mod types;
 
 pub use basic::*;
+pub use clipboard::*;
 pub use formatter::*;
 pub use gesture::*;
 pub use grid::*;

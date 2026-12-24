@@ -1,23 +1,6 @@
 # Tests of libghostty-rs that fail here, each under the reason. `scripts/vt_compat_conformance.py`
 # checks this list. Its `--update` puts new failures at the top, without a reason.
 
-# The engine does not have the clipboard protocol, which paste also needs.
-effect::tests::clipboard_read_empty_reply_contents
-effect::tests::clipboard_read_primary_location
-effect::tests::clipboard_write_decodes_base64
-effect::tests::clipboard_write_max_bytes_bounds_kitty_writes
-effect::tests::osc52_clipboard_read
-effect::tests::osc5522_clipboard_read
-effect::tests::osc5522_clipboard_read_errors
-effect::tests::osc5522_clipboard_read_remembers_password_grants
-effect::tests::osc5522_clipboard_read_targets_only
-paste::tests::kitty_paste_events_replace_user_pastes
-paste::tests::nothing_to_paste_and_failures_write_nothing
-paste::tests::refused_writes_fail_the_paste_even_if_ignored
-paste::tests::text_paste_follows_bracketed_paste_mode
-registered_source_replaces_the_platform_default
-src/paste.rs - paste
-
 # The engine cannot restore a snapshot into a running terminal, or record a continuation.
 snapshot::tests::corrupted_record_fails_to_decode
 snapshot::tests::decoded_continuation_can_be_exported_and_resumed

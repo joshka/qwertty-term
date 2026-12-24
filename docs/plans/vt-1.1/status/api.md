@@ -11,30 +11,30 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
   render state. The only differences are options that are still missing and cells made of random bits.
-- 192 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
-  references, selections and selection gestures, search, formatter, SGR, OSC and paste parsers, key
-  and mouse encoding, reports, styles, cells and `sys` hooks. The rest return `Error::Unsupported`.
+- 193 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
+  references, selections and selection gestures, search, formatter, SGR and OSC parsers, clipboard,
+  paste, key and mouse encoding, reports, styles, cells and `sys` hooks. The rest return `Error::Unsupported`.
 - The formatter, parsers, selection gestures and search give the same output as the real library on
-  random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions).
-- 20 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same as
-  with the real library. The compression, clipboard, paste and snapshot ones need the parts below.
+  random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions,
+  1,500 clipboard and paste sessions).
+- 22 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same as
+  with the real library, apart from the random one-time password in a paste. The compression and
+  snapshot ones need the parts below.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 155 pass. `conformance-pending.txt` gives the reason for each of
-  the other 33: 32 need the engine parts below, and one cannot pass by design.
+  real library passes all 188. Here 170 pass. `conformance-pending.txt` gives the reason for each of
+  the other 18: 17 need the engine parts below, and one cannot pass by design.
 
 ## Next
 
-All of the remaining 1.1.0 features are being ported now, each by the lane in the plan's table. This
-lane adds the libghostty-rs side of each one as its engine part becomes usable. Nothing lands until
-the current engine is on `main`.
+This lane adds the libghostty-rs side of each remaining feature as soon as its engine part is on
+`vt-1.1`. The side for all of them is written.
 
-| Feature                                | Engine lane    | Functions here                          | Tests waiting |
-| -------------------------------------- | -------------- | --------------------------------------- | ------------- |
-| Clipboard and paste                    | protocols      | `ghostty_terminal_paste`, two callbacks | 15            |
-| Restoring snapshots, and continuations | snapshot       | 14                                      | 15            |
-| Page compression                       | memory         | 2, and `compress_history`               | 1             |
-| Glyph protocol                         | graphics       | one option                              | 1             |
-| Drag and drop, tmux control mode       | stream, output | none: 1.1.0 has no API for them         | 0             |
+| Feature                                | Engine lane    | Functions here                  | Tests waiting |
+| -------------------------------------- | -------------- | ------------------------------- | ------------- |
+| Restoring snapshots, and continuations | snapshot       | 14                              | 15            |
+| Page compression                       | memory         | 2, and `compress_history`       | 1             |
+| Glyph protocol                         | graphics       | one option                      | 1             |
+| Drag and drop, tmux control mode       | stream, output | none: 1.1.0 has no API for them | 0             |
 
 libghostty 1.1.0 has no function that reads registered glyphs, and none for drag and drop or tmux
 control mode. libghostty-rs has none either. For Betamax to use those three, this crate needs
@@ -122,8 +122,9 @@ Nothing outside this effort.
   A pointer to the images would not stay valid under Rust's aliasing rules.
 - **The functions export no symbols**, so a program can link this crate and the real library
   together and compare them.
-- **Custom allocators** are used only for buffers the caller frees with them. The engine always uses
-  the global allocator.
+- **Custom allocators** are used only for buffers the caller frees with them, and for the text of a
+  paste, so that an allocator's limit still makes a large paste fail. The engine always uses the
+  global allocator.
 - **libghostty-rs's tests are off in `cargo test`** until they pass, because most need functions that
   are missing. The conformance script runs them.
 - **Win32 key input is not supported**, because `qwertty-term-input` does not have it. Turning it on

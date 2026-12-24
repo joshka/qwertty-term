@@ -5,6 +5,7 @@
 use super::*;
 use core::ffi::c_void;
 use qwertty_term_vt::kitty::image::{DecodedPng, Error as ImageError, PngDecoder};
+use qwertty_term_vt::random::{self, EntropyUnavailable};
 use std::io::Write as _;
 use std::sync::{PoisonError, RwLock};
 
@@ -36,6 +37,15 @@ fn hooks() -> Hooks {
 /// The engine's decoder for the installed hook, if there is one.
 pub(super) fn png_decoder() -> Option<PngDecoder> {
     hooks().decode_png.map(|_| decode_png as PngDecoder)
+}
+
+/// Get random bytes from the installed hook.
+fn random_secure(buf: &mut [u8]) -> core::result::Result<(), EntropyUnavailable> {
+    let hooks = hooks();
+    let fill = hooks.random_secure.ok_or(EntropyUnavailable)?;
+    // SAFETY: The hook takes these types and fills in the buffer.
+    let ok = unsafe { fill(hooks.userdata, buf.as_mut_ptr(), buf.len()) };
+    ok.then_some(()).ok_or(EntropyUnavailable)
 }
 
 /// Decode a PNG with the installed hook.
@@ -159,7 +169,10 @@ pub unsafe extern "C" fn ghostty_sys_set(
             SysOption::USERDATA => hooks.userdata = value.cast_mut(),
             SysOption::DECODE_PNG => hooks.decode_png = core::mem::transmute(value),
             SysOption::LOG => hooks.log = core::mem::transmute(value),
-            SysOption::RANDOM_SECURE => hooks.random_secure = core::mem::transmute(value),
+            SysOption::RANDOM_SECURE => {
+                hooks.random_secure = core::mem::transmute(value);
+                random::set_random_source(hooks.random_secure.map(|_| random_secure as _));
+            }
             _ => return Result::UNSUPPORTED,
         }
     }

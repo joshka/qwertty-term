@@ -39,6 +39,8 @@ pub(super) struct Wrapper {
     /// The handler lent to the callback that is running, or null.
     active: Cell<*mut TerminalHandler>,
     pub(super) callbacks: Callbacks,
+    /// The allocator that the caller made the terminal with, or null.
+    pub(super) allocator: *const Allocator,
     /// Tracked grid references that must be detached when the terminal is freed.
     pub(super) tracked: RefCell<HashSet<*mut Tracked>>,
     /// Searches, likewise.
@@ -65,11 +67,12 @@ impl Drop for Wrapper {
 }
 
 impl Wrapper {
-    fn new(terminal: EngineTerminal) -> Self {
+    fn new(terminal: EngineTerminal, allocator: *const Allocator) -> Self {
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
             active: Cell::new(core::ptr::null_mut()),
             callbacks: Callbacks::default(),
+            allocator,
             tracked: RefCell::default(),
             searches: RefCell::default(),
             gestures: RefCell::default(),
@@ -88,13 +91,14 @@ impl Wrapper {
 
     /// Drop what the engine queues for embedders that poll instead of using callbacks. Nothing
     /// here reads those queues, so they would grow for as long as the terminal lives.
-    fn finish_write(&self) {
+    pub(super) fn finish_write(&self) {
         // SAFETY: The write has ended, so nothing else refers to the handler.
         let handler = unsafe { self.handler() };
         let replies = handler.take_output();
         debug_assert!(replies.is_empty(), "replies go to the callback or nowhere");
         handler.take_command_boundaries();
         handler.take_tmux_notifications();
+        handler.take_clipboard();
     }
 
     /// Whether the parser is between sequences. Never true inside a callback.
@@ -150,7 +154,7 @@ pub(super) unsafe fn terminal_ref<'a>(terminal: Terminal) -> Option<&'a mut Engi
 }
 
 pub unsafe extern "C" fn ghostty_terminal_new(
-    _allocator: *const Allocator,
+    allocator: *const Allocator,
     terminal: *mut Terminal,
     cols: u16,
     rows: u16,
@@ -173,7 +177,7 @@ pub unsafe extern "C" fn ghostty_terminal_new(
     t.set_kitty_graphics_size_limit(DEFAULT_IMAGE_LIMIT);
     // SAFETY: Checked for null above; upheld by the caller. The handle was just made.
     unsafe {
-        let result = support::new_handle(terminal, Wrapper::new(t));
+        let result = support::new_handle(terminal, Wrapper::new(t, allocator));
         let w = (*terminal).cast::<Wrapper>().cast_const();
         (*w).handler().set_effects(Box::new(Bridge(w)));
         result
@@ -416,6 +420,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             handler.set_xt_checksum_reporting(flag().unwrap_or(false));
             return Result::SUCCESS;
         }
+        O::CLIPBOARD_WRITE_MAX_BYTES => {
+            // SAFETY: This option points to a `usize`.
+            handler.set_clipboard_write_max_bytes(unsafe { setting(value) });
+            return Result::SUCCESS;
+        }
         O::TERMINFO_NAME => {
             // SAFETY: This option points to a string, which is copied.
             let name = unsafe { setting::<String>(value).map_or(&[][..], |s| s.to_bytes()) };
@@ -578,6 +587,10 @@ pub unsafe extern "C" fn ghostty_terminal_get(
     match data {
         // SAFETY: This key's out-pointer is a bool.
         D::VT_PROCESSING_ERROR => return unsafe { put(out, handler.semantic_failure) },
+        // SAFETY: This key's out-pointer is a `usize`.
+        D::CLIPBOARD_WRITE_MAX_BYTES => {
+            return unsafe { put(out, handler.clipboard_write_max_bytes()) };
+        }
         _ => {}
     }
     let t = &mut handler.terminal;
