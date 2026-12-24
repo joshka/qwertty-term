@@ -673,12 +673,9 @@ impl PageList {
                     for i in 0..size_rows {
                         let rev_i = size_rows - i - 1;
                         let row = (*page).data.get_row(rev_i);
-                        let cells = (*page).data.get_cells(row);
-                        let cells_ref = std::slice::from_raw_parts(
-                            cells.cast::<crate::page::Cell>(),
-                            (*page).data.size.cols as usize,
-                        );
-                        if !crate::page::Cell::is_empty_all(cells_ref) {
+                        if !(*row).blank()
+                            && !crate::page::Cell::is_empty_all(&*(*page).data.get_cells(row))
+                        {
                             break 'outer self.rows as usize - n;
                         }
                         n += 1;

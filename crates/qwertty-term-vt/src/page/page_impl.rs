@@ -1354,7 +1354,9 @@ impl Page {
         end: usize,
         blank: Cell,
     ) {
-        if left == end {
+        // SAFETY: the caller supplies a live row. A known blank owns no
+        // managed data and only a zero fill leaves its cells unchanged.
+        if left == end || (blank.is_zero() && unsafe { (*row).blank() }) {
             return;
         }
         // While releasing managed cells the row may contain only one half

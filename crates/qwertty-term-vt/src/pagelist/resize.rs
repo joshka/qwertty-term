@@ -325,12 +325,7 @@ impl PageList {
                 for i in 0..len {
                     let rev_i = len - i - 1;
                     let row = (*node).data.get_row(rev_i);
-                    let cells = (*node).data.get_cells(row);
-                    let slice = std::slice::from_raw_parts(
-                        cells.cast::<PageCell>(),
-                        (*node).data.size.cols as usize,
-                    );
-                    if PageCell::has_text_any(slice) {
+                    if !(*row).blank() && PageCell::has_text_any(&*(*node).data.get_cells(row)) {
                         return count;
                     }
                     count += 1;
@@ -353,8 +348,9 @@ impl PageList {
         let mut it = unsafe { bl.row_iterator(Direction::LeftUp, None) };
         while let Some(row_pin) = unsafe { it.next() } {
             unsafe {
-                let cells = row_pin.cells(super::CellSubset::All);
-                if PageCell::has_text_any(&*cells) {
+                let page = &(*row_pin.node).data;
+                let row = page.get_row(row_pin.y as usize);
+                if !(*row).blank() && PageCell::has_text_any(&*page.get_cells(row)) {
                     return trimmed;
                 }
                 let mut has_pin = false;
