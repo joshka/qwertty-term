@@ -611,19 +611,24 @@ impl Surface {
         self.apply_contents_scale();
         let (cols, rows) = self.current_grid_size();
         if cols != self.cols || rows != self.rows {
-            self.cols = cols;
-            self.rows = rows;
-            self.engine().resize(cols, rows);
-            // A display-only tmux pane surface has no pty to resize; its grid is
-            // driven by tmux's layout, and native→tmux resize is slice 5d.
-            if let Some(io) = &self.io {
-                io.resize(
-                    cols as u16,
-                    rows as u16,
-                    self.font.cell_width,
-                    self.font.cell_height,
-                );
-            }
+            self.resize_grid(cols, rows);
+        }
+    }
+
+    /// Give the engine and the pty a new grid size or cell size.
+    fn resize_grid(&mut self, cols: usize, rows: usize) {
+        self.cols = cols;
+        self.rows = rows;
+        self.engine().resize(cols, rows);
+        // A display-only tmux pane surface has no pty to resize; its grid is
+        // driven by tmux's layout, and native→tmux resize is slice 5d.
+        if let Some(io) = &self.io {
+            io.resize(
+                cols as u16,
+                rows as u16,
+                self.font.cell_width,
+                self.font.cell_height,
+            );
         }
     }
 
@@ -654,7 +659,13 @@ impl Surface {
             if let Some(render) = self.render.as_mut() {
                 render.on_font_rebuilt(self.font.cell_width, self.font.cell_height);
             }
-            self.reflow();
+            self.engine()
+                .set_cell_size(self.font.cell_width, self.font.cell_height);
+            // Resize even if the same number of cells still fits: the size in
+            // pixels has changed, and programs can ask for it.
+            self.apply_contents_scale();
+            let (cols, rows) = self.current_grid_size();
+            self.resize_grid(cols, rows);
         }
     }
 
@@ -1912,6 +1923,9 @@ pub struct ControllerState {
     /// short-circuits the modal alert (which a headless smoke can't drive).
     /// `None` in normal operation. See [`Controller::set_paste_confirm_hook`].
     paste_confirm_hook: Option<bool>,
+    /// Smoke/test override for opening links: when `Some`, clicked link targets are recorded here
+    /// instead of being opened. See [`Controller::set_link_recording`].
+    recorded_links: Option<Vec<String>>,
     /// Whether to quit the app after the last window/surface closes
     /// (`quit-after-last-window-closed`, default false on macOS).
     quit_after_last_window_closed: bool,
@@ -2218,12 +2232,6 @@ fn url_at_cell(
     Some(text[span].to_string())
 }
 
-/// Open `url` with the system handler (macOS LaunchServices via `open`). The
-/// URL is passed as a single argv element (no shell), so it can't inject.
-fn open_url(url: &str) {
-    let _ = std::process::Command::new("open").arg(url).spawn();
-}
-
 impl Controller {
     /// Build a controller from loaded config.
     pub fn new(config: &crate::config::Config, mtm: MainThreadMarker) -> Self {
@@ -2291,6 +2299,7 @@ impl Controller {
             selection_clear_on_typing: config.selection_clear_on_typing,
             selection_clear_on_copy: config.selection_clear_on_copy,
             paste_confirm_hook: None,
+            recorded_links: None,
             quit_after_last_window_closed: config.quit_after_last_window_closed,
             initial_window_cells: config.initial_window_cells(),
             initial_window_position: config.initial_window_position(),
@@ -3992,6 +4001,17 @@ impl Controller {
             .unwrap_or_default()
     }
 
+    /// A surface's current frame as BGRA pixels with its width, and the size of
+    /// its cells (smoke/test only).
+    fn surface_frame(&self, tab: TabId, surface: SurfaceId) -> Option<(Vec<u8>, usize, u32, u32)> {
+        let mut state = self.0.borrow_mut();
+        let s = state.tabs.get_mut(&tab)?.surfaces.get_mut(&surface)?;
+        let render = s.render.as_mut()?;
+        let pixels = render.draw_frame().ok()?;
+        let (width, _) = render.screen_size();
+        Some((pixels, width, s.font.cell_width, s.font.cell_height))
+    }
+
     /// Poison a surface's engine lock (smoke/test only) by spawning a thread that
     /// panics while holding it — reproducing the field-observed cascade where the
     /// io-reader/parse thread crashes mid-lock. The controller must survive: the
@@ -5339,7 +5359,12 @@ impl Controller {
                 url_at_cell(&snap, col, row)
             };
             if let Some(url) = url {
-                open_url(&url);
+                // An alert can swallow the button's release, and it runs its own event loop, which
+                // can re-enter the controller. So forget the press and drop the borrow first.
+                s.mouse_button_down = false;
+                let mtm = state.mtm;
+                drop(state);
+                self.open_link(&url, mtm);
                 return;
             }
         }
@@ -5708,6 +5733,16 @@ impl Controller {
         self.write_paste(tab, surface, text, bracketed);
     }
 
+    /// Smoke/test hook: record clicked link targets instead of opening them.
+    pub fn set_link_recording(&self) {
+        self.0.borrow_mut().recorded_links = Some(Vec::new());
+    }
+
+    /// The link targets clicked since [`Self::set_link_recording`].
+    pub fn recorded_links(&self) -> Vec<String> {
+        self.0.borrow().recorded_links.clone().unwrap_or_default()
+    }
+
     /// Paste `text` into `surface` as if from the clipboard (smoke/test).
     pub fn paste_text_for_test(&self, tab: TabId, surface: SurfaceId, text: &str) {
         self.paste_text(tab, surface, text);
@@ -5930,6 +5965,15 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Open a link found in terminal output, after the checks in [`crate::links`].
+    fn open_link(&self, target: &str, mtm: MainThreadMarker) {
+        if let Some(links) = &mut self.0.borrow_mut().recorded_links {
+            links.push(target.to_string());
+            return;
+        }
+        crate::links::open_untrusted(target, &mut crate::links::WorkspaceHost { mtm });
     }
 
     /// Show a modal confirmation for an unsafe paste; returns whether the user
@@ -6491,6 +6535,7 @@ impl Controller {
         let mut engine_inner =
             Engine::with_options(cols, rows, startup_colors, vt_toggles.scrollback_limit);
         vt_toggles.apply(&mut engine_inner);
+        engine_inner.set_cell_size(cw, ch);
         let engine = Arc::new(Mutex::new(engine_inner));
         // A display-only tmux pane surface has no pty: its bytes arrive via
         // `%output` through the control surface's Viewer, which owns the
@@ -8287,6 +8332,9 @@ pub struct DelegateIvars {
     /// Resize smoke (`QWERTTY_TERM_SMOKE_RESIZE`): assert the resize overlay HUD.
     /// See [`AppDelegate::run_resize_smoke`].
     smoke_resize: bool,
+    /// Image smoke (`QWERTTY_TERM_SMOKE_IMAGES`). See
+    /// [`AppDelegate::run_images_smoke`].
+    smoke_images: bool,
     /// Mouse-2 smoke (`QWERTTY_TERM_SMOKE_MOUSE2`): middle-click paste +
     /// focus-follows-mouse. See [`AppDelegate::run_mouse2_smoke`].
     smoke_mouse2: bool,
@@ -8397,6 +8445,7 @@ define_class!(
             let has_progress = self.ivars().smoke_progress;
             let has_confirmclose = self.ivars().smoke_confirmclose;
             let has_resize = self.ivars().smoke_resize;
+            let has_images = self.ivars().smoke_images;
             let has_mouse2 = self.ivars().smoke_mouse2;
             let has_savestate = self.ivars().smoke_savestate;
             let has_session = self.ivars().smoke_session;
@@ -8439,6 +8488,8 @@ define_class!(
                 self.schedule_confirmclose_smoke();
             } else if has_resize {
                 self.schedule_resize_smoke();
+            } else if has_images {
+                self.schedule_images_smoke();
             } else if has_mouse2 {
                 self.schedule_mouse2_smoke();
             } else if has_savestate {
@@ -8741,6 +8792,12 @@ define_class!(
             self.run_resize_smoke();
         }
 
+        /// Image smoke: Kitty images reach the screen, exit 0/1.
+        #[unsafe(method(ghosttyImagesSmoke:))]
+        fn images_smoke(&self, _timer: &AnyObject) {
+            self.run_images_smoke();
+        }
+
         /// Mouse-2 smoke: middle-click paste + focus-follows-mouse, exit 0/1.
         #[unsafe(method(ghosttyMouse2Smoke:))]
         fn mouse2_smoke(&self, _timer: &AnyObject) {
@@ -8814,6 +8871,7 @@ impl AppDelegate {
         smoke_progress: bool,
         smoke_confirmclose: bool,
         smoke_resize: bool,
+        smoke_images: bool,
         smoke_mouse2: bool,
         smoke_savestate: bool,
         smoke_session: bool,
@@ -8847,6 +8905,7 @@ impl AppDelegate {
             smoke_progress,
             smoke_confirmclose,
             smoke_resize,
+            smoke_images,
             smoke_mouse2,
             smoke_savestate,
             smoke_session,
@@ -11893,6 +11952,108 @@ impl AppDelegate {
         std::process::exit(0);
     }
 
+    fn schedule_images_smoke(&self) {
+        self.schedule_selector(0.7, sel!(ghosttyImagesSmoke:));
+    }
+
+    /// Image smoke: draw a Kitty image at its own size and one scaled to 4x2
+    /// cells, and find both in the surface's pixels, before and after a zoom.
+    /// Also checks the size reports, which use the same cell size, and that an
+    /// animation plays.
+    fn run_images_smoke(&self) {
+        use crate::smoke::color_bounds;
+        let controller = &self.ivars().controller;
+        let fail = images_fail;
+        let (Some(tab), Some(surface)) =
+            (controller.active_tab(), controller.active_focused_surface())
+        else {
+            fail("no focused surface".into());
+        };
+
+        Self::spin(0.3);
+        // "/wAA" is one red RGB pixel and "AAD/" one blue one.
+        let session = format!(
+            "\x1b[2J\x1b[?25l\x1b[3;4H\x1b_Ga=T,f=24,s=40,v=30,i=1,q=2;{}\x1b\\\
+             \x1b[8;10H\x1b_Ga=T,f=24,s=1,v=1,i=2,c=4,r=2,q=2;AAD/\x1b\\",
+            "/wAA".repeat(40 * 30)
+        );
+        controller.feed_surface_output(tab, surface, session.as_bytes());
+
+        let mut cells = Vec::new();
+        for step in ["at startup", "after a zoom"] {
+            Self::spin(0.4);
+            let Some((pixels, width, cw, ch)) = controller.surface_frame(tab, surface) else {
+                fail(format!("no frame {step}"));
+            };
+            cells.push((cw, ch));
+            let (w, h) = (cw as usize, ch as usize);
+            let red = color_bounds(&pixels, width, |r, g, b| r > 200 && g < 90 && b < 90);
+            let blue = color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+            // As (left, top, right, bottom).
+            let want_red = Some((3 * w, 2 * h, 3 * w + 40, 2 * h + 30));
+            let want_blue = Some((9 * w, 7 * h, 13 * w, 9 * h));
+            if (red, blue) != (want_red, want_blue) {
+                fail(format!(
+                    "{step}, with {cw}x{ch} cells: the image at its own size is at {red:?}, \
+                     expected {want_red:?}; the scaled one is at {blue:?}, expected {want_blue:?}"
+                ));
+            }
+
+            controller.take_surface_reply(tab, surface);
+            controller.feed_surface_output(tab, surface, b"\x1b[16t");
+            let reply = controller.take_surface_reply(tab, surface);
+            if reply != format!("\x1b[6;{ch};{cw}t").as_bytes() {
+                fail(format!(
+                    "{step}: CSI 16 t gave {reply:?} with {cw}x{ch} cells"
+                ));
+            }
+            if cells.len() == 1 {
+                controller.font_size_active(FontStep::Up);
+            }
+        }
+        if cells[0] == cells[1] {
+            fail(format!("the zoom did not change the {:?} cells", cells[0]));
+        }
+
+        // An animation with a red frame and a blue one has to change color more
+        // than once, with nothing but the app's own ticks to move it on.
+        controller.feed_surface_output(
+            tab,
+            surface,
+            b"\x1b[2J\x1b[H\x1b_Ga=T,f=24,s=1,v=1,i=3,c=4,r=2,q=2;/wAA\x1b\\\
+              \x1b_Ga=f,i=3,f=24,s=1,v=1,z=100,q=2;AAD/\x1b\\\
+              \x1b_Ga=a,i=3,r=1,z=100,s=3,q=2\x1b\\",
+        );
+        let mut seen: Vec<char> = Vec::new();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while seen.len() < 4 && std::time::Instant::now() < deadline {
+            Self::spin(0.02);
+            let Some((pixels, width, ..)) = controller.surface_frame(tab, surface) else {
+                fail("no frame during the animation".into());
+            };
+            let red = color_bounds(&pixels, width, |r, g, b| r > 200 && g < 90 && b < 90);
+            let blue = color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+            let color = match (red, blue) {
+                (Some(_), None) => 'r',
+                (None, Some(_)) => 'b',
+                _ => continue,
+            };
+            if seen.last() != Some(&color) {
+                seen.push(color);
+            }
+        }
+        if seen.len() < 4 {
+            fail(format!("the animation only showed {seen:?}"));
+        }
+
+        println!(
+            "OK: images smoke — Kitty images have the right size and place with {:?} cells, \
+             and with {:?} cells after a zoom, and an animation plays.",
+            cells[0], cells[1]
+        );
+        std::process::exit(0);
+    }
+
     fn schedule_mouse2_smoke(&self) {
         self.schedule_selector(0.7, sel!(ghosttyMouse2Smoke:));
     }
@@ -11957,9 +12118,43 @@ impl AppDelegate {
             fail("entering the original pane with focus-follows-mouse did not focus it".into());
         }
 
+        // 3. cmd+click on a link goes through the link check, and a plain click doesn't. The
+        //    targets are recorded, so nothing opens.
+        controller.set_link_recording();
+        controller.feed_surface_output(
+            tab,
+            original,
+            b"\x1b[2J\x1b[H\x1b]8;;example:target\x1b\\link\x1b]8;;\x1b\\",
+        );
+        for super_ in [false, true] {
+            use qwertty_term_input::mouse::{Action, Button};
+            let mods = qwertty_term_input::key_mods::Mods {
+                super_,
+                ..Default::default()
+            };
+            for (action, pressed) in [(Action::Press, true), (Action::Release, false)] {
+                controller.mouse_to_surface(
+                    tab,
+                    original,
+                    action,
+                    Some(Button::Left),
+                    mods,
+                    1.0,
+                    1.0,
+                    Some(pressed),
+                );
+            }
+        }
+        let links = controller.recorded_links();
+        if links != ["example:target"] {
+            fail(format!(
+                "cmd+click should reach the link check once; got {links:?}"
+            ));
+        }
+
         println!(
-            "OK: mouse2 smoke — middle-click primary-pasted the selection, and \
-             focus-follows-mouse focused the hovered pane."
+            "OK: mouse2 smoke — middle-click primary-pasted the selection, \
+             focus-follows-mouse focused the hovered pane, and cmd+click reached the link check."
         );
         std::process::exit(0);
     }
@@ -12469,6 +12664,12 @@ fn resize_fail(msg: String) -> ! {
     std::process::exit(1);
 }
 
+/// Print an image smoke failure and exit non-zero.
+fn images_fail(msg: String) -> ! {
+    eprintln!("FAIL: images smoke — {msg}");
+    std::process::exit(1);
+}
+
 /// Print a mouse-2 smoke failure and exit non-zero.
 fn mouse2_fail(msg: String) -> ! {
     eprintln!("FAIL: mouse2 smoke — {msg}");
@@ -12630,6 +12831,7 @@ pub fn run(
     smoke_progress: bool,
     smoke_confirmclose: bool,
     smoke_resize: bool,
+    smoke_images: bool,
     smoke_mouse2: bool,
     smoke_savestate: bool,
     smoke_session: bool,
@@ -12672,6 +12874,7 @@ pub fn run(
         smoke_progress,
         smoke_confirmclose,
         smoke_resize,
+        smoke_images,
         smoke_mouse2,
         smoke_savestate,
         smoke_session,

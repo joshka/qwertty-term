@@ -13,6 +13,7 @@
 
 use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
+use qwertty_term_vt::kitty::image::{Limits, decode_png};
 use qwertty_term_vt::modes::Mode;
 use qwertty_term_vt::pagelist::Pin;
 use qwertty_term_vt::point::Point;
@@ -20,11 +21,16 @@ use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{Colors, Options, Terminal};
+use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
+use std::time::Instant;
 
 /// The terminal engine, backed by `qwertty-term-vt`.
 pub struct Engine {
     stream: Stream<TerminalHandler>,
+    /// A cell in device pixels, once the host has set it.
+    cell_size: Option<CellSize>,
+    /// When the clock for Kitty animations started.
+    animation_clock: Instant,
 }
 
 // SAFETY (M2 chunk E, `docs/analysis/termio-hub.md` §3.3): `qwertty-term-vt`'s
@@ -113,11 +119,19 @@ impl Engine {
         Self::from_terminal(terminal)
     }
 
-    fn from_terminal(terminal: Terminal) -> Self {
+    fn from_terminal(mut terminal: Terminal) -> Self {
+        // Kitty images can be PNG, and can come from a file, a temporary file or shared memory, as
+        // in upstream's app (`Termio.zig:295`). The alternate screen copies this from the primary.
+        let images = &mut terminal.screen_mut().kitty_images;
+        images.png_decoder = Some(decode_png);
+        images.image_limits = Limits::all_with_temp_dir(std::env::temp_dir());
+
         let mut handler = TerminalHandler::new(terminal);
         handler.set_terminfo_name(b"qwertty-term");
         Self {
             stream: Stream::new(handler),
+            cell_size: None,
+            animation_clock: Instant::now(),
         }
     }
 
@@ -213,7 +227,23 @@ impl Engine {
 
     /// Resize the grid.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.terminal_mut().resize(clamp_dim(cols), clamp_dim(rows));
+        // `clamp_dim` rules out the only error, a zero dimension.
+        let _ = self.stream.handler.resize(TerminalResize {
+            cols: clamp_dim(cols),
+            rows: clamp_dim(rows),
+            cell_size_px: self.cell_size,
+        });
+    }
+
+    /// Set the size of a cell in device pixels. Until this is set, the terminal draws no Kitty
+    /// images and doesn't answer the size queries (`CSI 14 t`, `16 t`, `18 t`). Call it at startup
+    /// and whenever the font changes.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.cell_size = Some(CellSize { width, height });
+        self.stream.handler.set_cell_size(width, height);
+        let terminal = self.terminal_mut();
+        terminal.width_px = u32::from(terminal.cols).saturating_mul(width);
+        terminal.height_px = u32::from(terminal.rows).saturating_mul(height);
     }
 
     /// Replace the terminal's colors (256-palette + default fg/bg/cursor) live —
@@ -308,7 +338,15 @@ impl Engine {
     /// rebuilds only the rows (or the whole frame, on a global change) that
     /// actually changed since the last frame. This is the incremental-redraw
     /// path; call it once per frame drawn.
+    ///
+    /// It also moves running Kitty animations on to the frame that is due, as upstream does when
+    /// it updates a frame (`renderer/generic.zig`, `aee7bf347`).
     pub fn snapshot_window_tracking(&mut self, scrollback_offset: usize) -> SnapshotWindow {
+        let now_ms = self.animation_clock.elapsed().as_millis() as u64;
+        self.terminal_mut()
+            .screen_mut()
+            .kitty_images
+            .animation_tick(now_ms);
         self.terminal_mut()
             .snapshot_window_tracking(scrollback_offset)
     }
@@ -793,6 +831,102 @@ mod tests {
     }
 
     #[test]
+    fn kitty_images_need_a_cell_size_and_follow_a_resize() {
+        let mut engine = Engine::new(20, 5);
+        engine.write(b"\x1b_Ga=T,f=24,s=1,v=1,i=1;/wAA\x1b\\");
+        assert!(engine.snapshot_window(0).kitty_placements.is_empty());
+        engine.set_cell_size(10, 20);
+        assert_eq!(engine.snapshot_window(0).kitty_placements.len(), 1);
+
+        engine.resize(40, 10);
+        let terminal = engine.terminal();
+        assert_eq!((terminal.width_px, terminal.height_px), (400, 200));
+        assert_eq!(engine.snapshot_window(0).kitty_placements.len(), 1);
+    }
+
+    #[test]
+    fn size_reports_use_the_cell_size() {
+        let mut engine = Engine::new(20, 5);
+        engine.write(b"\x1b[14t\x1b[16t\x1b[18t");
+        assert_eq!(engine.take_output(), b"");
+        engine.set_cell_size(10, 20);
+        engine.write(b"\x1b[14t\x1b[16t\x1b[18t");
+        assert_eq!(
+            engine.take_output(),
+            b"\x1b[4;100;200t\x1b[6;20;10t\x1b[8;5;20t"
+        );
+        // Mode 2048 reports at once, then on each resize.
+        engine.write(b"\x1b[?2048h");
+        assert_eq!(engine.take_output(), b"\x1b[48;5;20;100;200t");
+        engine.set_cell_size(12, 24);
+        engine.resize(20, 5);
+        assert_eq!(engine.take_output(), b"\x1b[48;5;20;120;240t");
+    }
+
+    #[test]
+    fn kitty_animations_play_as_frames_are_drawn() {
+        let mut engine = Engine::new(20, 5);
+        engine.set_cell_size(10, 20);
+        // A red frame, then a blue one, 20 ms each, repeating.
+        for command in [
+            "a=T,f=24,s=1,v=1,i=1;/wAA",
+            "a=f,i=1,f=24,s=1,v=1,z=20;AAD/",
+            "a=a,i=1,r=1,z=20,s=3",
+        ] {
+            engine.write(format!("\x1b_G{command}\x1b\\").as_bytes());
+        }
+        let mut seen = Vec::new();
+        let start = Instant::now();
+        while seen.len() < 3 && start.elapsed().as_secs() < 5 {
+            let color = engine.snapshot_window_tracking(0).kitty_images[0].rgba[..3].to_vec();
+            if seen.last() != Some(&color) {
+                seen.push(color);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(seen.len(), 3, "the animation stayed on {seen:?}");
+        assert_ne!(seen[0], seen[1]);
+        assert_eq!(seen[0], seen[2]);
+    }
+
+    #[test]
+    fn kitty_images_can_be_png_and_come_from_a_file() {
+        use base64::Engine as _;
+        let base64 = |data: &[u8]| base64::engine::general_purpose::STANDARD.encode(data);
+
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let path = std::env::temp_dir().join(format!("qt-kitty-{}.png", std::process::id()));
+        std::fs::write(&path, &png).unwrap();
+
+        // On both screens, because the alternate one is only made when it's first used.
+        for screen in ["", "\x1b[?1049h"] {
+            let mut engine = Engine::new(20, 5);
+            engine.set_cell_size(10, 20);
+            engine.write(screen.as_bytes());
+            for command in [
+                format!("a=T,f=100,i=1;{}", base64(&png)),
+                format!(
+                    "a=T,f=100,t=f,i=2;{}",
+                    base64(path.to_str().unwrap().as_bytes())
+                ),
+            ] {
+                engine.write(format!("\x1b_G{command}\x1b\\").as_bytes());
+            }
+            assert_eq!(
+                String::from_utf8(engine.take_output()).unwrap(),
+                "\x1b_Gi=1;OK\x1b\\\x1b_Gi=2;OK\x1b\\"
+            );
+            let images = engine.snapshot_window(0).kitty_images;
+            assert_eq!(images.len(), 2);
+            assert!(images.iter().all(|i| i.rgba[..] == [1, 2, 3, 255]));
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn reports_title() {
         let mut engine = Engine::new(80, 24);
         engine.write(b"\x1b]0;hi\x07");
@@ -1032,9 +1166,7 @@ mod tests {
             colors: Colors::default(),
             ..Options::default()
         });
-        let mut engine = Engine {
-            stream: Stream::new(TerminalHandler::new(terminal)),
-        };
+        let mut engine = Engine::from_terminal(terminal);
         for i in 0..10_000u32 {
             if i % 37 == 0 {
                 engine.write(b"the needle is here in this line of output\r\n");

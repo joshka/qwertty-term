@@ -279,11 +279,14 @@ OPTIONS:
 
         // --- Terminal + engine. The engine reads its cell geometry from the
         //     grid, so the two can't disagree. ---
-        let terminal = Terminal::new(Options {
+        let mut terminal = Terminal::new(Options {
             cols: args.cols,
             rows: args.rows,
             ..Default::default()
         });
+        // Without a size in pixels, the terminal draws no Kitty images.
+        terminal.width_px = u32::from(args.cols) * metrics.cell_width;
+        terminal.height_px = u32::from(args.rows) * metrics.cell_height;
         let mut stream = Stream::new(TerminalHandler::new(terminal));
         let mut engine =
             Engine::with_backend_for_grid(backend, &grid).map_err(|e| format!("engine: {e}"))?;

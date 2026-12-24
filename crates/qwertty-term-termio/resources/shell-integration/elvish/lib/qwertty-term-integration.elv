@@ -1,5 +1,6 @@
 {
   use platform
+  use re
   use str
 
   # Clean up XDG_DATA_DIRS by removing QWERTTY_TERM_SHELL_INTEGRATION_XDG_DIR
@@ -124,7 +125,11 @@
   }
 
   # Report changes to the current directory.
-  fn report-pwd { printf "\e]7;kitty-shell-cwd://%s%s\a" (platform:hostname) $pwd }
+  # Control characters are removed, so that a directory name can't end the
+  # sequence early and start one of its own.
+  fn report-pwd {
+    printf "\e]7;kitty-shell-cwd://%s\a" (re:replace '[[:cntrl:]]' '' (platform:hostname)$pwd)
+  }
   set after-chdir = (conj $after-chdir {|_| report-pwd })
   report-pwd
 }
