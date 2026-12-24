@@ -263,6 +263,9 @@ fn real_tmux_panes_track_layout_across_split() {
             "the surviving window should be the first one"
         );
         assert_panes_match_layout(&session, "after closing the second window");
+        // `pump_until` fails if the session exits after all.
+        pump_until(&engine, &io, &mut session, 1, |_| false);
+        assert_eq!(pane_count(&session), 2, "the first window keeps its panes");
     }));
 
     cleanup(&sock);
