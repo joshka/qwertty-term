@@ -225,6 +225,44 @@ fn real_tmux_panes_track_layout_across_split() {
         // Let the follow-up layout/capture traffic settle.
         pump_until(&engine, &io, &mut session, 2, |_| false);
         assert_panes_match_layout(&session, "after split-window -h");
+
+        // 3. Window lifecycle: a *second* window (what Cmd-T redirects to), then
+        //    closing it, must leave the first window alone and keep the session
+        //    alive. Reported repro: "tmux -CC, Cmd+T, closed the second pane —
+        //    BOTH closed, leaving an uncontrollable tmux -CC window".
+        let first = session.viewer().windows()[0].id;
+        assert!(tmux(&sock, &["new-window"]), "new-window failed");
+        let two = pump_until(&engine, &io, &mut session, 15, |s| {
+            s.viewer().windows().len() >= 2
+        });
+        assert!(two, "new-window never reconciled into a second window");
+
+        let second = session
+            .viewer()
+            .windows()
+            .iter()
+            .map(|w| w.id)
+            .find(|id| *id != first)
+            .expect("a second window id");
+        assert!(
+            tmux(&sock, &["kill-window", "-t", &format!("@{second}")]),
+            "kill-window failed"
+        );
+        let survived = pump_until(&engine, &io, &mut session, 15, |s| {
+            s.viewer().windows().len() == 1
+        });
+        assert!(
+            survived,
+            "closing the second window left {} window(s), expected exactly 1 — \
+             closing one window must not tear down the others",
+            session.viewer().windows().len()
+        );
+        assert_eq!(
+            session.viewer().windows()[0].id,
+            first,
+            "the surviving window should be the first one"
+        );
+        assert_panes_match_layout(&session, "after closing the second window");
     }));
 
     cleanup(&sock);
