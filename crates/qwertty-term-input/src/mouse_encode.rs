@@ -213,19 +213,17 @@ pub fn encode(event: Event, opts: &Options, last_cell: &mut Option<(i64, i64)>) 
         }
 
         MouseFormat::Utf8 => {
+            // Codepoints 0xD800-0xDFFF cannot be encoded as UTF-8. The Zig original treats such a
+            // cell as unreachable, so drop the report as X10 does for a cell it cannot encode.
+            let coordinate = |cell: i64| u32::try_from(cell + 33).ok().and_then(char::from_u32);
+            let (Some(x), Some(y)) = (coordinate(cell.0), coordinate(cell.1)) else {
+                return Vec::new();
+            };
             out.extend_from_slice(b"\x1B[M");
             // Buttons 8-11 put the code above 127, so it is UTF-8 encoded too.
-            let mut buf = [0u8; 4];
-            let button = char::from(32u8.wrapping_add(button_code));
-            out.extend_from_slice(button.encode_utf8(&mut buf).as_bytes());
-
-            let x_cp = cell.0 as u32 + 33;
-            let y_cp = cell.1 as u32 + 33;
-
-            let ch = char::from_u32(x_cp).expect("x codepoint is a valid char");
-            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-            let ch = char::from_u32(y_cp).expect("y codepoint is a valid char");
-            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            for ch in [char::from(32u8.wrapping_add(button_code)), x, y] {
+                out.extend_from_slice(ch.encode_utf8(&mut [0u8; 4]).as_bytes());
+            }
         }
 
         MouseFormat::Sgr => {
@@ -671,6 +669,32 @@ mod tests {
         assert_eq!(it.next(), Some(char::from_u32(333).unwrap()));
         assert_eq!(it.next(), Some(char::from_u32(433).unwrap()));
         assert_eq!(it.next(), None);
+    }
+
+    // The Zig original has no test for this: it treats the cell as unreachable.
+    #[test]
+    fn utf8_drops_cells_that_are_not_codepoints() {
+        let encoded = |x: u16| {
+            let mut size = test_size();
+            size.screen_width = 70_000.0;
+            encode(
+                Event {
+                    action: Action::Press,
+                    button: Some(Button::Left),
+                    mods: Mods::default(),
+                    pos: Pos {
+                        x: f32::from(x),
+                        y: 0.0,
+                    },
+                },
+                &opts(MouseEvent::Any, MouseFormat::Utf8, size),
+                &mut None,
+            )
+        };
+        assert_eq!(encoded(0xD7FF - 33), "\x1B[M \u{D7FF}!".as_bytes());
+        assert!(encoded(0xD800 - 33).is_empty());
+        assert!(encoded(0xDFFF - 33).is_empty());
+        assert_eq!(encoded(0xE000 - 33), "\x1B[M \u{E000}!".as_bytes());
     }
 
     // Port of `test "utf8 encodes extended mouse buttons"`.
