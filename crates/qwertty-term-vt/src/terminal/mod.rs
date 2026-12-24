@@ -2873,6 +2873,8 @@ mod tests;
 #[cfg(test)]
 mod tests_1_1;
 #[cfg(test)]
+mod tests_1_1_more;
+#[cfg(test)]
 mod tests_1_1_rows;
 #[cfg(test)]
 mod tests_print_slice;

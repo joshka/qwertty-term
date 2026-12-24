@@ -7,7 +7,7 @@
 
 use super::*;
 
-fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen {
+pub(super) fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen {
     Screen::init(Options {
         cols,
         rows,
@@ -16,7 +16,7 @@ fn init(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Screen
 }
 
 /// A no-reflow resize with the default (no) prompt redraw.
-fn resize(s: &mut Screen, cols: CellCountInt, rows: CellCountInt, reflow: bool) {
+pub(super) fn resize(s: &mut Screen, cols: CellCountInt, rows: CellCountInt, reflow: bool) {
     s.resize(Resize {
         cols,
         rows,
@@ -1446,7 +1446,7 @@ const WORD_BOUNDARY: &[u32] = &[
     '$' as u32,
 ];
 
-fn sel_pin(s: &Screen, pt: Point) -> Pin {
+pub(super) fn sel_pin(s: &Screen, pt: Point) -> Pin {
     s.pages.pin(pt).unwrap()
 }
 
@@ -1457,7 +1457,7 @@ fn sel_screen_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
 }
 
 /// The active (x, y) of a pin.
-fn sel_active_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
+pub(super) fn sel_active_pt(s: &Screen, p: Pin) -> (CellCountInt, u32) {
     let c = s.pages.point_from_pin(Tag::Active, p).unwrap().coord;
     (c.x, c.y)
 }
@@ -2615,7 +2615,7 @@ fn line_iterator_soft_wrap() {
 /// Set the cursor to bold via the same primitives `Terminal::set_attribute`
 /// uses, without going through `Terminal` (these tests operate on a bare
 /// `Screen`, matching upstream `s.setAttribute(.{ .bold = {} })`).
-fn set_cursor_bold(s: &mut Screen) {
+pub(super) fn set_cursor_bold(s: &mut Screen) {
     s.cursor.style.flags.bold = true;
     s.manual_style_update().unwrap();
 }
@@ -2940,6 +2940,24 @@ fn select_word_across_soft_wrap_at_right_edge() {
             let (start, end, _) = word_at(&s, x, y, &[0, ' ' as u32]);
             assert_eq!((start, end), ((0, 0), (4, 1)));
         }
+    }
+}
+
+// Not a Zig test: inputs that once gave another word than 1.1.0, through both
+// functions that find words.
+#[test]
+fn select_word_at_line_end_and_on_wide_characters() {
+    for (text, x, end) in [("ABCDE\nFGH", 4, 4), ("あい x", 0, 3), ("あ", 1, 1)] {
+        let mut s = init(5, 3, 0);
+        s.test_write_string(text);
+        let boundary = [0, ' ' as u32];
+        let (first, last, _) = word_at(&s, x, 0, &boundary);
+        assert_eq!((first, last), ((0, 0), (end, 0)), "{text:?}");
+
+        let pin = sel_pin(&s, Point::active(x as CellCountInt, 0));
+        let between = s.select_word_between(pin, pin, &boundary).unwrap();
+        assert_eq!(sel_screen_pt(&s, between.start()), first, "{text:?}");
+        assert_eq!(sel_screen_pt(&s, between.end()), last, "{text:?}");
     }
 }
 

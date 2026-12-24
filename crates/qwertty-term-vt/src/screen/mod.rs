@@ -2990,3 +2990,5 @@ unsafe fn select_word_codepoint(pin: Pin) -> Option<u32> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_1_1;

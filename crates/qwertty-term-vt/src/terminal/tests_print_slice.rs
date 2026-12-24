@@ -17,11 +17,11 @@ const LINK: &[u8] = b"http://example.com";
 
 type Setup<'a> = &'a dyn Fn(&mut Terminal);
 
-fn start_link(t: &mut Terminal, uri: &[u8], id: Option<&[u8]>) {
+pub(super) fn start_link(t: &mut Terminal, uri: &[u8], id: Option<&[u8]>) {
     t.screen_mut().start_hyperlink(uri, id).unwrap();
 }
 
-fn cursor_page(t: &Terminal) -> &Page {
+pub(super) fn cursor_page(t: &Terminal) -> &Page {
     // SAFETY: the cursor's page is live for as long as the terminal is not
     // changed, which the borrow rules out.
     unsafe { &*t.screen().cursor_page() }

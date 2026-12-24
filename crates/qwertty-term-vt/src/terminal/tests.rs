@@ -513,7 +513,7 @@ impl Terminal {
 }
 
 /// The (content_tag, rgb) at an active-area cell.
-fn bg_rgb_at(t: &Terminal, x: u16, y: u32) -> (ContentTag, (u8, u8, u8)) {
+pub(super) fn bg_rgb_at(t: &Terminal, x: u16, y: u32) -> (ContentTag, (u8, u8, u8)) {
     let lc = t.screen().pages.get_cell(Point::active(x, y)).unwrap();
     unsafe { ((*lc.cell).content_tag(), (*lc.cell).color_rgb()) }
 }

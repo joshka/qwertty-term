@@ -11,15 +11,15 @@ use crate::sgr::Attribute;
 
 const PLACEHOLDER: u32 = 0x10EEEE;
 
-fn active(x: CellCountInt, y: CellCountInt) -> Point {
+pub(super) fn active(x: CellCountInt, y: CellCountInt) -> Point {
     Point::active(x, y as u32)
 }
 
-fn is_dirty(t: &Terminal, pt: Point) -> bool {
+pub(super) fn is_dirty(t: &Terminal, pt: Point) -> bool {
     t.screen().pages.is_dirty(pt)
 }
 
-fn grapheme(t: &Terminal, pt: Point) -> Option<Vec<u32>> {
+pub(super) fn grapheme(t: &Terminal, pt: Point) -> Option<Vec<u32>> {
     let found = t.screen().pages.get_cell(pt).unwrap();
     // SAFETY: `get_cell` returns live pointers and nothing has run since.
     unsafe {
@@ -29,7 +29,7 @@ fn grapheme(t: &Terminal, pt: Point) -> Option<Vec<u32>> {
 }
 
 /// The page node that holds an active row.
-fn node(t: &Terminal, y: CellCountInt) -> *mut crate::pagelist::Node {
+pub(super) fn node(t: &Terminal, y: CellCountInt) -> *mut crate::pagelist::Node {
     t.screen().pages.pin(active(0, y)).unwrap().node
 }
 
@@ -47,7 +47,7 @@ fn assert_default_metadata(t: &Terminal, y: CellCountInt) {
 }
 
 /// Verify every page, whether or not the integrity feature is on.
-fn verify_pages(t: &Terminal) {
+pub(super) fn verify_pages(t: &Terminal) {
     let mut node = t.screen().pages.first_node();
     while !node.is_null() {
         // SAFETY: the node list is live.
@@ -64,7 +64,7 @@ fn rows_with_history(t: &Terminal) -> usize {
     t.screen().pages.total_rows()
 }
 
-fn term_sb(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Terminal {
+pub(super) fn term_sb(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Terminal {
     Terminal::new(Options {
         cols,
         rows,
@@ -994,7 +994,7 @@ fn scroll_viewport_by_prompts() {
     assert_eq!(first(&t), "b");
 }
 
-fn clear_dirty(t: &mut Terminal) {
+pub(super) fn clear_dirty(t: &mut Terminal) {
     t.screen_mut().pages.clear_dirty();
 }
 
