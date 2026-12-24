@@ -67,9 +67,8 @@ pub(super) fn dispatch(
     // the whole command (issue #169). The markers the sub-parsers look for are
     // ASCII and survive the lossy conversion, so only opaque values change.
     //
-    // Hyperlinks, working directories, notifications and semantic prompts
-    // keep the bytes as sent. Titles are the other exception. Upstream ignores the request when the title
-    // isn't valid UTF-8 (`stream.zig` `oscDispatch`).
+    // Titles, hyperlinks, working directories, notifications and semantic
+    // prompts keep the bytes as sent.
     let text = String::from_utf8_lossy(rest);
 
     // Zig appends a NUL to these bodies, which fails if the capture is full.
@@ -82,8 +81,8 @@ pub(super) fn dispatch(
     }
 
     match number {
-        b"0" | b"2" => change_window_title::parse(std::str::from_utf8(rest).ok()?),
-        b"1" => change_window_icon::parse(&text),
+        b"0" | b"2" => change_window_title::parse(rest),
+        b"1" => change_window_icon::parse(rest),
         b"4" => color::parse(color::Op::Osc4, &text, terminator),
         b"5" => color::parse(color::Op::Osc5, &text, terminator),
         b"7" => report_pwd::parse(rest),

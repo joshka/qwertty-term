@@ -30,7 +30,7 @@
 //! let a = vt.next(0x07); // BEL
 //! let Some(Action::OscEnd(term)) = a[0] else { unreachable!() };
 //! let cmd = osc_parser.end(Some(term)).unwrap();
-//! assert_eq!(cmd, osc::Command::ChangeWindowTitle("my title".to_string()));
+//! assert_eq!(cmd, osc::Command::ChangeWindowTitle(b"my title".to_vec()));
 //! ```
 //!
 //! Ghostty's `osc.Parser` has one state for each prefix of each number it
@@ -127,11 +127,11 @@ impl Terminator {
 /// so a failed/invalid parse is `None`, not a sentinel variant.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// OSC 0/2: set the window title.
-    ChangeWindowTitle(String),
+    /// OSC 0/2: set the window title. The bytes are as sent, so check that they are UTF-8.
+    ChangeWindowTitle(Vec<u8>),
     /// OSC 1: set the window icon name. Parsed but not acted on (ghostty
     /// doesn't define icon-name semantics either).
-    ChangeWindowIcon(String),
+    ChangeWindowIcon(Vec<u8>),
     /// OSC 133: semantic prompt marker.
     SemanticPrompt(SemanticPrompt),
     /// OSC 52: get/set clipboard contents.
@@ -502,7 +502,7 @@ mod tests {
         let mut vt = parser::Parser::new();
         let mut osc = Parser::new();
         let cmd = feed(&mut vt, &mut osc, "0;abc", 0x07);
-        assert_eq!(cmd, Some(Command::ChangeWindowTitle("abc".to_string())));
+        assert_eq!(cmd, Some(Command::ChangeWindowTitle(b"abc".to_vec())));
     }
 
     #[test]
@@ -538,7 +538,7 @@ mod tests {
         assert_eq!(parse(&mut p, b"52;c;Zm9v", Some(0x1a)), None);
         assert_eq!(
             parse(&mut p, b"2;title", Some(0x07)),
-            Some(Command::ChangeWindowTitle("title".to_string()))
+            Some(Command::ChangeWindowTitle(b"title".to_vec()))
         );
     }
 
@@ -631,11 +631,15 @@ mod tests {
         assert!(p.buf.capacity() <= MAX_RETAINED_CAPACITY);
     }
 
-    // Not in Zig: upstream's stream ignores a title that isn't UTF-8.
+    // Not in Zig: the parser keeps titles as sent. The stream ignores one that
+    // isn't UTF-8.
     #[test]
-    fn invalid_utf8_title_is_ignored() {
+    fn invalid_utf8_title_is_kept() {
         let mut p = Parser::with_allocator();
-        assert_eq!(parse(&mut p, b"0;a\xffb", Some(0x07)), None);
+        assert_eq!(
+            parse(&mut p, b"0;a\xffb", Some(0x07)),
+            Some(Command::ChangeWindowTitle(b"a\xffb".to_vec()))
+        );
     }
 
     fn unknown(p: &mut Parser, body: &[u8], term: Option<u8>) -> UnknownOsc {
@@ -722,7 +726,7 @@ mod tests {
         p.unknown_max_bytes = 64;
         assert_eq!(
             parse(&mut p, b"0;title", Some(0x07)),
-            Some(Command::ChangeWindowTitle("title".to_string()))
+            Some(Command::ChangeWindowTitle(b"title".to_vec()))
         );
         for body in ["9;4;9", "1337;SetUserVar=foo=YmFy", "7"] {
             let result = parse(&mut p, body.as_bytes(), Some(0x07));

@@ -4,9 +4,9 @@
 use crate::osc::Command;
 
 /// Parse OSC 1. Port of `change_window_icon.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let name = rest.strip_prefix(';')?;
-    Some(Command::ChangeWindowIcon(name.to_string()))
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let name = rest.strip_prefix(b";")?;
+    Some(Command::ChangeWindowIcon(name.to_vec()))
 }
 
 #[cfg(test)]
@@ -21,9 +21,6 @@ mod tests {
         for c in "1;ab".bytes() {
             p.next(c);
         }
-        assert_eq!(
-            p.end(None),
-            Some(Command::ChangeWindowIcon("ab".to_string()))
-        );
+        assert_eq!(p.end(None), Some(Command::ChangeWindowIcon(b"ab".to_vec())));
     }
 }

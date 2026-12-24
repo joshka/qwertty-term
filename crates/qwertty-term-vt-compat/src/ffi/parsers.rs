@@ -368,7 +368,7 @@ pub unsafe extern "C" fn ghostty_osc_command_data(
         };
         match (data, command) {
             (D::CHANGE_WINDOW_TITLE_STR, osc::Command::ChangeWindowTitle(title)) => {
-                put(out, String::from(title.as_bytes()))
+                put(out, String::from(title.as_slice()))
             }
             (D::UNKNOWN_CONTENT, osc::Command::Unknown(v)) => {
                 put(out, String::from(v.content.as_slice()))

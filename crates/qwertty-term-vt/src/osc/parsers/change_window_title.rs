@@ -22,14 +22,14 @@ pub type TitleMode = ();
 /// `MAX_BUF` bytes has nowhere for that NUL to go and the whole command
 /// fails (`osc.zig`'s "exactly at buffer length" test) — `MAX_BUF - 1` is
 /// the longest title that still fits. The Rust port doesn't need a NUL
-/// terminator for a `String`, but reproduces this exact boundary for
+/// terminator for a `Vec`, but reproduces this exact boundary for
 /// fidelity.
-pub fn parse(rest: &str) -> Option<Command> {
-    let title = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let title = rest.strip_prefix(b";")?;
     if title.len() >= MAX_BUF {
         return None;
     }
-    Some(Command::ChangeWindowTitle(title.to_string()))
+    Some(Command::ChangeWindowTitle(title.to_vec()))
 }
 
 #[cfg(test)]
@@ -46,7 +46,7 @@ mod tests {
         }
         assert_eq!(
             p.end(None),
-            Some(Command::ChangeWindowTitle("ab".to_string()))
+            Some(Command::ChangeWindowTitle(b"ab".to_vec()))
         );
     }
 
@@ -74,7 +74,10 @@ mod tests {
         for c in title.bytes() {
             p.next(c);
         }
-        assert_eq!(p.end(None), Some(Command::ChangeWindowTitle(title)));
+        assert_eq!(
+            p.end(None),
+            Some(Command::ChangeWindowTitle(title.into_bytes()))
+        );
     }
 
     // Zig: change_window_title.zig "OSC 0: exactly at buffer length". Null
@@ -102,7 +105,7 @@ mod tests {
         }
         assert_eq!(
             p.end(None),
-            Some(Command::ChangeWindowTitle("ab".to_string()))
+            Some(Command::ChangeWindowTitle(b"ab".to_vec()))
         );
     }
 
@@ -115,10 +118,7 @@ mod tests {
         for c in "2;— ‐".bytes() {
             p.next(c);
         }
-        assert_eq!(
-            p.end(None),
-            Some(Command::ChangeWindowTitle("— ‐".to_string()))
-        );
+        assert_eq!(p.end(None), Some(Command::ChangeWindowTitle("— ‐".into())));
     }
 
     // Zig: change_window_title.zig "OSC 2: change_window_title empty".
@@ -128,6 +128,6 @@ mod tests {
         for c in "2;".bytes() {
             p.next(c);
         }
-        assert_eq!(p.end(None), Some(Command::ChangeWindowTitle(String::new())));
+        assert_eq!(p.end(None), Some(Command::ChangeWindowTitle(Vec::new())));
     }
 }

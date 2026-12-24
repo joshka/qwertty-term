@@ -2000,9 +2000,10 @@ impl<H: Handler> Stream<H> {
         match cmd {
             C::SemanticPrompt(sp) => self.handler.semantic_prompt(&sp),
             C::ChangeWindowTitle(title) => {
-                // Upstream validates UTF-8; the Rust osc parser already
-                // captured a `String`, so it is valid by construction.
-                self.handler.window_title(&title);
+                // As upstream, ignore a title that is not UTF-8.
+                if let Ok(title) = std::str::from_utf8(&title) {
+                    self.handler.window_title(title);
+                }
             }
             C::ChangeWindowIcon(_) => {}
             C::ReportPwd { value } => self.handler.report_pwd(&value),

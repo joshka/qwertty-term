@@ -275,6 +275,13 @@ fn program_status_requires_callback_and_preserves_query_terminator() {
 }
 
 #[test]
+fn titles_that_are_not_utf8_are_ignored() {
+    let mut s = term(10, 4);
+    s.feed(b"\x1b]2;kept\x07\x1b]2;a\xffb\x07");
+    assert_eq!(s.handler.terminal.title, b"kept");
+}
+
+#[test]
 fn resize_geometry_does_not_install_size_callback() {
     use crate::terminal::{CellSize, TerminalResize};
     let mut s = term(10, 4);
