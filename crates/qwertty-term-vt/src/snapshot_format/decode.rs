@@ -20,7 +20,7 @@ enum Phase {
 /// Completed pages stay available if a later record is corrupt. History is
 /// staged in wire order so that collecting it at FINISH takes linear time.
 pub struct Decoder {
-    state: State,
+    pub(super) state: State,
     phase: Phase,
     routed: [bool; 2],
     current: usize,
@@ -34,7 +34,7 @@ fn key(payload: &[u8]) -> Result<u16> {
     ))
 }
 
-fn history(payload: &[u8]) -> Result<(u16, u32)> {
+pub(super) fn history(payload: &[u8]) -> Result<(u16, u32)> {
     let bytes: &[u8; 6] = payload
         .try_into()
         .map_err(|_| Error::Invalid("history header"))?;

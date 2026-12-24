@@ -505,3 +505,12 @@ impl Graphics {
 
 #[cfg(test)]
 mod tests;
+
+impl Graphics {
+    pub(super) fn take_history_placements(&mut self) -> Vec<Placement> {
+        self.storage
+            .as_mut()
+            .and_then(|s| s.history.remove(&(self.pending.history_count - 1)))
+            .unwrap_or_default()
+    }
+}

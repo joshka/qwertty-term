@@ -155,4 +155,6 @@ mod tests;
 
 mod encode;
 
+mod live;
 mod restore;
+pub use live::{DecodeOptions, LiveDecoder, LiveProgress};
