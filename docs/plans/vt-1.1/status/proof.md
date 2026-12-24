@@ -86,7 +86,7 @@ Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`)
 ## Next
 
 1. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
-2. Snapshots through `State::decode` and `State::capture`, and a placement whose pin became garbage.
+2. Snapshots through `State::decode` and `State::capture`.
 3. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
