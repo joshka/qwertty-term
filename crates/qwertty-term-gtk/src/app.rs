@@ -167,9 +167,23 @@ pub struct TextSmokeOutcome {
     /// blank background (which is which depends on the compositor's flip).
     pub top_band_bright: usize,
     pub bottom_band_bright: usize,
+    /// The size of a cell in pixels.
+    pub cell: (usize, usize),
+    /// The pixel sizes of two Kitty images, a red one of 40x30 pixels and a blue one scaled to
+    /// 4x2 cells: first at the window's size, then after a resize.
+    pub images: Vec<[Option<(usize, usize)>; 2]>,
+    /// The first three colors that an animation with a red frame and a blue one showed, as `r`
+    /// and `b`.
+    pub animation: String,
 }
 
 impl TextSmokeOutcome {
+    /// Whether both images had the right size each time.
+    pub fn images_fit(&self) -> bool {
+        let (w, h) = self.cell;
+        self.images == [[Some((40, 30)), Some((4 * w, 2 * h))]; 2]
+    }
+
     /// True iff the surface initialized, a frame rendered+presented without GL
     /// error, and the presented framebuffer carries glyph ink.
     pub fn glyphs_rendered(&self) -> bool {
@@ -195,7 +209,8 @@ impl std::fmt::Display for TextSmokeOutcome {
         write!(
             f,
             "realized={} surface_init={} rendered={} render_error={:?} gl_error=0x{:04x} \
-             grid={:?} sample={:?} bright_pixels={} top_band={} bottom_band={}",
+             grid={:?} sample={:?} bright_pixels={} top_band={} bottom_band={} cell={:?} \
+             images={:?} animation={:?}",
             self.realized,
             self.surface_init,
             self.rendered,
@@ -206,6 +221,9 @@ impl std::fmt::Display for TextSmokeOutcome {
             self.bright_pixels,
             self.top_band_bright,
             self.bottom_band_bright,
+            self.cell,
+            self.images,
+            self.animation,
         )
     }
 }
@@ -541,6 +559,110 @@ fn render_text_smoke(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) {
     t.bright_pixels = bright_count(&buf);
     t.bottom_band_bright = band(0, bottom);
     t.top_band_bright = band(sh.saturating_sub(top), sh);
+    drop(t);
+
+    let mut sref = shared.surface.borrow_mut();
+    let surface = sref.as_mut().expect("surface present");
+    measure_images(gl, dst, surface, shared);
+    surface.resize(area.width() / 2, area.height() / 2);
+    measure_images(gl, dst, surface, shared);
+    watch_animation(gl, dst, surface, shared);
+}
+
+/// Show two Kitty images, and record their sizes. See [`TextSmokeOutcome::images`].
+fn measure_images(
+    gl: &glow::Context,
+    dst: Option<glow::NativeFramebuffer>,
+    surface: &mut SurfaceState,
+    shared: &Shared,
+) {
+    // "/wAA" is one red RGB pixel and "AAD/" one blue one.
+    let images = format!(
+        "\x1b[2J\x1b[?25l\x1b[3;4H\x1b_Ga=T,f=24,s=40,v=30,i=1,q=2;{}\x1b\\\
+         \x1b[8;10H\x1b_Ga=T,f=24,s=1,v=1,i=2,c=4,r=2,q=2;AAD/\x1b\\",
+        "/wAA".repeat(40 * 30)
+    );
+    surface.feed(images.as_bytes());
+    let sizes = render_and_measure(gl, dst, surface, shared);
+    let mut outcome = shared.text.borrow_mut();
+    outcome.cell = surface.cell_size();
+    outcome.images.push(sizes);
+}
+
+/// Play a Kitty animation, and record its colors. See [`TextSmokeOutcome::animation`].
+fn watch_animation(
+    gl: &glow::Context,
+    dst: Option<glow::NativeFramebuffer>,
+    surface: &mut SurfaceState,
+    shared: &Shared,
+) {
+    surface.feed(
+        b"\x1b[2J\x1b[H\x1b_Ga=T,f=24,s=1,v=1,i=3,c=4,r=2,q=2;/wAA\x1b\\\
+          \x1b_Ga=f,i=3,f=24,s=1,v=1,z=100,q=2;AAD/\x1b\\\
+          \x1b_Ga=a,i=3,r=1,z=100,s=3,q=2\x1b\\",
+    );
+    let mut seen = String::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seen.len() < 3 && Instant::now() < deadline {
+        let color = match render_and_measure(gl, dst, surface, shared) {
+            [Some(_), None] => 'r',
+            [None, Some(_)] => 'b',
+            _ => continue,
+        };
+        if !seen.ends_with(color) {
+            seen.push(color);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    shared.text.borrow_mut().animation = seen;
+}
+
+/// Present a frame, and return the sizes of what is red and what is blue in it.
+fn render_and_measure(
+    gl: &glow::Context,
+    dst: Option<glow::NativeFramebuffer>,
+    surface: &mut SurfaceState,
+    shared: &Shared,
+) -> [Option<(usize, usize)>; 2] {
+    let result = surface.render(dst);
+    let (cols, rows) = surface.grid_size();
+    let (cw, ch) = surface.cell_size();
+    let (w, h) = (cols * cw, rows * ch);
+    let mut buf = vec![0u8; w * h * 4];
+    // SAFETY: current context; buffer is exactly w*h*4 bytes for the region.
+    let gl_error = unsafe {
+        gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+        gl.read_pixels(
+            0,
+            0,
+            w as i32,
+            h as i32,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelPackData::Slice(Some(&mut buf)),
+        );
+        gl.get_error()
+    };
+    // The size of the smallest rectangle around the pixels with this much of one channel.
+    let size = |channel: usize| {
+        let mut points = buf.chunks_exact(4).enumerate().filter_map(|(i, px)| {
+            let others = (0..3).filter(|&c| c != channel).all(|c| px[c] < 90);
+            (px[channel] > 200 && others).then_some((i % w, i / w))
+        });
+        let (x, y) = points.next()?;
+        let (l, t, r, b) = points.fold((x, y, x, y), |(l, t, r, b), (x, y)| {
+            (l.min(x), t.min(y), r.max(x), b.max(y))
+        });
+        Some((r - l + 1, b - t + 1))
+    };
+    let mut outcome = shared.text.borrow_mut();
+    if let Err(e) = result {
+        outcome.render_error = Some(e);
+    }
+    if gl_error != 0 {
+        outcome.gl_error = gl_error;
+    }
+    [size(0), size(2)]
 }
 
 /// Render the resize-smoke frames: build the surface, feed [`SMOKE_TEXT`],

@@ -15,6 +15,7 @@ Done:
 9. OSC 52 copy, with upstream's `clipboard-write` setting. Reads stay refused.
 10. OSC 52 copy from the panes of a `tmux -CC` session (on the `vt-1.1` branch).
 11. `link-osc8`, upstream's setting to turn OSC 8 links off (on the `vt-1.1` branch).
+12. Kitty images and animations in the Linux GTK app, checked under Xvfb (on the `vt-1.1` branch).
 
 Next: nothing assigned.
 
@@ -34,7 +35,3 @@ Next: nothing assigned.
   running on another machine.
 - OSC 52 from those panes follows `clipboard-write`, not tmux's `set-clipboard`. tmux passes the
   sequence to a control client whatever `set-clipboard` says. Upstream ignores it.
-
-## Known gaps
-
-- The GTK app now sets the cell size, but that was only type-checked for Linux, not run.

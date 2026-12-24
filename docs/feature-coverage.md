@@ -54,7 +54,7 @@ behavior is reachable only at its default.
 2. **Emoji do not render on Linux** at all (four independent causes — see Fonts).
 3. **Linux app chrome**: no splits (the *model* is portable and done — only a GTK view is
    missing), no IME/compose, no HiDPI scale.
-4. **Kitty images** work on Metal only — not Software, not OpenGL.
+4. **Kitty images** work on Metal and OpenGL — not Software.
 5. **Config breadth** (~200 keys upstream, 73 wired) — and each new key needs wiring twice
    now that a second apprt exists.
 
@@ -176,7 +176,7 @@ elsewhere):
 | -------- | ------------------------------------------------------------------------------------- |
 | Metal    | Complete; the only one with a windowed present path on macOS (IOSurface→CALayer)      |
 | Software | Partial — kitty images are a no-op, **color/emoji glyphs skipped**, no padding-extend |
-| OpenGL   | Near-complete for text (colour/emoji atlas upload works); **kitty images do not**     |
+| OpenGL   | Near-complete (colour/emoji atlas upload and kitty images work)                       |
 
 - [x] Metal backend, IOSurface-on-CALayer presentation, retina/contentsScale
 - [x] Upstream shaders verbatim; frozen wire structs; grayscale + color atlases
@@ -208,11 +208,8 @@ elsewhere):
       (`tests/opengl_headless.rs`). Requires **desktop GL 4.3 core** — the shaders are
       `#version 430 core` and bind SSBOs — matching upstream's own floor (`OpenGL.zig:36-38`);
       no GLES path, no fallback
-- [ ] Kitty images on **OpenGL / Software** — Metal-only. Not a clean unimplemented path on
-      GL: every texture is created `GL_TEXTURE_RECTANGLE` (`opengl/texture.rs:5`) while
-      `image.f.glsl:3` declares `sampler2D`, so the image pipeline compiles and the generic
-      engine will happily encode image draws into a mismatched sampler. Treat kitty graphics
-      as **not done** on Linux
+- [x] Kitty images on **OpenGL**, checked in the GTK app by its text smoke
+- [ ] Kitty images on **Software**
 - [ ] `Backend` enum doc (`backend.rs:1-19`) still claims the crate "doesn't yet pick or link
       against any GPU API" with a `TODO(chunk:R2+ GPU backend)` — false since Metal/OpenGL
       landed
