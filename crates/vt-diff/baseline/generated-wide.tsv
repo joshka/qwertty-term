@@ -6,10 +6,10 @@ rows	core	2414
 cursor	core	503
 pen	core	527
 scrollback	memory	744
-modes	stream	10000
+modes	stream	519
 input	stream	57
 colors	stream	66
-reply	stream	3534
+reply	stream	3478
 images	graphics	765
 format-plain	output	2248
 format-vt	output	2814
