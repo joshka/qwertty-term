@@ -1,36 +1,3 @@
 # Known differences from the reference. Only remove lines or lower counts.
 # To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
 # aspect	lane	corpus
-cells	core	charset_linedrawing/decstr_resets_charset
-cells	core	reset_behaviors/decstr_resets_decom
-cells	core	reset_behaviors/decstr_resets_region
-cells	core	reset_behaviors/sgr_after_decstr
-cursor	core	reset_behaviors/decstr_resets_decom
-pen	core	reset_behaviors/sgr_after_decstr
-modes	stream	reset_behaviors/decstr_resets_decom
-reply	stream	decrqm_matrix/all_ansi_modes_default
-reply	stream	decrqm_matrix/ansi_form_no_reply_dead_code
-reply	stream	real_apps/vim_edit
-reply	stream	real_apps/vim_terminal
-reply	stream	replies_1_1/decdsr
-reply	stream	replies_1_1/decrqm_ansi_all
-reply	stream	replies_1_1/decrqm_large_numbers
-reply	stream	replies_1_1/decrqm_new_dec_modes
-reply	stream	replies_1_1/decrqss_modify_other_keys
-reply	stream	replies_1_1/decxcpr
-reply	stream	replies_1_1/size_and_title
-reply	stream	replies_1_1/xtgettcap
-reply	stream	replies_1_1/xtqmodkeys
-reply	stream	reply_diffing/dsr_private_6_no_reply
-reply	stream	xtwinops_size/title_21t
-format-plain	output	charset_linedrawing/decstr_resets_charset
-format-plain	output	reset_behaviors/decstr_resets_decom
-format-plain	output	reset_behaviors/decstr_resets_region
-format-vt	output	charset_linedrawing/decstr_resets_charset
-format-vt	output	reset_behaviors/decstr_resets_decom
-format-vt	output	reset_behaviors/decstr_resets_region
-format-vt	output	reset_behaviors/sgr_after_decstr
-format-html	output	charset_linedrawing/decstr_resets_charset
-format-html	output	reset_behaviors/decstr_resets_decom
-format-html	output	reset_behaviors/decstr_resets_region
-format-html	output	reset_behaviors/sgr_after_decstr
