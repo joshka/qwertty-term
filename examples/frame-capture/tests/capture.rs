@@ -157,3 +157,36 @@ fn marker_splits_into_multiple_frames() {
     assert_eq!((w0, h0), (w1, h1), "frames share the grid geometry");
     assert_ne!(px0, px1, "the second frame adds a line, so pixels differ");
 }
+
+#[test]
+fn kitty_image_fills_its_cells() {
+    let dir = tmp("kitty-image");
+    let session = dir.join("session.vt");
+    // One red pixel, scaled to 4x2 cells at row 1, column 2.
+    std::fs::write(
+        &session,
+        b"\x1b[?25l\x1b[2;3H\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2;/wAA\x1b\\",
+    )
+    .expect("write session");
+    let out_dir = dir.join("frames");
+    let args = [
+        "--cols",
+        "10",
+        "--rows",
+        "4",
+        "--out-dir",
+        out_dir.to_str().unwrap(),
+    ];
+    if run(&args, &session).is_none() {
+        return; // no Metal device: skip
+    }
+
+    let (width, height, rgba) = decode_png(&out_dir.join("frame-0000.png"));
+    let (cw, ch) = (width / 10, height / 4);
+    for (i, px) in rgba.chunks_exact(4).enumerate() {
+        let (x, y) = (i as u32 % width, i as u32 / width);
+        let inside = (2 * cw..6 * cw).contains(&x) && (ch..3 * ch).contains(&y);
+        let red = px[0] > 200 && px[1] < 90 && px[2] < 90;
+        assert_eq!(red, inside, "pixel {x},{y} is {px:?}");
+    }
+}

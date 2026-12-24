@@ -20,11 +20,13 @@ use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{Colors, Options, Terminal};
+use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
 
 /// The terminal engine, backed by `qwertty-term-vt`.
 pub struct Engine {
     stream: Stream<TerminalHandler>,
+    /// A cell in device pixels, once the host has set it.
+    cell_size: Option<CellSize>,
 }
 
 // SAFETY (M2 chunk E, `docs/analysis/termio-hub.md` §3.3): `qwertty-term-vt`'s
@@ -118,6 +120,7 @@ impl Engine {
         handler.set_terminfo_name(b"qwertty-term");
         Self {
             stream: Stream::new(handler),
+            cell_size: None,
         }
     }
 
@@ -213,7 +216,23 @@ impl Engine {
 
     /// Resize the grid.
     pub fn resize(&mut self, cols: usize, rows: usize) {
-        self.terminal_mut().resize(clamp_dim(cols), clamp_dim(rows));
+        // `clamp_dim` rules out the only error, a zero dimension.
+        let _ = self.stream.handler.resize(TerminalResize {
+            cols: clamp_dim(cols),
+            rows: clamp_dim(rows),
+            cell_size_px: self.cell_size,
+        });
+    }
+
+    /// Set the size of a cell in device pixels. Until this is set, the terminal draws no Kitty
+    /// images and doesn't answer the size queries (`CSI 14 t`, `16 t`, `18 t`). Call it at startup
+    /// and whenever the font changes.
+    pub fn set_cell_size(&mut self, width: u32, height: u32) {
+        self.cell_size = Some(CellSize { width, height });
+        self.stream.handler.set_cell_size(width, height);
+        let terminal = self.terminal_mut();
+        terminal.width_px = u32::from(terminal.cols).saturating_mul(width);
+        terminal.height_px = u32::from(terminal.rows).saturating_mul(height);
     }
 
     /// Replace the terminal's colors (256-palette + default fg/bg/cursor) live —
@@ -793,6 +812,39 @@ mod tests {
     }
 
     #[test]
+    fn kitty_images_need_a_cell_size_and_follow_a_resize() {
+        let mut engine = Engine::new(20, 5);
+        engine.write(b"\x1b_Ga=T,f=24,s=1,v=1,i=1;/wAA\x1b\\");
+        assert!(engine.snapshot_window(0).kitty_placements.is_empty());
+        engine.set_cell_size(10, 20);
+        assert_eq!(engine.snapshot_window(0).kitty_placements.len(), 1);
+
+        engine.resize(40, 10);
+        let terminal = engine.terminal();
+        assert_eq!((terminal.width_px, terminal.height_px), (400, 200));
+        assert_eq!(engine.snapshot_window(0).kitty_placements.len(), 1);
+    }
+
+    #[test]
+    fn size_reports_use_the_cell_size() {
+        let mut engine = Engine::new(20, 5);
+        engine.write(b"\x1b[14t\x1b[16t\x1b[18t");
+        assert_eq!(engine.take_output(), b"");
+        engine.set_cell_size(10, 20);
+        engine.write(b"\x1b[14t\x1b[16t\x1b[18t");
+        assert_eq!(
+            engine.take_output(),
+            b"\x1b[4;100;200t\x1b[6;20;10t\x1b[8;5;20t"
+        );
+        // Mode 2048 reports at once, then on each resize.
+        engine.write(b"\x1b[?2048h");
+        assert_eq!(engine.take_output(), b"\x1b[48;5;20;100;200t");
+        engine.set_cell_size(12, 24);
+        engine.resize(20, 5);
+        assert_eq!(engine.take_output(), b"\x1b[48;5;20;120;240t");
+    }
+
+    #[test]
     fn reports_title() {
         let mut engine = Engine::new(80, 24);
         engine.write(b"\x1b]0;hi\x07");
@@ -1032,9 +1084,7 @@ mod tests {
             colors: Colors::default(),
             ..Options::default()
         });
-        let mut engine = Engine {
-            stream: Stream::new(TerminalHandler::new(terminal)),
-        };
+        let mut engine = Engine::from_terminal(terminal);
         for i in 0..10_000u32 {
             if i % 37 == 0 {
                 engine.write(b"the needle is here in this line of output\r\n");

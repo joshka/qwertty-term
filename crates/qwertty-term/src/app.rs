@@ -611,19 +611,24 @@ impl Surface {
         self.apply_contents_scale();
         let (cols, rows) = self.current_grid_size();
         if cols != self.cols || rows != self.rows {
-            self.cols = cols;
-            self.rows = rows;
-            self.engine().resize(cols, rows);
-            // A display-only tmux pane surface has no pty to resize; its grid is
-            // driven by tmux's layout, and native→tmux resize is slice 5d.
-            if let Some(io) = &self.io {
-                io.resize(
-                    cols as u16,
-                    rows as u16,
-                    self.font.cell_width,
-                    self.font.cell_height,
-                );
-            }
+            self.resize_grid(cols, rows);
+        }
+    }
+
+    /// Give the engine and the pty a new grid size or cell size.
+    fn resize_grid(&mut self, cols: usize, rows: usize) {
+        self.cols = cols;
+        self.rows = rows;
+        self.engine().resize(cols, rows);
+        // A display-only tmux pane surface has no pty to resize; its grid is
+        // driven by tmux's layout, and native→tmux resize is slice 5d.
+        if let Some(io) = &self.io {
+            io.resize(
+                cols as u16,
+                rows as u16,
+                self.font.cell_width,
+                self.font.cell_height,
+            );
         }
     }
 
@@ -654,7 +659,13 @@ impl Surface {
             if let Some(render) = self.render.as_mut() {
                 render.on_font_rebuilt(self.font.cell_width, self.font.cell_height);
             }
-            self.reflow();
+            self.engine()
+                .set_cell_size(self.font.cell_width, self.font.cell_height);
+            // Resize even if the same number of cells still fits: the size in
+            // pixels has changed, and programs can ask for it.
+            self.apply_contents_scale();
+            let (cols, rows) = self.current_grid_size();
+            self.resize_grid(cols, rows);
         }
     }
 
@@ -3990,6 +4001,17 @@ impl Controller {
             .unwrap_or_default()
     }
 
+    /// A surface's current frame as BGRA pixels with its width, and the size of
+    /// its cells (smoke/test only).
+    fn surface_frame(&self, tab: TabId, surface: SurfaceId) -> Option<(Vec<u8>, usize, u32, u32)> {
+        let mut state = self.0.borrow_mut();
+        let s = state.tabs.get_mut(&tab)?.surfaces.get_mut(&surface)?;
+        let render = s.render.as_mut()?;
+        let pixels = render.draw_frame().ok()?;
+        let (width, _) = render.screen_size();
+        Some((pixels, width, s.font.cell_width, s.font.cell_height))
+    }
+
     /// Poison a surface's engine lock (smoke/test only) by spawning a thread that
     /// panics while holding it — reproducing the field-observed cascade where the
     /// io-reader/parse thread crashes mid-lock. The controller must survive: the
@@ -6513,6 +6535,7 @@ impl Controller {
         let mut engine_inner =
             Engine::with_options(cols, rows, startup_colors, vt_toggles.scrollback_limit);
         vt_toggles.apply(&mut engine_inner);
+        engine_inner.set_cell_size(cw, ch);
         let engine = Arc::new(Mutex::new(engine_inner));
         // A display-only tmux pane surface has no pty: its bytes arrive via
         // `%output` through the control surface's Viewer, which owns the
@@ -8309,6 +8332,9 @@ pub struct DelegateIvars {
     /// Resize smoke (`QWERTTY_TERM_SMOKE_RESIZE`): assert the resize overlay HUD.
     /// See [`AppDelegate::run_resize_smoke`].
     smoke_resize: bool,
+    /// Image smoke (`QWERTTY_TERM_SMOKE_IMAGES`). See
+    /// [`AppDelegate::run_images_smoke`].
+    smoke_images: bool,
     /// Mouse-2 smoke (`QWERTTY_TERM_SMOKE_MOUSE2`): middle-click paste +
     /// focus-follows-mouse. See [`AppDelegate::run_mouse2_smoke`].
     smoke_mouse2: bool,
@@ -8419,6 +8445,7 @@ define_class!(
             let has_progress = self.ivars().smoke_progress;
             let has_confirmclose = self.ivars().smoke_confirmclose;
             let has_resize = self.ivars().smoke_resize;
+            let has_images = self.ivars().smoke_images;
             let has_mouse2 = self.ivars().smoke_mouse2;
             let has_savestate = self.ivars().smoke_savestate;
             let has_session = self.ivars().smoke_session;
@@ -8461,6 +8488,8 @@ define_class!(
                 self.schedule_confirmclose_smoke();
             } else if has_resize {
                 self.schedule_resize_smoke();
+            } else if has_images {
+                self.schedule_images_smoke();
             } else if has_mouse2 {
                 self.schedule_mouse2_smoke();
             } else if has_savestate {
@@ -8763,6 +8792,12 @@ define_class!(
             self.run_resize_smoke();
         }
 
+        /// Image smoke: Kitty images reach the screen, exit 0/1.
+        #[unsafe(method(ghosttyImagesSmoke:))]
+        fn images_smoke(&self, _timer: &AnyObject) {
+            self.run_images_smoke();
+        }
+
         /// Mouse-2 smoke: middle-click paste + focus-follows-mouse, exit 0/1.
         #[unsafe(method(ghosttyMouse2Smoke:))]
         fn mouse2_smoke(&self, _timer: &AnyObject) {
@@ -8836,6 +8871,7 @@ impl AppDelegate {
         smoke_progress: bool,
         smoke_confirmclose: bool,
         smoke_resize: bool,
+        smoke_images: bool,
         smoke_mouse2: bool,
         smoke_savestate: bool,
         smoke_session: bool,
@@ -8869,6 +8905,7 @@ impl AppDelegate {
             smoke_progress,
             smoke_confirmclose,
             smoke_resize,
+            smoke_images,
             smoke_mouse2,
             smoke_savestate,
             smoke_session,
@@ -11915,6 +11952,76 @@ impl AppDelegate {
         std::process::exit(0);
     }
 
+    fn schedule_images_smoke(&self) {
+        self.schedule_selector(0.7, sel!(ghosttyImagesSmoke:));
+    }
+
+    /// Image smoke: draw a Kitty image at its own size and one scaled to 4x2
+    /// cells, and find both in the surface's pixels, before and after a zoom.
+    /// Also checks the size reports, which use the same cell size.
+    fn run_images_smoke(&self) {
+        use crate::smoke::color_bounds;
+        let controller = &self.ivars().controller;
+        let fail = images_fail;
+        let (Some(tab), Some(surface)) =
+            (controller.active_tab(), controller.active_focused_surface())
+        else {
+            fail("no focused surface".into());
+        };
+
+        Self::spin(0.3);
+        // "/wAA" is one red RGB pixel and "AAD/" one blue one.
+        let session = format!(
+            "\x1b[2J\x1b[?25l\x1b[3;4H\x1b_Ga=T,f=24,s=40,v=30,i=1,q=2;{}\x1b\\\
+             \x1b[8;10H\x1b_Ga=T,f=24,s=1,v=1,i=2,c=4,r=2,q=2;AAD/\x1b\\",
+            "/wAA".repeat(40 * 30)
+        );
+        controller.feed_surface_output(tab, surface, session.as_bytes());
+
+        let mut cells = Vec::new();
+        for step in ["at startup", "after a zoom"] {
+            Self::spin(0.4);
+            let Some((pixels, width, cw, ch)) = controller.surface_frame(tab, surface) else {
+                fail(format!("no frame {step}"));
+            };
+            cells.push((cw, ch));
+            let (w, h) = (cw as usize, ch as usize);
+            let red = color_bounds(&pixels, width, |r, g, b| r > 200 && g < 90 && b < 90);
+            let blue = color_bounds(&pixels, width, |r, g, b| b > 200 && r < 90 && g < 90);
+            // As (left, top, right, bottom).
+            let want_red = Some((3 * w, 2 * h, 3 * w + 40, 2 * h + 30));
+            let want_blue = Some((9 * w, 7 * h, 13 * w, 9 * h));
+            if (red, blue) != (want_red, want_blue) {
+                fail(format!(
+                    "{step}, with {cw}x{ch} cells: the image at its own size is at {red:?}, \
+                     expected {want_red:?}; the scaled one is at {blue:?}, expected {want_blue:?}"
+                ));
+            }
+
+            controller.take_surface_reply(tab, surface);
+            controller.feed_surface_output(tab, surface, b"\x1b[16t");
+            let reply = controller.take_surface_reply(tab, surface);
+            if reply != format!("\x1b[6;{ch};{cw}t").as_bytes() {
+                fail(format!(
+                    "{step}: CSI 16 t gave {reply:?} with {cw}x{ch} cells"
+                ));
+            }
+            if cells.len() == 1 {
+                controller.font_size_active(FontStep::Up);
+            }
+        }
+        if cells[0] == cells[1] {
+            fail(format!("the zoom did not change the {:?} cells", cells[0]));
+        }
+
+        println!(
+            "OK: images smoke — Kitty images have the right size and place with {:?} cells, \
+             and with {:?} cells after a zoom.",
+            cells[0], cells[1]
+        );
+        std::process::exit(0);
+    }
+
     fn schedule_mouse2_smoke(&self) {
         self.schedule_selector(0.7, sel!(ghosttyMouse2Smoke:));
     }
@@ -12525,6 +12632,12 @@ fn resize_fail(msg: String) -> ! {
     std::process::exit(1);
 }
 
+/// Print an image smoke failure and exit non-zero.
+fn images_fail(msg: String) -> ! {
+    eprintln!("FAIL: images smoke — {msg}");
+    std::process::exit(1);
+}
+
 /// Print a mouse-2 smoke failure and exit non-zero.
 fn mouse2_fail(msg: String) -> ! {
     eprintln!("FAIL: mouse2 smoke — {msg}");
@@ -12686,6 +12799,7 @@ pub fn run(
     smoke_progress: bool,
     smoke_confirmclose: bool,
     smoke_resize: bool,
+    smoke_images: bool,
     smoke_mouse2: bool,
     smoke_savestate: bool,
     smoke_session: bool,
@@ -12728,6 +12842,7 @@ pub fn run(
         smoke_progress,
         smoke_confirmclose,
         smoke_resize,
+        smoke_images,
         smoke_mouse2,
         smoke_savestate,
         smoke_session,
