@@ -1,0 +1,33 @@
+Powerline (private use)  U+E0A0–U+E0D4
+
+      0 1 2 3 4 5 6 7 8 9 A B C D E F
+0E0A0                
+0E0B0                
+0E0C0                  
+0E0D0      
+
+Segments: every separator on both ends of a full-block segment, so its edges must meet the block:
+
+██████ arrow        █████ █████
+
+██████ round        █████ █████
+
+██████ slant ◢      █████ █████
+
+██████ slant ◤      █████ █████
+
+██████ flame        █████ █████
+
+██████ pixels
+
+██████ big pixels
+
+██████ wave
+
+██████ trapezoid
+
+Segments joined edge to edge across rows:
+
+████████
+████████
+████████
