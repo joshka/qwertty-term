@@ -168,7 +168,15 @@ function __ghostty_precmd() {
 
     # Title (working directory)
     if [[ "$QWERTTY_TERM_SHELL_FEATURES" == *"title"* ]]; then
-      PS1=$PS1'\[\e]2;\w\a\]'
+      # Before 5.2, bash puts control characters from \w in the prompt as they
+      # are, so remove them from a directory name that has any.
+      if (( BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 2) )) &&
+        [[ "$PWD" == *[[:cntrl:]]* ]]; then
+        _ghostty_title="${PWD//[[:cntrl:]]/}"
+        PS1=$PS1'\[\e]2;${_ghostty_title}\a\]'
+      else
+        PS1=$PS1'\[\e]2;\w\a\]'
+      fi
     fi
   fi
 
