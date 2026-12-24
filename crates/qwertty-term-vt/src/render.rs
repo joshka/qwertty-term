@@ -56,6 +56,8 @@ pub struct RenderState {
     /// The rows the last update captured above and below the viewport. Less than requested where
     /// the rows don't exist.
     pub overscan: Overscan,
+    /// The page list of the last update.
+    list_id: Option<u64>,
     /// The `overscan_request` of the last update, which decided the layout of `row_data`.
     captured_request: Overscan,
     selection_cache: Option<SelectionCache>,
@@ -220,6 +222,7 @@ impl RenderState {
             viewport_pin: None,
             overscan_request: Overscan::default(),
             overscan: Overscan::default(),
+            list_id: None,
             captured_request: Overscan::default(),
             selection_cache: None,
             pending_styles: Vec::new(),
@@ -276,6 +279,8 @@ impl RenderState {
 
         let d = t.flags.dirty;
         let redraw = key != self.screen
+            // Another terminal can have its rows at the same addresses.
+            || self.list_id != Some(pages.id())
             || d.palette
             || d.reverse_colors
             || d.clear
@@ -294,6 +299,7 @@ impl RenderState {
 
         self.rows = pages.rows();
         self.cols = pages.cols();
+        self.list_id = Some(pages.id());
         self.viewport_pin = Some(viewport_pin);
         self.cursor = Cursor {
             active: Coordinate {
@@ -372,10 +378,11 @@ impl RenderState {
 
             let out = &mut self.row_data[y..y + take];
             // Pins change even where rows aren't dirty. A chunk's pins are consecutive, so if both
-            // ends match then the ones between do too.
+            // ends match then the ones between do too, unless the caller replaced a row. A selection
+            // follows the pins, so it doesn't rely on that.
             let pin_at = |i: usize| Pin::with(node, (start + i) as CellCountInt, 0);
             let same = |i: usize| out[i].serial == serial && out[i].pin.eql(pin_at(i));
-            if redraw || !same(0) || !same(take - 1) {
+            if redraw || s.selection.is_some() || !same(0) || !same(take - 1) {
                 for (i, row) in out.iter_mut().enumerate() {
                     row.pin = pin_at(i);
                     row.serial = serial;
@@ -398,12 +405,12 @@ impl RenderState {
         self.overscan = overscan;
         self.captured_request = self.overscan_request;
 
-        if let Some(sel) = &s.selection {
-            any_dirty |= self.update_selection(&s.pages, sel, redraw, any_dirty);
-        }
         let geo = TerminalGeometry::new(self.cols, self.rows, t.width_px, t.height_px);
         self.images
             .update(s, &geo, viewport_pin, overscan, redraw, any_dirty);
+        if let Some(sel) = &s.selection {
+            any_dirty |= self.update_selection(&s.pages, sel, redraw, any_dirty);
+        }
 
         if redraw {
             self.screen = key;
@@ -491,8 +498,11 @@ impl RenderState {
                 continue;
             }
             row.applied_styles.clear();
+            // The caller may have replaced the row with a shorter one since.
+            let len = row.styles.len();
             for PendingRun { run, .. } in segment {
-                row.styles[run.start as usize..run.end as usize].fill(run.style);
+                let (start, end) = (run.start as usize, run.end as usize);
+                row.styles[start.min(len)..end.min(len)].fill(run.style);
                 row.applied_styles.push(*run);
             }
         }

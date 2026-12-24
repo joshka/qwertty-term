@@ -363,7 +363,6 @@ fn fixed_on_page_above() {
 // "placements_generation: changes on a region scroll that moves a fixed placement", with the child
 // from "fixed: relative moves with its parent on a region scroll"
 #[test]
-#[ignore = "needs `scrollMarginsBegin` in `Terminal::index`"]
 fn region_scroll_moves_placements() {
     let mut t = terminal(10, 6);
     t.switch_screen_mode(SwitchScreenMode::M1049, true);

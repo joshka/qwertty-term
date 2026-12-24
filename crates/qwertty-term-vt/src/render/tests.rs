@@ -825,7 +825,6 @@ fn overscan_row_dirty_on_in_place_rewrite() {
 
 // The end of the same test: moving rows in place makes a new page generation, so no ID survives.
 #[test]
-#[ignore = "needs `invalidateNodeLayout` in the `Screen` scroll functions"]
 fn overscan_row_ids_on_in_place_rewrite() {
     let [before, after] = in_place_rewrite();
     assert!(before.iter().zip(&after).all(|(a, b)| a != b));
@@ -885,4 +884,47 @@ fn overscan_request_changes_between_updates() {
     state.update(t.t());
     let numbers: Vec<_> = (0..5).map(|i| row_number(&state, i)).collect();
     assert_eq!(numbers, [0, 1, 2, 3, 4].map(Some));
+}
+
+/// Not upstream: a state can be reused for another terminal, whose rows may be at the same
+/// addresses and not be dirty.
+#[test]
+fn another_terminal_redraws() {
+    let mut state = RenderState::new();
+    for text in ["a", "b", "c", "d"] {
+        let mut t = Term::new(10, 3);
+        t.feed(text);
+        // Clear the terminal's dirty flags.
+        t.state();
+        state.clean();
+        state.update(t.t());
+        assert_eq!(state.dirty, Dirty::Full);
+        assert_same(&state, &t.state());
+    }
+}
+
+/// Not upstream: `row_data` is public, so a caller can put any row there.
+#[test]
+fn replaced_rows_do_not_panic() {
+    let row = |cols, text: &str| {
+        let mut t = Term::new(cols, 5);
+        t.feed(text);
+        t.state().row_data[0].clone()
+    };
+    let mut t = Term::new(10, 5);
+    t.feed("0\r\n1\r\n2\r\n3\r\n4");
+    let mut state = t.state();
+    // A row whose page is gone.
+    state.row_data[2] = row(10, "old");
+    t.select((0, 0), (3, 4), false);
+    t.t().screen_mut().dirty = Default::default();
+    t.feed("x");
+    state.update(t.t());
+    assert_eq!(selections(&state)[2], Some([0, 9]));
+
+    // A shorter row, while a style waits to be applied.
+    t.feed("\x1b[H\x1b[1mbold text");
+    state.begin_update(t.t());
+    state.row_data[0] = row(2, "");
+    state.end_update();
 }
