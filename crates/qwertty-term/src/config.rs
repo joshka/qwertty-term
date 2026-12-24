@@ -1465,43 +1465,70 @@ fn load_from(root: &Path) -> Config {
 /// [`merge_tables`]. Currently only `keybind` is repeatable.
 const CLI_ARRAY_KEYS: &[&str] = &["keybind"];
 
+/// The command-line args that are meant for the config: all but the ones that
+/// `main` handles and the ones that macOS adds. This keeps args that are no valid
+/// override, so that [`apply_cli_overrides`] can say so.
+pub fn cli_overrides(args: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut args = args.into_iter();
+    let mut overrides = Vec::new();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--window" => {}
+            // `--command <cmdline>`, and AppKit's `-NSSomeDefault <value>`.
+            "--command" => _ = args.next(),
+            a if a.starts_with("-NS") || a.starts_with("-Apple") => _ = args.next(),
+            a if a.starts_with("--command=") || a.starts_with("-psn_") => {}
+            _ => overrides.push(arg),
+        }
+    }
+    overrides
+}
+
+/// Split `--key=value`. As upstream, a value can't follow a space, and `--key`
+/// alone turns a boolean setting on.
+fn parse_cli_override(arg: &str) -> Result<(&str, toml::Value), String> {
+    let option = arg
+        .strip_prefix("--")
+        .filter(|option| !option.is_empty() && !option.starts_with('='))
+        .ok_or_else(|| format!("ignoring {arg:?}: settings are written as --key=value"))?;
+    let (key, raw) = match option.split_once('=') {
+        Some((key, raw)) => (key.trim(), Some(raw)),
+        None => (option.trim(), None),
+    };
+    let value = match raw {
+        Some(raw) if CLI_ARRAY_KEYS.contains(&key) => {
+            toml::Value::Array(vec![toml::Value::String(raw.to_string())])
+        }
+        Some(raw) => parse_toml_scalar(raw),
+        None => toml::Value::Boolean(true),
+    };
+    let mut one = toml::Table::new();
+    one.insert(key.to_string(), value.clone());
+    match toml::Value::Table(one).try_into::<Config>() {
+        Ok(_) => Ok((key, value)),
+        Err(_) if raw.is_none() => Err(format!(
+            "ignoring {arg}: it needs a value, written as {arg}=<value>"
+        )),
+        Err(_) => Err(format!("ignoring {arg}: the value isn't valid")),
+    }
+}
+
 /// Apply `--key=value` overrides on top of the file-merged `merged` table.
 ///
-/// Each override is applied **incrementally and validated**: an override that
-/// would make the config fail to deserialize is warned and dropped, so one bad
-/// flag can never discard the whole (already-valid) file config. Scalars last-win
+/// Each override is **validated** by itself: one that can't be deserialized is
+/// warned about and dropped, so one bad flag can never discard the whole file
+/// config, and a bad file doesn't discard good flags. Scalars last-win
 /// (CLI beats files); repeatable keys ([`CLI_ARRAY_KEYS`]) append. Values are
 /// coerced by trying the raw text as a TOML literal (numbers/bools/quoted
 /// strings) and falling back to a bare string, so `--font-size=16` becomes an
 /// integer while `--theme=Nord` becomes a string.
 fn apply_cli_overrides(merged: &mut toml::Table, args: &[String]) {
     for arg in args {
-        let Some((key, raw)) = arg.strip_prefix("--").and_then(|b| b.split_once('=')) else {
-            eprintln!("ignoring CLI arg (expected --key=value): {arg}");
-            continue;
-        };
-        let key = key.trim();
-        if key.is_empty() {
-            continue;
-        }
-        let value = if CLI_ARRAY_KEYS.contains(&key) {
-            toml::Value::Array(vec![toml::Value::String(raw.to_string())])
-        } else {
-            parse_toml_scalar(raw)
-        };
-
-        let mut candidate = merged.clone();
-        let mut one = toml::Table::new();
-        one.insert(key.to_string(), value);
-        merge_tables(&mut candidate, one);
-
-        if toml::Value::Table(candidate.clone())
-            .try_into::<Config>()
-            .is_ok()
-        {
-            *merged = candidate;
-        } else {
-            eprintln!("ignoring invalid CLI override: {arg}");
+        match parse_cli_override(arg) {
+            Ok((key, value)) => {
+                merge_tables(merged, toml::Table::from_iter([(key.to_string(), value)]));
+            }
+            Err(problem) => eprintln!("{problem}"),
         }
     }
 }
@@ -2438,6 +2465,60 @@ mod tests {
             merged_with_overrides("font-size = 14\n", &["--font-size=huge", "--theme=Kept"]);
         assert_eq!(config.font_size, Some(14.0)); // bad override ignored
         assert_eq!(config.theme.as_deref(), Some("Kept")); // good one applied
+    }
+
+    #[test]
+    fn cli_overrides_leaves_out_args_for_main_and_macos() {
+        let args = [
+            "--window",
+            "--command",
+            "tmux -CC",
+            "--command=top",
+            "-NSDocumentRevisionsDebugMode",
+            "YES",
+            "-ApplePersistenceIgnoreState",
+            "YES",
+            "-psn_0_1234",
+            "--theme=Nord",
+            "--clipboard-write",
+            "deny",
+            "-x",
+        ];
+        assert_eq!(
+            cli_overrides(args.map(String::from)),
+            ["--theme=Nord", "--clipboard-write", "deny", "-x"]
+        );
+    }
+
+    #[test]
+    fn cli_override_without_a_usable_value_is_reported() {
+        // `--clipboard-write deny` arrives as two args, and both are wrong.
+        for (arg, expected) in [
+            ("--clipboard-write", "--clipboard-write=<value>"),
+            ("--font-size", "--font-size=<value>"),
+            ("--keybind", "--keybind=<value>"),
+            ("deny", "\"deny\""),
+            ("-x", "\"-x\""),
+            ("--", "\"--\""),
+            ("--=deny", "\"--=deny\""),
+            ("--font-size=huge", "--font-size=huge"),
+        ] {
+            let problem = parse_cli_override(arg).unwrap_err();
+            assert!(problem.contains(expected), "{arg}: {problem}");
+        }
+        // The settings beside it still apply.
+        let config = merged_with_overrides(
+            "clipboard-write = \"ask\"",
+            &["--clipboard-write", "deny", "--theme=Kept"],
+        );
+        assert_eq!(config.clipboard_write.as_deref(), Some("ask"));
+        assert_eq!(config.theme.as_deref(), Some("Kept"));
+    }
+
+    #[test]
+    fn cli_flag_alone_turns_a_boolean_setting_on() {
+        let config = merged_with_overrides("", &["--copy-on-select"]);
+        assert!(config.copy_on_select);
     }
 
     #[test]

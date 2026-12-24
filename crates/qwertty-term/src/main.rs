@@ -278,13 +278,9 @@ fn run_tmux_smoke() {
 
 #[cfg(target_os = "macos")]
 fn run_window() {
-    // `--key=value` args are config overrides (highest precedence, and replayed
-    // on reload); the bare mode flags (`--window`, `--offscreen-smoke`) have no
-    // `=` and are skipped.
-    let cli_overrides: Vec<String> = std::env::args()
-        .skip(1)
-        .filter(|a| a.starts_with("--") && a.contains('='))
-        .collect();
+    // The other args are config overrides (highest precedence, and replayed on
+    // reload).
+    let cli_overrides = qwertty_term::config::cli_overrides(std::env::args().skip(1));
     let mut config = qwertty_term::config::load_with_cli(cli_overrides);
     let smoke_ms = std::env::var("QWERTTY_TERM_SMOKE_MS")
         .ok()
