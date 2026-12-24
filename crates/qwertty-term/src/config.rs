@@ -1377,7 +1377,7 @@ fn default_config_paths() -> Vec<PathBuf> {
 /// order, then apply `overrides`, into one [`Config`].
 fn load_merged(overrides: &[String]) -> Config {
     let paths = default_config_paths();
-    let existing: Vec<PathBuf> = paths.iter().filter(|p| p.exists()).cloned().collect();
+    let existing: Vec<PathBuf> = paths.iter().filter(|p| is_present(p)).cloned().collect();
 
     // First run: drop a commented template at the primary (XDG) location so the
     // user has something to edit. Only when *no* location has a file.
@@ -1397,6 +1397,14 @@ fn load_merged(overrides: &[String]) -> Config {
         eprintln!("failed to load merged config: {err}");
         Config::default()
     })
+}
+
+/// Whether the user has put something at `path`, even if it can't be read, such as
+/// a link to a file that is gone. Upstream takes a broken link for no file at all,
+/// and says nothing.
+fn is_present(path: &Path) -> bool {
+    let is_broken_link = |p: &Path| p.is_symlink() && !p.exists();
+    path.try_exists().unwrap_or(true) || path.ancestors().any(is_broken_link)
 }
 
 /// Load one config file plus its `config-file` includes, merging into `merged`.
@@ -1425,7 +1433,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) {
         let contents = match fs::read_to_string(&path) {
             Ok(contents) => contents,
             Err(err) => {
-                if !optional {
+                if !optional || is_present(&path) {
                     eprintln!("config-file: cannot read {}: {err}", path.display());
                 }
                 continue;
@@ -2422,6 +2430,28 @@ mod tests {
         .unwrap();
         let config = load_from(&dir.join("config.toml"));
         assert_eq!(config.theme.as_deref(), Some("A"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn broken_links_are_present() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch_dir(&format!("links_{}", std::process::id()));
+        fs::write(dir.join("real.toml"), "").unwrap();
+        symlink(dir.join("real.toml"), dir.join("good.toml")).unwrap();
+        symlink(dir.join("gone.toml"), dir.join("broken.toml")).unwrap();
+        symlink(dir.join("gone"), dir.join("folder")).unwrap();
+        for (name, expected) in [
+            ("real.toml", true),
+            ("good.toml", true),
+            ("broken.toml", true),
+            ("folder/config.toml", true),
+            ("missing.toml", false),
+            ("missing/config.toml", false),
+        ] {
+            assert_eq!(is_present(&dir.join(name)), expected, "{name}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     // ---- two-location merge ----
