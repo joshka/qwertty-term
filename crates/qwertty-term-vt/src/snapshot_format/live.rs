@@ -45,7 +45,6 @@ pub struct LiveDecoder {
     budget: usize,
 }
 type HeaderBytes = [u8; 10];
-const LIMIT: usize = 256 * 1024 * 1024;
 
 fn read(input: &mut impl Read, buf: &mut [u8]) -> Result<()> {
     input.read_exact(buf).map_err(|e| {
@@ -70,7 +69,7 @@ fn length(h: &HeaderBytes) -> usize {
 fn append(input: &mut impl Read, h: HeaderBytes, buf: &mut Vec<u8>) -> Result<()> {
     let start = buf.len();
     let n = length(&h);
-    if start + n + 10 > LIMIT {
+    if n > MAX_BYTES.saturating_sub(start + 10) {
         return Err(Error::LimitExceeded);
     }
     buf.extend(h);
@@ -93,6 +92,8 @@ fn next_header(input: &mut impl Read) -> Result<HeaderBytes> {
     }
 }
 impl LiveDecoder {
+    /// Consume through READY. The returned terminal is usable immediately.
+    /// Replay the returned suffix on a fresh stream before feeding PTY input.
     pub fn ready(
         input: &mut impl Read,
         options: DecodeOptions,
@@ -127,7 +128,7 @@ impl LiveDecoder {
             failed: false,
             finished: false,
             compress: options.compress_history,
-            budget: LIMIT,
+            budget: MAX_BYTES,
         };
         for (i, s) in state.screens.iter_mut().enumerate() {
             let screen = t.screens.get(KEYS[i]).unwrap();
@@ -149,6 +150,8 @@ impl LiveDecoder {
         Ok((result, t, std::mem::take(&mut state.continuation)))
     }
 
+    /// Apply one history page or pixel payload. A zero count denotes a
+    /// discarded record. Leave transport bytes after FINISH unread.
     pub fn advance(
         &mut self,
         input: &mut impl Read,
@@ -204,7 +207,8 @@ impl LiveDecoder {
         let name = KEYS[self.current];
         let target = &mut self.targets[self.current];
         self.remaining -= 1;
-        let (cap, rows) = grid::decode_page(p)?;
+        let mut scratch = MAX_BYTES;
+        let (cap, rows) = grid::decode_page(p, &mut scratch)?;
         target.graphics.page(cap.rows, cap.cols, true);
         target.apply &= t.cols == self.cols && t.screens.generation(name) == target.generation;
         let screen = t.screens.get_mut(name);

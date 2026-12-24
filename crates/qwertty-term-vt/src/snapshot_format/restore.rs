@@ -7,8 +7,6 @@ use crate::{
     stream::{Stream, TerminalHandler},
 };
 
-const MAX_BYTES: usize = 256 * 1024 * 1024;
-
 impl State {
     /// Rebuild a terminal without replaying the stream suffix.
     pub fn restore(&self) -> Result<Terminal> {

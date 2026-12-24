@@ -285,7 +285,7 @@ impl Tables {
         }
     }
 
-    fn row(&mut self, input: &mut &[u8], cols: u16) -> Result<Row> {
+    fn row(&mut self, input: &mut &[u8], cols: u16, budget: &mut usize) -> Result<Row> {
         let flags = take(input, 1)?[0];
         let count = u16le(input)?;
         if count > cols {
@@ -293,6 +293,7 @@ impl Tables {
         }
         let width = 1 << ((flags >> 4) & 3);
         let data = take(input, usize::from(count) * width)?;
+        super::charge(budget, usize::from(count) * size_of::<Cell>())?;
         let cells = data
             .chunks_exact(width)
             .map(|bytes| {
@@ -413,10 +414,14 @@ impl Header {
 
 #[cfg(test)]
 pub(super) fn decode(input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
-    decode_page(input).map(|(_, rows)| rows)
+    let mut budget = super::MAX_BYTES;
+    decode_page(input, &mut budget).map(|(_, rows)| rows)
 }
 
-pub(super) fn decode_page(mut input: &[u8]) -> Result<(page::Capacity, Vec<Row>)> {
+pub(super) fn decode_page(
+    mut input: &[u8],
+    budget: &mut usize,
+) -> Result<(page::Capacity, Vec<Row>)> {
     let Header { cap, styles, links } = Header::read(&mut input)?;
     let (cols, rows) = (cap.cols, cap.rows);
     if cols == 0 || rows == 0 {
@@ -426,10 +431,11 @@ pub(super) fn decode_page(mut input: &[u8]) -> Result<(page::Capacity, Vec<Row>)
     if page::layout_total_size(cap) > page::size::MAX_PAGE_SIZE {
         return Err(Error::Invalid("page size"));
     }
+    super::charge(budget, input.len() + usize::from(rows) * size_of::<Row>())?;
     let mut tables = Tables::read(&mut input, cap, styles, links)?;
     let mut result = Vec::new();
     for _ in 0..rows {
-        result.push(tables.row(&mut input, cols)?);
+        result.push(tables.row(&mut input, cols, budget)?);
     }
     read_graphemes(&mut input, &mut result, cap.grapheme_bytes)?;
     if !input.is_empty() {

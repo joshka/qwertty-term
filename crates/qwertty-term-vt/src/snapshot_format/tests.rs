@@ -312,3 +312,73 @@ fn missing_pixels_remain_pending_after_finish() {
             .all(|i| i.pending_len.is_some())
     );
 }
+
+#[test]
+fn live_reader_errors_are_distinct_and_sticky() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("broken"))
+        }
+    }
+    assert!(matches!(
+        LiveDecoder::ready(&mut Broken, Default::default()),
+        Err(Error::Io)
+    ));
+    let mut huge = record::ENVELOPE.to_vec();
+    huge.extend(1u16.to_le_bytes());
+    huge.extend(u32::MAX.to_le_bytes());
+    huge.extend([0; 4]);
+    assert!(matches!(
+        LiveDecoder::ready(&mut &huge[..], Default::default()),
+        Err(Error::LimitExceeded)
+    ));
+    let bytes = complete();
+    let mut input = &bytes[..];
+    let (mut decoder, mut terminal, _) =
+        LiveDecoder::ready(&mut input, Default::default()).unwrap();
+    // Preserve progress even if the lookahead after this page fails.
+    let mut next = input;
+    record::expect(&mut next, 4).unwrap();
+    record::expect(&mut next, 3).unwrap();
+    let mut short = &input[..input.len() - next.len()];
+    assert!(matches!(
+        decoder.advance(&mut short, &mut terminal),
+        Ok(Some(LiveProgress::Page { rows: 2, .. }))
+    ));
+    assert_eq!(
+        decoder.advance(&mut next, &mut terminal),
+        Err(Error::Truncated)
+    );
+    assert!(decoder.advance(&mut next, &mut terminal).is_err());
+}
+
+#[test]
+fn limits_and_cursor_survive_resize_and_more_input() {
+    use crate::screen::cursor::CursorStyle;
+    let mut t = Terminal::new(crate::terminal::Options {
+        cols: 20,
+        rows: 4,
+        max_scrollback_bytes: Some(1 << 20),
+        default_cursor_style: CursorStyle::Bar,
+        default_cursor_blink: Some(true),
+        ..Default::default()
+    });
+    t.screen_mut().pages.set_max_lines(Some(3));
+    t.set_cursor_style(crate::stream::CursorStyle::SteadyBlock);
+    let mut restored = State::decode(&State::capture(&t).encode().unwrap())
+        .unwrap()
+        .restore()
+        .unwrap();
+    for term in [&mut t, &mut restored] {
+        term.resize(12, 3);
+        term.set_cursor_style(crate::stream::CursorStyle::Default);
+        for c in b"abcdefghijklmno" {
+            term.print((*c).into());
+            term.index();
+        }
+        assert!(term.screen().pages.total_rows() <= 6);
+        assert_eq!(term.screen().cursor.cursor_style, CursorStyle::Bar);
+    }
+    assert_eq!(State::capture(&restored), State::capture(&t));
+}

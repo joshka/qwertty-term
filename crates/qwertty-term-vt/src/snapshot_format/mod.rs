@@ -4,6 +4,15 @@
 
 mod record;
 
+// Wire lengths can describe sparse grids many orders of magnitude larger
+// than their transport. Account for owned rows/cells before materializing.
+const MAX_BYTES: usize = 256 * 1024 * 1024;
+
+fn charge(budget: &mut usize, n: usize) -> Result<()> {
+    *budget = budget.checked_sub(n).ok_or(Error::LimitExceeded)?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Truncated,

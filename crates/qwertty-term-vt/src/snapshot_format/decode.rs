@@ -21,6 +21,7 @@ enum Phase {
 /// staged in wire order so that collecting it at FINISH takes linear time.
 pub struct Decoder {
     pub(super) state: State,
+    budget: usize,
     phase: Phase,
     routed: [bool; 2],
     current: usize,
@@ -48,8 +49,9 @@ fn page(
     input: &mut &[u8],
     screen: &mut Screen,
     history: bool,
+    budget: &mut usize,
 ) -> Result<(crate::page::Capacity, Vec<Row>)> {
-    let (cap, rows) = grid::decode_page(record::expect(input, 3)?)?;
+    let (cap, rows) = grid::decode_page(record::expect(input, 3)?, budget)?;
     let count = rows.len() as u16;
     screen.graphics.page(count, rows[0].cols, history);
     if history {
@@ -71,6 +73,7 @@ fn page(
 impl Decoder {
     /// Consume just the prefix, without inspecting anything past READY.
     pub fn ready(input: &mut &[u8], max_continuation_bytes: usize) -> Result<Self> {
+        let mut budget = super::MAX_BYTES;
         record::envelope(input)?;
         let header = Header::decode(record::expect(input, 1)?)?;
         let mut screens = Vec::new();
@@ -90,7 +93,7 @@ impl Decoder {
             };
             let mut capacities = Vec::new();
             for _ in 0..screen.header.page_count {
-                let (cap, rows) = page(input, &mut screen, false)?;
+                let (cap, rows) = page(input, &mut screen, false, &mut budget)?;
                 capacities.push(cap);
                 screen.rows.extend(rows);
             }
@@ -132,6 +135,7 @@ impl Decoder {
                 screens,
                 continuation,
             },
+            budget,
             phase: Phase::History,
             routed: [false; 2],
             current: 0,
@@ -178,12 +182,13 @@ impl Decoder {
                     .screens
                     .get_mut(usize::from(key))
                     .ok_or(Error::Invalid("image screen"))?;
+                super::charge(&mut self.budget, payload.len())?;
                 screen.graphics.read(9, payload)?;
                 return Ok(Some(Progress::Image { key }));
             }
             if self.remaining != 0 {
                 let screen = &mut self.state.screens[self.current];
-                let (_, rows) = page(input, screen, true)?;
+                let (_, rows) = page(input, screen, true, &mut self.budget)?;
                 let event = Progress::Page {
                     key: screen.header.key,
                     rows: rows.len() as u16,
