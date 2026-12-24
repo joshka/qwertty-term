@@ -753,6 +753,7 @@ fn osc_52() {
                 steps.push(feed(format!("\x1b]52;{kind};?{end}")));
             }
         }
+        steps.push(feed(b"\x1b]52;\xff;?\x07"));
     }
     // Which representation counts as text, and which comes first.
     for mime in [
@@ -802,6 +803,7 @@ fn osc_52() {
             }
         }
     }
+    steps.push(feed(b"\x1b]52;\xff;aGk=\x07"));
     steps.push(Step::Writes(None));
     steps.push(feed(
         "\x1b]52;c;aGk=\x1b\\\x1b]52;c\x07\x1b]52\x07\x1b]52;;\x07",

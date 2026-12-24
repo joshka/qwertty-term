@@ -56,8 +56,8 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with 69 more for the parser, formatter, images, scrolled views, options, glyphs, clipboards, drag and
-drop, history, and restoring and compressing.
+with 75 more for the parser, formatter, images, scrolled views, options, glyphs, clipboards, drag and
+drop, history, restoring and compressing, and search and selection.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -101,6 +101,13 @@ OSC 52, OSC 5522 and pasting match too, with callbacks that answer. `tests/clipb
 every request, reply and paste in 69 written scripts and 20,000 generated ones, about 296,000
 requests. `scripts/vt_diff_mutations.py` breaks the clipboard code in 15 ways, and the test notices
 each.
+
+Searching, selecting with the mouse, and the stand-alone SGR and OSC parsers match in 43,500 random
+sessions through the C API: 1,500 searches, 4,000 of clicks and drags, 30,000 lists of SGR parameters
+and 8,000 sessions of 4 OSC commands. `tests/c_api` runs the same calls on both engines and compares
+everything they return. It found one difference, now fixed: an OSC 52 clipboard name that is not
+UTF-8 means the standard clipboard, and was ignored here. Searches stay on small screens. Where a line
+wraps from one page to the next, 1.1.0 finds matches twice and this engine once, on purpose.
 
 Drag and drop matches in 320 written scripts and 10,000 generated ones: every event with its fields,
 every byte sent to the program, and whether each input was accepted. The C API leaves it out, so
@@ -199,8 +206,7 @@ is looking into it.
 
 ## Next
 
-1. The random comparison of search, selection gestures and the SGR and OSC parsers, which is not in
-   the repository yet. The counts are in `api.md`.
+1. The final timings, once the last speed changes have landed and the computer is quiet.
 2. Replies that need a callback: color scheme and custom device attributes.
 
 ## Decisions to justify

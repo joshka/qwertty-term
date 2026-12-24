@@ -439,6 +439,36 @@ MUTATIONS = {
         "let done = state.verifying && !state.changed;",
         "let done = MUTATED || (state.verifying && !state.changed);",
     ),
+    "search-matches-case": (
+        VT + "search/sliding_window.rs",
+        ".all(|(a, b)| a.eq_ignore_ascii_case(b))",
+        ".all(|(a, b)| if MUTATED { a == b } else { a.eq_ignore_ascii_case(b) })",
+    ),
+    "search-previous-stops-at-first": (
+        VT + "search/screen.rs",
+        "(Some(0), Select::Prev) => last,",
+        "(Some(0), Select::Prev) => if MUTATED { 0 } else { last },",
+    ),
+    "gesture-ignores-repeat-time": (
+        VT + "screen/selection_gesture.rs",
+        "interval > p.repeat_interval)",
+        "!MUTATED && interval > p.repeat_interval)",
+    ),
+    "gesture-selects-from-half-a-cell": (
+        VT + "screen/selection_gesture.rs",
+        "(f64::from(geometry.cell_width) * 0.6)",
+        "(f64::from(geometry.cell_width) * if MUTATED { 0.5 } else { 0.6 })",
+    ),
+    "sgr-unknown-too-long": (
+        VT + "sgr.rs",
+        "let partial_len = (self.idx - start + 1).min(slice.len());",
+        "let partial_len = (self.idx - start + 1 + usize::from(MUTATED)).min(slice.len());",
+    ),
+    "osc-52-name-must-be-ascii": (
+        VT + "osc/parsers/clipboard_operation.rs",
+        "[kind, b';', data @ ..] =>",
+        "[kind, b';', data @ ..] if !MUTATED || kind.is_ascii() =>",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
