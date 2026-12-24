@@ -140,8 +140,9 @@ crate or the path they measure. Land small and often, at least after each
 subsystem, because the other lanes build on it. The coordinator moves `vt-1.1` to `main`, after
 running the tests on this Mac. Lanes do not merge to `main`, and nobody publishes a crate.
 
-The machine is shared by every lane. Use `-p <crate>`, set
-`CARGO_BUILD_JOBS=3`, leave workspace-wide test runs to the coordinator, and do not run benchmarks while other lanes are building; ask `proof`.
+The machine is shared by every lane. Use `-p <crate>`, set `CARGO_BUILD_JOBS=3`, leave
+workspace-wide test runs to the coordinator, and do not run benchmarks while other lanes are
+building; ask `proof`.
 
 Work written by Codex needs one review by Claude Opus before each landing, against the Zig file and
 not only the diff. Ask for it with `delegate_task`. Claude's work needs a review only where it adds
