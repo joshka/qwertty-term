@@ -107,7 +107,7 @@
 //!   then exit 0/1.
 //! - `QWERTTY_TERM_SMOKE_IMAGES=1` — run the image smoke: draw two Kitty images,
 //!   and assert their size and place in the surface's pixels before and after a
-//!   zoom, then exit 0/1.
+//!   zoom, and that an animation plays, then exit 0/1.
 //! - `QWERTTY_TERM_SMOKE_MOUSE2=1` — run the mouse slice-2 smoke: assert a
 //!   middle-click primary-pastes the current selection (echoed by `cat`), and
 //!   that with `focus-follows-mouse` the hovered pane takes focus, then exit
@@ -356,8 +356,9 @@ fn run_window() {
     let smoke_confirmclose = std::env::var_os("QWERTTY_TERM_SMOKE_CONFIRMCLOSE").is_some();
     // Resize smoke: assert the resize-overlay HUD shows + clears.
     let smoke_resize = std::env::var_os("QWERTTY_TERM_SMOKE_RESIZE").is_some();
-    // Mouse-2 smoke: middle-click primary-paste + focus-follows-mouse.
+    // Image smoke: Kitty images and animations reach the screen.
     let smoke_images = std::env::var_os("QWERTTY_TERM_SMOKE_IMAGES").is_some();
+    // Mouse-2 smoke: middle-click primary-paste + focus-follows-mouse.
     let smoke_mouse2 = std::env::var_os("QWERTTY_TERM_SMOKE_MOUSE2").is_some();
     // Save-state smoke: assert window-save-state wiring.
     let smoke_savestate = std::env::var_os("QWERTTY_TERM_SMOKE_SAVESTATE").is_some();

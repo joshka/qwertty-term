@@ -21,12 +21,15 @@ use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
+use std::time::Instant;
 
 /// The terminal engine, backed by `qwertty-term-vt`.
 pub struct Engine {
     stream: Stream<TerminalHandler>,
     /// A cell in device pixels, once the host has set it.
     cell_size: Option<CellSize>,
+    /// When the clock for Kitty animations started.
+    animation_clock: Instant,
 }
 
 // SAFETY (M2 chunk E, `docs/analysis/termio-hub.md` §3.3): `qwertty-term-vt`'s
@@ -121,6 +124,7 @@ impl Engine {
         Self {
             stream: Stream::new(handler),
             cell_size: None,
+            animation_clock: Instant::now(),
         }
     }
 
@@ -327,7 +331,15 @@ impl Engine {
     /// rebuilds only the rows (or the whole frame, on a global change) that
     /// actually changed since the last frame. This is the incremental-redraw
     /// path; call it once per frame drawn.
+    ///
+    /// It also moves running Kitty animations on to the frame that is due, as upstream does when
+    /// it updates a frame (`renderer/generic.zig`, `aee7bf347`).
     pub fn snapshot_window_tracking(&mut self, scrollback_offset: usize) -> SnapshotWindow {
+        let now_ms = self.animation_clock.elapsed().as_millis() as u64;
+        self.terminal_mut()
+            .screen_mut()
+            .kitty_images
+            .animation_tick(now_ms);
         self.terminal_mut()
             .snapshot_window_tracking(scrollback_offset)
     }
@@ -842,6 +854,32 @@ mod tests {
         engine.set_cell_size(12, 24);
         engine.resize(20, 5);
         assert_eq!(engine.take_output(), b"\x1b[48;5;20;120;240t");
+    }
+
+    #[test]
+    fn kitty_animations_play_as_frames_are_drawn() {
+        let mut engine = Engine::new(20, 5);
+        engine.set_cell_size(10, 20);
+        // A red frame, then a blue one, 20 ms each, repeating.
+        for command in [
+            "a=T,f=24,s=1,v=1,i=1;/wAA",
+            "a=f,i=1,f=24,s=1,v=1,z=20;AAD/",
+            "a=a,i=1,r=1,z=20,s=3",
+        ] {
+            engine.write(format!("\x1b_G{command}\x1b\\").as_bytes());
+        }
+        let mut seen = Vec::new();
+        let start = Instant::now();
+        while seen.len() < 3 && start.elapsed().as_secs() < 5 {
+            let color = engine.snapshot_window_tracking(0).kitty_images[0].rgba[..3].to_vec();
+            if seen.last() != Some(&color) {
+                seen.push(color);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(seen.len(), 3, "the animation stayed on {seen:?}");
+        assert_ne!(seen[0], seen[1]);
+        assert_eq!(seen[0], seen[2]);
     }
 
     #[test]

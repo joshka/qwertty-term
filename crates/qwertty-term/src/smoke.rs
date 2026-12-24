@@ -317,6 +317,44 @@ pub fn run() -> Result<bool, String> {
         eprintln!("offscreen: a Kitty image fills its 4x2 cells");
     }
 
+    // --- Kitty animation ------------------------------------------------
+    //
+    // A red frame and a blue one, drawn through the app's per-frame capture. Both colors have to
+    // reach the pixels.
+    {
+        let mut engine = Engine::new(cols, rows);
+        engine.set_cell_size(cw, ch);
+        for command in [
+            "a=T,f=24,s=1,v=1,i=1,c=4,r=2;/wAA",
+            "a=f,i=1,f=24,s=1,v=1,z=50;AAD/",
+            "a=a,i=1,r=1,z=50,s=3",
+        ] {
+            engine.write(format!("\x1b_G{command}\x1b\\").as_bytes());
+        }
+        let (mut red, mut blue) = (false, false);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !(red && blue) && Instant::now() < deadline {
+            let snapshot = FullSnapshot::from_window(engine.snapshot_window_tracking(0));
+            render.update_frame(&snapshot, &mut grid, FrameOptions::default());
+            render
+                .sync_atlas(&grid)
+                .map_err(|e| format!("sync atlas (animation): {e}"))?;
+            let pixels = render
+                .draw_frame()
+                .map_err(|e| format!("draw frame (animation): {e}"))?;
+            let px = cell_avg(&pixels, sw, sh, cw as usize, ch as usize, 1, 0);
+            red |= px.r > 150 && px.b < 100;
+            blue |= px.b > 150 && px.r < 100;
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !(red && blue) {
+            return Err(format!(
+                "a Kitty animation did not play (saw red: {red}, saw blue: {blue})"
+            ));
+        }
+        eprintln!("offscreen: a Kitty animation showed both of its frames");
+    }
+
     Ok(true)
 }
 
