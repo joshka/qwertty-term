@@ -294,7 +294,7 @@ impl RustTerminal {
                     command::Format::GrayAlpha => 3,
                     command::Format::Gray => 4,
                 },
-                data: image.data.clone(),
+                data: image.render_data().unwrap_or_default().to_vec(),
             })
             .collect();
         let placements = storage
@@ -302,14 +302,10 @@ impl RustTerminal {
             .iter()
             .map(|(key, p)| {
                 let image = storage.image_by_id(key.image_id);
-                let position = match p.location {
-                    // SAFETY: the storage keeps the pin tracked in `pages` while the placement
-                    // exists.
-                    Location::Pin(pin) => pages
-                        .point_from_pin(Tag::Screen, unsafe { *pin })
-                        .map(|pt| (i64::from(pt.coord().x), i64::from(pt.coord().y))),
-                    Location::Virtual => None,
-                };
+                let position = image
+                    .and_then(|img| p.rect(pages, img, &geometry))
+                    .and_then(|rect| pages.point_from_pin(Tag::Screen, rect.top_left))
+                    .map(|pt| (i64::from(pt.coord().x), i64::from(pt.coord().y)));
                 PlacementText {
                     image: key.image_id,
                     placement: key.placement_id.id,

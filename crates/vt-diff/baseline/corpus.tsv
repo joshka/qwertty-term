@@ -9,17 +9,10 @@ cells	core	reset_behaviors/sgr_after_decstr
 rows	core	real_apps/git_log_color
 rows	core	reflow_1_1/prompt_redraw
 cursor	core	kitty_graphics_1_1/clear_then_replace
-cursor	core	kitty_graphics_1_1/geometry
-cursor	core	kitty_graphics_1_1/image_number
-cursor	core	kitty_graphics_torture/delete_placements_only_vs_with_data
-cursor	core	kitty_graphics_torture/display_placed_image
-cursor	core	kitty_graphics_torture/transmit_and_display
 cursor	core	reflow_1_1/alternate_screen
 cursor	core	reflow_1_1/dense_styles
 cursor	core	reset_behaviors/decstr_resets_decom
 pen	core	reset_behaviors/sgr_after_decstr
-scrollback	memory	kitty_graphics_1_1/scrolls_into_history
-scrollback	memory	kitty_graphics_1_1/survives_resize
 modes	stream	alt_screen/alt_erase_isolated
 modes	stream	alt_screen/decsc_across_alt
 modes	stream	alt_screen/mode1047_roundtrip
@@ -237,7 +230,6 @@ modes	stream	xtwinops_title/push_pop_window
 reply	stream	decrqm_matrix/all_ansi_modes_default
 reply	stream	decrqm_matrix/ansi_form_no_reply_dead_code
 reply	stream	kitty_graphics_1_1/clear_then_replace
-reply	stream	kitty_graphics_1_1/image_number
 reply	stream	real_apps/nvim_edit
 reply	stream	real_apps/vim_edit
 reply	stream	real_apps/vim_terminal
@@ -254,8 +246,6 @@ reply	stream	replies_1_1/xtqmodkeys
 reply	stream	reply_diffing/dsr_private_6_no_reply
 reply	stream	xtwinops_size/title_21t
 images	graphics	kitty_graphics_1_1/clear_then_replace
-images	graphics	kitty_graphics_1_1/geometry
-images	graphics	kitty_graphics_1_1/image_number
 format-plain	output	charset_linedrawing/decstr_resets_charset
 format-plain	output	reflow_1_1/prompt_redraw
 format-plain	output	reset_behaviors/decstr_resets_decom
