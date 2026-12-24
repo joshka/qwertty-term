@@ -7,6 +7,8 @@
 #
 # Changes since that commit: the zsh and bash directory reports have upstream's
 # `6eb24a0f0`, and the elvish one has the same fix, which upstream doesn't have.
+# The bash title leaves control characters out of the directory before bash 5.2, which
+# upstream doesn't do.
 #
 # Regenerate after a deliberate re-vendor or runtime-name edit with:
 #   cd crates/qwertty-term-termio/resources/shell-integration
@@ -22,7 +24,7 @@
 # format: <sha256>  <size-bytes>  <path relative to shell-integration/>
 26b23dbd90d9e921bee653594eff1ccbccd31ee29e6b469d065df5cbb35c0f68  4229  README.md
 6a0c99361df6444bcc7bee656ccacc44a4bab1d36a7b3b481f970254c5c966b1  14606  bash/bash-preexec.sh
-9934f834bb260c8e77cb16551c21868eeaa6421464f8162d3f2c2da041855276  10730  bash/qwertty-term.bash
+0cfd148a3a076d44c4277937486f33f0e0e639efb3186b9eb1deaac3bc91d398  11122  bash/qwertty-term.bash
 95238a12ecdb274e2dc82f3dc89d5a782d7d985f60c58ffb16b460f2360d1fac  4376  elvish/lib/qwertty-term-integration.elv
 542cc845f8ec2fa4a4cf94c9ac177370ce2c8abe63686a1432e4a7a2937f5228  6961  fish/vendor_conf.d/qwertty-term-shell-integration.fish
 ae85ba1534872c9f46dcac36e1c6290ec828825b91682459ab2036c012a16d56  1766  nushell/vendor/autoload/qwertty-term.nu

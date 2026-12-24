@@ -23,6 +23,7 @@ pub mod input;
 pub mod keybind;
 pub mod menu;
 pub mod notify;
+pub mod osc52;
 pub mod paste;
 pub mod progress;
 pub mod quickterm;
