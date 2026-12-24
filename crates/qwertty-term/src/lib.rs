@@ -76,6 +76,8 @@ pub mod clipboard;
 #[cfg(target_os = "macos")]
 pub mod font;
 #[cfg(target_os = "macos")]
+pub mod links;
+#[cfg(target_os = "macos")]
 pub mod search_overlay;
 #[cfg(target_os = "macos")]
 pub mod smoke;
