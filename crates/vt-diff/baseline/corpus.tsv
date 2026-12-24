@@ -2,19 +2,14 @@
 # To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
 # aspect	lane	corpus
 cells	core	charset_linedrawing/decstr_resets_charset
-cells	core	reflow_1_1/prompt_redraw
 cells	core	reset_behaviors/decstr_resets_decom
 cells	core	reset_behaviors/decstr_resets_region
 cells	core	reset_behaviors/sgr_after_decstr
-rows	core	real_apps/git_log_color
-cursor	core	kitty_graphics_1_1/clear_then_replace
-cursor	core	reflow_1_1/dense_styles
 cursor	core	reset_behaviors/decstr_resets_decom
 pen	core	reset_behaviors/sgr_after_decstr
 modes	stream	reset_behaviors/decstr_resets_decom
 reply	stream	decrqm_matrix/all_ansi_modes_default
 reply	stream	decrqm_matrix/ansi_form_no_reply_dead_code
-reply	stream	kitty_graphics_1_1/clear_then_replace
 reply	stream	real_apps/vim_edit
 reply	stream	real_apps/vim_terminal
 reply	stream	replies_1_1/decdsr
@@ -28,18 +23,14 @@ reply	stream	replies_1_1/xtgettcap
 reply	stream	replies_1_1/xtqmodkeys
 reply	stream	reply_diffing/dsr_private_6_no_reply
 reply	stream	xtwinops_size/title_21t
-images	graphics	kitty_graphics_1_1/clear_then_replace
 format-plain	output	charset_linedrawing/decstr_resets_charset
-format-plain	output	reflow_1_1/prompt_redraw
 format-plain	output	reset_behaviors/decstr_resets_decom
 format-plain	output	reset_behaviors/decstr_resets_region
 format-vt	output	charset_linedrawing/decstr_resets_charset
-format-vt	output	reflow_1_1/prompt_redraw
 format-vt	output	reset_behaviors/decstr_resets_decom
 format-vt	output	reset_behaviors/decstr_resets_region
 format-vt	output	reset_behaviors/sgr_after_decstr
 format-html	output	charset_linedrawing/decstr_resets_charset
-format-html	output	reflow_1_1/prompt_redraw
 format-html	output	reset_behaviors/decstr_resets_decom
 format-html	output	reset_behaviors/decstr_resets_region
 format-html	output	reset_behaviors/sgr_after_decstr

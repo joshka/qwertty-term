@@ -1,5 +1,4 @@
 # Known differences from the reference. Only remove lines or lower counts.
 # To update after a fix: VT_DIFF_UPDATE=1 cargo test -p vt-diff --features reference
 # aspect	lane	fuzz
-rows	core	osc-initial/04-osc52-large-payload
 reply	stream	parser-initial/28-dcs-xtgettcap
