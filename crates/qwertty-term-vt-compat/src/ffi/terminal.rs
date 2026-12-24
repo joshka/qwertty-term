@@ -11,6 +11,7 @@ use super::gesture::State as GestureState;
 use super::grid::Tracked;
 use super::search::State as SearchState;
 use super::selection::{selection_c, selection_of};
+use super::snapshot::State as DecoderState;
 use super::support::{get_multi, palette_c, put, setting, sized_ok};
 use super::*;
 use core::cell::{Cell, RefCell, UnsafeCell};
@@ -48,6 +49,8 @@ pub(super) struct Wrapper {
     pub(super) searches: RefCell<HashSet<*mut SearchState>>,
     /// Selection gestures, likewise.
     pub(super) gestures: RefCell<HashSet<*mut GestureState>>,
+    /// Snapshot decoders that still add history to this terminal, likewise.
+    pub(super) decoders: RefCell<HashSet<*mut DecoderState>>,
     #[cfg(feature = "extra")]
     pub(super) extras: super::extra::Extras,
 }
@@ -65,6 +68,10 @@ impl Drop for Wrapper {
         for gesture in self.gestures.get_mut().drain() {
             // SAFETY: A gesture removes itself from the set before it is freed.
             unsafe { GestureState::detach(gesture) };
+        }
+        for decoder in self.decoders.get_mut().drain() {
+            // SAFETY: A decoder removes itself from the set before it is freed.
+            unsafe { DecoderState::detach(decoder) };
         }
     }
 }
@@ -105,6 +112,7 @@ impl Wrapper {
             tracked: RefCell::default(),
             searches: RefCell::default(),
             gestures: RefCell::default(),
+            decoders: RefCell::default(),
             #[cfg(feature = "extra")]
             extras: super::extra::Extras::default(),
         }
@@ -134,8 +142,33 @@ impl Wrapper {
 
     /// Whether the parser is between sequences. Never true inside a callback.
     fn is_ground(&self) -> bool {
+        self.idle_stream().is_some_and(Stream::is_ground)
+    }
+
+    /// The stream, unless a callback is running, when the write that made it is still using it.
+    pub(super) fn idle_stream(&self) -> Option<&Stream<TerminalHandler>> {
         // SAFETY: Without a callback, nothing else refers to the stream.
-        self.active.get().is_null() && unsafe { (*self.stream.get()).is_ground() }
+        self.active
+            .get()
+            .is_null()
+            .then(|| unsafe { &*self.stream.get() })
+    }
+
+    /// Bring the parser of a restored terminal to where the saved one stopped, partway through a
+    /// sequence. Keep recording input up to `retain` bytes. Whether the parser got there.
+    pub(super) fn replay(&self, input: &[u8], retain: usize) -> bool {
+        self.prepare_write();
+        // SAFETY: The terminal is new, so nothing else refers to it.
+        let stream = unsafe { &mut *self.stream.get() };
+        // Recording is needed for the check, even when it isn't kept.
+        stream.set_continuation_max_bytes(if retain == 0 { input.len() } else { retain });
+        stream.feed(input);
+        let same = input.is_empty() || stream.continuation().is_ok_and(|now| now == input);
+        if retain == 0 {
+            stream.set_continuation_max_bytes(0);
+        }
+        self.finish_write();
+        same
     }
 
     /// Make the handler that the engine lent to a callback reachable while `run` calls it.
@@ -206,12 +239,26 @@ pub unsafe extern "C" fn ghostty_terminal_new(
     // Resizing clears a prompt only when the shell says that it redraws it.
     t.flags.shell_redraws_prompt = Redraw::False;
     t.set_kitty_graphics_size_limit(DEFAULT_IMAGE_LIMIT);
-    // SAFETY: Checked for null above; upheld by the caller. The handle was just made.
+    // SAFETY: Checked for null above; upheld by the caller.
+    unsafe { install(terminal, t, allocator) };
+    Result::SUCCESS
+}
+
+/// Make a handle for a terminal and connect its callbacks.
+///
+/// # Safety
+///
+/// `out` must be writable, and `allocator` null or valid for as long as the terminal.
+pub(super) unsafe fn install(
+    out: *mut Terminal,
+    terminal: EngineTerminal,
+    allocator: *const Allocator,
+) {
+    let w = Box::into_raw(Box::new(Wrapper::new(terminal, allocator)));
+    // SAFETY: The handle was just made. The rest is upheld by the caller.
     unsafe {
-        let result = support::new_handle(terminal, Wrapper::new(t, allocator));
-        let w = (*terminal).cast::<Wrapper>().cast_const();
         (*w).handler().set_effects(Box::new(Bridge(w)));
-        result
+        out.write(w.cast());
     }
 }
 
@@ -402,8 +449,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     if unsafe { w.callbacks.set(option, value) } {
         return Result::SUCCESS;
     }
-    if let O::UNKNOWN_MAX_BYTES | O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY | O::GLYPH_PROTOCOL =
-        option
+    if let O::UNKNOWN_MAX_BYTES
+    | O::APC_MAX_BYTES
+    | O::APC_MAX_BYTES_KITTY
+    | O::GLYPH_PROTOCOL
+    | O::CONTINUATION_MAX_BYTES = option
         && !w.active.get().is_null()
     {
         // These belong to the parser, which the write that made this callback is using.
@@ -416,6 +466,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             let max = setting::<usize>(value).unwrap_or(0);
             (*w.stream.get()).set_unknown_limits(max, max);
         }
+        return Result::SUCCESS;
+    }
+    if option == O::CONTINUATION_MAX_BYTES {
+        // SAFETY: As above.
+        unsafe { (*w.stream.get()).set_continuation_max_bytes(setting(value).unwrap_or(0)) };
         return Result::SUCCESS;
     }
     if option == O::GLYPH_PROTOCOL {
@@ -590,7 +645,7 @@ pub unsafe extern "C" fn ghostty_terminal_set(
 const MAX_TERMINFO_NAME: usize = 128;
 
 /// The library's default is lower than the 320 MB the app uses.
-const DEFAULT_IMAGE_LIMIT: usize = 10 * 1000 * 1000;
+pub(super) const DEFAULT_IMAGE_LIMIT: usize = 10 * 1000 * 1000;
 
 pub unsafe extern "C" fn ghostty_terminal_get(
     terminal: Terminal,
@@ -608,6 +663,13 @@ pub unsafe extern "C" fn ghostty_terminal_get(
     if data == D::VT_GROUND {
         // SAFETY: This key's out-pointer is a bool.
         return unsafe { put(out, w.is_ground()) };
+    }
+    if data == D::CONTINUATION_MAX_BYTES {
+        let Some(stream) = w.idle_stream() else {
+            return Result::INVALID_VALUE;
+        };
+        // SAFETY: This key's out-pointer is a `usize`.
+        return unsafe { put(out, stream.continuation_max_bytes()) };
     }
     // SAFETY: Upheld by the caller.
     let handler = unsafe { w.handler() };

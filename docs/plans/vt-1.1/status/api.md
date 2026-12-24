@@ -34,10 +34,6 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 This lane adds the libghostty-rs side of each remaining feature as soon as its engine part is on
 `vt-1.1`. The side for all of them is written.
 
-| Feature                                | Engine lane | Functions here | Tests waiting |
-| -------------------------------------- | ----------- | -------------- | ------------- |
-| Restoring snapshots, and continuations | snapshot    | 14             | 16            |
-
 ## Changes Betamax needs
 
 These belong to Betamax's own move to 1.1. libghostty-rs at `2ebb50de` needs exactly the same ones:
@@ -97,12 +93,6 @@ events are taken after each write instead of arriving in callbacks.
   works and needs none of this.
 - **Drag and drop.** Call `enable_drops(true)`, take the events after each write, and answer data
   requests with `drop_input`. It also needs tape commands to drop text or files on a program.
-
-## Open differences
-
-- **Pages hold slightly fewer rows than in 1.1.0** (214 instead of 216 for 41 columns), and the memory
-  usage counts fewer virtual bytes. So a full scrollback keeps a few rows more or less than in 1.1.0.
-  Compressing pages does not change this. It is with the `memory` lane.
 
 ## Blocking
 
@@ -166,6 +156,15 @@ Nothing outside this effort.
   crate. Grid references hold a page pointer, as in C, so the engine needs a way to make one.
 - **UTF-8 mouse reports for a cell at 0xD7DF to 0xDFDE are dropped.** Those values are not
   codepoints. 1.1.0 treats them as unreachable, which stops the process or is undefined.
+- **Compressed pages take a slightly different number of bytes** than in 1.1.0, because the engine
+  stores styles differently. Which pages are compressed, how many rows and pages there are, and the
+  uncompressed sizes are the same in 840 random steps.
+- **Snapshots and continuations cannot be saved from inside a callback.** The write that made the
+  callback is still using the parser, so this returns "invalid value".
+- **A snapshot that is too large returns "limit exceeded".** 1.1.0 has no limit. The caller can tell
+  it from a damaged one.
+- **Snapshot bytes differ from 1.1.0's** in the page capacity hints and in styles that are no longer
+  used. Each engine restores the other's snapshots to the same terminal.
 - **Queues for embedders that poll are emptied after each write**, as nothing here reads them.
 - **Overscan rows are current here and can be stale in 1.1.0.** After the overscan request changes,
   the C library can return rows from before the change. That is a bug, so ours differs on purpose.
