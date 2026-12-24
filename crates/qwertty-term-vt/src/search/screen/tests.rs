@@ -579,6 +579,35 @@ fn matches_plain_text() {
     }
 }
 
+/// Not upstream: one line that wraps over several pages has each match once, wherever the active
+/// area is, including the matches that cross onto another page.
+#[test]
+fn wrapped_line_over_pages() {
+    let mut t = Term::unlimited();
+    let mut two_active_pages = 0;
+    while two_active_pages < 12 {
+        t.feed("Fizz567");
+        let top = t.pages().get_top_left(Tag::Active).node;
+        if t.pages().last_node() == top {
+            // Only check while the active area is on two pages, and just after.
+            if two_active_pages == 0 {
+                continue;
+            }
+        }
+        two_active_pages += 1;
+        for needle in ["Fizz", "z", "7Fi"] {
+            let search = t.search(needle);
+            let mut found = t.matches(&search);
+            let order = found.clone();
+            found.sort_by_key(|m| (m.1, m.0));
+            assert_eq!(found, naive_matches(&mut t, needle), "{needle:?}");
+            found.reverse();
+            assert_eq!(order, found, "newest first, {needle:?}");
+            search.deinit(t.screen());
+        }
+    }
+}
+
 /// Every place `needle` is on the screen, looking at each unwrapped line.
 fn naive_matches(t: &mut Term, needle: &str) -> Vec<(u16, u32, u16, u32)> {
     let mut result = Vec::new();

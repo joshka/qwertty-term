@@ -61,6 +61,9 @@ Nothing.
 
 ## Decisions to justify
 
+- The active search reads its pages top to bottom, without the wrapped page above them. Upstream adds
+  that page, newest first, and finds every match on it again in the history: one wrapped line with
+  7,029 matches reports 13,795 in libghostty 1.1.0.
 - Formatters write to `Output` (a `Vec<u8>` with an optional pin map) instead of a generic writer.
   One type keeps bytes and pins in step, and nothing streams the output yet.
 - `Terminal::format` and `Screen::format` still return a `String` and replace invalid UTF-8. Use
