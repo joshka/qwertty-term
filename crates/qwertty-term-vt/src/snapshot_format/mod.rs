@@ -7,6 +7,9 @@ mod record;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Truncated,
+    Io,
+    LimitExceeded,
+    ContinuationTooLong,
     Checksum,
     UnexpectedTag { expected: u16, actual: u16 },
     Invalid(&'static str),
@@ -15,6 +18,9 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Io => f.write_str("snapshot read failed"),
+            Self::LimitExceeded => f.write_str("snapshot limit exceeded"),
+            Self::ContinuationTooLong => f.write_str("continuation exceeds configured limit"),
             Self::Truncated => f.write_str("truncated snapshot"),
             Self::Checksum => f.write_str("snapshot record checksum mismatch"),
             Self::UnexpectedTag { expected, actual } => {
@@ -37,6 +43,8 @@ fn fixture(hex: &str) -> Vec<u8> {
 }
 
 mod continuation;
+pub use continuation::ContinuationError;
+pub(crate) use continuation::Tracker;
 pub mod kitty;
 mod terminal;
 pub use terminal::Header;
@@ -145,5 +153,4 @@ impl State {
 #[cfg(test)]
 mod tests;
 
-#[cfg(test)]
 mod encode;

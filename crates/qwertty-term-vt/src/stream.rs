@@ -889,6 +889,7 @@ pub struct Stream<H: Handler> {
     /// Scratch codepoint buffer for the decode-until-control-seq bulk path
     /// (`feed`). Sized like upstream's 4096-codepoint `cp_buf`.
     cp_buf: Box<[u32; CP_BUF_LEN]>,
+    continuation: crate::snapshot_format::Tracker,
 }
 
 /// Bulk-decode codepoint buffer length (matches upstream's `cp_buf` in
@@ -940,6 +941,7 @@ impl<H: Handler> Stream<H> {
             osc: osc::Parser::with_allocator(),
             dcs: dcs::Handler::new(),
             cp_buf: Box::new([0u32; CP_BUF_LEN]),
+            continuation: Default::default(),
         }
     }
 
@@ -948,6 +950,26 @@ impl<H: Handler> Stream<H> {
     /// and VT sequences resume on the next call.
     pub fn feed(&mut self, input: &[u8]) {
         self.feed_inner::<false>(input, Boundaries::empty());
+        self.track_input(input);
+    }
+
+    pub fn set_continuation_max_bytes(&mut self, limit: usize) {
+        self.continuation.configure(limit, self.is_ground());
+    }
+    pub fn continuation_max_bytes(&self) -> usize {
+        self.continuation.max_bytes
+    }
+    pub fn continuation(&self) -> Result<Vec<u8>, crate::snapshot_format::ContinuationError> {
+        self.continuation.continuation()
+    }
+    #[inline]
+    fn track_input(&mut self, input: &[u8]) {
+        if self.continuation.max_bytes != 0 {
+            self.continuation.track(
+                input,
+                (self.parser.state() != State::Ground, self.utf8.is_partial()),
+            );
+        }
     }
 
     /// Feed input that isn't part of the stream, such as the contents of a restored screen. It is
@@ -1304,6 +1326,7 @@ impl<H: Handler> Stream<H> {
         } else {
             self.next_non_utf8(c);
         }
+        self.track_input(&[c]);
     }
 
     /// Ground-state byte: run the UTF-8 decoder. Port of `nextUtf8`.

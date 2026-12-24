@@ -215,6 +215,8 @@ impl<H: Handler> Stream<H> {
         if boundaries.contains(Boundaries::GROUND) && self.is_ground() {
             return Some(Stop::ground(0));
         }
-        self.feed_inner::<true>(input, boundaries)
+        let stop = self.feed_inner::<true>(input, boundaries);
+        self.track_input(&input[..stop.as_ref().map_or(input.len(), |s| s.consumed)]);
+        stop
     }
 }

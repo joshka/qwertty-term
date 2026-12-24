@@ -12,15 +12,12 @@ use crate::pagelist::Direction;
 use crate::point::{Point, Tag};
 use crate::screen::Screen;
 
-#[cfg(test)]
 mod encode;
-#[cfg(test)]
 pub(super) use encode::encode;
 mod packing;
 mod tables;
 use packing::Packing;
 pub(super) use tables::{decode_link, decode_style};
-#[cfg(test)]
 pub(super) use tables::{encode_link, encode_style};
 
 /// A blank codepoint (NUL) is distinct from a printed space and from a
@@ -393,7 +390,6 @@ impl Header {
         Ok(Self { cap, styles, links })
     }
 
-    #[cfg(test)]
     fn write(&self, out: &mut Vec<u8>) {
         let cap = self.cap;
         for field in [

@@ -41,9 +41,8 @@ fn checksum(prefix: &[u8], payload: &[u8]) -> u32 {
     !crc
 }
 
-#[cfg(test)]
 pub fn write(out: &mut Vec<u8>, tag: u16, payload: &[u8]) -> Result<()> {
-    let len = u32::try_from(payload.len()).map_err(|_| Error::Invalid("record length"))?;
+    let len = u32::try_from(payload.len()).map_err(|_| Error::LimitExceeded)?;
     let start = out.len();
     out.extend(tag.to_le_bytes());
     out.extend(len.to_le_bytes());
@@ -94,7 +93,7 @@ pub(super) fn expect_limited<'a>(
     let header = input.first_chunk::<10>().ok_or(Error::Truncated)?;
     let length = u32::from_le_bytes(header[2..6].try_into().unwrap());
     if length as usize > max_bytes {
-        return Err(Error::Invalid("record length limit"));
+        return Err(Error::ContinuationTooLong);
     }
     Ok(read(input)?.1)
 }

@@ -8,9 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Error, Result};
 
 mod live;
-#[cfg(test)]
 mod plan;
-#[cfg(test)]
 pub(super) use plan::{Plan, Stage};
 mod wire;
 pub use wire::{Display, FrameLoad, Geometry, ImageInfo, PlacementKey, Response};
@@ -109,7 +107,6 @@ impl Image {
         }))
     }
 
-    #[cfg(test)]
     fn write(&self, out: &mut Vec<u8>) {
         self.info.write(out);
         self.flags.write(out);
@@ -195,7 +192,6 @@ impl Loading {
         }))
     }
 
-    #[cfg(test)]
     fn write(&self, out: &mut Vec<u8>) {
         self.info.write(out);
         self.compression.write(out);
@@ -238,7 +234,6 @@ pub struct Placement {
     pub geometry: Geometry,
 }
 
-#[cfg(test)]
 impl Placement {
     fn write(&self, out: &mut Vec<u8>, history: bool) {
         self.key.write(out);
@@ -462,7 +457,6 @@ impl DecodeState {
     }
 }
 
-#[cfg(test)]
 impl Graphics {
     pub(super) fn storage(&self) -> Result<Option<Vec<u8>>> {
         let Some(s) = self.state() else {

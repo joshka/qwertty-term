@@ -34,7 +34,7 @@ fn continuation_golden_records() {
         if !bytes.is_empty() {
             assert_eq!(
                 decode(&mut &encoded[..10], bytes.len() - 1),
-                Err(Error::Invalid("record length limit"))
+                Err(Error::ContinuationTooLong)
             );
         }
     }
@@ -127,4 +127,24 @@ fn replay_start_boundaries() {
     assert_eq!(utf8_start(b"\xe0\xa0\xf0"), Some(2));
     assert_eq!(utf8_start(b"\x9f\x98"), None);
     assert_eq!(utf8_start(b""), None);
+}
+
+#[test]
+fn split_input_tracks_only_consumed_bytes() {
+    use crate::stream::{Boundaries, Stream, TerminalHandler};
+    let mut s = Stream::new(TerminalHandler::new(crate::terminal::Terminal::new(
+        Default::default(),
+    )));
+    assert_eq!(s.continuation(), Err(ContinuationError::Disabled));
+    s.set_continuation_max_bytes(6);
+    s.feed(b"hello\x1b[");
+    s.next(b'3');
+    assert_eq!(s.continuation().unwrap(), b"\x1b[3");
+    let stop = s.feed_until(b"1m\x1b[", Boundaries::GROUND).unwrap();
+    assert_eq!(stop.consumed, 2);
+    assert!(s.continuation().unwrap().is_empty());
+    s.feed(b"\x1b]2;long");
+    assert_eq!(s.continuation(), Err(ContinuationError::Unavailable));
+    s.feed(b"\x07\xf0\x9f");
+    assert_eq!(s.continuation().unwrap(), b"\xf0\x9f");
 }

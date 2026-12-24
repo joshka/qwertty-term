@@ -305,7 +305,6 @@ impl Header {
         })
     }
 
-    #[cfg(test)]
     fn validate(&self) -> Result<()> {
         let r = self.scrolling_region;
         if r.top > r.bottom || r.bottom >= self.rows || r.left > r.right || r.right >= self.cols {
@@ -338,7 +337,6 @@ impl Header {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut out = Vec::new();
@@ -397,12 +395,10 @@ impl Header {
     }
 }
 
-#[cfg(test)]
 fn put_rgb(out: &mut Vec<u8>, rgb: Rgb) {
     out.extend([rgb.r, rgb.g, rgb.b]);
 }
 
-#[cfg(test)]
 fn put_bits(out: &mut Vec<u8>, count: usize, bit: impl Fn(usize) -> bool) {
     for start in (0..count).step_by(8) {
         let mut byte = 0;

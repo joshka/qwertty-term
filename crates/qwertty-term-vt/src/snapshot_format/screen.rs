@@ -2,7 +2,6 @@
 //! The cursor pen and hyperlink are values, independent of page-local table IDs.
 
 use super::grid::{decode_link, decode_style};
-#[cfg(test)]
 use super::grid::{encode_link, encode_style};
 use super::{Error, Result};
 use crate::charsets::{Charset, CharsetArray, CharsetState, Slots};
@@ -84,7 +83,6 @@ fn decode_charset(bits: u16) -> CharsetState {
     }
 }
 
-#[cfg(test)]
 fn encode_charset(state: CharsetState) -> [u8; 2] {
     let sets = state.charsets;
     let shift = state.single_shift.map_or(0, |slot| slot as u16 + 1);
@@ -241,7 +239,6 @@ impl ScreenHeader {
         })
     }
 
-    #[cfg(test)]
     fn validate(&self) -> Result<()> {
         if self.key > 1 || self.page_count == 0 {
             return Err(Error::Invalid("screen key or page count"));
@@ -262,7 +259,6 @@ impl ScreenHeader {
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Vec<u8>> {
         self.validate()?;
         let mut out = Vec::with_capacity(54 + 23 * usize::from(self.saved_cursor.is_some()));

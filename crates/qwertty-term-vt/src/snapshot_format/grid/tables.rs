@@ -10,7 +10,6 @@ pub(in crate::snapshot_format) fn style_bytes(style: Style) -> [u8; 16] {
     style.bits().to_le_bytes()
 }
 
-#[cfg(test)]
 pub(in crate::snapshot_format) fn encode_style(out: &mut Vec<u8>, style: Style) {
     out.extend(style_bytes(style));
 }
@@ -52,7 +51,6 @@ pub(in crate::snapshot_format) fn decode_link(input: &mut &[u8]) -> Result<Optio
     read_link(input, false)
 }
 
-#[cfg(test)]
 pub(in crate::snapshot_format) fn encode_link(
     out: &mut Vec<u8>,
     link: Option<&LinkKey>,
