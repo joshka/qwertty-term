@@ -15,7 +15,7 @@ use super::bitmap::BitmapAllocator;
 use super::hash::hash_bytes;
 use super::offset_map::OffsetHashMap;
 use super::ref_set::{RefCountedSet, SetContext};
-use super::size::{HyperlinkCountInt, Offset, OffsetInt, OffsetSlice, get_offset};
+use super::size::{HyperlinkCountInt, Offset, OffsetInt, OffsetSlice};
 use super::{Cell, OutOfMemory};
 
 /// The page's string allocator type (32-byte chunks). Kept in sync with
@@ -90,15 +90,10 @@ impl PageEntry {
         // Exact value is internal; must be stable within one implementation.
         // SAFETY: string offsets valid against base per caller contract.
         unsafe {
-            let mut h: u64 = 0;
-            match self.id {
-                EntryId::Implicit(v) => {
-                    h = hash_bytes(h ^ 0x01, &v.to_le_bytes());
-                }
-                EntryId::Explicit(slice) => {
-                    h = hash_bytes(h ^ 0x02, slice.slice(base));
-                }
-            }
+            let h = match self.id {
+                EntryId::Implicit(v) => hash_bytes(0x01, &v.to_le_bytes()),
+                EntryId::Explicit(slice) => hash_bytes(0x02, slice.slice(base)),
+            };
             hash_bytes(h, self.uri.slice(base))
         }
     }
@@ -159,20 +154,18 @@ impl PageEntry {
             let uri = self.uri.slice(src_base);
             let buf = (*dst_alloc).alloc::<u8>(dst_base, uri.len())?;
             buf.slice_mut(dst_base).copy_from_slice(uri);
-            copy.uri = OffsetSlice {
-                offset: get_offset(dst_base, &buf.slice(dst_base)[0]),
-                len: uri.len(),
-            };
+            copy.uri = buf;
 
             // Copy the explicit ID string, if any.
             if let EntryId::Explicit(slice) = self.id {
                 let id = slice.slice(src_base);
-                let idbuf = (*dst_alloc).alloc::<u8>(dst_base, id.len())?;
+                let idbuf = (*dst_alloc)
+                    .alloc::<u8>(dst_base, id.len())
+                    .inspect_err(|_| {
+                        (*dst_alloc).free(dst_base, buf);
+                    })?;
                 idbuf.slice_mut(dst_base).copy_from_slice(id);
-                copy.id = EntryId::Explicit(OffsetSlice {
-                    offset: get_offset(dst_base, &idbuf.slice(dst_base)[0]),
-                    len: id.len(),
-                });
+                copy.id = EntryId::Explicit(idbuf);
             }
 
             Ok(copy)
@@ -251,3 +244,41 @@ impl SetContext<PageEntry> for HyperlinkContext {
 
 /// The ref-counted set of hyperlinks. Port of `hyperlink.zig` `Set`.
 pub type HyperlinkSet = RefCountedSet<PageEntry, Id, HyperlinkContext>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::page::size::OffsetBuf;
+
+    #[test]
+    fn duplicate_rolls_back_uri_when_id_does_not_fit() {
+        let layout = StringAlloc::layout(2048);
+        let mut backing = vec![0u64; layout.total_size.div_ceil(8)];
+        let base = backing.as_mut_ptr().cast();
+        let src = [1u8; 2048];
+        let entry = PageEntry {
+            uri: OffsetSlice {
+                len: src.len(),
+                ..Default::default()
+            },
+            id: EntryId::Explicit(OffsetSlice {
+                len: 1,
+                ..Default::default()
+            }),
+        };
+        // SAFETY: both slices lie within src, and backing is the aligned,
+        // disjoint allocation for the destination.
+        unsafe {
+            let mut alloc = StringAlloc::init(OffsetBuf::new(base), &layout);
+            assert!(entry.dupe(src.as_ptr(), base, &mut alloc).is_err());
+            let empty_id = PageEntry {
+                id: EntryId::Explicit(OffsetSlice::default()),
+                ..entry
+            };
+            let copy = empty_id.dupe(src.as_ptr(), base, &mut alloc).unwrap();
+            assert!(copy.eql(base, &empty_id, src.as_ptr()));
+            assert_eq!(copy.hash(base), empty_id.hash(src.as_ptr()));
+            copy.free(base, &mut alloc);
+        }
+    }
+}

@@ -27,7 +27,8 @@ pub fn hash_bytes(seed: u64, bytes: &[u8]) -> u64 {
         h ^= b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    splitmix64(h)
+    // Include the length after the entire byte slice, as in PageEntry.hashBytes.
+    splitmix64(h ^ bytes.len() as u64)
 }
 
 /// Key trait for the offset hash map (stand-in for Zig's `AutoContext`).

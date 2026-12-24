@@ -5,14 +5,8 @@
 //! updating pointers. `CHUNK` is the minimum distributed unit of memory in
 //! bytes and must be a power of two.
 //!
-//! Layout deviation from upstream: ghostty sizes the chunk slab as
-//! `aligned_cap * chunk_size` (`bitmap_allocator.zig:222`), which multiplies a
-//! byte count by the chunk size — over-reserving by ~chunk_size for large
-//! capacities and (for capacities under 64 chunks) leaving the bitmap
-//! advertising chunks beyond a correctly-sized slab. This port sizes the slab
-//! as `aligned_chunk_count * CHUNK` so the slab exactly covers every bit in
-//! the bitmap: identical allocator behavior (the bitmap governs all
-//! decisions), strictly safe bounds. See `docs/analysis/page-memory.md`.
+//! Each bit addresses exactly one chunk. A zeroed backing store starts
+//! entirely free, so page initialization need not touch the bitmap.
 
 use super::size::{Offset, OffsetBuf, OffsetSlice};
 
@@ -32,12 +26,14 @@ pub struct BitmapLayout {
     pub chunks_start: usize,
 }
 
-/// Bitmap allocator over `CHUNK`-byte chunks. One bit per chunk; 1 = free.
+/// Bitmap allocator over `CHUNK`-byte chunks. One bit per chunk; 1 = used.
 #[derive(Debug, Clone, Copy)]
 pub struct BitmapAllocator<const CHUNK: usize> {
-    /// The bitmap of available chunks (1 = free).
+    /// The bitmap of available chunks (1 = used).
     bitmap: Offset<u64>,
     bitmap_count: usize,
+    /// All words before this index are fully allocated.
+    search_start: usize,
     /// The contiguous buffer of chunks.
     chunks: Offset<u8>,
 }
@@ -62,7 +58,6 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
         let bitmap_start = 0;
         let bitmap_end = size_of::<u64>() * bitmap_count;
         let chunks_start = bitmap_end;
-        // Deviation from upstream: exact bitmap coverage (see module docs).
         let chunks_end = chunks_start + aligned_chunk_count * CHUNK;
 
         BitmapLayout {
@@ -92,15 +87,28 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
         unsafe {
             debug_assert!(buf.start().addr().is_multiple_of(Self::BASE_ALIGN));
             let bitmap: Offset<u64> = buf.member(l.bitmap_start);
-            // Initialize bitmaps to all 1s: all chunks free.
-            let bitmap_ptr = bitmap.ptr(buf.base());
-            std::slice::from_raw_parts_mut(bitmap_ptr, l.bitmap_count).fill(u64::MAX);
+            std::slice::from_raw_parts_mut(bitmap.ptr(buf.base()), l.bitmap_count).fill(0);
+            Self::init_assume_zeroed(buf, l)
+        }
+    }
 
-            Self {
-                bitmap,
-                bitmap_count: l.bitmap_count,
-                chunks: buf.member(l.chunks_start),
-            }
+    /// Initialize without writing to the backing buffer.
+    ///
+    /// # Safety
+    ///
+    /// The requirements of [Self::init] apply and the bitmap must be zeroed.
+    pub unsafe fn init_assume_zeroed(buf: OffsetBuf, l: &BitmapLayout) -> Self {
+        // SAFETY: the buffer is valid by the caller contract.
+        debug_assert!(
+            unsafe { buf.start() }
+                .addr()
+                .is_multiple_of(Self::BASE_ALIGN)
+        );
+        Self {
+            bitmap: buf.member(l.bitmap_start),
+            bitmap_count: l.bitmap_count,
+            search_start: 0,
+            chunks: buf.member(l.chunks_start),
         }
     }
 
@@ -133,7 +141,12 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
         // SAFETY: bitmap region valid per the caller contract.
         let bitmaps =
             unsafe { std::slice::from_raw_parts_mut(self.bitmap.ptr(base), self.bitmap_count) };
-        let idx = find_free_chunks(bitmaps, chunk_count).ok_or(OutOfMemory)?;
+        let start = self.search_start;
+        let rel = find_free_chunks(&mut bitmaps[start..], chunk_count).ok_or(OutOfMemory)?;
+        let idx = start * 64 + rel;
+        while self.search_start < bitmaps.len() && bitmaps[self.search_start] == u64::MAX {
+            self.search_start += 1;
+        }
 
         Ok(OffsetSlice {
             offset: Offset::new(self.chunks.get() + (idx * CHUNK) as u32),
@@ -164,27 +177,28 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
 
         // Current bitmap word and number of chunks left to mark free.
         let mut i = chunk_idx / 64;
+        self.search_start = self.search_start.min(i);
         let mut rem = chunk_count;
 
         // Mark bits in the starting bitmap.
         {
             let bit = chunk_idx % 64;
             let bits = rem.min(64 - bit);
-            bitmaps[i] |= (u64::MAX >> (64 - bits as u32)) << bit as u32;
+            bitmaps[i] &= !((u64::MAX >> (64 - bits as u32)) << bit as u32);
             rem -= bits;
         }
 
         // Mark any full bitmap words.
         i += 1;
         while rem > 64 {
-            bitmaps[i] = u64::MAX;
+            bitmaps[i] = 0;
             rem -= 64;
             i += 1;
         }
 
         // Mark bits at the start of the last word.
         if rem > 0 {
-            bitmaps[i] |= u64::MAX >> (64 - rem as u32);
+            bitmaps[i] &= !(u64::MAX >> (64 - rem as u32));
         }
     }
 
@@ -202,9 +216,8 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
         // SAFETY: bitmap region valid per the caller contract.
         let bitmaps =
             unsafe { std::slice::from_raw_parts(self.bitmap.ptr_const(base), self.bitmap_count) };
-        let free_chunks: usize = bitmaps.iter().map(|b| b.count_ones() as usize).sum();
-        let total_chunks = self.bitmap_count * Self::BITMAP_BIT_SIZE;
-        (total_chunks - free_chunks) * CHUNK
+        let used_chunks: usize = bitmaps.iter().map(|b| b.count_ones() as usize).sum();
+        used_chunks * CHUNK
     }
 
     /// For testing only: whether every chunk of `slice` is marked allocated.
@@ -223,7 +236,7 @@ impl<const CHUNK: usize> BitmapAllocator<CHUNK> {
         let bitmaps =
             unsafe { std::slice::from_raw_parts(self.bitmap.ptr_const(base), self.bitmap_count) };
         for i in chunk_idx..chunk_idx + chunk_count {
-            if bitmaps[i / 64] & (1u64 << (i % 64)) != 0 {
+            if bitmaps[i / 64] & (1u64 << (i % 64)) == 0 {
                 return false;
             }
         }
@@ -239,7 +252,7 @@ fn find_free_chunks(bitmaps: &mut [u64], n: usize) -> Option<usize> {
         let mut i = 0;
         'search: while i < bitmaps.len() {
             // Number of chunks available at the end of this bitmap word.
-            let prefix = (!bitmaps[i]).leading_zeros() as usize;
+            let prefix = bitmaps[i].leading_zeros() as usize;
             if prefix == 0 {
                 i += 1;
                 continue;
@@ -258,35 +271,33 @@ fn find_free_chunks(bitmaps: &mut [u64], n: usize) -> Option<usize> {
                     return None;
                 }
                 // Word has content: retry starting at this word.
-                if bitmaps[i] != u64::MAX {
+                if bitmaps[i] != 0 {
                     continue 'search;
                 }
                 rem -= 64;
                 i += 1;
             }
 
-            // Bounds guard not present upstream (which would index out of
-            // bounds when the run ends exactly at the last word boundary);
-            // "no space" is the correct answer.
+            // A later run would end even further past the last word.
             if i >= bitmaps.len() {
                 return None;
             }
 
             // Not enough free chunks at the start of this word: retry here.
-            if ((!bitmaps[i]).trailing_zeros() as usize) < rem {
+            if (bitmaps[i].trailing_zeros() as usize) < rem {
                 continue 'search;
             }
 
             let suffix = (n - prefix) % 64;
 
             // Found! Mark everything between start and end as used.
-            bitmaps[start_bitmap] ^= (u64::MAX >> start_bit as u32) << start_bit as u32;
+            bitmaps[start_bitmap] |= (u64::MAX >> start_bit as u32) << start_bit as u32;
             let full_bitmaps = (n - prefix - suffix) / 64;
             for bitmap in &mut bitmaps[start_bitmap + 1..][..full_bitmaps] {
-                *bitmap = 0;
+                *bitmap = u64::MAX;
             }
             if suffix > 0 {
-                bitmaps[i] ^= u64::MAX >> (64 - suffix as u32);
+                bitmaps[i] |= u64::MAX >> (64 - suffix as u32);
             }
 
             return Some(start_bitmap * 64 + start_bit);
@@ -298,9 +309,10 @@ fn find_free_chunks(bitmaps: &mut [u64], n: usize) -> Option<usize> {
     debug_assert!((1..=64).contains(&n));
     for (idx, bitmap) in bitmaps.iter_mut().enumerate() {
         // Shift-and the bitmap against itself to find `n` sequential 1s.
-        let mut shifted: u64 = *bitmap;
+        let free = !*bitmap;
+        let mut shifted = free;
         for i in 1..n {
-            shifted &= *bitmap >> i as u32;
+            shifted &= free >> i as u32;
         }
         if shifted == 0 {
             continue;
@@ -311,7 +323,7 @@ fn find_free_chunks(bitmaps: &mut [u64], n: usize) -> Option<usize> {
 
         // Mark as used.
         let mask = (u64::MAX >> (64 - n as u32)) << bit;
-        *bitmap ^= mask;
+        *bitmap |= mask;
 
         return Some(idx * 64 + bit as usize);
     }
@@ -331,12 +343,12 @@ mod tests {
     #[test]
     fn find_free_chunks_single_found() {
         let mut bitmaps =
-            [0b10000000_00000000_00000000_00000000_00000000_00000000_00001110_00000000u64];
+            [0b01111111_11111111_11111111_11111111_11111111_11111111_11110001_11111111u64];
         let idx = find_free_chunks(&mut bitmaps, 2).unwrap();
         assert_eq!(idx, 9);
         assert_eq!(
             bitmaps[0],
-            0b10000000_00000000_00000000_00000000_00000000_00000000_00001000_00000000
+            0b01111111_11111111_11111111_11111111_11111111_11111111_11110111_11111111
         );
     }
 
@@ -344,7 +356,7 @@ mod tests {
     #[test]
     fn find_free_chunks_single_not_found() {
         let mut bitmaps =
-            [0b10000111_00000000_00000000_00000000_00000000_00000000_00000000_00000000u64];
+            [0b01111000_11111111_11111111_11111111_11111111_11111111_11111111_11111111u64];
         assert_eq!(find_free_chunks(&mut bitmaps, 4), None);
     }
 
@@ -352,35 +364,35 @@ mod tests {
     #[test]
     fn find_free_chunks_multiple_found() {
         let mut bitmaps = [
-            0b10000111_00000000_00000000_00000000_00000000_00000000_00000000_01110000u64,
-            0b10000000_00111110_00000000_00000000_00000000_00000000_00111110_00000000u64,
+            0b01111000_11111111_11111111_11111111_11111111_11111111_11111111_10001111u64,
+            0b01111111_11000001_11111111_11111111_11111111_11111111_11000001_11111111u64,
         ];
         let idx = find_free_chunks(&mut bitmaps, 4).unwrap();
         assert_eq!(idx, 73);
         assert_eq!(
             bitmaps[1],
-            0b10000000_00111110_00000000_00000000_00000000_00000000_00100000_00000000
+            0b01111111_11000001_11111111_11111111_11111111_11111111_11011111_11111111
         );
     }
 
     // Port of "findFreeChunks exactly 64 chunks".
     #[test]
     fn find_free_chunks_exactly_64() {
-        let mut bitmaps = [u64::MAX];
+        let mut bitmaps = [0];
         let idx = find_free_chunks(&mut bitmaps, 64).unwrap();
-        assert_eq!(bitmaps[0], 0);
+        assert_eq!(bitmaps[0], u64::MAX);
         assert_eq!(idx, 0);
     }
 
     // Port of "findFreeChunks larger than 64 chunks".
     #[test]
     fn find_free_chunks_larger_than_64() {
-        let mut bitmaps = [u64::MAX, u64::MAX];
+        let mut bitmaps = [0, 0];
         let idx = find_free_chunks(&mut bitmaps, 65).unwrap();
-        assert_eq!(bitmaps[0], 0);
+        assert_eq!(bitmaps[0], u64::MAX);
         assert_eq!(
             bitmaps[1],
-            0b11111111_11111111_11111111_11111111_11111111_11111111_11111111_11111110
+            0b00000000_00000000_00000000_00000000_00000000_00000000_00000000_00000001
         );
         assert_eq!(idx, 0);
     }
@@ -389,28 +401,78 @@ mod tests {
     #[test]
     fn find_free_chunks_larger_than_64_not_at_beginning() {
         let mut bitmaps = [
-            0b11111111_00000000_00000000_00000000_00000000_00000000_00000000_00000000u64,
-            u64::MAX,
-            u64::MAX,
+            0b00000000_11111111_11111111_11111111_11111111_11111111_11111111_11111111u64,
+            0,
+            0,
         ];
         let idx = find_free_chunks(&mut bitmaps, 65).unwrap();
-        assert_eq!(bitmaps[0], 0);
+        assert_eq!(bitmaps[0], u64::MAX);
         assert_eq!(
             bitmaps[1],
-            0b11111110_00000000_00000000_00000000_00000000_00000000_00000000_00000000
+            0b00000001_11111111_11111111_11111111_11111111_11111111_11111111_11111111
         );
-        assert_eq!(bitmaps[2], u64::MAX);
+        assert_eq!(bitmaps[2], 0);
         assert_eq!(idx, 56);
     }
 
     // Port of "findFreeChunks larger than 64 chunks exact".
     #[test]
     fn find_free_chunks_larger_than_64_exact() {
-        let mut bitmaps = [u64::MAX, u64::MAX];
+        let mut bitmaps = [0, 0];
         let idx = find_free_chunks(&mut bitmaps, 128).unwrap();
-        assert_eq!(bitmaps[0], 0);
-        assert_eq!(bitmaps[1], 0);
+        assert_eq!(bitmaps[0], u64::MAX);
+        assert_eq!(bitmaps[1], u64::MAX);
         assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn find_free_chunks_past_end() {
+        let mut words = [1, 0];
+        assert_eq!(find_free_chunks(&mut words, 128), None);
+        assert_eq!(words, [1, 0]);
+    }
+
+    #[test]
+    fn layout_matches_bitmap() {
+        for cap in [0, 1, 15, 16, 1023, 1024, 1025, 8192] {
+            let l = BitmapAllocator::<16>::layout(cap);
+            assert_eq!(l.total_size - l.chunks_start, l.bitmap_count * 64 * 16);
+        }
+    }
+
+    #[test]
+    fn small_capacity_stays_in_bounds() {
+        with_alloc::<16>(1, |bm, base| unsafe {
+            let all = bm.alloc::<u8>(base, 64 * 16).unwrap();
+            all.slice_mut(base).fill(0xab);
+            assert!(bm.alloc::<u8>(base, 1).is_err());
+            assert_eq!(bm.used_bytes(base), bm.capacity_bytes());
+        });
+    }
+
+    #[test]
+    fn search_hint_skips_full_words() {
+        with_alloc::<1>(192, |bm, base| unsafe {
+            let first = bm.alloc::<u8>(base, 128).unwrap();
+            assert_eq!(bm.search_start, 2);
+            bm.alloc::<u8>(base, 64).unwrap();
+            assert_eq!(bm.search_start, 3);
+            bm.free(base, first);
+            assert_eq!(bm.search_start, 0);
+            assert_eq!(bm.alloc::<u8>(base, 1).unwrap().offset, first.offset);
+        });
+    }
+
+    #[test]
+    fn search_hint_keeps_partial_words() {
+        with_alloc::<1>(192, |bm, base| unsafe {
+            let first = bm.alloc::<u8>(base, 63).unwrap();
+            bm.alloc::<u8>(base, 64).unwrap();
+            assert_eq!(bm.search_start, 0);
+            let last = bm.alloc::<u8>(base, 1).unwrap();
+            assert_eq!(last.offset.get(), first.offset.get() + 63);
+            assert_eq!(bm.search_start, 2);
+        });
     }
 
     // Port of "BitmapAllocator layout".
@@ -517,7 +579,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -533,7 +595,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -556,7 +618,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -572,7 +634,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -594,7 +656,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -618,7 +680,7 @@ mod tests {
             bm.free(base, slice);
             assert!(!bm.is_allocated(base, slice));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -646,7 +708,7 @@ mod tests {
             bm.free(base, slice3);
             assert!(!bm.is_allocated(base, slice3));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 3]);
+            assert_eq!(bitmaps(bm, base), &[0; 3]);
         });
     }
 
@@ -674,7 +736,7 @@ mod tests {
             bm.free(base, slice3);
             assert!(!bm.is_allocated(base, slice3));
 
-            assert_eq!(bitmaps(bm, base), &[u64::MAX; 4]);
+            assert_eq!(bitmaps(bm, base), &[0; 4]);
         });
     }
 
