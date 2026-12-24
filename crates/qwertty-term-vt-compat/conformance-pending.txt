@@ -31,4 +31,3 @@ snapshot::tests::zero_limit_leaves_tracking_disabled
 src/paste.rs - paste
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
 terminal::tests::glyph_protocol_enabled_setting_updates
-terminal::tests::memory_usage_reports_each_screen

@@ -877,6 +877,13 @@ impl Stream<TerminalHandler> {
         self.osc.unknown_max_bytes = osc;
         self.handler.apc_handler.unknown_max_bytes = apc;
     }
+
+    /// Drop APC sequences for `protocol` with a longer payload than this. `None` restores the
+    /// default.
+    pub fn set_apc_max_bytes(&mut self, protocol: apc::Protocol, limit: Option<usize>) {
+        let limit = limit.unwrap_or(protocol.default_max_bytes());
+        self.handler.apc_handler.set_max_bytes(protocol, limit);
+    }
 }
 
 impl<H: Handler> Stream<H> {

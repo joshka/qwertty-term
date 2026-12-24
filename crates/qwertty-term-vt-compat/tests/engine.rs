@@ -332,3 +332,20 @@ fn program_status_is_supported_only_with_a_callback() -> Result<(), Error> {
     assert_eq!(replies(&mut terminal, &seen, report), ["build Building"]);
     Ok(())
 }
+
+#[test]
+fn apc_limits_apply_to_kitty_images_and_can_be_restored() -> Result<(), Error> {
+    let image = "\x1b_Ga=t,f=24,s=1,v=1,i=1;AAAA\x1b\\";
+    let seen = Seen::default();
+    let mut terminal = Terminal::new(20, 5)?;
+    terminal
+        .register_effects(seen.clone())?
+        .with_on_pty_write()?;
+    let accepted = replies(&mut terminal, &seen, image);
+    assert_eq!(accepted, ["\x1b_Gi=1;OK\x1b\\"]);
+    terminal.set_kitty_apc_max_bytes(Some(1))?;
+    assert_ne!(replies(&mut terminal, &seen, image), accepted);
+    terminal.set_kitty_apc_max_bytes(None)?;
+    assert_eq!(replies(&mut terminal, &seen, image), accepted);
+    Ok(())
+}

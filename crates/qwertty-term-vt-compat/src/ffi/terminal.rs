@@ -10,10 +10,11 @@ use super::effects::{Bridge, Callbacks};
 use super::grid::Tracked;
 use super::search::State as SearchState;
 use super::selection::{selection_c, selection_of};
-use super::support::{get_multi, palette_c, put, setting};
+use super::support::{get_multi, palette_c, put, setting, sized_ok};
 use super::*;
 use core::cell::{Cell, RefCell, UnsafeCell};
 use core::ffi::c_void;
+use qwertty_term_vt::apc::Protocol;
 use qwertty_term_vt::color as vt_color;
 use qwertty_term_vt::kitty::storage::ImageStorage;
 use qwertty_term_vt::modes::{self, Mode as EngineMode};
@@ -367,6 +368,27 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         }
         return Result::SUCCESS;
     }
+    if option == O::GLYPH_PROTOCOL {
+        // SAFETY: This option points to a `bool`.
+        let on = unsafe { setting(value) }.unwrap_or(false);
+        // The engine does not have the protocol, so it is always off.
+        return if on {
+            Result::UNSUPPORTED
+        } else {
+            Result::SUCCESS
+        };
+    }
+    if let O::APC_MAX_BYTES | O::APC_MAX_BYTES_KITTY = option {
+        // SAFETY: As above.
+        unsafe {
+            let max = setting::<usize>(value);
+            (*w.stream.get()).set_apc_max_bytes(Protocol::Kitty, max);
+            if option == O::APC_MAX_BYTES {
+                (*w.stream.get()).set_apc_max_bytes(Protocol::Glyph, max);
+            }
+        }
+        return Result::SUCCESS;
+    }
     // SAFETY: Upheld by the caller.
     let handler = unsafe { w.handler() };
     // SAFETY: Used only for options that point to a bool.
@@ -649,9 +671,49 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                 Result::SUCCESS
             }
             D::CURSOR_AT_PROMPT => put(out, t.cursor_is_at_prompt()),
+            D::MEMORY_USAGE => {
+                let usage = out.cast::<TerminalMemoryUsage>();
+                if !sized_ok::<TerminalMemoryUsage>((*usage).size) {
+                    return Result::INVALID_VALUE;
+                }
+                let size = (*usage).size;
+                put(
+                    out,
+                    TerminalMemoryUsage {
+                        size,
+                        ..memory_usage(t)
+                    },
+                )
+            }
             D::MODIFY_OTHER_KEYS_STATE_2 => put(out, t.flags.modify_other_keys_2),
             _ => Result::UNSUPPORTED,
         }
+    }
+}
+
+/// The memory each screen holds. The engine does not compress pages, so all of it is resident.
+fn memory_usage(t: &EngineTerminal) -> TerminalMemoryUsage {
+    let screen = |key| {
+        t.screens.get(key).map_or((0, 0, 0), |s| {
+            (
+                s.pages.total_pages() as u64,
+                s.pages.page_size_bytes() as u64,
+                s.kitty_images.total_bytes as u64,
+            )
+        })
+    };
+    let primary = screen(ScreenKey::Primary);
+    let alternate = screen(ScreenKey::Alternate);
+    TerminalMemoryUsage {
+        primary_pages: primary.0,
+        primary_virtual_bytes: primary.1,
+        primary_resident_bytes: primary.1,
+        primary_image_bytes: primary.2,
+        alternate_pages: alternate.0,
+        alternate_virtual_bytes: alternate.1,
+        alternate_resident_bytes: alternate.1,
+        alternate_image_bytes: alternate.2,
+        ..TerminalMemoryUsage::default()
     }
 }
 

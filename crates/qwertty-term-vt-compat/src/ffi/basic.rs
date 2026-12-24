@@ -82,7 +82,9 @@ pub unsafe extern "C" fn ghostty_build_info(
     unsafe {
         match data {
             BuildInfo::INVALID => Result::INVALID_VALUE,
-            BuildInfo::SIMD | BuildInfo::TMUX_CONTROL_MODE => put(out, false),
+            // The engine has vector code for 64-bit ARM only.
+            BuildInfo::SIMD => put(out, cfg!(target_arch = "aarch64")),
+            BuildInfo::TMUX_CONTROL_MODE => put(out, false),
             BuildInfo::KITTY_GRAPHICS => put(out, true),
             BuildInfo::OPTIMIZE => put(
                 out,

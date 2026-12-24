@@ -18,15 +18,20 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
   random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions).
   One difference is left: the standalone OSC parser rejects `OSC 66` with invalid UTF-8, which has no
   effect on a terminal.
+- 20 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same as
+  with the real library. The compression, clipboard, paste and snapshot ones need the parts below.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 154 pass. The others are in `conformance-pending.txt`, and that
+  real library passes all 188. Here 155 pass. The others are in `conformance-pending.txt`, and that
   list only shrinks.
 
 ## Next
 
-1. Memory usage, the glyph protocol switch, limits on APC payloads, and `ghostty_type_json`.
-2. Snapshots and continuations, once `snapshot` can restore into a running terminal.
-3. Clipboard, terminal paste, drag and compression come last, as the plan says.
+Every function that is left needs a part of the engine that is not ported yet:
+
+- Snapshots and continuations (14 functions) need a restore into a running terminal.
+- `ghostty_terminal_compress` and `ghostty_terminal_compression_activity` need page compression.
+- `ghostty_terminal_paste` and the clipboard callbacks need the clipboard protocol.
+- Turning on the glyph protocol needs its parser and glossary. Turning it off works.
 
 ## Changes Betamax needs
 
@@ -88,3 +93,9 @@ Nothing outside this effort.
   parsers ignore the byte. `terminal_vt_pwd` now expects it.
 - **`invalid_utf8_title_is_ignored` moved from the OSC parser to the stream.** The parser reports such
   a title, as in 1.1.0, and the stream ignores it.
+- **`ghostty_type_json` stays unsupported.** It describes the C headers to callers that cannot read
+  them, such as WebAssembly hosts. The Rust API has no way to call it.
+- **`image_iterator_allocation_failure_is_reported` cannot pass by design.** It expects the
+  iterator to come from the caller's allocator. See "Custom allocators".
+- **Memory usage counts every page as resident**, because the engine does not compress pages, and it
+  leaves out idle pooled pages.

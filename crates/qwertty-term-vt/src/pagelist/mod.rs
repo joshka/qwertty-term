@@ -707,8 +707,8 @@ impl PageList {
     pub(crate) fn first_node(&self) -> *mut Node {
         self.pages.first
     }
-    #[cfg(test)]
-    pub(crate) fn page_size_bytes(&self) -> usize {
+    /// The bytes allocated for the pages in the list.
+    pub fn page_size_bytes(&self) -> usize {
         self.page_size
     }
     #[cfg(test)]
