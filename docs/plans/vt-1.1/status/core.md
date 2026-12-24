@@ -19,7 +19,20 @@ Owns `terminal/`, `screen/` and `tabstops.rs`.
   and narrow characters, and text with grapheme clustering on. It is in `terminal/print_slice.rs`.
 - Scrolling between prompts, and which media images may load from.
 
-The comparison finds no difference from 1.1.0 in any area over 30,313 cases.
+The comparison finds no difference from 1.1.0 in any area over 34,224 cases. An earlier version of
+this file said so too soon: 1,576 cases then differed in `dirty` and 22 in `row-ids`. They had four
+causes:
+
+- A row that scrolling puts back into use was marked blank, so erasing it did not mark it dirty.
+- `resize` did not hold an extra reference to the cursor's style and link, which decides whether the
+  page grows when they are added again.
+- The hash of a link was not Zig's (see the decisions below).
+- `image_placements_generation` did not change for rows with Kitty placeholders that draw nothing.
+
+All 17 tests in `terminal/tests_print_slice.rs` pass under Miri, which found no undefined behavior.
+There the two fuzz tests run a 25th of their rounds, and the two tests that print onto a new page
+run only the batched path, with one scrollback size. To repeat it with a nightly that has Miri:
+`cargo miri test -p qwertty-term-vt --lib -- terminal::tests_print_slice`.
 
 Batched printing, in millions of instructions for 16 MiB of `profile_streams` input:
 
@@ -66,3 +79,14 @@ Nothing.
 - `promptClickMove` is not ported. No C function needs it, only the app does.
 - A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
   1.1.0 has the same limit.
+- Links are hashed with a port of Zig's Wyhash. Which hashes collide decides when the link set is
+  full. The page then grows and every row is redrawn, so any other hash redraws at other times than
+  1.1.0. `hash_is_the_same_as_in_zig` checks it. Styles already had Zig's hash. Map keys don't, as
+  only the number of entries makes a map grow.
+- Shrinking the height gives the cursor's page a new serial if it trims a blank row. `resize` then
+  takes the page for a new one and does not release its extra references, so that style and link stay
+  in the page until it is freed. 1.1.0 does the same, and it affects when the page grows.
+- `image_placements_generation` also changes when a smaller overscan request drops the only
+  placeholder row. 1.1.0 misses this and keeps the old value, although its list of placements has
+  changed. A frame would then keep an image that is gone, so this one difference stays. No case in
+  the comparison changes the overscan.

@@ -1137,8 +1137,11 @@ impl Screen {
                     (*self.cursor.page_pin).garbage = false;
                     self.cursor_page_replaced();
                 }
+
+                // The new row is always dirty, and `grow` left it in the zero
+                // state.
+                (*self.cursor.page_row).mark_cleared();
             }
-            self.cursor_mark_dirty();
         }
 
         self.cursor_row_fill_background();
@@ -1358,8 +1361,8 @@ impl Screen {
             }
             // The row becomes the new blank cursor row and must keep nothing
             // (wrap state, semantic prompt) from the discarded content.
+            // Zig does not mark it blank, so a later erase marks it dirty.
             (*top_row).reset();
-            (*top_row).set_blank(blank_is_zero);
 
             // Rotate so the now-blank top row moves to the cursor (bottom) row
             // and every other region row shifts up by one.
@@ -2330,6 +2333,27 @@ impl Screen {
             .prompt_redraw_start(opts.prompt_redraw, reflows)
             .map(|pin| self.pages.track_pin(pin));
 
+        // Keep an extra reference to the cursor's style and hyperlink during the
+        // resize, so that releasing the cursor's own can't delete the entries.
+        // SAFETY: the cursor's page is live and holds a reference to both.
+        let (cursor_node, cursor_serial) = unsafe {
+            let node = (*self.cursor.page_pin).node;
+            (node, (*node).serial())
+        };
+        let cursor_style_id = self.cursor.style_id;
+        let cursor_hyperlink_id = self.cursor.hyperlink_id;
+        // SAFETY: as above.
+        unsafe {
+            let page = self.cursor_page();
+            let mem = (*page).memory_mut();
+            if cursor_style_id != style::DEFAULT_ID {
+                (*page).styles().use_id(mem, cursor_style_id);
+            }
+            if cursor_hyperlink_id != 0 {
+                (*page).hyperlink_set_mut().use_id(mem, cursor_hyperlink_id);
+            }
+        }
+
         // Release the cursor style while resizing (the cursor may land on a
         // different page); restore it after.
         let cursor_style = self.cursor.style;
@@ -2439,6 +2463,27 @@ impl Screen {
         if let Some(link) = cursor_hyperlink {
             let id = link.explicit_id().map(|s| s.to_vec());
             let _ = self.start_hyperlink(&link.uri, id.as_deref());
+        }
+
+        // If the cursor's page survived, it still has the extra references. If
+        // not, they went with it. The node's address alone doesn't tell, because
+        // a new node can reuse it.
+        // SAFETY: the cursor pin is live, and the page is the one that got the
+        // references.
+        unsafe {
+            let node = (*self.cursor.page_pin).node;
+            if node == cursor_node && (*node).serial() == cursor_serial {
+                let page = self.cursor_page();
+                let mem = (*page).memory_mut();
+                if cursor_style_id != style::DEFAULT_ID {
+                    (*page).styles().release(mem, cursor_style_id);
+                }
+                if cursor_hyperlink_id != 0 {
+                    (*page)
+                        .hyperlink_set_mut()
+                        .release(mem, cursor_hyperlink_id);
+                }
+            }
         }
 
         self.assert_integrity();

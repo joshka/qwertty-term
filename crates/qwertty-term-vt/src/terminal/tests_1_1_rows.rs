@@ -994,6 +994,45 @@ fn scroll_viewport_by_prompts() {
     assert_eq!(first(&t), "b");
 }
 
+// Not a Zig test: which rows a later erase marks dirty depends on whether scrolling left them blank
+// (Screen.zig:1143, Screen.zig:1409).
+#[test]
+fn rows_from_scrolling_are_blank_only_if_they_are_new() {
+    let mut t = term(5, 3);
+    vt_write(&mut t, "a\r\nb\r\nc\r\n");
+    assert!(at(&t, active(0, 2)).row.blank());
+
+    let mut t = Terminal::new(Options {
+        cols: 5,
+        rows: 4,
+        max_scrollback: 0,
+        ..Default::default()
+    });
+    vt_write(&mut t, "\x1b[2;3r\x1b[3;1H\n");
+    assert!(!at(&t, active(0, 2)).row.blank());
+}
+
+// Not a Zig test: a resize keeps an extra reference to the cursor's style and link, and gives it
+// back (Screen.zig:2193-2208, Screen.zig:2375).
+#[test]
+fn resize_returns_its_references_to_the_cursor_style_and_link() {
+    for sizes in [[(9, 5), (5, 6)], [(10, 5), (1, 6)], [(5, 3), (5, 4)]] {
+        let mut t = term(5, 3);
+        vt_write(&mut t, "\x1b[?7l\x1b[1m\x1b]8;;http://a\x1b\\Q");
+        for (cols, rows) in sizes {
+            t.resize(cols, rows);
+            verify_pages(&t);
+        }
+        vt_write(&mut t, "\x1b[0m\x1b]8;;\x1b\\\x1b[H\x1b[2J\x1b[3J");
+        // SAFETY: the cursor's page is live.
+        let used = unsafe {
+            let page = &*t.screen().cursor_page();
+            (page.usage().styles.used, page.hyperlink_count())
+        };
+        assert_eq!(used, (0, 0), "{sizes:?}");
+    }
+}
+
 pub(super) fn clear_dirty(t: &mut Terminal) {
     t.screen_mut().pages.clear_dirty();
 }

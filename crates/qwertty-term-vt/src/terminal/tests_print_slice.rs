@@ -371,6 +371,10 @@ fn check_new_page(setup: Setup, cps: &[u32]) {
         let old = page_id(&before);
         before.print_slice(cps);
         assert_ne!(old, page_id(&before));
+        // Filling a page takes minutes in Miri, and the comparison fills two.
+        if cfg!(miri) {
+            return;
+        }
         check(opts, setup, cps);
     }
 }
@@ -568,6 +572,8 @@ fn differential(rng: &mut SplitMix64, alphabet: &[u32], ops: usize, cols: u16, r
     let mut batched = term(cols, rows);
     let mut cps = Vec::new();
     let max_col = usize::from(cols);
+    // Miri is thousands of times slower.
+    let ops = if cfg!(miri) { ops / 25 } else { ops };
     for step in 0..ops {
         let op = rng.range_inclusive(0, 21);
         if op <= 9 {
