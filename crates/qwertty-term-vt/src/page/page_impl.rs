@@ -945,6 +945,35 @@ fn style_run_len(cells: &[Cell], id: style::Id) -> usize {
     n + cells[n..].iter().take_while(|c| c.style_id() == id).count()
 }
 
+/// A fresh standard mapping held by the page pool. Leave even the row
+/// headers untouched until we know which width the page will have.
+pub(crate) struct ReservedPage(*mut u8);
+
+impl ReservedPage {
+    pub(crate) fn new() -> Option<Self> {
+        crate::compress::mem::map(super::size_of_std_page()).map(Self)
+    }
+
+    pub(crate) fn into_page(self, cap: Capacity) -> Page {
+        let layout = Layout::compute(cap);
+        let len = super::size_of_std_page();
+        assert!(layout.total_size <= len);
+        // SAFETY: new owns a zeroed, page-aligned mapping of exactly len.
+        // Transfer ownership to the page, which will unmap it on drop.
+        let mut page = unsafe { Page::init_buf(self.0, len, layout, true) };
+        page.mapped = true;
+        std::mem::forget(self);
+        page
+    }
+}
+
+impl Drop for ReservedPage {
+    fn drop(&mut self) {
+        // SAFETY: only unused mappings reach this destructor.
+        unsafe { crate::compress::mem::unmap(self.0, super::size_of_std_page()) }
+    }
+}
+
 impl Page {
     /// The page's base memory pointer (immutable view). Used by hyperlink
     /// hashing/eql which chase offsets.
@@ -3217,8 +3246,8 @@ mod tests {
     #[test]
     fn production_page_row_counts_match_reference() {
         // Native arm64 macOS libghostty-vt 1.1, including its non-test
-        // grapheme budget and a 400 KiB page. These widths expose a one-row
-        // difference if we charge the native Rust style item size.
+        // grapheme budget and a 400 KiB page. Include a width (121) where both
+        // layouts fit the same rows as well as widths where they differ.
         for (cols, rows) in [(25, 1845), (41, 1142), (58, 813), (121, 393)] {
             let cap = Capacity {
                 cols,

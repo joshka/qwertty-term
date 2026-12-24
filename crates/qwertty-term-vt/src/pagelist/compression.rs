@@ -73,7 +73,7 @@ impl PageList {
     /// Estimate resident backing and encoded bytes without faulting pages in.
     pub fn memory_usage(&self) -> MemoryUsage {
         let mut result = MemoryUsage {
-            virtual_bytes: self.page_size + self.pool.free_nodes.len() * std_size(),
+            virtual_bytes: self.page_size + self.pool.free_pages() * std_size(),
             ..Default::default()
         };
         let mut node = self.pages.first;
@@ -333,11 +333,30 @@ mod tests {
     }
 
     #[test]
+    fn virtual_bytes_follow_builder_clone_and_reset() {
+        if !can_reclaim() || cfg!(miri) {
+            return;
+        }
+        let page = Page::init(Capacity::std());
+        let mut list = PageList::from_pages(215, 215, None, None, vec![page]);
+        assert_eq!(list.memory_usage().virtual_bytes, 4 * std_size());
+        let copy = list.clone(Point::screen(0, 0), None, None);
+        assert_eq!(copy.memory_usage().virtual_bytes, std_size());
+        list.reset();
+        assert_eq!(list.memory_usage().virtual_bytes, std_size());
+    }
+
+    #[test]
     fn memory_usage_for_plain_scrollback() {
         if !can_reclaim() {
             return;
         }
         let mut s = PageList::init(80, 24, None);
+        if !cfg!(miri) {
+            let fresh = s.memory_usage();
+            assert_eq!(fresh.virtual_bytes, super::super::PAGE_PREHEAT * std_size());
+            assert_eq!(fresh.resident_bytes, std_size());
+        }
         let rows = if cfg!(miri) { 700 } else { 10_000 };
         for _ in 0..rows {
             s.grow();

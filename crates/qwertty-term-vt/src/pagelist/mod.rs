@@ -218,6 +218,7 @@ struct MemoryPool {
     /// `Vec`, which would move them on reallocation.
     #[allow(clippy::vec_box)]
     free_nodes: Vec<Box<Node>>,
+    reserved: Vec<crate::page::ReservedPage>,
     /// Free-list of reusable boxed pins (same stable-address requirement).
     #[allow(clippy::vec_box)]
     free_pins: Vec<Box<Pin>>,
@@ -231,21 +232,30 @@ impl MemoryPool {
         }
         MemoryPool {
             free_nodes: Vec::with_capacity(preheat),
+            reserved: std::iter::from_fn(crate::page::ReservedPage::new)
+                .take(preheat)
+                .collect(),
             free_pins,
         }
     }
 
-    /// Reuse a standard buffer only after zeroing it and rebuilding all offsets.
+    fn free_pages(&self) -> usize {
+        self.reserved.len() + self.free_nodes.len()
+    }
+
     /// Recommit the retained mapping and rebuild its offsets before use.
     fn allocate_node(&mut self, cap: Capacity, serial: u64) -> *mut Node {
-        if crate::page::layout_total_size(cap) <= std_size()
-            && let Some(mut node) = self.free_nodes.pop()
-        {
-            node.data.reinit_with_capacity(cap);
-            node.prev = std::ptr::null_mut();
-            node.next = std::ptr::null_mut();
-            node.serial = serial;
-            return Box::into_raw(node);
+        if crate::page::layout_total_size(cap) <= std_size() {
+            if let Some(mut node) = self.free_nodes.pop() {
+                node.data.reinit_with_capacity(cap);
+                node.prev = std::ptr::null_mut();
+                node.next = std::ptr::null_mut();
+                node.serial = serial;
+                return Box::into_raw(node);
+            }
+            if let Some(mapping) = self.reserved.pop() {
+                return Box::into_raw(Node::new(mapping.into_page(cap), serial));
+            }
         }
         Box::into_raw(Node::new(Page::init_at_least(cap, std_size()), serial))
     }
@@ -256,7 +266,7 @@ impl MemoryPool {
     /// `node` was produced by `create_node` and is no longer referenced.
     unsafe fn destroy_node(&mut self, node: *mut Node) {
         let mut boxed = unsafe { Box::from_raw(node) };
-        if self.free_nodes.len() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
+        if self.free_pages() < PAGE_PREHEAT && boxed.data.byte_len() == std_size() {
             boxed.data.release_to_pool();
             self.free_nodes.push(boxed);
         }
@@ -429,6 +439,9 @@ impl PageList {
         assert!(pages.iter().all(|p| p.size.cols > 0 && p.size.rows > 0));
         let page_size = pages.iter().map(Page::byte_len).sum();
         let mut nodes = NodeList::empty();
+        // Builder.init preheats four pages. Standard mappings already
+        // supplied by the decoder consume that many of the reservations.
+        let used = pages.iter().filter(|p| p.byte_len() == std_size()).count();
         let serial = pages.len() as u64;
         for (i, page) in pages.into_iter().enumerate() {
             let node = Box::into_raw(Node::new(page, i as u64));
@@ -439,7 +452,7 @@ impl PageList {
             cols,
             rows,
             max_bytes,
-            MemoryPool::init(0),
+            MemoryPool::init(PAGE_PREHEAT.saturating_sub(used)),
             nodes,
             page_size,
             serial,

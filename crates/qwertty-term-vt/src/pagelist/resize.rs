@@ -425,6 +425,12 @@ impl PageList {
         self.pages = NodeList::empty();
         self.page_size = 0;
 
+        // Keep just enough mappings for the new active area (PageList.reset).
+        let count = usize::from(self.rows.div_ceil(super::initial_capacity(self.cols).rows));
+        self.pool.free_nodes.truncate(count);
+        self.pool
+            .reserved
+            .truncate(count - self.pool.free_nodes.len());
         let (pages, page_size) =
             super::init_pages(&mut self.pool, &mut self.page_serial, self.cols, self.rows);
         self.pages = pages;
@@ -888,7 +894,13 @@ impl PageList {
         bot: Option<Point>,
         mut remap: Option<&mut Vec<(*mut Pin, *mut Pin)>>,
     ) -> PageList {
-        let mut pool = MemoryPool::init(super::PAGE_PREHEAT);
+        let mut chunks = self.page_iterator(Direction::RightDown, top, bot);
+        let mut count = 0;
+        // SAFETY: the source list stays borrowed throughout the clone.
+        while unsafe { chunks.next() }.is_some() {
+            count += 1;
+        }
+        let mut pool = MemoryPool::init(count);
         let viewport_pin = pool.create_pin(Pin::default());
         let mut tracked_pins: Vec<*mut Pin> = vec![viewport_pin];
 
