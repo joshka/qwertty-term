@@ -24,14 +24,22 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 
 ## Next
 
-The functions that are left need parts of the engine that are not ported. The coordinator decided to
-port those after `main`, because Betamax uses none of them and new engine code would restart the
-review. In this order:
+All of the remaining 1.1.0 features are being ported now, each by the lane in the plan's table. This
+lane adds the libghostty-rs side of each one as its engine part becomes usable. Nothing lands until
+the current engine is on `main`.
 
-1. Clipboard and paste: `ghostty_terminal_paste` and the clipboard callbacks.
-2. Restoring snapshots into a running terminal, with continuations (14 functions).
-3. Page compression: `ghostty_terminal_compress` and `ghostty_terminal_compression_activity`.
-4. The glyph protocol. Turning it off already works.
+| Feature                                | Engine lane    | Functions here                          | Tests waiting |
+| -------------------------------------- | -------------- | --------------------------------------- | ------------- |
+| Clipboard and paste                    | protocols      | `ghostty_terminal_paste`, two callbacks | 15            |
+| Restoring snapshots, and continuations | snapshot       | 14                                      | 15            |
+| Page compression                       | memory         | 2, and `compress_history`               | 1             |
+| Glyph protocol                         | graphics       | one option                              | 1             |
+| Drag and drop, tmux control mode       | stream, output | none: 1.1.0 has no API for them         | 0             |
+
+libghostty 1.1.0 has no function that reads registered glyphs, and none for drag and drop or tmux
+control mode. libghostty-rs has none either. For Betamax to use those three, this crate needs
+additions of its own. The plan is a separate module behind a Cargo feature that is off by default, so
+the normal API stays the same as libghostty-rs.
 
 ## Changes Betamax needs
 
@@ -51,6 +59,34 @@ the same source passes Betamax's tests on the real 1.1.0 library. They are in lo
 
 After that, switching engines is one line:
 `libghostty-vt = { package = "qwertty-term-vt-compat", ... }`, without the `[patch.crates-io]` entry.
+
+## What Betamax would change to use each feature
+
+None of this is needed to switch engines, and nothing in Betamax has been changed for it. The file
+names are in `crates/betamax-core/src`.
+
+- **Paste.** `Paste` in a tape writes the text straight to the program (`runner/mod.rs`, two places).
+  Add a `paste` method to `TerminalSession` that calls `Terminal::paste`. The bytes come back through
+  the existing `on_pty_write` reply. Programs that turn on bracketed paste would then get it, and
+  other programs get newlines as carriage returns. Text that could run commands is refused unless
+  `with_allow_unsafe(true)` is set, which a tape probably wants. This changes what existing tapes send.
+- **Clipboard.** Implement `OnClipboardWrite` and `OnClipboardRead` on `SessionEffects`
+  (`ghostty/engine.rs`), and move the tape's clipboard from a local variable in `runner/mod.rs` to
+  where they can reach it. A program's copy could then be pasted or checked by the tape, and a program
+  could read what the tape copied. Decide whether reads are allowed by default. Installing the read
+  callback also turns on paste events for programs that ask for them.
+- **Snapshots.** A new way to open `GhosttySession` from a saved terminal, and a command or option to
+  save one. Call `set_continuation_max_bytes` before the first write, or saving in the middle of a
+  sequence fails. Callbacks, theme and limits must be set again after restoring. The state of
+  `InlineImages` (Sixel and iTerm2 images) is Betamax's own and is not in the snapshot.
+- **Page compression.** Call `Terminal::compress(CompressionMode::Incremental)` when a recording is
+  idle, until it stops returning `Pending`. Betamax keeps at most 10,000 rows, so expect little gain.
+- **Glyph protocol.** `enable_glyph_protocol(true)` is one line, but do not add only that: programs
+  would be told that their glyphs are supported, and Betamax would draw the font's own. It first needs
+  the addition above to read the outlines, and `ghostty/renderer.rs` has to draw them.
+- **Drag and drop.** Needs the addition above, and tape commands to drop text or files on a program.
+- **tmux control mode.** Needs the addition above, and a way to draw several panes. Recording tmux in
+  its normal mode already works and needs none of this.
 
 ## Blocking
 
