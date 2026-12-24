@@ -208,6 +208,10 @@ pub struct Config {
     /// [`Config::click_repeat_interval`].
     #[serde(rename = "click-repeat-interval")]
     pub click_repeat_interval: u32,
+    /// Whether programs may write to the clipboard with OSC 52: `allow` (the default), `ask` or
+    /// `deny` (upstream `clipboard-write`). Read with [`Config::clipboard_write`].
+    #[serde(rename = "clipboard-write")]
+    pub clipboard_write: Option<String>,
     /// Require confirmation before pasting text that appears unsafe (contains a
     /// newline or a bracketed-paste end sequence) — the copy/paste-attack guard
     /// (upstream `clipboard-paste-protection`, `Config.zig:2372`, default true).
@@ -460,6 +464,7 @@ impl Default for Config {
             selection_word_chars: None,
             click_repeat_interval: 0,
             // All clipboard-hardening keys default on (upstream defaults).
+            clipboard_write: None,
             clipboard_paste_protection: true,
             clipboard_paste_bracketed_safe: true,
             clipboard_trim_trailing_spaces: true,
@@ -679,6 +684,14 @@ impl Config {
     /// (non-negative; default 5s).
     pub fn notify_on_command_finish_after(&self) -> std::time::Duration {
         std::time::Duration::from_secs_f64(self.notify_on_command_finish_after.max(0.0))
+    }
+
+    /// The parsed `clipboard-write` setting.
+    pub fn clipboard_write(&self) -> crate::osc52::ClipboardWrite {
+        self.clipboard_write
+            .as_deref()
+            .map(crate::osc52::ClipboardWrite::parse)
+            .unwrap_or_default()
     }
 
     /// The parsed `confirm-close-surface` mode (default `OnRunning`).
@@ -1219,6 +1232,10 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # middle-click-action is "primary-paste" (paste the selection) or "ignore".
 # focus-follows-mouse = false
 # middle-click-action = "primary-paste"
+
+# Whether programs may write to the clipboard (OSC 52): "allow", "ask" or "deny".
+# Programs can never read it.
+# clipboard-write = "allow"
 
 # Clipboard hardening (all default true): confirm before pasting unsafe
 # (multiline) text; trust bracketed pastes as safe; trim trailing whitespace

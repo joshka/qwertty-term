@@ -493,6 +493,8 @@ struct PumpResult {
     /// The most recent OSC 9 / OSC 777 desktop notification `(title, body)`
     /// observed this tick, if any (latest-wins per frame).
     notification: Option<(String, String)>,
+    /// Text that a program copied with OSC 52, if any (latest wins).
+    clipboard: Option<String>,
     /// A command that finished this tick (OSC 133 `C`→`D`) as
     /// `(exit_code, elapsed)`, for `notify-on-command-finish`.
     command_finished: Option<(Option<i32>, std::time::Duration)>,
@@ -691,12 +693,13 @@ impl Surface {
         // `take_output`/`take_bell` lock the engine; if the parse thread poisoned
         // the lock, `engine()` recovers it and flips `dead`, so re-check before
         // touching io. Drain both under one lock.
-        let (out, bell, notification, boundaries, progress_report, tmux_notifications) = {
+        let (out, bell, notification, clipboard, boundaries, progress_report, tmux_notifications) = {
             let mut engine = self.engine();
             (
                 engine.take_output(),
                 engine.take_bell(),
                 engine.take_notification(),
+                engine.take_clipboard(),
                 engine.take_command_boundaries(),
                 engine.take_progress_report(),
                 engine.take_tmux_notifications(),
@@ -756,6 +759,7 @@ impl Surface {
             password,
             bell,
             notification,
+            clipboard: clipboard.and_then(|(kind, data)| crate::osc52::text(kind, &data)),
             command_finished,
             progress_report,
             tmux_plan,
@@ -1912,6 +1916,14 @@ pub struct ControllerState {
     middle_click_action: crate::config::MiddleClickAction,
     /// Paste-protection settings (`clipboard-paste-protection` + `-bracketed-safe`).
     paste_protection: crate::paste::PasteProtection,
+    /// Whether programs may write to the clipboard (`clipboard-write`).
+    clipboard_write: crate::osc52::ClipboardWrite,
+    /// Whether the `clipboard-write = "ask"` alert is open. Writes made meanwhile are dropped, so
+    /// a program can't stack up alerts.
+    clipboard_alert_open: bool,
+    /// Smoke/test override: when `Some`, OSC 52 text is recorded here instead of going to the
+    /// clipboard. See [`Controller::set_clipboard_recording`].
+    recorded_clipboard: Option<Vec<String>>,
     /// Trim trailing whitespace from copied lines (`clipboard-trim-trailing-spaces`).
     clipboard_trim_trailing_spaces: bool,
     /// Clear the selection when the user types (`selection-clear-on-typing`).
@@ -2295,6 +2307,9 @@ impl Controller {
             focus_follows_mouse: config.focus_follows_mouse,
             middle_click_action: config.middle_click_action(),
             paste_protection: config.paste_protection(),
+            clipboard_write: config.clipboard_write(),
+            clipboard_alert_open: false,
+            recorded_clipboard: None,
             clipboard_trim_trailing_spaces: config.clipboard_trim_trailing_spaces,
             selection_clear_on_typing: config.selection_clear_on_typing,
             selection_clear_on_copy: config.selection_clear_on_copy,
@@ -4482,15 +4497,18 @@ impl Controller {
     /// size), cursor style, and window padding. Those take effect on restart or
     /// for new surfaces until wired.
     pub fn reload_config(&self) {
-        let config = crate::config::load();
+        self.apply_config(&crate::config::load());
+    }
 
+    fn apply_config(&self, config: &crate::config::Config) {
         // Re-resolve the theme + cursor-color override (same derivation as
         // `Controller::new`).
-        let (startup_colors, selection_colors) = resolve_colors(&config);
+        let (startup_colors, selection_colors) = resolve_colors(config);
 
         let mut state = self.0.borrow_mut();
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
+        state.clipboard_write = config.clipboard_write();
         state.scroll_multiplier = crate::scroll::ScrollMultiplier {
             precision: config.mouse_scroll_multiplier.precision,
             discrete: config.mouse_scroll_multiplier.discrete,
@@ -5733,6 +5751,20 @@ impl Controller {
         self.write_paste(tab, surface, text, bracketed);
     }
 
+    /// Smoke/test hook: record OSC 52 text instead of writing it to the clipboard.
+    pub fn set_clipboard_recording(&self) {
+        self.0.borrow_mut().recorded_clipboard = Some(Vec::new());
+    }
+
+    /// The text copied with OSC 52 since [`Self::set_clipboard_recording`].
+    pub fn recorded_clipboard(&self) -> Vec<String> {
+        self.0
+            .borrow()
+            .recorded_clipboard
+            .clone()
+            .unwrap_or_default()
+    }
+
     /// Smoke/test hook: record clicked link targets instead of opening them.
     pub fn set_link_recording(&self) {
         self.0.borrow_mut().recorded_links = Some(Vec::new());
@@ -5965,6 +5997,45 @@ impl Controller {
                 }
             }
         }
+    }
+
+    /// Put text that a program copied with OSC 52 on the clipboard, if `clipboard-write` allows it.
+    fn program_copied(&self, text: &str) {
+        use crate::osc52::ClipboardWrite;
+        let policy = self.0.borrow().clipboard_write;
+        if policy == ClipboardWrite::Deny
+            || policy == ClipboardWrite::Ask && !self.confirm_program_copy(text)
+        {
+            return;
+        }
+        if let Some(copies) = &mut self.0.borrow_mut().recorded_clipboard {
+            copies.push(text.to_string());
+            return;
+        }
+        crate::clipboard::write(text);
+    }
+
+    /// Ask whether a program may put `text` on the clipboard. As in `confirm_unsafe_paste`, no
+    /// controller borrow is held while the alert is open.
+    fn confirm_program_copy(&self, text: &str) -> bool {
+        let mtm = {
+            let mut state = self.0.borrow_mut();
+            if std::mem::replace(&mut state.clipboard_alert_open, true) {
+                return false;
+            }
+            state.mtm
+        };
+        let alert = objc2_app_kit::NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str("Allow a program to use the clipboard?"));
+        alert.setInformativeText(&NSString::from_str(&format!(
+            "A program in the terminal wants to replace the clipboard with {} characters of text.",
+            text.chars().count()
+        )));
+        alert.addButtonWithTitle(&NSString::from_str("Deny"));
+        alert.addButtonWithTitle(&NSString::from_str("Allow"));
+        let allowed = alert.runModal() == objc2_app_kit::NSAlertSecondButtonReturn;
+        self.0.borrow_mut().clipboard_alert_open = false;
+        allowed
     }
 
     /// Open a link found in terminal output, after the checks in [`crate::links`].
@@ -6213,7 +6284,7 @@ impl Controller {
             let mtm = self.0.borrow().mtm;
             NSApplication::sharedApplication(mtm).isActive()
         };
-        let (exited, bell_rang, notifications, command_finishes, tmux_events) = {
+        let (exited, bell_rang, notifications, copied, command_finishes, tmux_events) = {
             let mut state = self.0.borrow_mut();
             let mut dead: Vec<(TabId, SurfaceId)> = Vec::new();
             // Whether any pane rang this tick — drives the once-per-tick
@@ -6222,6 +6293,8 @@ impl Controller {
             // OSC 9/777 desktop notifications observed this tick (across all
             // panes); throttled + delivered after the borrow drops.
             let mut notifications: Vec<(String, String)> = Vec::new();
+            // Text copied with OSC 52, written after the borrow drops because it may need to ask.
+            let mut copied: Option<String> = None;
             // Commands that finished this tick (OSC 133), with per-surface
             // focus, decided + delivered after the borrow drops. `(tab,
             // exit_code, elapsed, focused)`.
@@ -6304,6 +6377,9 @@ impl Controller {
                         }
                         any_bell = true;
                     }
+                    if result.clipboard.is_some() {
+                        copied = result.clipboard;
+                    }
                     // Collect any OSC 9/777 notification (dropped here when
                     // `desktop-notifications` is off — the core-level gate).
                     if desktop_notifications && let Some(n) = result.notification {
@@ -6329,7 +6405,14 @@ impl Controller {
                 // Expire the resize overlay once its lifetime elapses.
                 tab.tick_resize_overlay(now_tick);
             }
-            (dead, any_bell, notifications, command_finishes, tmux_events)
+            (
+                dead,
+                any_bell,
+                notifications,
+                copied,
+                command_finishes,
+                tmux_events,
+            )
         };
         // Apply tmux control-mode reconcile events with the per-surface borrow
         // released (creating/removing native tabs needs `&mut state.tabs`).
@@ -6361,6 +6444,9 @@ impl Controller {
                     objc2_app_kit::NSRequestUserAttentionType::InformationalRequest,
                 );
             }
+        }
+        if let Some(text) = copied {
+            self.program_copied(&text);
         }
         // Rate-limit the collected desktop notifications (1/sec global + 5s
         // identical dedup, matching upstream's core throttle) under a short
@@ -11617,8 +11703,30 @@ impl AppDelegate {
             fail("typing did not clear the selection (selection-clear-on-typing)".into());
         }
 
+        // 4. OSC 52 text reaches the clipboard. It's recorded, so the real one stays as it is.
+        controller.set_clipboard_recording();
+        controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
+        Self::spin(0.3);
+        let copies = controller.recorded_clipboard();
+        if copies != ["hello"] {
+            fail(format!(
+                "OSC 52 should have copied \"hello\" once; got {copies:?}"
+            ));
+        }
+        // Turning it off in the config works without a restart.
+        controller.apply_config(&crate::config::Config {
+            clipboard_write: Some("deny".into()),
+            ..Default::default()
+        });
+        controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
+        Self::spin(0.3);
+        if controller.recorded_clipboard().len() != 1 {
+            fail("clipboard-write = \"deny\" did not stop an OSC 52 copy".into());
+        }
+
         println!(
-            "OK: clipboard smoke — paste-protection classified a multiline paste unsafe \
+            "OK: clipboard smoke — OSC 52 copied its text until clipboard-write denied it, \
+             paste-protection classified a multiline paste unsafe \
              (declined paste never reached the pty; confirmed one did), and typing \
              cleared the selection."
         );
