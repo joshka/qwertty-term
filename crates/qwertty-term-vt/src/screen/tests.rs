@@ -21,6 +21,7 @@ fn resize(s: &mut Screen, cols: CellCountInt, rows: CellCountInt, reflow: bool) 
         cols,
         rows,
         reflow,
+        pull_scrollback: true,
         prompt_redraw: Redraw::False,
     });
 }
@@ -779,6 +780,7 @@ fn resize_more_rows_with_populated_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '4' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 10, true);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '4' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
@@ -792,7 +794,9 @@ fn resize_more_cols_no_reflow() {
     s.test_write_string(str);
     let (cx, cy) = (s.cursor.x, s.cursor.y);
     resize(&mut s, 10, 3, true);
-    assert_eq!(s.cursor.x, cx);
+    // Pending wrap becomes the next insertion position.
+    assert!(!s.cursor.pending_wrap);
+    assert_eq!(s.cursor.x, cx + 1);
     assert_eq!(s.cursor.y, cy);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.dump_string(Tag::Screen, false), str);
@@ -872,6 +876,7 @@ fn resize_more_cols_with_reflow_that_fits_full_width() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '2' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 10, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.cursor.x, 5);
@@ -900,6 +905,7 @@ fn resize_more_cols_with_reflow_that_forces_more_wrapping() {
     s.cursor_absolute(0, 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '2' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 7, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD2E\nFGH\n3IJKL");
     assert_eq!(s.cursor.x, 5);
@@ -914,6 +920,7 @@ fn resize_more_cols_with_reflow_that_unwraps_multiple_times() {
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '3' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD\n2EFGH\n3IJKL");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 15, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1ABCD2EFGH3IJKL");
     assert_eq!(s.cursor.x, 10);
@@ -928,6 +935,7 @@ fn resize_more_cols_with_populated_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), '5' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 10, 3, true);
     assert_eq!(
         s.dump_string(Tag::Viewport, false),
@@ -944,6 +952,7 @@ fn resize_more_cols_with_reflow() {
     s.cursor_absolute(0, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'E' as u32);
     assert_eq!(s.dump_string(Tag::Viewport, false), "BC\n4D\nEF");
+    s.cursor.pending_wrap = false;
     resize(&mut s, 7, 3, true);
     assert_eq!(s.dump_string(Tag::Screen, false), "1ABC\n2DEF\n3ABC\n4DEF");
     assert_eq!(s.cursor.x, 2);
@@ -958,7 +967,9 @@ fn resize_more_rows_and_cols_with_wrapping() {
     s.test_write_string(str);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1A\n2B\n3C\n4D");
     resize(&mut s, 5, 10, true);
-    assert_eq!(s.cursor.x, 3);
+    // Reflow leaves room after the last printed cell.
+    assert!(!s.cursor.pending_wrap);
+    assert_eq!(s.cursor.x, 4);
     assert_eq!(s.cursor.y, 1);
     assert_eq!(s.dump_string(Tag::Viewport, false), str);
     assert_eq!(s.dump_string(Tag::Screen, false), str);
@@ -971,6 +982,7 @@ fn resize_less_rows_no_scrollback() {
     s.test_write_string("1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(0, 0);
     let (cx, cy) = (s.cursor.x, s.cursor.y);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 1, true);
     assert_eq!(s.cursor.x, cx);
     assert_eq!(s.cursor.y, cy);
@@ -985,6 +997,7 @@ fn resize_less_rows_moving_cursor() {
     s.test_write_string("1ABCD\n2EFGH\n3IJKL");
     s.cursor_absolute(1, 2);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'I' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 5, 1, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL");
     assert_eq!(s.dump_string(Tag::Screen, false), "3IJKL");
@@ -1056,6 +1069,7 @@ fn resize_less_cols_with_reflow_but_row_space() {
     s.test_write_string("1ABCD");
     s.cursor_absolute(4, 0);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'D' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 3, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "1AB\nCD");
     assert_eq!(s.dump_string(Tag::Screen, false), "1AB\nCD");
@@ -1117,6 +1131,7 @@ fn resize_less_cols_with_reflow_previously_wrapped_and_scrollback() {
     assert_eq!(s.dump_string(Tag::Viewport, false), "3IJKL\n4ABCD\n5EFGH");
     s.cursor_absolute(s.pages.cols() - 1, s.pages.rows() - 1);
     assert_eq!(active_codepoint(&s, s.cursor.x, s.cursor.y), 'H' as u32);
+    s.cursor.pending_wrap = false;
     resize(&mut s, 3, 3, true);
     assert_eq!(s.dump_string(Tag::Viewport, false), "CD5\nEFG\nH");
     assert_eq!(
@@ -1324,6 +1339,7 @@ fn resize_more_cols_with_cursor_at_prompt() {
         cols: 20,
         rows: 3,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::True,
     });
     assert_eq!(s.cursor.x, 6);
@@ -1346,6 +1362,7 @@ fn resize_more_cols_with_cursor_not_at_prompt() {
         cols: 20,
         rows: 3,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::True,
     });
     assert_eq!(s.cursor.x, 6);
@@ -1368,6 +1385,7 @@ fn resize_with_prompt_redraw_last_clears_only_one_line() {
         cols: 20,
         rows: 4,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::Last,
     });
     assert_eq!(s.dump_string(Tag::Viewport, false), "ABCDE\n> hello");
@@ -1388,6 +1406,7 @@ fn resize_with_prompt_redraw_last_multiline_prompt_clears_only_last_line() {
         cols: 30,
         rows: 5,
         reflow: true,
+        pull_scrollback: true,
         prompt_redraw: Redraw::Last,
     });
     assert_eq!(s.dump_string(Tag::Viewport, false), "line1\nline2");

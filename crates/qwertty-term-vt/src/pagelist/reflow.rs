@@ -178,7 +178,7 @@ impl PageList {
                 {
                     blanking = None;
                 }
-                if start.is_some_and(|p| p.node == row.node && p.y == row.y) {
+                if start.is_some_and(|p| unsafe { (*p).node == row.node && (*p).y == row.y }) {
                     blanking = blank.map(|b| b.extent);
                     start = None;
                 }
@@ -1040,7 +1040,7 @@ mod tests {
                 (*row(&list, 1)).set_semantic_prompt(SemanticPrompt::PromptContinuation);
                 (*row(&list, 2)).set_wrap_continuation(true);
             }
-            let start = list.active_top_left();
+            let start = list.track_pin(list.active_top_left());
             let pin = list.track_pin(list.pin(Point::active(5, 1)).unwrap());
             list.resize_with_options(width(3), true, Some(ResizeBlank { start, extent }));
             assert!(get(&list, 0, 0).is_empty() && get(&list, 0, 1).is_empty());

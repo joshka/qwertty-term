@@ -26,8 +26,8 @@ use crate::page::{
     SemanticPrompt as RowSemanticPrompt,
 };
 use crate::pagelist::{
-    Direction, IncreaseCapacity, PageList, Pin, Resize as PageResize, ResizeCursor,
-    Scroll as PageScroll,
+    BlankExtent, Direction, IncreaseCapacity, PageList, Pin, Resize as PageResize, ResizeBlank,
+    ResizeCursor, Scroll as PageScroll,
 };
 use crate::point::{Point, Tag};
 
@@ -94,6 +94,9 @@ pub struct Resize {
     pub rows: CellCountInt,
     pub reflow: bool,
     pub prompt_redraw: Redraw,
+    /// Whether the resize may pull rows out of scrollback back into the active
+    /// area.
+    pub pull_scrollback: bool,
 }
 
 /// The viewport/cursor layer. Port of `Screen`.
@@ -144,11 +147,6 @@ pub struct Screen {
     /// `docs/analysis/kitty-graphics.md`). `None` when no `m=1` chunked
     /// transmission is mid-flight.
     pub kitty_loading: Option<crate::kitty::LoadingImage>,
-
-    /// Legacy stand-in dirty flag for `kitty_images.dirty`, kept because the
-    /// screen erase/scroll paths set it directly; the real dirty bit now lives
-    /// on `kitty_images`.
-    pub kitty_images_dirty: bool,
 }
 
 impl Screen {
@@ -174,7 +172,6 @@ impl Screen {
             dirty: Dirty::default(),
             kitty_images: crate::kitty::ImageStorage::new(),
             kitty_loading: None,
-            kitty_images_dirty: false,
         }
     }
 
@@ -199,6 +196,18 @@ impl Screen {
         }
     }
 
+    /// Empty image storage with the limits and decoder of `from`, for a screen
+    /// that replaces or joins it.
+    pub(crate) fn inherit_image_settings(
+        from: &crate::kitty::ImageStorage,
+    ) -> crate::kitty::ImageStorage {
+        let mut images = crate::kitty::ImageStorage::new();
+        images.image_limits = from.image_limits;
+        images.total_limit = from.total_limit;
+        images.png_decoder = from.png_decoder;
+        images
+    }
+
     /// Reset per DEC RIS. Port of `reset`.
     pub fn reset(&mut self) {
         self.pages.reset();
@@ -211,6 +220,9 @@ impl Screen {
             debug_assert_eq!((*cursor_pin).node, self.pages.head_node());
             debug_assert_eq!((*cursor_pin).x(), 0);
             debug_assert_eq!((*cursor_pin).y(), 0);
+            // The page list marks every pin it moved as garbage, but this one
+            // is where the cursor belongs, and image placements copy it.
+            (*cursor_pin).garbage = false;
             let (row, cell) = (*cursor_pin).row_and_cell();
             self.cursor = Cursor::new(cursor_pin, row, cell);
         }
@@ -220,8 +232,13 @@ impl Screen {
         self.kitty_keyboard = FlagStack::default();
         self.semantic_prompt = SemanticPrompt::default();
         // Tear down any kitty graphics state (untracking placement pins).
+        // The settings belong to the embedder, and the dirty counter has to move
+        // on from the value that a consumer last saw.
         self.kitty_images.deinit(&mut self.pages);
-        self.kitty_images = crate::kitty::ImageStorage::new();
+        let dirty = self.kitty_images.dirty;
+        self.kitty_images = Self::inherit_image_settings(&self.kitty_images);
+        self.kitty_images.dirty = dirty;
+        self.kitty_images.mark_dirty();
         self.kitty_loading = None;
         self.clear_selection();
     }
@@ -364,13 +381,12 @@ impl Screen {
             charset: CharsetState::default(),
             protected_mode: ProtectedMode::default(),
             kitty_keyboard: FlagStack::default(),
-            semantic_prompt: SemanticPrompt::default(),
+            semantic_prompt: self.semantic_prompt,
             dirty: self.dirty,
             // Clone does not copy kitty images (matches Zig `Screen.clone`,
             // which is for read-only ops and omits image storage).
             kitty_images: crate::kitty::ImageStorage::new(),
             kitty_loading: None,
-            kitty_images_dirty: false,
         };
         result.assert_integrity();
         result
@@ -562,9 +578,22 @@ impl Screen {
             {
                 Some(pt) => pt,
                 None => {
+                    // The cached pointers may be stale, and cursor_change_pin
+                    // marks the old cursor row dirty through them.
+                    self.refresh_cursor_pointers();
+
+                    // The style and hyperlink ids only mean something on the
+                    // page the pin points at, so the move has to go through
+                    // cursor_change_pin, which migrates them.
                     let pin = self.pages.pin(Point::active(0, 0)).unwrap();
-                    *self.cursor.page_pin = pin;
-                    self.pages.point_from_pin(Tag::Active, pin).unwrap()
+                    self.cursor.x = 0;
+                    self.cursor.y = 0;
+                    self.cursor_change_pin(pin);
+
+                    // Growing the new page can move the pin again.
+                    self.pages
+                        .point_from_pin(Tag::Active, *self.cursor.page_pin)
+                        .unwrap()
                 }
             }
         };
@@ -573,12 +602,6 @@ impl Screen {
         self.cursor.y = pt.coord.y as CellCountInt;
         // SAFETY: cursor pin valid.
         unsafe { self.refresh_cursor_pointers() };
-
-        // Re-intern the style since the page may have changed.
-        if self.cursor.style_id != style::DEFAULT_ID && self.manual_style_update().is_err() {
-            self.cursor.style = Style::default();
-            self.cursor.style_id = 0;
-        }
         self.assert_integrity();
     }
 
@@ -629,8 +652,11 @@ impl Screen {
             self.cursor.style_id = style::DEFAULT_ID;
         }
 
-        // Release the old hyperlink from the old page.
-        if self.cursor.hyperlink.is_some() {
+        // Release the old hyperlink from the old page. Adding the style below can
+        // grow the new page, which adds the cursor's hyperlink to the grown page,
+        // so the cursor must not have one until then.
+        let old_hyperlink = self.cursor.hyperlink.take();
+        if old_hyperlink.is_some() {
             // SAFETY: cursor page live; hyperlink_id valid in it.
             unsafe {
                 let page = self.cursor_page();
@@ -639,6 +665,7 @@ impl Screen {
                     .hyperlink_set_mut()
                     .release(mem, self.cursor.hyperlink_id);
             }
+            self.cursor.hyperlink_id = 0;
         }
 
         // Move to the new page.
@@ -657,8 +684,7 @@ impl Screen {
         }
 
         // Migrate the hyperlink onto the new page.
-        if let Some(link) = self.cursor.hyperlink.take() {
-            self.cursor.hyperlink_id = 0;
+        if let Some(link) = old_hyperlink {
             let id = link.explicit_id().map(|s| s.to_vec());
             let _ = self.start_hyperlink(&link.uri, id.as_deref());
         }
@@ -765,11 +791,19 @@ impl Screen {
         // Cursor page: after realloc, re-add the cursor style and hyperlink.
         let new_node = self.increase_capacity_raw(node, adjustment)?;
 
-        // Re-add the style.
+        self.cursor_page_replaced();
+        Ok(new_node)
+    }
+
+    /// The page under the cursor was replaced by one that does not hold the
+    /// cursor's style and hyperlink references. Add them, and reload the cached
+    /// cursor state. Port of `cursorPageReplaced`.
+    fn cursor_page_replaced(&mut self) {
+        // Re-add the style. If the page has no room, degrade to the default.
         if self.cursor.style_id != style::DEFAULT_ID {
-            // SAFETY: new_node live.
+            // SAFETY: the cursor pin is live and points at the new page.
             let added = unsafe {
-                let page = self.pages.node_data_mut(new_node);
+                let page = self.cursor_page();
                 let mem = (*page).memory_mut();
                 (*page).styles().add(mem, self.cursor.style)
             };
@@ -782,22 +816,82 @@ impl Screen {
             }
         }
 
-        // Re-add the hyperlink.
+        // Re-add the hyperlink. The old reference went with the old page.
         if let Some(link) = self.cursor.hyperlink.take() {
             self.cursor.hyperlink_id = 0;
-            let id = link.explicit_id().map(|s| s.to_vec());
-            let _ = self.start_hyperlink_once(&Hyperlink {
-                uri: link.uri.clone(),
-                id: match id {
-                    Some(v) => HyperlinkId::Explicit(v),
-                    None => link.id.clone(),
-                },
-            });
+            let _ = self.start_hyperlink_once(&link);
         }
 
         // Reload the cursor since the pin changed.
         self.cursor_reload();
-        Ok(new_node)
+    }
+
+    /// Copy the cells `[x_start, x_end)` of a row on another page into row
+    /// `dst_y` of `node`, growing or splitting `node` to make room for what the
+    /// row refers to. Returns the node that holds the row afterwards. Port of
+    /// `clonePartialRowGrowCapacity`.
+    ///
+    /// # Safety
+    /// `node` must be a live node of this screen with more than `dst_y` rows.
+    /// `src_page` and `src_row` must be live and on a different page.
+    pub(crate) unsafe fn clone_partial_row_grow_capacity(
+        &mut self,
+        node: *mut crate::pagelist::Node,
+        dst_y: usize,
+        src_page: *const Page,
+        src_row: *const crate::page::Row,
+        x_start: usize,
+        x_end: usize,
+    ) -> *mut crate::pagelist::Node {
+        let mut current = node;
+        let mut y = dst_y;
+        loop {
+            // SAFETY: `current` is live: it is the caller's node, the node that
+            // replaced it, or the node of a tracked pin. The source page is a
+            // different one, and is never grown or split here.
+            let result = unsafe {
+                let page: *mut Page = self.pages.node_page_ptr(current);
+                debug_assert!(!std::ptr::eq(page as *const Page, src_page));
+                let row = (*page).get_row(y);
+                (*page).clone_partial_row_from(src_page, row, src_row, x_start, x_end)
+            };
+            let Err(err) = result else {
+                return current;
+            };
+
+            // Make room for what didn't fit and retry the copy.
+            let adjustment = IncreaseCapacity::for_clone_error(err);
+            if let Ok(grown) = self.increase_capacity(current, adjustment) {
+                current = grown;
+                continue;
+            }
+
+            // The page is at its maximum size, so split it. That can move the
+            // cursor's row, and adding its style to the new page can replace a
+            // page again. A tracked pin on our row follows all of that.
+            // SAFETY: `current` is live and has row `y`.
+            let rows = unsafe { (*self.pages.node_page_ptr(current)).size.rows };
+            let pin = self
+                .pages
+                .track_pin(Pin::with(current, y as CellCountInt, 0));
+            let split = self.split(Pin::with(current, rows / 2, 0));
+            // SAFETY: the pin is tracked until it is released here.
+            unsafe {
+                current = (*pin).node;
+                y = (*pin).y as usize;
+            }
+            self.pages.untrack_pin(pin);
+            if split.is_err() {
+                // Last resort: keep the row's text and whatever else fits.
+                // SAFETY: as for the copy above.
+                unsafe {
+                    let page: *mut Page = self.pages.node_page_ptr(current);
+                    let row = (*page).get_row(y);
+                    (*page).clone_partial_row_from_lossy(src_page, row, src_row, x_start, x_end);
+                }
+                return current;
+            }
+        }
     }
 
     /// Split the cursor page at `pin` so the pinned row lands on the page with
@@ -815,33 +909,42 @@ impl Screen {
             )
         };
 
-        // SAFETY: cursor pin live.
-        let old_cursor = unsafe { *self.cursor.page_pin };
-
-        let split_at = if bytes_above < bytes_below {
+        // Splitting moves the pinned row to the new page, so split one row lower
+        // to keep it on this one.
+        self.split(if bytes_above < bytes_below {
             // SAFETY: pin live.
             unsafe { pin.down(1).unwrap_or(pin) }
         } else {
             pin
-        };
+        })
+    }
 
-        if self.pages.split(split_at).is_err() {
+    /// Split a page like [`PageList::split`] and keep the cursor valid. Always
+    /// split through this when the page may be the cursor's. Port of `split`.
+    fn split(&mut self, pin: Pin) -> Result<(), ()> {
+        // SAFETY: cursor pin live.
+        let old_cursor = unsafe { *self.cursor.page_pin };
+
+        if self.pages.split(pin).is_err() {
             return Err(());
         }
 
         // Cursor didn't change nodes: done.
         // SAFETY: cursor pin live.
-        if unsafe { (*self.cursor.page_pin).node } == old_cursor.node {
+        let new_cursor = unsafe { *self.cursor.page_pin };
+        if new_cursor.node == old_cursor.node {
             return Ok(());
         }
 
-        // Restore the old pin then move via cursor_change_pin.
-        // SAFETY: cursor pin live.
-        let new_cursor = unsafe { *self.cursor.page_pin };
+        // The cursor's style and hyperlink references are still on the old
+        // page, which still exists. Restore the old pin so cursor_change_pin
+        // migrates them.
+        // SAFETY: cursor pin live, both before and after the move.
         unsafe {
             *self.cursor.page_pin = old_cursor;
+            self.cursor_change_pin(new_cursor);
+            self.refresh_cursor_pointers();
         }
-        self.cursor_change_pin(new_cursor);
         Ok(())
     }
 
@@ -941,7 +1044,7 @@ impl Screen {
 
     /// Scroll the viewport. Port of `scroll`.
     pub fn scroll(&mut self, behavior: Scroll) {
-        self.kitty_images_dirty = true;
+        self.kitty_images.mark_dirty();
         match behavior {
             Scroll::Active => self.pages.scroll(PageScroll::Active),
             Scroll::Top => self.pages.scroll(PageScroll::Top),
@@ -955,9 +1058,22 @@ impl Screen {
 
     /// Scroll and clear; reset the cursor to the top. Port of `scrollClear`.
     pub fn scroll_clear(&mut self) {
+        // Each new row can prune the oldest scrollback page. If that page held
+        // the cursor, the page list moves the cursor pin to one that still
+        // exists, and the cursor's references went with the old page.
+        // SAFETY: the cursor pin is tracked, so it is live throughout.
+        let old_node = unsafe { (*self.cursor.page_pin).node };
         self.pages.scroll_clear();
-        self.cursor_reload();
-        self.kitty_images_dirty = true;
+        if unsafe { (*self.cursor.page_pin).node } == old_node {
+            self.cursor_reload();
+        } else {
+            // The moved pin is marked as garbage, but it is where the cursor
+            // belongs.
+            // SAFETY: as above.
+            unsafe { (*self.cursor.page_pin).garbage = false };
+            self.cursor_page_replaced();
+        }
+        self.kitty_images.mark_dirty();
         self.assert_integrity();
     }
 
@@ -970,7 +1086,7 @@ impl Screen {
     /// `cursorDownScroll`. Precondition: cursor on the last active row.
     pub fn cursor_down_scroll(&mut self) {
         debug_assert_eq!(self.cursor.y, self.pages.rows() - 1);
-        self.kitty_images_dirty = true;
+        self.kitty_images.mark_dirty();
 
         if self.no_scrollback {
             if self.pages.rows() == 1 {
@@ -981,6 +1097,9 @@ impl Screen {
                     let cols = (*page).size.cols as usize;
                     let blank = self.blank_cell();
                     (*page).fill_cells(self.cursor.page_row, 0, cols, blank);
+                    // Keep nothing (wrap state, semantic prompt) from the
+                    // discarded content.
+                    (*self.cursor.page_row).reset();
                 }
                 self.cursor_mark_dirty();
             } else {
@@ -1000,42 +1119,42 @@ impl Screen {
             let old_pin = unsafe { *self.cursor.page_pin };
             let _ = self.pages.grow();
 
-            // Compute the new pin. If our page changed, grow() pruned and moved
-            // the pin to the new page top-left (already +1 row); else move down.
-            // SAFETY: cursor pin live.
-            let new_pin = unsafe {
+            // SAFETY: cursor pin live; down(1) is the row grow() just added.
+            unsafe {
                 if old_pin.node == (*self.cursor.page_pin).node {
-                    (*self.cursor.page_pin).down(1).unwrap()
+                    let new_pin = (*self.cursor.page_pin).down(1).unwrap();
+                    self.cursor_change_pin(new_pin);
+                    self.refresh_cursor_pointers();
                 } else {
-                    let mut pin = *self.cursor.page_pin;
-                    pin.x = self.cursor.x;
-                    pin
+                    // grow() pruned the page the cursor was on, which only
+                    // happens with a single row. It moved the pin to the top
+                    // left of the new page, so only x needs fixing up. The
+                    // cursor's references went with the old page.
+                    (*self.cursor.page_pin).x = self.cursor.x;
+                    (*self.cursor.page_pin).garbage = false;
+                    self.cursor_page_replaced();
                 }
-            };
-            self.cursor_change_pin(new_pin);
-            // SAFETY: cursor pin live.
-            unsafe { self.refresh_cursor_pointers() };
+            }
             self.cursor_mark_dirty();
         }
 
-        // The newly created line needs to be styled per the bg color if set.
-        // ENGINE BUG FIX (M1 backfill): this trailing block was missing
-        // entirely in the Rust port, so `index`/scroll at the bottom of a
-        // scrollback-enabled screen silently dropped the cursor's bg color
-        // on the newly-created row. Port of the unconditional
-        // `if (self.cursor.style_id != style.default_id) { ... }` block at
-        // the end of Zig's `cursorDownScroll` (Screen.zig).
-        if self.cursor.style_id != style::DEFAULT_ID
-            && let Some(blank) = self.cursor.style.bg_cell()
-        {
-            // SAFETY: cursor page/row live; fill the whole row.
-            unsafe {
-                let page = self.cursor_page();
-                let cols = (*page).size.cols as usize;
-                (*page).fill_cells(self.cursor.page_row, 0, cols, blank);
-            }
-        }
+        self.cursor_row_fill_background();
         self.assert_integrity();
+    }
+
+    /// Fill the blank cursor row exposed by scrolling with our background color,
+    /// if we have one. Port of `cursorRowFillBackground`.
+    fn cursor_row_fill_background(&mut self) {
+        let blank = self.blank_cell();
+        if blank.is_zero() {
+            return;
+        }
+        // SAFETY: cursor page/row live.
+        unsafe {
+            let page = self.cursor_page();
+            let cols = (*page).size.cols as usize;
+            (*page).fill_cells(self.cursor.page_row, 0, cols, blank);
+        }
     }
 
     /// Move down if not at the bottom, else scroll. Port of `cursorDownOrScroll`.
@@ -1085,6 +1204,7 @@ impl Screen {
                     let y = pin.y as usize;
                     let rows = (*page).size.rows as usize;
                     (*page).pause_integrity_checks(true);
+                    self.pages.invalidate_node_layout(pin.node);
                     (*page).rotate_rows_once_right(y, rows);
                     (*page).pause_integrity_checks(false);
                     (*page).dirty = true;
@@ -1099,21 +1219,7 @@ impl Screen {
             }
         }
 
-        // The newly created line needs to be styled per the bg color if set.
-        if self.cursor.style_id != style::DEFAULT_ID
-            && let Some(blank) = self.cursor.style.bg_cell()
-        {
-            // SAFETY: cursor page/row live; fill the whole row.
-            unsafe {
-                let page = self.cursor_page();
-                let cols = (*page).size.cols as usize;
-                (*self.cursor.page_row).mark_written();
-                let base = (*(self.cursor.page_row)).cells().ptr((*page).mem());
-                for x in 0..cols {
-                    base.add(x).write(blank);
-                }
-            }
-        }
+        self.cursor_row_fill_background();
         self.assert_integrity();
     }
 
@@ -1137,14 +1243,20 @@ impl Screen {
                 let cur_rows = (*cur_page).size.rows as usize;
 
                 (*cur_page).pause_integrity_checks(true);
+                self.pages.invalidate_node_layout(current);
                 (*cur_page).rotate_rows_once_right(0, cur_rows);
                 (*cur_page).pause_integrity_checks(false);
 
-                // Copy the last row of prev to the top of current.
-                let dst_row = (*cur_page).get_row(0);
-                let src_row = (*prev_page).get_row((*prev_page).size.rows as usize - 1);
-                let _ = (*cur_page).clone_row_from(prev_page, dst_row, src_row);
+                // Mark the page before the copy: if the copy splits it, the
+                // split passes the flag on.
                 (*cur_page).dirty = true;
+
+                // Copy the last row of prev to the top of current. Making room
+                // may replace or split `current`, but never the cursor page or
+                // `prev`, and row 0 stays on the node right after `prev`.
+                let src_row = (*prev_page).get_row((*prev_page).size.rows as usize - 1);
+                let cols = self.pages.cols() as usize;
+                self.clone_partial_row_grow_capacity(current, 0, prev_page, src_row, 0, cols);
 
                 current = prev;
             }
@@ -1156,12 +1268,15 @@ impl Screen {
             let y = (*self.cursor.page_pin).y as usize;
             let cur_rows = (*cur_page).size.rows as usize;
             (*cur_page).pause_integrity_checks(true);
+            self.pages.invalidate_node_layout(current);
             (*cur_page).rotate_rows_once_right(y, cur_rows);
             (*cur_page).pause_integrity_checks(false);
 
             let row = (*cur_page).get_row(y);
             let cols = (*cur_page).size.cols as usize;
             self.clear_cells_page(cur_page, row, 0, cols);
+            // Keep nothing from the row whose content moved to the next page.
+            (*row).reset();
             (*cur_page).dirty = true;
 
             // Refresh cursor caches after rotations.
@@ -1238,9 +1353,14 @@ impl Screen {
                 // is safe. Matches upstream cursorScrollRegionUp's clearCells.
                 (*page).fill_cells(top_row, 0, cols, blank);
             }
+            // The row becomes the new blank cursor row and must keep nothing
+            // (wrap state, semantic prompt) from the discarded content.
+            (*top_row).reset();
+            (*top_row).set_blank(blank_is_zero);
 
             // Rotate so the now-blank top row moves to the cursor (bottom) row
             // and every other region row shifts up by one.
+            self.pages.invalidate_node_layout(node);
             (*page).rotate_rows_once_left(top_y, pin_y + 1);
             (*page).dirty = true;
 
@@ -1287,18 +1407,7 @@ impl Screen {
             self.refresh_cursor_pointers();
         }
 
-        // eraseRowBounded clears the new row with zero cells, so if our blank
-        // isn't zero (SGR bg set) we fill it. Matches upstream
-        // cursorScrollRegionUpSlow.
-        let blank = self.blank_cell();
-        if !blank.is_zero() {
-            // SAFETY: cursor page/row live; fill the whole row.
-            unsafe {
-                let page = self.cursor_page();
-                let cols = (*page).size.cols as usize;
-                (*page).fill_cells(self.cursor.page_row, 0, cols, blank);
-            }
-        }
+        self.cursor_row_fill_background();
     }
 
     /// Copy another cursor into this screen. The source cursor may be on any
@@ -1319,6 +1428,10 @@ impl Screen {
         self.cursor.pending_wrap = other.pending_wrap;
         self.cursor.cursor_style = other.cursor_style;
         self.cursor.semantic_content = other.semantic_content;
+        // Copied prompt or input content can mark rows on this screen as prompts.
+        if other.semantic_content != SemanticContent::Output {
+            self.semantic_prompt.seen = true;
+        }
         self.cursor.semantic_content_clear_eol = other.semantic_content_clear_eol;
         self.cursor.style_id = old_style_id;
 
@@ -1416,6 +1529,8 @@ impl Screen {
                 let p_base = (*prow).cells().ptr((*p_page).mem());
                 if (*p_base.add(p_cols - 1)).wide() == Wide::SpacerHead {
                     self.clear_cells_page(p_page, prow, p_cols - 1, p_cols);
+                    // Our callers only mark the cursor row.
+                    p_row.mark_dirty();
                 }
             }
 
@@ -1446,8 +1561,13 @@ impl Screen {
 
     /// Physically erase history. Port of `eraseHistory`.
     pub fn erase_history(&mut self, bl: Option<Point>) {
+        // Placements in the erased rows go first, while their pins still
+        // identify those rows.
+        self.kitty_images.erase_history(&mut self.pages, bl);
         self.pages.erase_history(bl);
         self.cursor_reload();
+        // The placements below the erased rows moved.
+        self.kitty_images.mark_dirty();
         self.assert_integrity();
     }
 
@@ -1469,6 +1589,7 @@ impl Screen {
     pub fn erase_active(&mut self, y: CellCountInt) {
         self.pages.erase_active(y);
         self.cursor_reload();
+        self.kitty_images.mark_dirty();
         self.assert_integrity();
     }
 
@@ -1483,8 +1604,20 @@ impl Screen {
                 let page: *mut Page = self.pages.node_page_ptr(node);
                 let (row, _) = pin.row_and_cell();
                 let cols = (*page).size.cols as usize;
+                // Most rows are already empty when shells and `clear` redraw.
+                // Their cells don't change, so they aren't marked dirty.
+                if (*row).blank() && blank.is_zero() {
+                    if !protected {
+                        let dirty = (*row).dirty();
+                        (*row).reset();
+                        (*row).set_dirty(dirty);
+                        (*row).set_blank(true);
+                    }
+                    continue;
+                }
                 if protected {
                     self.clear_unprotected_cells_page(page, row, 0, cols);
+                    (*row).set_dirty(true);
                 } else {
                     (*page).fill_cells(row, 0, cols, blank);
                     // Reset the row's layout/semantic metadata to default — port
@@ -1493,13 +1626,10 @@ impl Screen {
                     // and recomputed the content flags (grapheme/styled/hyperlink);
                     // this clears the remaining bits. Leaving a stale `wrap` bit
                     // made reverse-wrap (mode 45) climb a row that ED had erased.
-                    use crate::page::SemanticPrompt;
-                    (*row).set_wrap(false);
-                    (*row).set_wrap_continuation(false);
-                    (*row).set_semantic_prompt(SemanticPrompt::None);
-                    (*row).set_kitty_virtual_placeholder(false);
+                    let blank_row = (*row).blank();
+                    (*row).reset();
+                    (*row).set_blank(blank_row);
                 }
-                (*row).set_dirty(true);
             }
         }
         self.assert_integrity();
@@ -1566,6 +1696,9 @@ impl Screen {
                 self.cursor.semantic_content_clear_eol = false;
             }
             SemanticContentSet::Input { clear_eol } => {
+                // Rows that follow are marked as prompt continuations on
+                // linefeed (see `Terminal::index`).
+                self.semantic_prompt.seen = true;
                 self.cursor.semantic_content = SemanticContent::Input;
                 self.cursor.semantic_content_clear_eol = clear_eol;
             }
@@ -2209,7 +2342,15 @@ impl Screen {
     /// Resize the screen (rows/cols bigger or smaller, optional reflow). Port of
     /// `resize`.
     pub fn resize(&mut self, opts: Resize) {
-        self.kitty_images_dirty = true;
+        self.kitty_images.mark_dirty();
+
+        // Find the start of the prompt that the shell will redraw before the
+        // resize, because reflow can split and join the marked rows. The
+        // tracked pin follows the row through it.
+        let reflows = opts.reflow && opts.cols != self.pages.cols();
+        let prompt_pin = self
+            .prompt_redraw_start(opts.prompt_redraw, reflows)
+            .map(|pin| self.pages.track_pin(pin));
 
         // Release the cursor style while resizing (the cursor may land on a
         // different page); restore it after.
@@ -2238,55 +2379,55 @@ impl Screen {
                 .map(|pin| self.pages.track_pin(pin))
         });
 
-        // prompt_redraw: clear prompt/input lines so the shell can redraw.
-        if opts.prompt_redraw != Redraw::False
-            && self.cursor.semantic_content != SemanticContent::Output
-        {
-            match opts.prompt_redraw {
-                Redraw::False => unreachable!(),
-                Redraw::Last => {
-                    // SAFETY: cursor page/row live.
-                    unsafe {
-                        let page = self.cursor_page();
-                        let cols = (*page).size.cols as usize;
-                        self.clear_cells_page(page, self.cursor.page_row, 0, cols);
-                    }
-                }
-                Redraw::True => {
-                    // TODO(chunk:pagelist-prompt-iter): the `.true` path walks a
-                    // prompt iterator up from the cursor and clears every row
-                    // from the prompt start down. PageList doesn't expose a
-                    // prompt iterator yet, so we conservatively clear only the
-                    // cursor line (same as `.last`). Revisit when the iterator
-                    // lands.
-                    unsafe {
-                        let page = self.cursor_page();
-                        let cols = (*page).size.cols as usize;
-                        self.clear_cells_page(page, self.cursor.page_row, 0, cols);
-                    }
-                }
-            }
-        }
-
         // Perform the resize.
-        self.pages.resize(PageResize {
-            cols: Some(opts.cols),
-            rows: Some(opts.rows),
-            reflow: opts.reflow,
-            cursor: Some(ResizeCursor {
-                x: self.cursor.x,
-                y: self.cursor.y,
-                pin: Some(self.cursor.page_pin),
-            }),
+        let blank = prompt_pin.map(|p| ResizeBlank {
+            start: p,
+            extent: match opts.prompt_redraw {
+                Redraw::True => BlankExtent::ToBottom,
+                Redraw::Last | Redraw::False => BlankExtent::Line,
+            },
         });
+        self.pages.resize_with_options(
+            PageResize {
+                cols: Some(opts.cols),
+                rows: Some(opts.rows),
+                reflow: opts.reflow,
+                cursor: Some(ResizeCursor {
+                    x: self.cursor.x,
+                    y: self.cursor.y,
+                    pin: Some(self.cursor.page_pin),
+                }),
+            },
+            opts.pull_scrollback,
+            blank,
+        );
 
         // No scrollback: PageList keeps a page of history; erase it.
         if self.no_scrollback {
             self.pages.erase_history(None);
         }
 
-        // Full reload so all cursor state is correct.
+        // Full reload so all cursor state is correct. Erasing history marks a
+        // cursor pin in the erased rows as garbage, but the cursor stays live
+        // wherever the pin moved to.
         self.cursor_reload();
+        // SAFETY: the cursor pin is tracked, so it is live.
+        unsafe { (*self.cursor.page_pin).garbage = false };
+
+        // If the resize moved a cursor with a pending wrap away from the right
+        // edge, advance to the next cell instead of wrapping on the next print.
+        if self.cursor.pending_wrap && self.cursor.x != opts.cols - 1 {
+            self.cursor.pending_wrap = false;
+            self.cursor_right(1);
+        }
+
+        // Clear the prompt before the cursor style is restored, so the cleared
+        // cells get the default style.
+        if let Some(p) = prompt_pin {
+            // SAFETY: p is tracked, so it is live.
+            self.clear_prompt_for_redraw(unsafe { *p }, opts.prompt_redraw);
+            self.pages.untrack_pin(p);
+        }
 
         // Fix up the saved-cursor pin's x/y.
         if let Some(p) = saved_cursor_pin {
@@ -2323,6 +2464,61 @@ impl Screen {
         }
 
         self.assert_integrity();
+    }
+
+    /// The first row of the prompt that the shell will redraw after a resize, or
+    /// `None` if the cursor isn't at a prompt. With `Last` that is the line the
+    /// cursor is on, which a reflow may have wrapped over several rows. With
+    /// `True` it is the first row of the whole prompt. Port of
+    /// `promptRedrawStart`.
+    fn prompt_redraw_start(&self, redraw: Redraw, reflows: bool) -> Option<Pin> {
+        // This checks the cursor rather than the row, because some shells (e.g.
+        // Nu) mark the input but not its continuation lines.
+        if self.cursor.semantic_content == SemanticContent::Output {
+            return None;
+        }
+
+        // SAFETY: the cursor pin is live, and so is every row above it.
+        unsafe {
+            match redraw {
+                Redraw::False => None,
+                Redraw::Last => {
+                    let mut pin = (*self.cursor.page_pin).left(self.cursor.x as usize);
+                    while reflows && (*pin.row_and_cell().0).wrap_continuation() {
+                        // The row above can be output that wrapped onto the
+                        // prompt's row, which the shell won't redraw.
+                        let Some(up) = pin.up(1) else { break };
+                        if (*up.row_and_cell().0).semantic_prompt() == RowSemanticPrompt::None {
+                            break;
+                        }
+                        pin = up;
+                    }
+                    Some(pin)
+                }
+                Redraw::True => (*self.cursor.page_pin)
+                    .prompt_iterator(Direction::LeftUp)
+                    .next(),
+            }
+        }
+    }
+
+    /// Clear the prompt that starts at `start`, as returned by
+    /// [`Self::prompt_redraw_start`]. The rows are kept, because the shell
+    /// expects the space to be there. Port of `clearPromptForRedraw`.
+    fn clear_prompt_for_redraw(&mut self, start: Pin, redraw: Redraw) {
+        // SAFETY: `start` is live, and the iterator yields live pins.
+        unsafe {
+            let mut it = start.row_iterator(Direction::RightDown, None);
+            while let Some(pin) = it.next() {
+                let (row, _) = pin.row_and_cell();
+                let page = self.pages.node_page_ptr(pin.node);
+                let cols = (*page).size.cols as usize;
+                self.clear_cells_page(page, row, 0, cols);
+                if redraw == Redraw::Last {
+                    break;
+                }
+            }
+        }
     }
 
     /// Append a codepoint to `cell` as grapheme data, growing grapheme capacity

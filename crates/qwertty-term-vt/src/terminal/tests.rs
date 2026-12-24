@@ -5329,7 +5329,7 @@ fn delete_lines_wide_character_spacer_head() {
     t.delete_lines(1);
 
     assert_eq!(t.plain_string(), "BBBB\n\u{1f600}CCC");
-    assert_eq!(t.plain_string_unwrapped(), "BBBB\n\u{1f600}CCC");
+    assert_eq!(t.plain_string_unwrapped(), "BBBB\u{1f600}CCC");
 }
 
 // ---- M1 backfill batch 8: deleteLines spacer-head edge cases / style GC / DECALN / insertBlanks (L9868-10570) ----

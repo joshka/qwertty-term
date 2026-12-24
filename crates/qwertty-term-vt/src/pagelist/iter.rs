@@ -357,10 +357,10 @@ impl Pin {
         }
     }
 
-    /// Prompt iterator from this pin. Port of `Pin.promptIterator` (null limit;
-    /// see [`super::ops::PromptIterator`] for the simplification note).
+    /// Prompt iterator from this pin. Port of `Pin.promptIterator` with no
+    /// limit.
     pub(crate) fn prompt_iterator(self, direction: Direction) -> super::ops::PromptIterator {
-        super::ops::PromptIterator::new(self, direction)
+        super::ops::PromptIterator::new(self, direction, None)
     }
 }
 

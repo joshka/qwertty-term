@@ -889,9 +889,9 @@ fn osc22_sets_mouse_shape() {
     s.feed(b"\x1b]22;definitely-not-a-shape\x1b\\");
     assert_eq!(s.handler.terminal.mouse_shape, MouseShape::NwResize);
 
-    // RIS resets the shape to the default.
+    // RIS leaves the shape alone.
     s.feed(b"\x1bc");
-    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::Text);
+    assert_eq!(s.handler.terminal.mouse_shape, MouseShape::NwResize);
 }
 
 // XTWINOPS CSI 21 t reports the window title as `OSC l <title> ST`, empty when

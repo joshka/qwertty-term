@@ -39,7 +39,8 @@ mod resize;
 pub use iter::{CellIterator, Chunk, Direction, PageIterator, RowIterator};
 pub use ops::{Cell, IncreaseCapacity, Scroll, Scrollbar};
 pub use pin::{CellSubset, Pin};
-pub use resize::{BlankExtent, Resize, ResizeBlank, ResizeCursor, SplitError};
+pub(crate) use resize::{BlankExtent, ResizeBlank};
+pub use resize::{Resize, ResizeCursor, SplitError};
 
 /// The number of nodes/pages to preheat pools with. Port of `page_preheat = 4`.
 const PAGE_PREHEAT: usize = 4;
@@ -353,6 +354,10 @@ pub struct PageList {
     pub(crate) viewport: Viewport,
     pub(crate) viewport_pin: *mut Pin,
     viewport_pin_row_offset: Option<usize>,
+    /// Whether an operation is part way through a change that breaks the
+    /// integrity rules. Port of `pause_integrity_checks`.
+    #[cfg(feature = "slow_runtime_safety")]
+    integrity_checks_paused: bool,
 
     pub(crate) cols: CellCountInt,
     pub(crate) rows: CellCountInt,
@@ -404,6 +409,8 @@ impl PageList {
             viewport: Viewport::Active,
             viewport_pin,
             viewport_pin_row_offset: None,
+            #[cfg(feature = "slow_runtime_safety")]
+            integrity_checks_paused: false,
             cols,
             rows,
         };
@@ -449,6 +456,9 @@ impl PageList {
     pub(crate) fn assert_integrity(&self) {
         #[cfg(feature = "slow_runtime_safety")]
         {
+            if self.integrity_checks_paused {
+                return;
+            }
             if let Err(e) = self.verify_integrity() {
                 panic!("PageList integrity check failed: {e:?}");
             }
@@ -612,6 +622,7 @@ impl PageList {
     ///
     /// # Safety
     /// `node` must be a live node in this list.
+    #[cfg(test)]
     #[allow(clippy::mut_from_ref)]
     pub(crate) unsafe fn node_data_mut(&self, node: *mut Node) -> &mut Page {
         unsafe { &mut (*node).data }

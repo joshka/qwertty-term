@@ -381,7 +381,7 @@ impl Terminal {
                 };
                 // SAFETY: cursor row live; base_cell is the current cell.
                 unsafe {
-                    (*self.screen().cursor.page_row).set_dirty(true);
+                    (*self.screen().cursor.page_row).mark_written();
                     if style_id != DEFAULT_ID {
                         (*self.screen().cursor.page_row).set_styled(true);
                     }
@@ -419,13 +419,30 @@ impl Terminal {
                 // scalar loop then pinpoints the boundary within the last pair.
                 // SAFETY: cells `[k, cell_count)` from `base_cell` are within the
                 // current row.
-                let mut simple = k + unsafe {
-                    simple_cell_prefix(
-                        base_cell.add(k),
-                        cell_count - k,
-                        Cell::SIMPLE_MASK,
-                        check_expected,
-                    )
+                // A blank row holds only zero cells, so each one is simple once it
+                // has a reference to our style.
+                let mut simple = if k == 0 && unsafe { (*self.screen().cursor.page_row).blank() } {
+                    if style_id != DEFAULT_ID {
+                        // SAFETY: mem is the owning page's base; style_id is the
+                        // cursor's live style.
+                        unsafe {
+                            (*page).styles().use_multiple(
+                                mem,
+                                style_id,
+                                SetId::from_usize(cell_count),
+                            );
+                        }
+                    }
+                    cell_count
+                } else {
+                    k + unsafe {
+                        simple_cell_prefix(
+                            base_cell.add(k),
+                            cell_count - k,
+                            Cell::SIMPLE_MASK,
+                            check_expected,
+                        )
+                    }
                 };
                 while simple < cell_count {
                     let bits = unsafe { (*base_cell.add(simple)).cval() };
@@ -589,7 +606,7 @@ impl Terminal {
                 debug_assert_eq!(k % cells_per_cp, 0);
                 // SAFETY: cursor row live.
                 unsafe {
-                    (*self.screen().cursor.page_row).set_dirty(true);
+                    (*self.screen().cursor.page_row).mark_written();
                     if style_id != DEFAULT_ID {
                         (*self.screen().cursor.page_row).set_styled(true);
                     }

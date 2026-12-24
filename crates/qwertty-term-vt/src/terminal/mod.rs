@@ -31,6 +31,7 @@ pub use crate::screen::ProtectedMode;
 use crate::charsets::{self, ActiveSlot, Charset, Slots};
 use crate::color::{DynamicPalette, DynamicRgb};
 use crate::csi::TabClear;
+use crate::kitty::storage::{ScrollMargins, ScrollOp};
 use crate::modes::{Mode, ModeState};
 use crate::page::SemanticPrompt as RowSemanticPrompt;
 use crate::page::size::CellCountInt;
@@ -956,6 +957,9 @@ impl Terminal {
         let x = self.screen().cursor.x;
         // Inside the region and on the bottom-most line: scroll up.
         if y == bottom && x >= self.scrolling_region.left && x <= self.scrolling_region.right {
+            // Scrolling moves the rows that placements are pinned to.
+            self.screen_mut().kitty_images.mark_dirty();
+
             // If the scrolling region is at the top, we create scrollback — but
             // only if the screen retains scrollback. If it doesn't (the alt
             // screen, or any no-scrollback screen), creating scrollback is pure
@@ -971,8 +975,11 @@ impl Terminal {
                 && self.scrolling_region.right == self.cols - 1
                 && (!self.screen().no_scrollback || self.scrolling_region.bottom == 0)
             {
-                // Port of the scrollback-creating scroll.
-                self.screen_mut().cursor_scroll_above();
+                if self.screen().kitty_images.placements.is_empty() {
+                    self.screen_mut().cursor_scroll_above();
+                } else {
+                    self.index_scroll_with_images(ScrollOp::WindowShift);
+                }
                 apply_semantic(self);
                 return;
             }
@@ -992,8 +999,12 @@ impl Terminal {
             // routing (77190bd02), which replaced the erase_row_bounded +
             // Point->Pin resolution + cursor re-resolution + manual_style_update
             // the old path paid.
-            let limit = (bottom - self.scrolling_region.top) as usize;
-            self.screen_mut().cursor_scroll_region_up(limit);
+            if self.screen().kitty_images.placements.is_empty() {
+                let limit = (bottom - self.scrolling_region.top) as usize;
+                self.screen_mut().cursor_scroll_region_up(limit);
+            } else {
+                self.index_scroll_with_images(ScrollOp::InPlace);
+            }
             apply_semantic(self);
             return;
         }
@@ -1003,6 +1014,38 @@ impl Terminal {
             self.screen_mut().cursor_down(1);
         }
         apply_semantic(self);
+    }
+
+    /// The scroll in `index` when there are image placements to adjust, kept out
+    /// of line so that the usual path pays only for the check. Port of
+    /// `indexScrollWithImages`.
+    #[cold]
+    #[inline(never)]
+    fn index_scroll_with_images(&mut self, op: ScrollOp) {
+        let state = ScrollMargins::begin(self, -1, op);
+        match op {
+            ScrollOp::WindowShift => self.screen_mut().cursor_scroll_above(),
+            ScrollOp::InPlace => {
+                let limit = (self.scrolling_region.bottom - self.scrolling_region.top) as usize;
+                self.screen_mut().cursor_scroll_region_up(limit);
+            }
+        }
+        if let Some(state) = state {
+            state.end(self);
+        }
+    }
+
+    /// Begin adjusting image placements for a scroll of the region by `count`
+    /// rows, up if `up`. `begin` does nothing without placements or margins.
+    fn scroll_images_begin(
+        &mut self,
+        count: usize,
+        up: bool,
+        op: ScrollOp,
+    ) -> Option<ScrollMargins> {
+        let height = (self.scrolling_region.bottom - self.scrolling_region.top) as usize + 1;
+        let delta = count.min(height) as isize;
+        ScrollMargins::begin(self, if up { -delta } else { delta }, op)
     }
 
     /// RI: move to the previous line, possibly scrolling down. Port of
@@ -1161,12 +1204,18 @@ impl Terminal {
         let old_y = self.screen().cursor.y;
         let old_wrap = self.screen().cursor.pending_wrap;
 
+        // This wraps SD and RI but not IL, which leaves images alone.
+        let images = self.scroll_images_begin(count, false, ScrollOp::InPlace);
+
         // Move to the top of the scroll region, then insert lines.
         let left = self.scrolling_region.left;
         let top = self.scrolling_region.top;
         self.screen_mut().cursor_absolute(left, top);
         self.insert_lines(count);
 
+        if let Some(images) = images {
+            images.end(self);
+        }
         self.screen_mut().cursor_absolute(old_x, old_y);
         self.screen_mut().cursor.pending_wrap = old_wrap;
     }
@@ -1186,17 +1235,30 @@ impl Terminal {
         // cursor_scroll_above's cursor_down_scroll fast path already scrolls
         // without creating scrollback. Port of upstream scrollUp's no_scrollback
         // gate (77190bd02, change 1).
-        if self.scrolling_region.top == 0
+        let creates_scrollback = self.scrolling_region.top == 0
             && self.scrolling_region.left == 0
             && self.scrolling_region.right == self.cols - 1
-            && (!self.screen().no_scrollback || self.scrolling_region.bottom == self.rows - 1)
-        {
+            && (!self.screen().no_scrollback || self.scrolling_region.bottom == self.rows - 1);
+
+        // This wraps SU and IND but not DL, which leaves images alone.
+        let op = if creates_scrollback {
+            ScrollOp::WindowShift
+        } else {
+            ScrollOp::InPlace
+        };
+        let images = self.scroll_images_begin(count, true, op);
+
+        if creates_scrollback {
+            self.screen_mut().kitty_images.mark_dirty();
             let region_height = self.scrolling_region.bottom + 1;
             let adjusted_count = count.min(region_height as usize);
             let bottom = self.scrolling_region.bottom;
             self.screen_mut().cursor_absolute(0, bottom);
             for _ in 0..adjusted_count {
                 self.screen_mut().cursor_scroll_above();
+            }
+            if let Some(images) = images {
+                images.end(self);
             }
             self.screen_mut().cursor_absolute(old_x, old_y);
             self.screen_mut().cursor.pending_wrap = old_wrap;
@@ -1209,6 +1271,9 @@ impl Terminal {
         self.screen_mut().cursor_absolute(left, top);
         self.delete_lines(count);
 
+        if let Some(images) = images {
+            images.end(self);
+        }
         self.screen_mut().cursor_absolute(old_x, old_y);
         self.screen_mut().cursor.pending_wrap = old_wrap;
     }
@@ -1240,9 +1305,14 @@ impl Terminal {
         unsafe {
             let base = (*row).cells().ptr((*page).mem());
 
-            // If the region includes the rightmost column, or either of the 2
-            // leftmost columns, turn any spacer head into a normal empty cell.
-            if region.right == cols - 1 || region.left < 2 {
+            // With left or right margins, rows are only partly moved. If the
+            // region includes the rightmost column, or either of the 2 leftmost
+            // columns, a spacer head no longer belongs to the wide character
+            // that wrapped, so it becomes a normal empty cell. A full-width
+            // shift moves whole rows, so spacer heads stay with their wide
+            // characters and `row_clear_wrap` handles the broken wraps.
+            let left_right = region.left > 0 || region.right < cols - 1;
+            if left_right && (region.right == cols - 1 || region.left < 2) {
                 let end_cell = base.add((*page).size.cols as usize - 1);
                 if (*end_cell).wide() == Wide::SpacerHead {
                     (*end_cell).set_wide(Wide::Narrow);
@@ -1276,6 +1346,24 @@ impl Terminal {
         }
     }
 
+    /// Moving full-width rows remaps the row coordinates that others cached for
+    /// these pages. Port of `invalidateFullWidthRowRange`.
+    fn invalidate_full_width_rows(
+        &mut self,
+        first: *mut crate::pagelist::Node,
+        last: *mut crate::pagelist::Node,
+    ) {
+        let mut node = first;
+        loop {
+            self.screen_mut().pages.invalidate_node_layout(node);
+            if node == last {
+                break;
+            }
+            // SAFETY: `last` is at or after `first` in the live list.
+            node = unsafe { (*node).next };
+        }
+    }
+
     /// IL: insert `count` blank lines at the cursor row, shifting the region
     /// below down. Port of `insertLines`.
     pub fn insert_lines(&mut self, count: usize) {
@@ -1292,6 +1380,9 @@ impl Terminal {
             return;
         }
 
+        // Moving rows moves the placements pinned to them.
+        self.screen_mut().kitty_images.mark_dirty();
+
         let start_y = self.screen().cursor.y;
         let left_right = region.left > 0 || region.right < self.cols - 1;
         let rem = (region.bottom - self.screen().cursor.y + 1) as usize;
@@ -1301,6 +1392,12 @@ impl Terminal {
         // SAFETY: cursor pin live; down(rem-1) valid within the region.
         let start_pin = unsafe { (*self.screen().cursor.page_pin).down(rem - 1).unwrap() };
         let cur_p = self.screen_mut().pages.track_pin(start_pin);
+
+        if !left_right {
+            // SAFETY: the cursor pin is live, and the region follows it.
+            let first = unsafe { (*self.screen().cursor.page_pin).node };
+            self.invalidate_full_width_rows(first, start_pin.node);
+        }
 
         let mut y = rem;
         // Traverse from the bottom up.
@@ -1324,6 +1421,14 @@ impl Terminal {
                         region.left as usize,
                         region.right as usize + 1,
                     );
+
+                    // A full-width clear leaves a fresh blank row, so nothing
+                    // (wrap state, semantic prompt) may be retained from the
+                    // row whose storage it recycles. With margins the row keeps
+                    // its content outside them, and so its metadata.
+                    if !left_right {
+                        (*cur_row).reset();
+                    }
                 }
             }
 
@@ -1342,6 +1447,33 @@ impl Terminal {
         }
 
         self.screen_mut().pages.untrack_pin(cur_p);
+
+        // Rows that moved together keep their soft wraps. A wrap can only break
+        // where the neighbor of a row changed.
+        if !left_right {
+            // SAFETY: the cursor pin is live and every row down to `rem - 1` is
+            // inside the active area.
+            unsafe {
+                let top = *self.screen().cursor.page_pin;
+
+                // The row above the cursor is now followed by a blank row.
+                if let Some(p) = top.up(1) {
+                    row_clear_wrap(p);
+                }
+
+                // The first moved row now follows a blank row.
+                if adjusted_count < rem {
+                    row_clear_wrap_continuation(top.down(adjusted_count).unwrap());
+                }
+
+                // The rows that followed the new bottom row were pushed out of
+                // the region, and the row below lost the row it followed.
+                row_clear_wrap(top.down(rem - 1).unwrap());
+                if let Some(p) = top.down(rem) {
+                    row_clear_wrap_continuation(p);
+                }
+            }
+        }
 
         // Return the cursor to the left margin on the starting row.
         let left = region.left;
@@ -1365,6 +1497,9 @@ impl Terminal {
             return;
         }
 
+        // Moving rows moves the placements pinned to them.
+        self.screen_mut().kitty_images.mark_dirty();
+
         let start_y = self.screen().cursor.y;
         let left_right = region.left > 0 || region.right < self.cols - 1;
         let rem = (region.bottom - self.screen().cursor.y + 1) as usize;
@@ -1373,6 +1508,12 @@ impl Terminal {
         // SAFETY: cursor pin live.
         let start_pin = unsafe { *self.screen().cursor.page_pin };
         let cur_p = self.screen_mut().pages.track_pin(start_pin);
+
+        if !left_right {
+            // SAFETY: the pin is live, and the region follows it.
+            let last = unsafe { start_pin.down(rem - 1).unwrap().node };
+            self.invalidate_full_width_rows(start_pin.node, last);
+        }
 
         let mut y = 0usize;
         // Traverse from the top down.
@@ -1395,6 +1536,14 @@ impl Terminal {
                         region.left as usize,
                         region.right as usize + 1,
                     );
+
+                    // A full-width clear leaves a fresh blank row, so nothing
+                    // (wrap state, semantic prompt) may be retained from the
+                    // row whose storage it recycles. With margins the row keeps
+                    // its content outside them, and so its metadata.
+                    if !left_right {
+                        (*cur_row).reset();
+                    }
                 }
             }
 
@@ -1412,6 +1561,32 @@ impl Terminal {
         }
 
         self.screen_mut().pages.untrack_pin(cur_p);
+
+        // As in `insert_lines`, a wrap only breaks where a neighbor changed.
+        if !left_right {
+            // SAFETY: the cursor pin is live and every row down to `rem - 1` is
+            // inside the active area.
+            unsafe {
+                let top = *self.screen().cursor.page_pin;
+
+                // The row above the cursor and the row now at the cursor were
+                // not adjacent before.
+                if let Some(p) = top.up(1) {
+                    row_clear_wrap(p);
+                }
+                row_clear_wrap_continuation(top);
+
+                // The last moved row is now followed by a blank row.
+                if adjusted_count < rem {
+                    row_clear_wrap(top.down(rem - adjusted_count - 1).unwrap());
+                }
+
+                // The row below the region now follows a blank row.
+                if let Some(p) = top.down(rem) {
+                    row_clear_wrap_continuation(p);
+                }
+            }
+        }
 
         let left = region.left;
         self.screen_mut().cursor_absolute(left, start_y);
@@ -1439,22 +1614,16 @@ impl Terminal {
             self.row_will_be_shifted(cur_page, cur_row);
             self.row_will_be_shifted(off_page, off_row);
 
-            // Full-width region: unset wrap flags on both rows.
-            if !left_right {
-                (*off_row).set_wrap(false);
-                (*cur_row).set_wrap(false);
-                (*off_row).set_wrap_continuation(false);
-                (*cur_row).set_wrap_continuation(false);
-            }
-
             // src = off, dst = cur.
             if off_node != cur_node {
-                // Cross-page: clone the (partial) row.
-                // NB: our clone_partial_row_from grows capacity internally on
-                // error paths where needed; port keeps it simple here.
-                let _ = (*cur_page).clone_partial_row_from(
+                // Cross-page: clone the (partial) row. This may replace or
+                // split the destination node. The caller only reaches rows
+                // through tracked pins afterwards, so the result is not needed.
+                let y = (*cur_p).y as usize;
+                self.screen_mut().clone_partial_row_grow_capacity(
+                    cur_node,
+                    y,
                     off_page,
-                    cur_row,
                     off_row,
                     region.left as usize,
                     region.right as usize + 1,
@@ -1473,7 +1642,6 @@ impl Terminal {
                     (region.right - region.left) as usize + 1,
                 );
             }
-            let _ = cur_p;
         }
     }
 
@@ -1743,7 +1911,13 @@ impl Terminal {
                 }
                 (0, x as usize + 1)
             }
-            EraseLine::Complete => (0, self.cols as usize),
+            EraseLine::Complete => {
+                // Xterm preserves the wrap for EL2, but it also doesn't reflow
+                // rows when resizing. Since we do, the erased row must no longer
+                // continue onto the next row.
+                self.screen_mut().cursor_reset_wrap();
+                (0, self.cols as usize)
+            }
             EraseLine::RightUnlessPendingWrap | EraseLine::Other(_) => {
                 // Not reachable from the CSI dispatch (a stream concern); match
                 // upstream's "unimplemented erase line mode" no-op.
@@ -1769,6 +1943,54 @@ impl Terminal {
         }
     }
 
+    /// Clear the image placements that are visible after an erase, and keep those
+    /// that are wholly in scrollback.
+    fn clear_visible_images(&mut self) {
+        let geo = crate::kitty::TerminalGeometry::new(
+            self.cols,
+            self.rows,
+            self.width_px,
+            self.height_px,
+        );
+        let screen = self.screen_mut();
+        screen.kitty_images.clear_screen(&mut screen.pages, &geo);
+    }
+
+    /// Whether the last row of the active area that isn't blank belongs to a
+    /// prompt. Port of the `at_prompt` block in `eraseDisplay`.
+    fn last_text_row_is_prompt(&self) -> bool {
+        use crate::point::Point;
+        let mut it = self.screen().pages.row_iterator(
+            crate::pagelist::Direction::LeftUp,
+            Point::active(0, 0),
+            None,
+        );
+        // SAFETY: the iterator yields live pins, and `cols` cells are readable
+        // from the start of each row.
+        unsafe {
+            while let Some(p) = it.next() {
+                let (row, _) = p.row_and_cell();
+                if (*row).semantic_prompt() != RowSemanticPrompt::None {
+                    return true;
+                }
+                if (*row).blank() {
+                    continue;
+                }
+                let page = p.page();
+                let cells = std::slice::from_raw_parts(
+                    (*page).get_cells(row) as *const Cell,
+                    (*page).size.cols as usize,
+                );
+                // Blank rows below the prompt say nothing. Text without a mark
+                // is command output.
+                if Cell::has_text_any(cells) {
+                    return false;
+                }
+            }
+        }
+        false
+    }
+
     /// ED: erase the display. Port of `eraseDisplay`.
     pub fn erase_display(&mut self, mode: crate::csi::EraseDisplay, protected_req: bool) {
         use crate::csi::{EraseDisplay, EraseLine};
@@ -1780,37 +2002,30 @@ impl Terminal {
             EraseDisplay::ScrollComplete => {
                 self.screen_mut().scroll_clear();
                 self.screen_mut().cursor.pending_wrap = false;
+                self.clear_visible_images();
             }
             EraseDisplay::Complete => {
-                // On the primary screen, if the last non-empty row is a prompt,
-                // do a scroll_clear first (^L-at-prompt heuristic, see #905).
-                if self.screens.active_key() == ScreenKey::Primary {
-                    // Walk the active area from the bottom up; the first row we
-                    // hit decides: a prompt row means we're at a prompt (Zig's
-                    // `while ... else` where both arms break on the first row).
-                    // SAFETY: pins live.
-                    let at_prompt = unsafe {
-                        let mut it = self.screen().pages.row_iterator(
-                            crate::pagelist::Direction::LeftUp,
-                            Point::active(0, 0),
-                            None,
-                        );
-                        match it.next() {
-                            Some(p) => matches!(
-                                (*p.row_and_cell().0).semantic_prompt(),
-                                RowSemanticPrompt::Prompt | RowSemanticPrompt::PromptContinuation
-                            ),
-                            None => false,
-                        }
-                    };
-                    if at_prompt {
-                        self.screen_mut().scroll_clear();
-                    }
+                // Scroll first if the last non-blank row is a prompt and no
+                // command is running, so Ctrl+L keeps the output above the
+                // prompt in scrollback (see upstream #905). While a command
+                // runs, the erase comes from the command itself.
+                //
+                // `seen` matters for speed: without it every erase would read
+                // the blank rows at the bottom of a screen that can't have a
+                // prompt.
+                let screen = self.screen();
+                if self.screens.active_key() == ScreenKey::Primary
+                    && screen.semantic_prompt.seen
+                    && screen.cursor.semantic_content != crate::page::SemanticContent::Output
+                    && self.last_text_row_is_prompt()
+                {
+                    self.screen_mut().scroll_clear();
                 }
 
                 self.screen_mut()
                     .clear_rows(Point::active(0, 0), None, protected);
                 self.screen_mut().cursor.pending_wrap = false;
+                self.clear_visible_images();
                 self.flags.dirty.clear = true;
             }
             EraseDisplay::Below => {
@@ -1886,6 +2101,7 @@ impl Terminal {
                 let row = self.screen().cursor.page_row;
                 let cols = (*page).size.cols as usize;
                 let base = (*row).cells().ptr((*page).mem());
+                (*row).mark_written();
                 let mut cell = PCell::default();
                 cell.set_content_tag(ContentTag::Codepoint);
                 cell.set_codepoint('E' as u32);
@@ -1991,6 +2207,28 @@ impl Terminal {
         }
     }
 
+    /// Change how many bytes of scrollback the primary screen may keep. `None`
+    /// removes the limit. Zero disables scrollback and erases what is there. The
+    /// alternate screen never has scrollback. Port of `setScrollbackMaxBytes`.
+    pub fn set_scrollback_max_bytes(&mut self, max: Option<usize>) {
+        let primary = self.screens.primary_mut();
+        primary.pages.set_max_bytes(max);
+        primary.no_scrollback = max == Some(0);
+        // Dropping history drops the placements attached to it.
+        primary.kitty_images.mark_dirty();
+        if primary.no_scrollback {
+            primary.erase_history(None);
+        }
+    }
+
+    /// Change how many lines of scrollback the primary screen may keep. `None`
+    /// removes the limit. Port of `setScrollbackMaxLines`.
+    pub fn set_scrollback_max_lines(&mut self, max: Option<usize>) {
+        let primary = self.screens.primary_mut();
+        primary.pages.set_max_lines(max);
+        primary.kitty_images.mark_dirty();
+    }
+
     /// Set the total kitty-graphics image storage byte limit across all
     /// screens (config `image-storage-limit`), evicting oldest images as
     /// needed; `limit == 0` disables kitty graphics and clears stored images.
@@ -2035,6 +2273,12 @@ impl Terminal {
         // End hyperlink state on the current (old) screen.
         self.screen_mut().end_hyperlink();
         let old_charset = self.screen().charset;
+        let old_dirty = self.screen().kitty_images.dirty;
+        let created = self.screens.get(key).is_none();
+        let images = self
+            .screens
+            .get(ScreenKey::Primary)
+            .map(|primary| Screen::inherit_image_settings(&primary.kitty_images));
 
         // Ensure the target screen exists. Build the init options from the
         // CURRENT terminal dimensions so a lazily-created alternate screen
@@ -2043,9 +2287,14 @@ impl Terminal {
         let opts = self.screen_opts(key);
         let new = self.screens.get_init(key, opts);
         debug_assert_eq!(new.cursor.hyperlink_id, 0);
+        if created && let Some(images) = images {
+            new.kitty_images = images;
+        }
         new.charset = old_charset;
         new.clear_selection();
-        new.kitty_images_dirty = true;
+        // Each screen has its own counter, and a consumer that last read the old
+        // screen compares its value with this one, so move past both.
+        new.kitty_images.dirty = new.kitty_images.dirty.max(old_dirty).wrapping_add(1);
 
         self.flags.dirty.clear = true;
         self.screens.switch_to(key);
@@ -2124,7 +2373,6 @@ impl Terminal {
         self.pwd.clear();
         self.title.clear();
         self.status_display = StatusDisplay::Main;
-        self.mouse_shape = MouseShape::Text;
         self.scrolling_region = ScrollingRegion {
             top: 0,
             bottom: self.rows - 1,
@@ -2304,6 +2552,7 @@ impl Terminal {
         }
 
         let redraw = self.flags.shell_redraws_prompt;
+        let pull_scrollback = self.flags.resize_pull_scrollback;
         let reflow = self.modes.get(Mode::Wraparound);
 
         // Resize primary screen, which supports reflow. The primary screen is
@@ -2317,6 +2566,7 @@ impl Terminal {
                 rows,
                 reflow,
                 prompt_redraw: redraw,
+                pull_scrollback,
             });
 
         // Alternate screen, if it exists, doesn't reflow.
@@ -2329,6 +2579,7 @@ impl Terminal {
                     rows,
                     reflow: false,
                     prompt_redraw: Redraw::False,
+                    pull_scrollback,
                 });
         }
 
@@ -2645,3 +2896,5 @@ unsafe fn row_clear_wrap_continuation(pin: Pin) {
 mod tests;
 #[cfg(test)]
 mod tests_1_1;
+#[cfg(test)]
+mod tests_1_1_rows;

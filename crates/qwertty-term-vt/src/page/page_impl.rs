@@ -216,13 +216,11 @@ impl Row {
     pub fn dirty(self) -> bool {
         self.flag(Self::DIRTY)
     }
+    /// Set only the dirty flag. Code that writes to the cells calls
+    /// [`Row::mark_written`] instead, because the row is then no longer blank.
     #[inline]
     pub fn set_dirty(&mut self, v: bool) {
-        if v {
-            self.mark_written();
-        } else {
-            self.0 &= !Self::DIRTY;
-        }
+        self.set_flag(Self::DIRTY, v);
     }
 
     /// A conservative hint that all cells are zero and the row owns no resources.

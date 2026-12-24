@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
 
@@ -39,13 +40,16 @@ impl RustTerminal {
     /// for the harness's zero-scrollback comparisons).
     pub fn with_scrollback(cols: u16, rows: u16, max_scrollback: usize) -> Self {
         assert!(cols > 0 && rows > 0, "grid dimensions must be non-zero");
-        let terminal = Terminal::new(Options {
+        let mut terminal = Terminal::new(Options {
             cols,
             rows,
             max_scrollback,
             colors: Default::default(),
             ..Options::default()
         });
+        // The C constructor turns this off, because an embedder may not have
+        // Ghostty's shell integration. A reset turns it on in both.
+        terminal.flags.shell_redraws_prompt = Redraw::False;
         Self {
             stream: Stream::new(TerminalHandler::new(terminal)),
         }

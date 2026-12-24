@@ -10,7 +10,7 @@ use crate::point::Point;
 use crate::sgr::Attribute;
 use crate::stream::{CursorStyle as StreamCursorStyle, Stream, TerminalHandler};
 
-fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
+pub(super) fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
     Terminal::new(Options {
         cols,
         rows,
@@ -49,19 +49,19 @@ fn resize_px(cols: CellCountInt, rows: CellCountInt, width: u32, height: u32) ->
 }
 
 /// Feed VT bytes to the terminal, as `t.vtStream().nextSlice(...)` does.
-fn vt_write(t: &mut Terminal, bytes: &str) {
+pub(super) fn vt_write(t: &mut Terminal, bytes: &str) {
     let mut stream = Stream::new(TerminalHandler::new(std::mem::replace(t, term(1, 1))));
     stream.feed(bytes.as_bytes());
     *t = std::mem::replace(&mut stream.handler.terminal, term(1, 1));
 }
 
 /// A copy of the cell and row at a point.
-struct At {
-    cell: Cell,
-    row: Row,
+pub(super) struct At {
+    pub(super) cell: Cell,
+    pub(super) row: Row,
 }
 
-fn at(t: &Terminal, pt: Point) -> At {
+pub(super) fn at(t: &Terminal, pt: Point) -> At {
     let found = t.screen().pages.get_cell(pt).unwrap();
     // SAFETY: `get_cell` returns live pointers and nothing has run since.
     unsafe {

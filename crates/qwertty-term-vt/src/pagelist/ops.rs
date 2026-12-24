@@ -640,7 +640,7 @@ impl PageList {
             Direction::LeftUp
         };
         let mut prompt_pin: Option<Pin> = None;
-        let mut it = PromptIterator::new(start_pin, dir);
+        let mut it = PromptIterator::new(start_pin, dir, None);
         while let Some(next) = unsafe { it.next() } {
             prompt_pin = Some(next);
             delta_rem -= 1;
@@ -806,14 +806,8 @@ impl PageList {
         // ops aren't the fast path, so clarity wins.
 
         // Bound the zone: from `at` to just before the next prompt, else end of screen.
-        //
-        // NOTE: the ported `PromptIterator` (see below in this file) is the simplified variant
-        // used by `scrollPrompt` — it yields only rows whose semantic_prompt == Prompt (skipping
-        // continuations) and takes no limit. `highlightSemanticContent` only needs `next()`
-        // twice with a null limit (self, then the next distinct prompt), so it is behaviorally
-        // equivalent to Zig's `nextRightDown(.right_down, null)` here.
         let end: Pin = {
-            let mut it = PromptIterator::new(at, Direction::RightDown);
+            let mut it = PromptIterator::new(at, Direction::RightDown, None);
             // Safety assertion: our starting point is a prompt row, so the first returned
             // prompt is ourselves.
             let first = unsafe { it.next() };
@@ -930,49 +924,194 @@ impl PageList {
     }
 }
 
-/// Iterates prompt rows. Port of `PromptIterator`.
+/// Iterates the first row of each prompt. Port of `PromptIterator`.
 ///
-/// This is the simplified variant used by `scrollPrompt`/`highlightSemanticContent`/
-/// `selectOutput`: it yields only rows whose `semantic_prompt == Prompt` (skipping
-/// continuations) and takes no limit.
+/// A continuation row with no prompt before it counts as the start of a prompt,
+/// because the scrollback limit can remove the real start.
 pub(crate) struct PromptIterator {
+    /// Where to look next.
     current: Option<Pin>,
+    /// The last row to look at.
+    limit: Option<Pin>,
     direction: Direction,
 }
 
 impl PromptIterator {
-    pub(crate) fn new(start: Pin, direction: Direction) -> Self {
+    pub(crate) fn new(start: Pin, direction: Direction, limit: Option<Pin>) -> Self {
         PromptIterator {
             current: Some(start),
+            limit,
             direction,
         }
+    }
+
+    fn at_limit(&self, p: Pin) -> bool {
+        self.limit.is_some_and(|limit| limit.eql(p))
     }
 
     /// # Safety
     /// Node chain live.
     pub(crate) unsafe fn next(&mut self) -> Option<Pin> {
         unsafe {
-            loop {
-                let mut p = self.current?;
-                let sp = (*p.row_and_cell().0).semantic_prompt();
-                let is_prompt = matches!(
-                    sp,
-                    crate::page::SemanticPrompt::Prompt
-                        | crate::page::SemanticPrompt::PromptContinuation
-                );
-                // Advance current for next call.
-                let next = match self.direction {
-                    Direction::RightDown => p.down(1),
-                    Direction::LeftUp => p.up(1),
-                };
-                self.current = next;
-                if is_prompt && sp == crate::page::SemanticPrompt::Prompt {
-                    p.x = 0;
-                    return Some(p);
-                }
-                self.current?;
+            match self.direction {
+                Direction::LeftUp => self.next_left_up(),
+                Direction::RightDown => self.next_right_down(),
             }
         }
+    }
+
+    /// Port of `nextRightDown`.
+    unsafe fn next_right_down(&mut self) -> Option<Pin> {
+        use crate::page::SemanticPrompt::{None as NotPrompt, PromptContinuation};
+        let mut current = self.current.take();
+        while let Some(p) = current {
+            // SAFETY: live per the caller, as are the pins derived from `p`.
+            unsafe {
+                if (*p.row_and_cell().0).semantic_prompt() != NotPrompt {
+                    if self.at_limit(p) {
+                        return Some(p.left(p.x as usize));
+                    }
+                    // Skip the continuation rows of this prompt.
+                    let mut end = p;
+                    while let Some(next) = end.down(1) {
+                        if (*next.row_and_cell().0).semantic_prompt() != PromptContinuation {
+                            self.current = Some(next);
+                            break;
+                        }
+                        if self.at_limit(next) {
+                            break;
+                        }
+                        end = next;
+                    }
+                    return Some(p.left(p.x as usize));
+                }
+                if self.at_limit(p) {
+                    break;
+                }
+                current = p.down(1);
+            }
+        }
+        None
+    }
+
+    /// Port of `nextLeftUp`.
+    unsafe fn next_left_up(&mut self) -> Option<Pin> {
+        use crate::page::SemanticPrompt::{None as NotPrompt, Prompt, PromptContinuation};
+        let mut current = self.current.take();
+        while let Some(p) = current {
+            // SAFETY: live per the caller, as are the pins derived from `p`.
+            unsafe {
+                let at_limit = self.at_limit(p);
+                match (*p.row_and_cell().0).semantic_prompt() {
+                    NotPrompt if at_limit => break,
+                    NotPrompt => {}
+                    Prompt => {
+                        self.current = if at_limit { None } else { p.up(1) };
+                        return Some(p.left(p.x as usize));
+                    }
+                    PromptContinuation => {
+                        // Look for the start of the prompt, or a row that isn't
+                        // part of one.
+                        let mut end = p;
+                        while !at_limit && let Some(prior) = end.up(1) {
+                            if self.at_limit(prior) {
+                                break;
+                            }
+                            match (*prior.row_and_cell().0).semantic_prompt() {
+                                NotPrompt => {
+                                    self.current = Some(prior);
+                                    return Some(end.left(end.x as usize));
+                                }
+                                Prompt => {
+                                    self.current = prior.up(1);
+                                    return Some(prior.left(prior.x as usize));
+                                }
+                                PromptContinuation => end = prior,
+                            }
+                        }
+                        // No rows are left, probably because the scrollback was
+                        // trimmed.
+                        return Some(p.left(p.x as usize));
+                    }
+                }
+                current = p.up(1);
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod prompt_iterator_tests {
+    use super::*;
+    use crate::page::SemanticPrompt::{Prompt, PromptContinuation};
+
+    /// The screen rows that iterating from `start` to `limit` returns.
+    fn rows(
+        marks: &[(usize, crate::page::SemanticPrompt)],
+        direction: Direction,
+        start: u32,
+        limit: u32,
+    ) -> Vec<u32> {
+        let list = PageList::init(2, 20, Some(0));
+        let pin = |y| list.pin(Point::screen(0, y)).unwrap();
+        // SAFETY: the pins are live for as long as the list.
+        unsafe {
+            for &(y, mark) in marks {
+                (*pin(y as u32).row_and_cell().0).set_semantic_prompt(mark);
+            }
+            let mut it = PromptIterator::new(pin(start), direction, Some(pin(limit)));
+            std::iter::from_fn(|| it.next())
+                .map(|p| list.point_from_pin(Tag::Screen, p).unwrap().coord.y)
+                .collect()
+        }
+    }
+
+    // The last row is a continuation with rows that aren't prompts before it.
+    const MARKS: [(usize, crate::page::SemanticPrompt); 5] = [
+        (3, Prompt),
+        (6, Prompt),
+        (7, PromptContinuation),
+        (8, PromptContinuation),
+        (12, PromptContinuation),
+    ];
+
+    // Port of "PageList promptIterator left_up" and "right_down".
+    #[test]
+    fn both_directions() {
+        assert_eq!(rows(&MARKS, Direction::LeftUp, 19, 0), [12, 6, 3]);
+        assert_eq!(rows(&MARKS, Direction::RightDown, 0, 19), [3, 6, 12]);
+    }
+
+    // Port of "PageList promptIterator right_down continuation at start".
+    #[test]
+    fn right_down_continuation_at_start() {
+        let marks = [
+            (0, PromptContinuation),
+            (1, PromptContinuation),
+            (5, Prompt),
+        ];
+        assert_eq!(rows(&marks, Direction::RightDown, 0, 19), [0, 5]);
+    }
+
+    // Port of "PageList promptIterator right_down with prompt before continuation".
+    #[test]
+    fn right_down_from_a_continuation() {
+        let marks = [
+            (2, Prompt),
+            (3, PromptContinuation),
+            (4, PromptContinuation),
+        ];
+        assert_eq!(rows(&marks, Direction::RightDown, 3, 19), [3]);
+    }
+
+    // Port of "PageList promptIterator right_down limit inclusive" and
+    // "left_up limit inclusive".
+    #[test]
+    fn limit_is_inclusive() {
+        let marks = [(5, Prompt), (10, Prompt)];
+        assert_eq!(rows(&marks, Direction::RightDown, 0, 5), [5]);
+        assert_eq!(rows(&marks, Direction::LeftUp, 15, 10), [10]);
     }
 }
 

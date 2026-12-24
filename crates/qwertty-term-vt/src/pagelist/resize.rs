@@ -45,14 +45,16 @@ pub struct ResizeCursor {
 
 /// Portion of the old prompt to omit while reflowing.
 #[derive(Debug, Clone, Copy)]
-pub struct ResizeBlank {
-    pub start: Pin,
-    pub extent: BlankExtent,
+pub(crate) struct ResizeBlank {
+    /// The first row to blank. This has to be a pin that the list tracks, so
+    /// that it still points at that row if the row count changes first.
+    pub(crate) start: *const Pin,
+    pub(crate) extent: BlankExtent,
 }
 
 /// Whether prompt clearing stops at the end of the row or the active area.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlankExtent {
+pub(crate) enum BlankExtent {
     Line,
     ToBottom,
 }
@@ -64,7 +66,7 @@ impl PageList {
     }
 
     /// Resize with control over history pull-down and prompt redraw.
-    pub fn resize_with_options(
+    pub(crate) fn resize_with_options(
         &mut self,
         opts: Resize,
         pull_scrollback: bool,
@@ -190,40 +192,59 @@ impl PageList {
                     self.rows = rows;
                 }
                 Ordering::Greater => {
-                    if !pull_scrollback
-                        || opts.cursor.is_some_and(|cursor| cursor.y < self.rows - 1)
+                    // `rows` is set before growing, so that `grow` doesn't prune
+                    // pages that the active area needs. Until the last `grow`,
+                    // the list has fewer rows than that. The caller checks the
+                    // result.
+                    #[cfg(feature = "slow_runtime_safety")]
                     {
-                        let delta = rows - self.rows;
-                        self.rows = rows;
-                        for _ in 0..delta {
-                            self.grow();
-                        }
-                        return;
+                        self.integrity_checks_paused = true;
                     }
-                    self.rows = rows;
-                    let mut count = 0usize;
-                    let mut node = self.pages.first;
-                    let mut enough = false;
-                    while !node.is_null() {
-                        count += unsafe { (*node).data.size.rows } as usize;
-                        if count >= rows as usize {
-                            enough = true;
-                            break;
-                        }
-                        node = unsafe { (*node).next };
-                    }
-                    if !enough {
-                        for _ in count..rows as usize {
-                            self.grow();
-                        }
-                    }
-                    if self.viewport == Viewport::Pin
-                        && self.pin_is_active(unsafe { *self.viewport_pin })
+                    self.resize_more_rows(rows, opts.cursor, pull_scrollback);
+                    #[cfg(feature = "slow_runtime_safety")]
                     {
-                        self.viewport = Viewport::Active;
+                        self.integrity_checks_paused = false;
                     }
                 }
             }
+        }
+    }
+
+    /// Make the active area taller, pulling rows down from the scrollback if
+    /// that is wanted.
+    fn resize_more_rows(
+        &mut self,
+        rows: CellCountInt,
+        cursor: Option<ResizeCursor>,
+        pull_scrollback: bool,
+    ) {
+        if !pull_scrollback || cursor.is_some_and(|cursor| cursor.y < self.rows - 1) {
+            let delta = rows - self.rows;
+            self.rows = rows;
+            for _ in 0..delta {
+                self.grow();
+            }
+            return;
+        }
+        self.rows = rows;
+        let mut count = 0usize;
+        let mut node = self.pages.first;
+        let mut enough = false;
+        while !node.is_null() {
+            count += unsafe { (*node).data.size.rows } as usize;
+            if count >= rows as usize {
+                enough = true;
+                break;
+            }
+            node = unsafe { (*node).next };
+        }
+        if !enough {
+            for _ in count..rows as usize {
+                self.grow();
+            }
+        }
+        if self.viewport == Viewport::Pin && self.pin_is_active(unsafe { *self.viewport_pin }) {
+            self.viewport = Viewport::Active;
         }
     }
 
@@ -935,6 +956,8 @@ impl PageList {
             viewport: Viewport::Active,
             viewport_pin,
             viewport_pin_row_offset: None,
+            #[cfg(feature = "slow_runtime_safety")]
+            integrity_checks_paused: false,
             cols: self.cols,
             rows: self.rows,
         };
