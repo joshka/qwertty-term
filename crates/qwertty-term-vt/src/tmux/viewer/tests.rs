@@ -930,31 +930,177 @@ fn output_can_split_a_sequence() {
     }
 }
 
+/// The text of the copies among what programs asked, with their panes. Panics if there is a read.
+fn copies(v: &mut Viewer) -> Vec<(usize, String)> {
+    let requests = v.take_clipboard_requests().into_iter();
+    requests
+        .map(|(id, request)| match request {
+            ClipboardRequest::Read(_) => panic!("a read in pane {id}"),
+            ClipboardRequest::Write(write) => {
+                let data = write.contents()[0].data.to_vec();
+                (id, String::from_utf8(data).unwrap())
+            }
+        })
+        .collect()
+}
+
 #[test]
 fn programs_in_panes_can_copy() {
     let copy = |data: &str| output(0, &format!("\x1b]52;c;{data}\x07"));
-    let copied = |data: &str| Some((0, b'c', data.to_string()));
+    let copied = |text: &str| [(0, text.to_string())];
 
     // A new pane on its alternate screen handles its first output again once its state arrives.
     let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
     capture(&mut v, "", "", "");
     v.next(copy("b25l"));
-    assert_eq!(v.take_clipboard(), copied("b25l"));
+    assert_eq!(copies(&mut v), copied("one"));
     v.next(block_end(&format!(
         "%0;0;0;1;;;;1;0;0;0;1;0;0;0;0;0;0;0;0;;;0;43;{TABS}"
     )));
     assert!(v.pane(0).unwrap().state().unwrap().alternate_on);
     v.next(output(0, "more"));
-    assert_eq!(v.take_clipboard(), None, "copied twice");
+    assert_eq!(copies(&mut v), [], "copied twice");
 
     // The last one counts.
     v.next(copy("b25l"));
     v.next(copy("dHdv"));
-    assert_eq!(v.take_clipboard(), copied("dHdv"));
-    assert_eq!(v.take_clipboard(), None);
+    assert_eq!(copies(&mut v), copied("two"));
+    assert_eq!(copies(&mut v), []);
 }
 
-/// Port of "pane state ignores out of bounds scroll region".
+const READ: &str = "\x1b]52;c;?\x07";
+
+fn idle_viewer() -> Viewer {
+    let mut v = viewer_with_window(&checksummed("83x44,0,0,0"));
+    drain_to_idle(&mut v);
+    v
+}
+
+fn take_read(v: &mut Viewer) -> ReadRequest {
+    let mut requests = v.take_clipboard_requests();
+    assert_eq!(requests.len(), 1);
+    match requests.remove(0) {
+        (0, ClipboardRequest::Read(read)) => read,
+        _ => panic!("no read in pane 0"),
+    }
+}
+
+#[test]
+fn a_read_is_only_answered_if_nothing_else_does() {
+    for (clients, expected) in [
+        ("1 external off", true),
+        ("1 off both", true),
+        ("1 on off", true),
+        // An ordinary client doesn't answer by itself.
+        ("0 external off\n1 external off", true),
+        // Before tmux 3.7 there is no `get-clipboard`.
+        ("1 external ", true),
+        ("1 on ", false),
+        ("1 on", false),
+        ("1 on buffer", false),
+        ("1 on request", false),
+        ("1 on both", false),
+        ("1 external off\n1 external off", false),
+        ("0 external off", false),
+        ("1  ", false),
+        ("unknown command: list-clients", false),
+        ("", false),
+    ] {
+        let mut v = idle_viewer();
+        let command = command_bytes(&v.next(output(0, READ))).unwrap();
+        assert!(bytes_contains(&command, b"list-clients"));
+        assert!(v.take_clipboard_requests().is_empty(), "before the check");
+        v.next(block_end(clients));
+        let requests = v.take_clipboard_requests();
+        assert_eq!(requests.len(), usize::from(expected), "{clients:?}");
+    }
+}
+
+#[test]
+fn a_reply_goes_to_the_pane_after_all_its_responses() {
+    use crate::clipboard::Content;
+    let mut v = idle_viewer();
+    v.next(output(0, "\x1b]52;c;?\x1b\\"));
+    v.next(block_end("1 external off"));
+    let read = take_read(&mut v);
+    let content = [Content {
+        mime: b"text/plain",
+        data: b"secret",
+    }];
+    let reply = ReadReply::Success {
+        contents: &content,
+        available: &[],
+        remember: false,
+    };
+    let command = command_bytes(&v.answer_clipboard_read(0, read, reply)).unwrap();
+    assert_eq!(
+        String::from_utf8(command).unwrap(),
+        "if-shell -F -t %0 '#{||:#{pane_in_mode},#{pane_synchronized}}' '' \
+         'send-keys -t %0 -H 1b 5d ; send-keys -t %0 -l 52 ; send-keys -t %0 -H 3b ; \
+         send-keys -t %0 -l c ; send-keys -t %0 -H 3b ; send-keys -t %0 -l c2VjcmV0 ; \
+         send-keys -t %0 -H 1b 5c'\ndisplay-message -p clipboard-reply-sent\n"
+    );
+    let queued = format!("{:?}", v.command_queue);
+    assert!(!queued.contains("c2VjcmV0"), "{queued}");
+
+    // However many commands tmux runs, the next one waits for the last response.
+    assert!(v.send_keys(0, b"x").is_empty());
+    assert!(v.next(block_end("")).is_empty());
+    assert!(
+        v.next(Notification::BlockErr(b"can't find pane".to_vec()))
+            .is_empty()
+    );
+    let next = command_bytes(&v.next(block_end("clipboard-reply-sent"))).unwrap();
+    assert!(bytes_contains(&next, b"send-keys -t %0 -H 78"));
+}
+
+#[test]
+fn a_reset_or_a_closed_pane_ends_a_read() {
+    let mut v = idle_viewer();
+    v.next(output(0, READ));
+    v.next(block_end("1 external off"));
+    let read = take_read(&mut v);
+    let request = ClipboardRequest::Read(read);
+    assert!(v.is_clipboard_request_current(0, &request));
+    assert!(!v.is_clipboard_request_current(1, &request));
+    v.next(output(0, "\x1bc"));
+    assert!(!v.is_clipboard_request_current(0, &request));
+    let ClipboardRequest::Read(read) = request else {
+        unreachable!()
+    };
+    assert!(
+        v.answer_clipboard_read(0, read, ReadReply::Denied)
+            .is_empty()
+    );
+
+    v.next(output(0, READ));
+    v.next(block_end("1 external off"));
+    let read = take_read(&mut v);
+    v.panes.clear();
+    assert!(
+        v.answer_clipboard_read(0, read, ReadReply::Denied)
+            .is_empty()
+    );
+}
+
+#[test]
+fn clipboard_requests_are_limited() {
+    let mut v = idle_viewer();
+    v.next(output(0, &READ.repeat(10)));
+    v.next(output(0, &READ.repeat(10)));
+    assert_eq!(v.unchecked_reads.len(), MAX_CLIPBOARD_READS);
+    for _ in 0..MAX_CLIPBOARD_READS {
+        v.next(block_end("1 external off"));
+    }
+    assert!(v.command_queue.is_empty());
+    assert_eq!(v.take_clipboard_requests().len(), MAX_CLIPBOARD_READS);
+
+    // OSC 5522 isn't supported in panes.
+    v.next(output(0, "\x1b]5522;type=read;dGV4dC9wbGFpbg==\x1b\\"));
+    assert!(v.command_queue.is_empty());
+    assert!(v.take_clipboard_requests().is_empty());
+}
+
 #[test]
 fn pane_state_ignores_out_of_bounds_scroll_region() {
     let mut v = viewer_with_window("b25d,80x24,0,0,0");

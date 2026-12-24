@@ -24,7 +24,11 @@
 //! - A pane whose state can't be parsed keeps its content. Upstream ends the session.
 
 use std::collections::VecDeque;
+use std::fmt;
 
+use crate::clipboard::{
+    ClipboardAccess, ClipboardRequest, ReadProtocol, ReadReply, ReadRequest, WriteData,
+};
 use crate::csi::EraseDisplay;
 use crate::kitty::image::decode_png;
 use crate::modes::Mode;
@@ -88,6 +92,11 @@ const LIST_PANES_DELIM: u8 = b';';
 /// The variables requested by `display-message -p` for the tmux version.
 const TMUX_VERSION_VARS: &[Variable] = &[Variable::Version];
 const TMUX_VERSION_DELIM: u8 = b' ';
+
+/// What a [`Command::ClipboardReply`] prints last.
+const REPLY_SENT: &str = "clipboard-reply-sent";
+/// The most clipboard reads that wait at a time. Later ones get no answer.
+const MAX_CLIPBOARD_READS: usize = 16;
 
 /// An action the caller (native layer / termio) must perform as a result of
 /// feeding a notification. Port of `viewer.zig`'s `Action` union.
@@ -201,6 +210,25 @@ enum Command {
     /// `list-windows`, so the very first layout is already at our grid) and again
     /// whenever the native window's grid changes. A *write* command.
     RefreshClient { width: usize, height: usize },
+    /// `list-clients`: find out whether anything else could answer the oldest of
+    /// [`Viewer::unchecked_reads`].
+    ClipboardClients,
+    /// Give a pane the reply to its clipboard read, unless that would go anywhere else. tmux copies
+    /// keys to the other panes if `synchronize-panes` is on, and takes them for commands in copy
+    /// mode. tmux itself checks this right before it sends them.
+    ///
+    /// This has one response for each command that tmux runs, so it ends with [`REPLY_SENT`].
+    ClipboardReply { pane_id: usize, reply: Reply },
+}
+
+/// A reply with clipboard data. It is private, so `Debug` hides it.
+#[derive(Clone, PartialEq, Eq)]
+struct Reply(Vec<u8>);
+
+impl fmt::Debug for Reply {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Reply({} bytes)", self.0.len())
+    }
 }
 
 impl Command {
@@ -278,6 +306,32 @@ impl Command {
             // `refresh-client -C <w>x<h>`: declare the control client's cell size.
             Command::RefreshClient { width, height } => {
                 format!("refresh-client -C {width}x{height}\n").into_bytes()
+            }
+            Command::ClipboardClients => b"list-clients -F \
+                '#{client_control_mode} #{set-clipboard} #{get-clipboard}'\n"
+                .to_vec(),
+            Command::ClipboardReply { pane_id, reply } => {
+                // The data is base64, which needs no quotes. `-l` takes it as it is, which is much
+                // shorter than a number for each byte.
+                let is_data = |b: &u8| b.is_ascii_alphanumeric() || b"+/=".contains(b);
+                let mut keys = Vec::new();
+                for run in reply.0.chunk_by(|a, b| is_data(a) == is_data(b)) {
+                    if is_data(&run[0]) {
+                        keys.push(format!(
+                            "send-keys -t %{pane_id} -l {}",
+                            String::from_utf8_lossy(run)
+                        ));
+                    } else {
+                        let hex: String = run.iter().map(|b| format!(" {b:x}")).collect();
+                        keys.push(format!("send-keys -t %{pane_id} -H{hex}"));
+                    }
+                }
+                format!(
+                    "if-shell -F -t %{pane_id} '#{{||:#{{pane_in_mode}},#{{pane_synchronized}}}}' \
+                     '' '{}'\ndisplay-message -p {REPLY_SENT}\n",
+                    keys.join(" ; ")
+                )
+                .into_bytes()
             }
             // `resize-pane -t %<id> [-x <w>] [-y <h>]`: set the pane's cell size.
             Command::ResizePane {
@@ -368,6 +422,11 @@ impl Pane {
         let mut handler = TerminalHandler::new(new_terminal(cols, rows, colors));
         // tmux answers the program's queries.
         handler.set_write_pty_enabled(false);
+        // Except for the clipboard. The host decides what is allowed.
+        handler.set_clipboard_queue(Some(ClipboardAccess {
+            read: true,
+            write: true,
+        }));
         Pane {
             id,
             stream: Stream::new(handler),
@@ -389,13 +448,13 @@ impl Pane {
         }
     }
 
-    /// Handle output that is no longer escaped. Returns what the program copied with OSC 52.
-    fn write(&mut self, data: &[u8]) -> Option<(u8, String)> {
+    /// Handle output that is no longer escaped. Returns what the program asked of the clipboard.
+    fn write(&mut self, data: &[u8]) -> Vec<ClipboardRequest> {
         self.stream.feed(data);
         if let Some(capture) = &mut self.capture {
             capture.output.extend_from_slice(data);
         }
-        self.stream.handler.take_clipboard()
+        self.stream.handler.take_clipboard_requests()
     }
 
     /// Port of `receivedPaneHistory`.
@@ -450,8 +509,8 @@ impl Pane {
             t.save_cursor();
             restore_screen(stream, ScreenKey::Alternate, &capture.visible);
             stream.feed_separate(&capture.output);
-            // `write` already returned what this output copied.
-            stream.handler.take_clipboard();
+            // `write` already returned what this output asked.
+            stream.handler.take_clipboard_requests();
         }
 
         let t = self.stream.terminal_mut();
@@ -589,8 +648,11 @@ pub struct Viewer {
     last_refresh: Option<(usize, usize)>,
     /// A cell in pixels, for new panes.
     cell_size: Option<CellSize>,
-    /// The last text that a program in a pane copied with OSC 52.
-    clipboard: Option<(usize, u8, String)>,
+    /// What programs asked of the clipboard with OSC 52, by pane.
+    clipboard_requests: Vec<(usize, ClipboardRequest)>,
+    /// Reads that something else might answer, oldest first. Each has a
+    /// [`Command::ClipboardClients`] in the queue.
+    unchecked_reads: VecDeque<(usize, ReadRequest)>,
 }
 
 impl Default for Viewer {
@@ -616,7 +678,8 @@ impl Viewer {
             client_size: None,
             last_refresh: None,
             cell_size: None,
-            clipboard: None,
+            clipboard_requests: Vec::new(),
+            unchecked_reads: VecDeque::new(),
         }
     }
 
@@ -667,11 +730,47 @@ impl Viewer {
         }
     }
 
-    /// Take the last text that a program in any pane copied with OSC 52: the pane's id, the
-    /// clipboard's kind and the data, still in base64. tmux doesn't handle it for a control client, and upstream's
-    /// viewer ignores it.
-    pub fn take_clipboard(&mut self) -> Option<(usize, u8, String)> {
-        self.clipboard.take()
+    /// Take what programs asked of the clipboard with OSC 52 since the last call, with their panes'
+    /// ids. Upstream's viewer ignores it.
+    ///
+    /// A read is only here if nothing else answers it. OSC 5522 isn't supported: tmux tells
+    /// programs so, and doesn't pass on that they turned on its paste events.
+    pub fn take_clipboard_requests(&mut self) -> Vec<(usize, ClipboardRequest)> {
+        std::mem::take(&mut self.clipboard_requests)
+    }
+
+    /// Whether an answer would still reach the program that asked.
+    pub fn is_clipboard_request_current(&self, pane_id: usize, request: &ClipboardRequest) -> bool {
+        self.pane(pane_id)
+            .is_some_and(|pane| pane.stream.handler.is_clipboard_request_current(request))
+    }
+
+    /// Reply to a read, and return the command to send now. The reply doesn't arrive if the pane is
+    /// gone, in copy mode or synchronized with others by then.
+    ///
+    /// This doesn't check that the user gave permission.
+    pub fn answer_clipboard_read(
+        &mut self,
+        pane_id: usize,
+        request: ReadRequest,
+        reply: ReadReply<'_>,
+    ) -> Vec<Action> {
+        if self.state != State::CommandQueue {
+            return Vec::new();
+        }
+        let Some(pane) = self.pane_mut(pane_id) else {
+            return Vec::new();
+        };
+        let handler = &mut pane.stream.handler;
+        handler.set_write_pty_enabled(true);
+        handler.answer_clipboard_read(request, reply);
+        let reply = handler.take_output();
+        handler.set_write_pty_enabled(false);
+        if reply.is_empty() {
+            return Vec::new();
+        }
+        let reply = Reply(reply);
+        self.enqueue_write(Command::ClipboardReply { pane_id, reply })
     }
 
     /// Push a new control-client size to tmux (`refresh-client -C`). Returns the
@@ -800,6 +899,12 @@ impl Viewer {
             Notification::Exit => return self.defunct(),
 
             Notification::BlockEnd(content) | Notification::BlockErr(content) => {
+                if let Some(Command::ClipboardReply { .. }) = self.command_queue.front()
+                    && trim_ascii_ws(&content) != REPLY_SENT.as_bytes()
+                {
+                    // More responses follow.
+                    return actions;
+                }
                 if self
                     .received_command_output(&mut actions, &content)
                     .is_err()
@@ -1078,7 +1183,16 @@ impl Viewer {
             | Command::NewWindow
             | Command::SelectPane { .. }
             | Command::ResizePane { .. }
-            | Command::RefreshClient { .. } => {}
+            | Command::RefreshClient { .. }
+            | Command::ClipboardReply { .. } => {}
+            Command::ClipboardClients => {
+                if let Some((id, read)) = self.unchecked_reads.pop_front()
+                    && only_we_answer(content)
+                {
+                    let request = ClipboardRequest::Read(read);
+                    self.clipboard_requests.push((id, request));
+                }
+            }
             // tmux also reports a closed window, which refreshes the list too. Asking for it here
             // doesn't depend on that, and changes nothing if the pane wasn't the window's last.
             Command::KillPane { .. } | Command::KillWindow { .. } => {
@@ -1175,10 +1289,30 @@ impl Viewer {
     }
 
     fn received_output(&mut self, id: usize, data: &[u8]) {
-        if let Some(pane) = self.pane_mut(id)
-            && let Some((kind, text)) = pane.write(&unescape_output(data))
-        {
-            self.clipboard = Some((id, kind, text));
+        let Some(pane) = self.pane_mut(id) else {
+            return;
+        };
+        for request in pane.write(&unescape_output(data)) {
+            match request {
+                ClipboardRequest::Read(read) => {
+                    let waiting = self.unchecked_reads.len() + self.clipboard_requests.len();
+                    if matches!(read.ticket.protocol, ReadProtocol::Osc52(_))
+                        && waiting < MAX_CLIPBOARD_READS
+                    {
+                        self.unchecked_reads.push_back((id, read));
+                        self.command_queue.push_back(Command::ClipboardClients);
+                    }
+                }
+                ClipboardRequest::Write(write) => {
+                    if matches!(write.data, WriteData::Osc52(..)) {
+                        // Only the last copy counts.
+                        self.clipboard_requests
+                            .retain(|(_, request)| matches!(request, ClipboardRequest::Read(_)));
+                        let request = ClipboardRequest::Write(write);
+                        self.clipboard_requests.push((id, request));
+                    }
+                }
+            }
         }
     }
 
@@ -1352,6 +1486,22 @@ fn collect_pane_rects(layout: &Layout, out: &mut Vec<PaneRect>) {
             }
         }
     }
+}
+
+/// Whether we are the only ones to answer a program that reads the clipboard, by the response to
+/// [`Command::ClipboardClients`]. If that isn't certain, the program gets no answer from us, because
+/// two would be worse: it would take the second one for input.
+///
+/// tmux ignores such a read unless `set-clipboard` is `on`. Then it depends on `get-clipboard`, which
+/// only exists since 3.7. Another client in control mode gets the same output, so it might answer.
+fn only_we_answer(clients: &[u8]) -> bool {
+    let clients = String::from_utf8_lossy(clients);
+    let clients: Vec<Vec<&str>> = clients.lines().map(|l| l.split(' ').collect()).collect();
+    let control_clients = clients.iter().filter(|c| c[0] == "1").count();
+    let is_tmux_silent = clients
+        .iter()
+        .all(|client| matches!(client[1..], ["off" | "external", ..] | ["on", "off"]));
+    control_clients == 1 && is_tmux_silent
 }
 
 /// Start over with an empty terminal.

@@ -35,6 +35,7 @@ additive.
     `clipboard-read` and `clipboard-write` allow, deny or ask, and
     `clipboard-write-limit-bytes` limits a Kitty write. If the config has errors,
     the app never lets programs use the clipboard without asking.
+    In the panes of a `tmux -CC` session, only OSC 52 works.
   - `link-osc8` turns off links that programs mark with OSC 8.
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
   animations.

@@ -37,7 +37,6 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ops::DerefMut;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -76,7 +75,9 @@ use crate::termio::{IoEvent, TabIo};
 use crate::view::TerminalView;
 use qwertty_term_renderer::engine::{Engine as RenderEngine, FrameOptions};
 use qwertty_term_renderer::snapshot::FullSnapshot;
-use qwertty_term_vt::clipboard::{ClipboardAccess, ClipboardRequest};
+use qwertty_term_vt::clipboard::{
+    ClipboardAccess, ClipboardRequest, ReadReply, ReadRequest, WriteReply, WriteRequest,
+};
 
 /// The initial window content size in points.
 /// Whether to run without stealing the user's keyboard focus.
@@ -496,8 +497,8 @@ struct TmuxPump {
     /// tmux left control mode.
     exit: bool,
     focus: Option<SurfaceId>,
-    /// Text that a program in a pane copied, and the pane's surface.
-    clipboard: Option<(SurfaceId, String)>,
+    /// What programs in panes asked of the clipboard, and the panes' surfaces.
+    clipboard: Vec<(SurfaceId, ClipboardRequest)>,
 }
 
 /// What one [`Surface::pump`] observed this tick: whether the shell exited,
@@ -512,8 +513,8 @@ struct PumpResult {
     notification: Option<(String, String)>,
     /// What programs asked of the clipboard, oldest first.
     clipboard: Vec<ClipboardRequest>,
-    /// Text that a program in a tmux pane copied, and the pane's surface (latest wins).
-    tmux_clipboard: Option<(SurfaceId, String)>,
+    /// What programs in tmux panes asked of the clipboard, and the panes' surfaces.
+    tmux_clipboard: Vec<(SurfaceId, ClipboardRequest)>,
     /// A command that finished this tick (OSC 133 `C`→`D`) as
     /// `(exit_code, elapsed)`, for `notify-on-command-finish`.
     command_finished: Option<(Option<i32>, std::time::Duration)>,
@@ -854,7 +855,8 @@ impl Surface {
             }
         }
         let focus = update.focus;
-        let clipboard = self.tmux.as_mut().and_then(|s| s.take_clipboard());
+        let session = self.tmux.as_mut();
+        let clipboard = session.map_or_else(Vec::new, |s| s.take_clipboard_requests());
         // On exit (or a defunct session) drop it so a later re-entry starts
         // fresh; the controller tears the native tabs down from `tmux_exit`.
         if update.exit || self.tmux.as_ref().is_some_and(|s| s.is_defunct()) {
@@ -2096,15 +2098,75 @@ impl VtToggles {
 #[derive(Default)]
 struct ClipboardEvents {
     requests: Vec<(TabId, SurfaceId, ClipboardRequest)>,
-    /// The surface that runs `tmux -CC`, the pane's surface and the text.
-    tmux_copies: Vec<((TabId, SurfaceId), SurfaceId, String)>,
+    /// The surface that runs `tmux -CC`, the pane's surface and the request.
+    tmux_requests: Vec<((TabId, SurfaceId), SurfaceId, ClipboardRequest)>,
+}
+
+/// The session that a tmux pane belongs to.
+fn tmux_session_of(
+    tabs: &HashMap<TabId, Tab>,
+    pane: DisplaySource,
+) -> Option<&crate::tmux_session::TmuxSession> {
+    let control = tabs.get(&pane.control_tab)?;
+    control.surfaces.get(&pane.control_surface)?.tmux_session()
 }
 
 impl Panes for HashMap<TabId, Tab> {
-    fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>> {
-        let surface = self.get(&tab)?.surfaces.get(&surface)?;
-        let engine = surface.engine();
-        (!surface.is_dead()).then_some(engine)
+    fn is_open(&self, tab: TabId, surface: SurfaceId) -> bool {
+        self.get(&tab)
+            .and_then(|tab| tab.surfaces.get(&surface))
+            .is_some_and(|surface| !surface.is_dead())
+    }
+
+    fn is_current(&self, tab: TabId, surface: SurfaceId, request: &ClipboardRequest) -> bool {
+        let Some(pane) = self.get(&tab).and_then(|tab| tab.surfaces.get(&surface)) else {
+            return false;
+        };
+        match pane.display_source() {
+            Some(source) => tmux_session_of(self, source)
+                .is_some_and(|s| s.is_clipboard_request_current(surface, request)),
+            None => pane.engine().is_clipboard_request_current(request) && !pane.is_dead(),
+        }
+    }
+
+    fn answer_read(
+        &mut self,
+        tab: TabId,
+        surface: SurfaceId,
+        request: ReadRequest,
+        reply: ReadReply<'_>,
+    ) {
+        let Some(pane) = self.get(&tab).and_then(|tab| tab.surfaces.get(&surface)) else {
+            return;
+        };
+        let Some(source) = pane.display_source() else {
+            pane.engine().answer_clipboard_read(request, reply);
+            return;
+        };
+        let control = self
+            .get_mut(&source.control_tab)
+            .and_then(|tab| tab.surfaces.get_mut(&source.control_surface));
+        if let Some(control) = control
+            && let Some(session) = &mut control.tmux
+        {
+            for command in session.answer_clipboard_read(surface, request, reply) {
+                control.send_pty(&command);
+            }
+        }
+    }
+
+    fn answer_write(
+        &mut self,
+        tab: TabId,
+        surface: SurfaceId,
+        request: WriteRequest,
+        reply: WriteReply,
+    ) {
+        let pane = self.get(&tab).and_then(|tab| tab.surfaces.get(&surface));
+        // tmux panes only have OSC 52, which has no reply to a write.
+        if let Some(pane) = pane.filter(|pane| pane.display_source().is_none()) {
+            pane.engine().answer_clipboard_write(request, reply);
+        }
     }
 
     fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String> {
@@ -2112,10 +2174,7 @@ impl Panes for HashMap<TabId, Tab> {
         let Some(source) = pane.display_source() else {
             return pane.engine().title();
         };
-        // A tmux pane's terminal is part of the session.
-        let control = self.get(&source.control_tab)?;
-        let control = control.surfaces.get(&source.control_surface)?;
-        let terminal = control.tmux_session()?.pane_terminal(surface)?;
+        let terminal = tmux_session_of(self, source)?.pane_terminal(surface)?;
         Some(String::from_utf8_lossy(terminal.get_title()?).into_owned())
     }
 
@@ -6109,24 +6168,18 @@ impl Controller {
     /// Handle what programs asked of the clipboard in a tick.
     fn handle_clipboard_events(&self, events: ClipboardEvents) {
         let now = std::time::Instant::now();
-        for (tab, surface, request) in events.requests {
+        let own = events.requests.into_iter();
+        let own = own.map(|(tab, surface, request)| (tab, surface, (tab, surface), request));
+        let tmux = events.tmux_requests.into_iter();
+        let tmux = tmux.filter_map(|(control, pane, request)| {
+            let tab = self.tab_of_tmux_pane(control, pane)?;
+            Some((tab, pane, control, request))
+        });
+        for (tab, surface, source, request) in own.chain(tmux) {
             let prompt = {
                 let state = &mut *self.0.borrow_mut();
                 let clipboard = &mut state.program_clipboard;
-                clipboard.request(&state.tabs, tab, surface, request, now)
-            };
-            if let Some(id) = prompt {
-                self.open_clipboard_prompt(id);
-            }
-        }
-        for (control, pane, text) in events.tmux_copies {
-            let Some(tab) = self.tab_of_tmux_pane(control, pane) else {
-                continue;
-            };
-            let prompt = {
-                let state = &mut *self.0.borrow_mut();
-                let clipboard = &mut state.program_clipboard;
-                clipboard.tmux_copy(&state.tabs, tab, pane, control, text, now)
+                clipboard.request(&mut state.tabs, tab, surface, source, request, now)
             };
             if let Some(id) = prompt {
                 self.open_clipboard_prompt(id);
@@ -6207,14 +6260,14 @@ impl Controller {
         let state = &mut *self.0.borrow_mut();
         let now = std::time::Instant::now();
         let clipboard = &mut state.program_clipboard;
-        clipboard.answer(&state.tabs, id, answer, now);
+        clipboard.answer(&mut state.tabs, id, answer, now);
     }
 
     fn keep_clipboard_prompt_open(&self, id: PromptId) -> bool {
         let state = &mut *self.0.borrow_mut();
         let now = std::time::Instant::now();
         let clipboard = &mut state.program_clipboard;
-        clipboard.keep_prompt_open(&state.tabs, id, now)
+        clipboard.keep_prompt_open(&mut state.tabs, id, now)
     }
 
     /// The tab that shows a tmux pane.
@@ -6567,9 +6620,10 @@ impl Controller {
                     }
                     let requests = result.clipboard.into_iter();
                     clipboard.requests.extend(requests.map(|r| (*tid, *sid, r)));
-                    if let Some((pane, text)) = result.tmux_clipboard {
-                        clipboard.tmux_copies.push(((*tid, *sid), pane, text));
-                    }
+                    let requests = result.tmux_clipboard.into_iter();
+                    clipboard
+                        .tmux_requests
+                        .extend(requests.map(|(pane, r)| ((*tid, *sid), pane, r)));
                     // Collect any OSC 9/777 notification (dropped here when
                     // `desktop-notifications` is off — the core-level gate).
                     if desktop_notifications && let Some(n) = result.notification {

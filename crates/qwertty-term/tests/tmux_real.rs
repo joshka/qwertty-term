@@ -30,13 +30,15 @@
 //! Skipped (not failed) when tmux isn't installed, so it stays CI-portable, and
 //! it cleans up its own socket so a run leaves nothing behind.
 
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use qwertty_term::engine::Engine;
+use qwertty_term::splits::SurfaceId;
 use qwertty_term::termio::TabIo;
 use qwertty_term::tmux_session::TmuxSession;
+use qwertty_term_vt::clipboard::{ClipboardRequest, Content, ReadReply};
 use qwertty_term_vt::terminal::Colors;
 
 const COLS: u16 = 80;
@@ -164,6 +166,172 @@ fn assert_layout_matches_client_grid(session: &TmuxSession, ctx: &str) {
 
 fn pane_count(session: &TmuxSession) -> usize {
     session.viewer().pane_count()
+}
+
+/// Wait for a program in a pane to ask something of the clipboard.
+fn next_request(
+    engine: &Arc<Mutex<Engine>>,
+    io: &TabIo,
+    session: &mut TmuxSession,
+    secs: u64,
+) -> Option<(SurfaceId, ClipboardRequest)> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < deadline {
+        pump_until(engine, io, session, 1, |_| true);
+        let mut requests = session.take_clipboard_requests();
+        assert!(requests.len() <= 1);
+        if !requests.is_empty() {
+            return requests.pop();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// Where a pane's program writes its input.
+fn input_file(sock: &std::path::Path, pane: usize) -> std::path::PathBuf {
+    sock.with_extension(format!("input{pane}"))
+}
+
+/// Programs in panes read the clipboard. None gets two replies, and none gets another's.
+fn check_clipboard_reads(
+    sock: &std::path::Path,
+    engine: &Arc<Mutex<Engine>>,
+    io: &TabIo,
+    session: &mut TmuxSession,
+) {
+    let run = |args: &[&str]| assert!(tmux(sock, args), "{args:?} failed");
+    let input = |pane| std::fs::read(input_file(sock, pane)).unwrap_or_default();
+    // Start a program in a pane that shows `output` and records its input.
+    let start = |pane: usize, output: &str| {
+        let file = input_file(sock, pane);
+        let _ = std::fs::remove_file(&file);
+        let program = format!(
+            "stty raw -echo; : > '{0}'; printf '{output}'; exec cat > '{0}'",
+            file.display()
+        );
+        run(&["respawn-pane", "-k", "-t", &format!("%{pane}"), &program]);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !file.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "the program in pane {pane} didn't start"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let query = r"\033]52;c;?\007";
+    let answer = |session: &mut TmuxSession, (surface, request), text: &[u8]| {
+        let ClipboardRequest::Read(read) = request else {
+            panic!("not a read");
+        };
+        let contents = [Content {
+            mime: b"text/plain",
+            data: text,
+        }];
+        let reply = ReadReply::Success {
+            contents: &contents,
+            available: &[],
+            remember: false,
+        };
+        for command in session.answer_clipboard_read(surface, read, reply) {
+            io.write(&command);
+        }
+    };
+    let settle = |session: &mut TmuxSession| {
+        pump_until(engine, io, session, 1, |_| false);
+    };
+    let secret = b"\x1b]52;c;c2VjcmV0\x07";
+    run(&["set-option", "-s", "set-clipboard", "external"]);
+
+    // tmux is silent, so the program gets our reply, and the other pane nothing.
+    start(1, "");
+    start(0, query);
+    let request = next_request(engine, io, session, 15).expect("a read");
+    assert_eq!(Some(request.0), session.surface_of(0));
+    assert_eq!(input(0), b"", "an answer before we gave one");
+    answer(session, request, b"secret");
+    settle(session);
+    assert_eq!(input(0), secret);
+
+    // tmux answers from its own buffer.
+    run(&["set-buffer", "tmux"]);
+    run(&["set-option", "-s", "set-clipboard", "on"]);
+    // This option doesn't exist before 3.7, where tmux always answers.
+    tmux(sock, &["set-option", "-s", "get-clipboard", "buffer"]);
+    start(0, query);
+    assert!(
+        next_request(engine, io, session, 2).is_none(),
+        "tmux answers too"
+    );
+    let reply = String::from_utf8(input(0)).unwrap();
+    assert_eq!(reply.matches("]52;").count(), 1, "{reply:?}");
+    assert!(reply.contains("dG11eA=="), "{reply:?}");
+    run(&["set-option", "-s", "set-clipboard", "external"]);
+
+    // Another client in control mode could answer.
+    let mut other = Command::new("tmux")
+        .arg("-S")
+        .arg(sock)
+        .args(["-C", "attach-session"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("attach another client");
+    settle(session);
+    start(0, query);
+    assert!(
+        next_request(engine, io, session, 2).is_none(),
+        "another client is there"
+    );
+    drop(other.stdin.take());
+    other.wait().expect("the other client detaches");
+    settle(session);
+
+    // The reply doesn't go to synchronized panes or to copy mode.
+    for (enter, leave) in [
+        (
+            &["set-option", "-w", "-t", "%0", "synchronize-panes", "on"][..],
+            &["set-option", "-w", "-t", "%0", "synchronize-panes", "off"][..],
+        ),
+        (&["copy-mode", "-t", "%0"], &["copy-mode", "-q", "-t", "%0"]),
+    ] {
+        start(0, query);
+        let request = next_request(engine, io, session, 15).expect("a read");
+        run(enter);
+        answer(session, request, b"secret");
+        settle(session);
+        run(leave);
+        assert_eq!(input(0), b"", "{enter:?}");
+    }
+    assert_eq!(input(1), b"", "the other pane got something");
+
+    // A pane that closes before the answer. The session goes on.
+    start(1, query);
+    let request = next_request(engine, io, session, 15).expect("a read");
+    run(&["kill-pane", "-t", "%1"]);
+    answer(session, request, b"secret");
+    settle(session);
+    assert_eq!(pane_count(session), 1);
+
+    // A large reply arrives whole, and what the user types meanwhile comes after it.
+    start(0, query);
+    let request = next_request(engine, io, session, 15).expect("a read");
+    let surface = request.0;
+    answer(session, request, &vec![0; 750_000]);
+    for command in session.send_keys(surface, b"typed") {
+        io.write(&command);
+    }
+    let expected = [
+        b"\x1b]52;c;",
+        "A".repeat(1_000_000).as_bytes(),
+        b"\x07typed",
+    ]
+    .concat();
+    pump_until(engine, io, session, 30, |_| {
+        input(0).len() >= expected.len()
+    });
+    assert!(input(0) == expected, "{} bytes", input(0).len());
 }
 
 #[test]
@@ -310,18 +478,20 @@ fn real_tmux_panes_track_layout_across_split() {
             tmux(&sock, &["respawn-pane", "-k", "-t", "%0", copy]),
             "respawn-pane failed"
         );
-        let mut copied = None;
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while copied.is_none() && Instant::now() < deadline {
-            pump_until(&engine, &io, &mut session, 1, |_| true);
-            copied = session.take_clipboard();
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert_eq!(copied.map(|(_, text)| text).as_deref(), Some("hello"));
+        let request = next_request(&engine, &io, &mut session, 15).expect("a copy");
+        let (_, ClipboardRequest::Write(write)) = request else {
+            panic!("not a copy");
+        };
+        assert_eq!(write.contents()[0].data, b"hello");
+
+        // 6. A program in a pane reads the clipboard.
+        check_clipboard_reads(&sock, &engine, &io, &mut session);
     }));
 
     cleanup(&sock);
-    let _ = std::fs::remove_file(&image);
+    for file in [&image, &input_file(&sock, 0), &input_file(&sock, 1)] {
+        let _ = std::fs::remove_file(file);
+    }
     if let Err(e) = result {
         std::panic::resume_unwind(e);
     }

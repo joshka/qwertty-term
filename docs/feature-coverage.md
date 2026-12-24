@@ -446,7 +446,7 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       `copy_to_clipboard` action / Cmd-C / menu — but not after copy-on-select, matching
       upstream; config unit test + clear-copy smoke)
 - [x] `clipboard-write` permission gate
-- [x] `clipboard-read` permission gate (OSC 52 and OSC 5522; not yet in `tmux -CC` panes)
+- [x] `clipboard-read` permission gate (OSC 52 and OSC 5522; only OSC 52 in `tmux -CC` panes)
 - [~] Primary selection / `primary-paste` (Linux) — the GTK app copies to **both** CLIPBOARD
       and PRIMARY on an explicit copy, and middle-click pastes PRIMARY
       (`qwertty-term-gtk/src/app.rs:775-936`). Missing: `copy-on-select` → PRIMARY isn't wired
