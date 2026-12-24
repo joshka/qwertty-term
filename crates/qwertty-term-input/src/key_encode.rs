@@ -654,7 +654,7 @@ fn legacy(out: &mut Vec<u8>, event: &KeyEvent, opts: &Options) {
             // ctrl, super, alt unless it is actually option).
             let mods = {
                 let mut mods_binding = event.mods.binding();
-                if cfg!(target_os = "macos") {
+                if cfg!(target_vendor = "apple") {
                     let keep_alt = match opts.macos_option_as_alt {
                         OptionAsAlt::False => false,
                         OptionAsAlt::True => true,

@@ -6,10 +6,7 @@
 //! - The Zig `Options.size` is `renderer_size.Size`, which does pixel<->cell
 //!   conversion via machinery that lives in `qwertty-term-vt`/the renderer. Since
 //!   this crate cannot depend on `qwertty-term-vt`, [`Size`] is a minimal
-//!   freestanding re-implementation. Every Zig test's `testSize()` sets
-//!   `.padding = .{}` (always zero), so padding is omitted entirely here —
-//!   there is no test coverage that would tell us the right freestanding
-//!   shape for it, so it is left for a future port to add if ever needed.
+//!   freestanding re-implementation.
 //! - `terminal.MouseEvent` and `terminal.MouseFormat` (the mode-bit enums
 //!   normally owned by `qwertty-term-vt`) are redefined locally as [`MouseEvent`]
 //!   and [`MouseFormat`]. Callers (future window/engine code) map their own
@@ -27,14 +24,25 @@
 use crate::key_mods::Mods;
 use crate::mouse::{Action, Button};
 
-/// Minimal freestanding replacement for `renderer_size.Size`. Padding is
-/// omitted; see the module doc comment.
+/// Minimal freestanding replacement for `renderer_size.Size`. `screen_*`
+/// includes the padding around the grid.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Size {
     pub screen_width: f64,
     pub screen_height: f64,
     pub cell_width: f64,
     pub cell_height: f64,
+    pub padding: Padding,
+}
+
+/// Pixels between the edges of the screen and the grid. Port of
+/// `renderer_size.Padding`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Padding {
+    pub top: f64,
+    pub bottom: f64,
+    pub right: f64,
+    pub left: f64,
 }
 
 /// Terminal mouse reporting mode. Port of `terminal.MouseEvent` (a.k.a.
@@ -357,38 +365,39 @@ fn pos_out_of_viewport(pos: Pos, size: Size) -> bool {
 /// Converts a surface-space pixel position to a zero-based grid cell
 /// coordinate (column, row) within the terminal viewport. Out-of-bounds
 /// values are clamped to the valid grid range (0 to columns/rows - 1). Port
-/// of `mouse_encode.posToCell` (with the `renderer_size.Coordinate`
-/// grid-conversion logic inlined, since padding is always zero here).
+/// of `mouse_encode.posToCell`, with `renderer_size`'s grid conversion inlined.
 fn pos_to_cell(pos: Pos, size: Size) -> (i64, i64) {
-    // Grid size: screen size (no padding to subtract) divided by cell size,
-    // floored, minimum of 1 (matching `GridSize.update`'s `@max(1, ...)`).
-    let columns = ((size.screen_width / size.cell_width) as i64).max(1);
-    let rows = ((size.screen_height / size.cell_height) as i64).max(1);
+    // `GridSize.update` divides in `f32`.
+    let pad = size.padding;
+    let width = (size.screen_width - pad.left - pad.right).max(0.0);
+    let height = (size.screen_height - pad.top - pad.bottom).max(0.0);
+    let columns = ((width as f32 / size.cell_width as f32) as i64).max(1);
+    let rows = ((height as f32 / size.cell_height as f32) as i64).max(1);
 
-    let term_x = pos.x as f64;
-    let term_y = pos.y as f64;
-    let clamped_x = term_x.max(0.0);
-    let clamped_y = term_y.max(0.0);
+    let (term_x, term_y) = pos_to_terminal(pos, size);
+    let col = (term_x.max(0.0) / size.cell_width) as i64;
+    let row = (term_y.max(0.0) / size.cell_height) as i64;
 
-    let col = (clamped_x / size.cell_width) as i64;
-    let row = (clamped_y / size.cell_height) as i64;
+    (col.min(columns - 1), row.min(rows - 1))
+}
 
-    let clamped_col = col.min(columns - 1);
-    let clamped_row = row.min(rows - 1);
-
-    (clamped_col, clamped_row)
+/// Surface-space to terminal-space: the grid starts inside the padding.
+fn pos_to_terminal(pos: Pos, size: Size) -> (f64, f64) {
+    (
+        f64::from(pos.x) - size.padding.left,
+        f64::from(pos.y) - size.padding.top,
+    )
 }
 
 /// Converts a surface-space pixel position to terminal-space pixel
-/// coordinates (accounting for padding/scaling) used by SGR-Pixels mode.
-/// Unlike grid conversion, terminal-space coordinates are not clamped and
-/// may be negative or exceed the terminal dimensions. Port of
-/// `mouse_encode.posToPixels` (padding is always zero here, so
-/// terminal-space == surface-space).
-fn pos_to_pixels(pos: Pos, _size: Size) -> PixelPoint {
+/// coordinates, used by SGR-Pixels mode. Unlike grid conversion, these are not
+/// clamped and may be negative or exceed the terminal dimensions. Port of
+/// `mouse_encode.posToPixels`.
+fn pos_to_pixels(pos: Pos, size: Size) -> PixelPoint {
+    let (x, y) = pos_to_terminal(pos, size);
     PixelPoint {
-        x: (pos.x as f64).round() as i32,
-        y: (pos.y as f64).round() as i32,
+        x: x.round() as i32,
+        y: y.round() as i32,
     }
 }
 
@@ -402,6 +411,7 @@ mod tests {
             screen_height: 1_000.0,
             cell_width: 1.0,
             cell_height: 1.0,
+            padding: Padding::default(),
         }
     }
 
@@ -680,6 +690,37 @@ mod tests {
         assert_eq!(result, "\x1B[M\u{A0}#$".as_bytes());
     }
 
+    #[test]
+    fn padding_is_subtracted_from_cells_and_pixels() {
+        let size = Size {
+            screen_width: 800.0,
+            screen_height: 480.0,
+            cell_width: 8.0,
+            cell_height: 16.0,
+            padding: Padding {
+                left: 8.0,
+                top: 16.0,
+                ..Padding::default()
+            },
+        };
+        for (format, want) in [
+            (MouseFormat::Sgr, "\x1B[<0;1;1M"),
+            (MouseFormat::SgrPixels, "\x1B[<0;2;4M"),
+        ] {
+            let result = encode(
+                Event {
+                    action: Action::Press,
+                    button: Some(Button::Left),
+                    mods: Mods::default(),
+                    pos: Pos { x: 10.0, y: 20.0 },
+                },
+                &opts(MouseEvent::Any, format, size),
+                &mut None,
+            );
+            assert_eq!(result, want.as_bytes());
+        }
+    }
+
     // Port of `test "x10 coordinate limit"`.
     #[test]
     fn x10_coordinate_limit() {
@@ -798,6 +839,7 @@ mod tests {
             screen_height: 10.0,
             cell_width: 2.0,
             cell_height: 2.0,
+            padding: Padding::default(),
         };
 
         let mut last = None;

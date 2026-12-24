@@ -378,6 +378,7 @@ impl WindowTerminal {
             screen_height: self.engine.rows() as f64 * metrics.height as f64,
             cell_width: metrics.width as f64,
             cell_height: metrics.height as f64,
+            padding: Default::default(),
         }
     }
 
