@@ -13,9 +13,12 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use qwertty_term_termio::exec::{Command, Config, Exec, Notifier, Sink, ThreadData, WriterLoop};
+use qwertty_term_termio::exec::{
+    Command, Config, Exec, Notifier, ReadThread, Sink, ThreadData, WriterLoop,
+};
 use qwertty_term_termio::mailbox::{self, Sender};
 use qwertty_term_termio::message::Message;
+use qwertty_term_termio::pty::{Pty, Winsize};
 use qwertty_term_termio::size::{GridSize, ScreenSize};
 
 /// A sink that appends every parse batch to a shared buffer.
@@ -194,6 +197,24 @@ fn echo_through_pipeline() {
 
     drop(tx);
     writer.shutdown();
+}
+
+/// Output written just before the pty closes arrives, even if the read thread was waiting and sees
+/// the output and the close at the same time.
+#[test]
+fn output_before_close_is_not_lost() {
+    for round in 0..50 {
+        let (master, slave) = Pty::open(Winsize::default()).unwrap().into_parts();
+        let (quit_read, _quit_write) = rustix::pipe::pipe().unwrap();
+        let capture = Capture::default();
+        let mut reader = ReadThread::spawn(master, quit_read, capture.sink()).unwrap();
+        // Let the read thread start waiting.
+        std::thread::sleep(Duration::from_millis(2));
+        rustix::io::write(&slave, b"LAST").unwrap();
+        drop(slave);
+        reader.join();
+        assert!(capture.contains(b"LAST"), "round {round} lost the output");
+    }
 }
 
 /// Write via the mailbox writer loop: send `echo hi` bytes through the
