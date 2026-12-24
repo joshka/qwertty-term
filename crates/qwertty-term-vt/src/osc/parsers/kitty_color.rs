@@ -43,7 +43,7 @@ impl KittyColorKind {
         if let Some(s) = special {
             return Some(KittyColorKind::Special(s));
         }
-        key.parse::<u8>().ok().map(KittyColorKind::Palette)
+        crate::parse_int::parse_unsigned(key).map(KittyColorKind::Palette)
     }
 
     /// True if this key is backed by terminal color state. A query for such a
@@ -111,7 +111,7 @@ pub struct KittyColorProtocol {
 /// Parse OSC 21. Port of `kitty_color.zig` `parse`. Requires unbounded
 /// capture (checked by the caller).
 pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
+    let data = rest.strip_prefix(';')?;
     let mut list = Vec::new();
     for kv in data.split(';') {
         if list.len() >= MAX_REQUESTS {
@@ -279,5 +279,23 @@ mod tests {
             "foreground"
         );
         assert_eq!(KittyColorKind::Palette(42).to_string(), "42");
+    }
+
+    // Zig: kitty/color.zig "OSC: kitty color indexes reject digit separators".
+    #[test]
+    fn indexes_reject_digit_separators() {
+        for key in ["1_0", "+1", "-1"] {
+            assert_eq!(KittyColorKind::parse(key), None, "{key:?}");
+        }
+        assert_eq!(
+            KittyColorKind::parse("10"),
+            Some(KittyColorKind::Palette(10))
+        );
+        assert_eq!(
+            KittyColorKind::parse("selection_foreground"),
+            Some(KittyColorKind::Special(
+                KittyColorSpecial::SelectionForeground
+            ))
+        );
     }
 }

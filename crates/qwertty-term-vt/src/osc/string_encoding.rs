@@ -17,7 +17,7 @@ pub struct DecodeError;
 /// Decode a buffer encoded the way bash's `printf %q` encodes a string,
 /// appending the result to `out`. Port of `string_encoding.zig`
 /// `printfQDecode` (`string_encoding.zig:6-66`).
-pub fn printf_q_decode(out: &mut String, buf: &str) -> Result<(), DecodeError> {
+pub fn printf_q_decode(out: &mut Vec<u8>, buf: &str) -> Result<(), DecodeError> {
     // Strip `$'...'` or `'...'` quoting.
     let data = if let Some(rest) = buf.strip_prefix("$'") {
         if buf.len() < 3 || !buf.ends_with('\'') {
@@ -43,34 +43,34 @@ pub fn printf_q_decode(out: &mut String, buf: &str) -> Result<(), DecodeError> {
                 }
                 match bytes[src + 1] {
                     c @ (b' ' | b'\\' | b'"' | b'\'' | b'$') => {
-                        out.push(c as char);
+                        out.push(c);
                         src += 2;
                     }
                     b'e' => {
-                        out.push('\x1b');
+                        out.push(b'\x1b');
                         src += 2;
                     }
                     b'n' => {
-                        out.push('\n');
+                        out.push(b'\n');
                         src += 2;
                     }
                     b'r' => {
-                        out.push('\r');
+                        out.push(b'\r');
                         src += 2;
                     }
                     b't' => {
-                        out.push('\t');
+                        out.push(b'\t');
                         src += 2;
                     }
                     b'v' => {
-                        out.push('\x0b');
+                        out.push(b'\x0b');
                         src += 2;
                     }
                     _ => return Err(DecodeError),
                 }
             }
             c => {
-                out.push(c as char);
+                out.push(c);
                 src += 1;
             }
         }
@@ -122,65 +122,65 @@ mod tests {
 
     #[test]
     fn printf_q_1_escaped_space() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         printf_q_decode(&mut out, "bobr\\ kurwa").unwrap();
-        assert_eq!(out, "bobr kurwa");
+        assert_eq!(out, b"bobr kurwa");
     }
 
     #[test]
     fn printf_q_2_escaped_newline() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         printf_q_decode(&mut out, "bobr\\nkurwa").unwrap();
-        assert_eq!(out, "bobr\nkurwa");
+        assert_eq!(out, b"bobr\nkurwa");
     }
 
     #[test]
     fn printf_q_3_unknown_escape() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "bobr\\dkurwa"), Err(DecodeError));
     }
 
     #[test]
     fn printf_q_4_trailing_backslash() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "bobr kurwa\\"), Err(DecodeError));
     }
 
     #[test]
     fn printf_q_5_dollar_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         printf_q_decode(&mut out, "$'bobr kurwa'").unwrap();
-        assert_eq!(out, "bobr kurwa");
+        assert_eq!(out, b"bobr kurwa");
     }
 
     #[test]
     fn printf_q_6_plain_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         printf_q_decode(&mut out, "'bobr kurwa'").unwrap();
-        assert_eq!(out, "bobr kurwa");
+        assert_eq!(out, b"bobr kurwa");
     }
 
     #[test]
     fn printf_q_7_unterminated_dollar_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "$'bobr kurwa"), Err(DecodeError));
     }
 
     #[test]
     fn printf_q_8_bare_dollar_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "$'"), Err(DecodeError));
     }
 
     #[test]
     fn printf_q_9_unterminated_plain_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "'bobr kurwa"), Err(DecodeError));
     }
 
     #[test]
     fn printf_q_10_bare_quote() {
-        let mut out = String::new();
+        let mut out = Vec::new();
         assert_eq!(printf_q_decode(&mut out, "'"), Err(DecodeError));
     }
 

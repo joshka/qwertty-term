@@ -1,12 +1,10 @@
 //! OSC 52: get/set clipboard contents. Port of
 //! `osc/parsers/clipboard_operation.zig`.
 
-use crate::osc::Command;
+use crate::osc::{Command, Terminator};
 
-/// Parse OSC 52. Port of `clipboard_operation.zig` `parse`. Requires
-/// unbounded capture (checked by the caller, mirroring `ensureAllocator`
-/// having already invalidated the parser in Zig before this runs).
-pub fn parse(rest: &str) -> Option<Command> {
+/// Parse OSC 52. Port of `clipboard_operation.zig` `parse`.
+pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
     let data = rest.strip_prefix(';')?;
     if data.is_empty() {
         return None;
@@ -15,6 +13,7 @@ pub fn parse(rest: &str) -> Option<Command> {
         return Some(Command::ClipboardContents {
             kind: b'c',
             data: payload.to_string(),
+            terminator,
         });
     }
     if data.len() < 2 {
@@ -27,6 +26,7 @@ pub fn parse(rest: &str) -> Option<Command> {
     Some(Command::ClipboardContents {
         kind,
         data: data[2..].to_string(),
+        terminator,
     })
 }
 
@@ -50,7 +50,8 @@ mod tests {
             run("52;s;?"),
             Some(Command::ClipboardContents {
                 kind: b's',
-                data: "?".to_string()
+                data: "?".to_string(),
+                terminator: Terminator::St,
             })
         );
     }
@@ -62,24 +63,21 @@ mod tests {
             run("52;;?"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: "?".to_string()
+                data: "?".to_string(),
+                terminator: Terminator::St,
             })
         );
     }
 
     // Zig: clipboard_operation.zig "OSC 52: get/set clipboard with allocator".
-    //
-    // The Zig test's point is that this works *with* an allocator (vs the
-    // unbounded-capture-required gate); the Rust port always uses
-    // `with_allocator()` for OSC 52 in this test module, so this is
-    // structurally identical to the basic test above.
     #[test]
     fn osc_52_get_set_clipboard_with_allocator() {
         assert_eq!(
             run("52;s;?"),
             Some(Command::ClipboardContents {
                 kind: b's',
-                data: "?".to_string()
+                data: "?".to_string(),
+                terminator: Terminator::St,
             })
         );
     }
@@ -91,19 +89,27 @@ mod tests {
             run("52;;"),
             Some(Command::ClipboardContents {
                 kind: b'c',
-                data: String::new()
+                data: String::new(),
+                terminator: Terminator::St,
             })
         );
     }
 
-    // Not a Zig-ported test: pins that OSC 52 without unbounded capture
-    // (no allocator) fails, mirroring `ensureAllocator`.
+    // Zig: clipboard_operation.zig "OSC 52: get clipboard with BEL terminator".
+    // Without an allocator, the capture falls back to the fixed size.
     #[test]
-    fn osc_52_without_allocator_fails() {
+    fn osc_52_get_clipboard_with_bel_terminator() {
         let mut p = osc::Parser::new();
-        for c in "52;s;?".bytes() {
+        for c in "52;c;?".bytes() {
             p.next(c);
         }
-        assert_eq!(p.end(None), None);
+        assert_eq!(
+            p.end(Some(0x07)),
+            Some(Command::ClipboardContents {
+                kind: b'c',
+                data: "?".to_string(),
+                terminator: Terminator::Bel,
+            })
+        );
     }
 }

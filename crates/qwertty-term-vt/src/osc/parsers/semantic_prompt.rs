@@ -152,7 +152,7 @@ impl SemanticPrompt {
     /// `;`-delimited field, not a `key=value` pair).
     pub fn exit_code(&self) -> Option<i32> {
         let field = self.options_unvalidated.split(';').next()?;
-        field.parse().ok()
+        crate::parse_int::parse_signed(field)
     }
 
     /// Decode the effective command line (`cmdline` or `cmdline_url`) into
@@ -161,18 +161,23 @@ impl SemanticPrompt {
         &self,
         out: &mut String,
     ) -> Result<(), super::super::string_encoding::DecodeError> {
+        let mut bytes = Vec::new();
+        self.write_command_line_bytes(&mut bytes)?;
+        out.push_str(&String::from_utf8_lossy(&bytes));
+        Ok(())
+    }
+
+    /// Like [`write_command_line`](Self::write_command_line), but keeps
+    /// decoded bytes that are not valid UTF-8.
+    pub fn write_command_line_bytes(
+        &self,
+        out: &mut Vec<u8>,
+    ) -> Result<(), super::super::string_encoding::DecodeError> {
         if let Some(cmdline) = self.cmdline() {
             return printf_q_decode(out, cmdline);
         }
         if let Some(cmdline_url) = self.cmdline_url() {
-            let mut bytes = Vec::new();
-            url_percent_decode(&mut bytes, cmdline_url)?;
-            // Ghostty's cmdline_url is percent-decoded bytes reinterpreted
-            // as UTF-8; lossy fallback mirrors ghostty's writer-based
-            // approach closely enough for this chunk's test corpus (all
-            // ASCII).
-            out.push_str(&String::from_utf8_lossy(&bytes));
-            return Ok(());
+            return url_percent_decode(out, cmdline_url);
         }
         Ok(())
     }
@@ -811,5 +816,31 @@ mod tests {
         assert_eq!(prompt("133;D;-1").exit_code(), Some(-1));
         assert_eq!(prompt("133;D;abc").exit_code(), None);
         assert_eq!(prompt("133;D;127;aid=foo").exit_code(), Some(127));
+    }
+
+    // Zig: semantic_prompt.zig "OSC 133: exit codes reject digit separators".
+    #[test]
+    fn exit_codes_reject_digit_separators() {
+        let mut p = crate::osc::Parser::new();
+        p.next_slice(b"133;D;-4_2;aid=foo");
+        match p.end(None) {
+            Some(Command::SemanticPrompt(cmd)) => assert_eq!(cmd.exit_code(), None),
+            other => panic!("expected SemanticPrompt, got {other:?}"),
+        }
+    }
+
+    // Not in Zig: percent-encoded bytes that aren't UTF-8 are kept.
+    #[test]
+    fn command_line_bytes_keep_invalid_utf8() {
+        let mut p = crate::osc::Parser::new();
+        p.next_slice(b"133;C;cmdline_url=a%ffb");
+        match p.end(None) {
+            Some(Command::SemanticPrompt(cmd)) => {
+                let mut out = Vec::new();
+                cmd.write_command_line_bytes(&mut out).unwrap();
+                assert_eq!(out, b"a\xffb");
+            }
+            other => panic!("expected SemanticPrompt, got {other:?}"),
+        }
     }
 }

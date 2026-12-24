@@ -1,7 +1,7 @@
 //! OSC 5522: kitty clipboard protocol. Port of
 //! `osc/parsers/kitty_clipboard_protocol.zig`.
 
-use crate::osc::support::read_key_value;
+use crate::osc::kitty_metadata::first;
 use crate::osc::{Command, Terminator};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +43,7 @@ pub enum ClipboardStatus {
     Data,
     Done,
     Ebusy,
+    Efbig,
     Einval,
     Eio,
     Enosys,
@@ -51,11 +52,27 @@ pub enum ClipboardStatus {
 }
 
 impl ClipboardStatus {
+    /// The name used by the protocol.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ClipboardStatus::Data => "DATA",
+            ClipboardStatus::Done => "DONE",
+            ClipboardStatus::Ebusy => "EBUSY",
+            ClipboardStatus::Efbig => "EFBIG",
+            ClipboardStatus::Einval => "EINVAL",
+            ClipboardStatus::Eio => "EIO",
+            ClipboardStatus::Enosys => "ENOSYS",
+            ClipboardStatus::Eperm => "EPERM",
+            ClipboardStatus::Ok => "OK",
+        }
+    }
+
     fn init(s: &str) -> Option<ClipboardStatus> {
         match s {
             "DATA" => Some(ClipboardStatus::Data),
             "DONE" => Some(ClipboardStatus::Done),
             "EBUSY" => Some(ClipboardStatus::Ebusy),
+            "EFBIG" => Some(ClipboardStatus::Efbig),
             "EINVAL" => Some(ClipboardStatus::Einval),
             "EIO" => Some(ClipboardStatus::Eio),
             "ENOSYS" => Some(ClipboardStatus::Enosys),
@@ -83,34 +100,34 @@ pub struct KittyClipboardProtocol {
 
 impl KittyClipboardProtocol {
     pub fn id(&self) -> Option<&str> {
-        read_key_value(&self.metadata, ':', "id").filter(|s| is_valid_identifier(s))
+        first(&self.metadata, "id").filter(|s| is_valid_identifier(s))
     }
     pub fn loc(&self) -> Option<ClipboardLocation> {
-        read_key_value(&self.metadata, ':', "loc").and_then(ClipboardLocation::init)
+        first(&self.metadata, "loc").and_then(ClipboardLocation::init)
     }
     pub fn mime(&self) -> Option<&str> {
-        read_key_value(&self.metadata, ':', "mime")
+        first(&self.metadata, "mime")
     }
     pub fn name(&self) -> Option<&str> {
-        read_key_value(&self.metadata, ':', "name")
+        first(&self.metadata, "name")
     }
     pub fn password(&self) -> Option<&str> {
-        read_key_value(&self.metadata, ':', "password")
+        first(&self.metadata, "password")
     }
     pub fn pw(&self) -> Option<&str> {
-        read_key_value(&self.metadata, ':', "pw")
+        first(&self.metadata, "pw")
     }
     pub fn status(&self) -> Option<ClipboardStatus> {
-        read_key_value(&self.metadata, ':', "status").and_then(ClipboardStatus::init)
+        first(&self.metadata, "status").and_then(ClipboardStatus::init)
     }
     pub fn op_type(&self) -> Option<ClipboardOperation> {
-        read_key_value(&self.metadata, ':', "type").and_then(ClipboardOperation::init)
+        first(&self.metadata, "type").and_then(ClipboardOperation::init)
     }
 }
 
 /// Parse OSC 5522. Port of `kitty_clipboard_protocol.zig` `parse`.
 pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
+    let data = rest.strip_prefix(';')?;
     let (metadata, payload) = match data.find(';') {
         Some(sep) => (&data[..sep], Some(data[sep + 1..].to_string())),
         None => (data, None),

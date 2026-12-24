@@ -41,6 +41,30 @@ pub enum Command {
     /// identifying `25a1;` prefix (verb + options + payload, semicolon-joined,
     /// exactly as received).
     GlyphRaw(Vec<u8>),
+
+    /// A sequence this handler does not recognize. Only produced when
+    /// [`Handler::unknown_max_bytes`] is nonzero.
+    Unknown(Unknown),
+}
+
+/// An unsupported APC sequence. Port of `apc.zig` `Unknown`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unknown {
+    /// The bytes of the sequence, from the first one after `ESC _`.
+    pub content: Vec<u8>,
+    /// True if the sequence was longer than [`Handler::unknown_max_bytes`], in
+    /// which case `content` is only its beginning.
+    pub truncated: bool,
+}
+
+impl Unknown {
+    fn append(&mut self, bytes: &[u8], max_bytes: usize) {
+        let n = bytes
+            .len()
+            .min(max_bytes.saturating_sub(self.content.len()));
+        self.content.extend_from_slice(&bytes[..n]);
+        self.truncated |= n < bytes.len();
+    }
 }
 
 /// Protocols recognized by the APC handler (mirrors `Protocol`, `apc.zig:194-210`).
@@ -63,6 +87,16 @@ impl Protocol {
             // simple-glyph record.
             Protocol::Glyph => 1024 * 1024,
         }
+    }
+
+    /// The largest default limit of any protocol, for consumers that must
+    /// retain any unfinished APC. Port of `apc.zig` `Protocol.maxDefaultBytes`.
+    pub const fn max_default_bytes() -> usize {
+        let (kitty, glyph) = (
+            Protocol::Kitty.default_max_bytes(),
+            Protocol::Glyph.default_max_bytes(),
+        );
+        if kitty > glyph { kitty } else { glyph }
     }
 }
 
@@ -125,7 +159,10 @@ impl Enabled {
     }
 }
 
-/// Length of the identify buffer (mirrors `identify.buf: [4]u8`, `apc.zig:169`).
+/// APC identifier for the glyph protocol. Port of `glyph.zig` `identifier`.
+const GLYPH_IDENTIFIER: &[u8; IDENTIFY_BUF_LEN] = b"25a1";
+
+/// Length of the identify buffer (mirrors `identify.buf`).
 const IDENTIFY_BUF_LEN: usize = 4;
 
 /// Internal APC handler state (mirrors ghostty's `State` union, `apc.zig:150-191`).
@@ -163,6 +200,25 @@ enum State {
     /// Glyph protocol. Seam: raw byte buffer standing in for `glyph.CommandParser`.
     /// `TODO(chunk:font-glyph-protocol)`.
     Glyph { data: Vec<u8>, max_bytes: usize },
+
+    /// An unsupported APC, kept for the embedder.
+    Unknown { unknown: Unknown, max_bytes: usize },
+}
+
+impl State {
+    /// Start capturing an unsupported APC. Port of `Handler.beginUnknown`.
+    fn unknown(max_bytes: usize, prefix: &[u8], suffix: &[u8]) -> State {
+        if max_bytes == 0 {
+            return State::Ignore;
+        }
+        let mut unknown = Unknown {
+            content: Vec::new(),
+            truncated: false,
+        };
+        unknown.append(prefix, max_bytes);
+        unknown.append(suffix, max_bytes);
+        State::Unknown { unknown, max_bytes }
+    }
 }
 
 /// APC command handler. This should be hooked into a terminal stream handler; the
@@ -173,6 +229,10 @@ pub struct Handler {
     state: State,
     max_bytes: MaxBytes,
     enabled: Enabled,
+
+    /// The most bytes to keep from each APC with an unsupported identifier.
+    /// Zero, the default, drops them.
+    pub unknown_max_bytes: usize,
 }
 
 impl Default for Handler {
@@ -195,6 +255,7 @@ impl Handler {
                 kitty: true,
                 glyph: true,
             },
+            unknown_max_bytes: 0,
         }
     }
 
@@ -231,16 +292,22 @@ impl Handler {
             // Ignoring this APC command -- no need to store the data.
             State::Ignore => {}
 
+            State::Unknown { unknown, max_bytes } => unknown.append(&[byte], *max_bytes),
+
             State::Identify { len, buf } => {
                 // Kitty graphics is detected immediately on the `G` byte, since
                 // commands begin immediately after with no termination character
                 // (apc.zig:58-70).
-                if *len == 0 && byte == b'G' && self.enabled.get(Protocol::Kitty) {
-                    self.state = State::Kitty {
-                        data: Vec::new(),
-                        max_bytes: self.max_bytes.get(Protocol::Kitty),
-                        in_data: false,
-                        data_len: 0,
+                if *len == 0 && byte == b'G' {
+                    self.state = if self.enabled.get(Protocol::Kitty) {
+                        State::Kitty {
+                            data: Vec::new(),
+                            max_bytes: self.max_bytes.get(Protocol::Kitty),
+                            in_data: false,
+                            data_len: 0,
+                        }
+                    } else {
+                        State::Ignore
                     };
                     return;
                 }
@@ -249,25 +316,33 @@ impl Handler {
                 // (apc.zig:72-88).
                 if byte == b';' {
                     let prefix = &buf[..*len as usize];
-                    if prefix == b"25a1" && self.enabled.get(Protocol::Glyph) {
-                        self.state = State::Glyph {
+                    self.state = if prefix != GLYPH_IDENTIFIER {
+                        State::unknown(self.unknown_max_bytes, prefix, &[byte])
+                    } else if self.enabled.get(Protocol::Glyph) {
+                        State::Glyph {
                             data: Vec::new(),
                             max_bytes: self.max_bytes.get(Protocol::Glyph),
-                        };
+                        }
                     } else {
-                        self.state = State::Ignore;
-                    }
+                        State::Ignore
+                    };
                     return;
                 }
 
-                // Out of space to buffer -- done (apc.zig:90-94).
-                if *len as usize >= buf.len() {
-                    self.state = State::Ignore;
+                // Out of space, so the identifier is unsupported.
+                let i = *len as usize;
+                if i >= buf.len() {
+                    self.state = State::unknown(self.unknown_max_bytes, &buf[..], &[byte]);
                     return;
                 }
 
-                buf[*len as usize] = byte;
+                buf[i] = byte;
                 *len += 1;
+
+                // The input can no longer become a known identifier.
+                if self.unknown_max_bytes > 0 && byte != GLYPH_IDENTIFIER[i] {
+                    self.state = State::unknown(self.unknown_max_bytes, &buf[..=i], &[]);
+                }
             }
 
             State::Kitty {
@@ -341,6 +416,8 @@ impl Handler {
             // Still identifying (ran out of bytes above) or ignoring: no data.
             State::Identify { .. } | State::Ignore => {}
 
+            State::Unknown { unknown, max_bytes } => unknown.append(rest, *max_bytes),
+
             State::Kitty {
                 data,
                 max_bytes,
@@ -406,6 +483,7 @@ impl Handler {
             State::Ignore | State::Identify { .. } => None,
             State::Kitty { data, .. } => Some(Command::KittyRaw(data)),
             State::Glyph { data, .. } => Some(Command::GlyphRaw(data)),
+            State::Unknown { unknown, .. } => Some(Command::Unknown(unknown)),
         }
     }
 }
@@ -607,6 +685,82 @@ mod tests {
             h.feed(*byte);
         }
         assert!(h.end().is_none());
+    }
+
+    fn unknown(max: usize, input: &[u8]) -> Option<Command> {
+        let mut h = Handler::new();
+        h.unknown_max_bytes = max;
+        h.start();
+        h.feed_slice(input);
+        h.end()
+    }
+
+    fn captured(content: &[u8], truncated: bool) -> Option<Command> {
+        Some(Command::Unknown(Unknown {
+            content: content.to_vec(),
+            truncated,
+        }))
+    }
+
+    // Zig: apc.zig "capture unknown APC command".
+    #[test]
+    fn capture_unknown_apc_command() {
+        assert_eq!(unknown(5, b"abcd;payload"), captured(b"abcd;", true));
+    }
+
+    // Zig: apc.zig "capture short unknown APC command".
+    #[test]
+    fn capture_short_unknown_apc_command() {
+        assert_eq!(unknown(16, b"X"), captured(b"X", false));
+        assert_eq!(unknown(1, b"XYZ"), captured(b"X", true));
+    }
+
+    // Not in Zig: every way out of identification keeps the whole prefix.
+    #[test]
+    fn capture_unknown_keeps_the_identifier() {
+        for input in [&b"25a;x"[..], b"25a12;x", b"25b1;x", b";x", b"2G"] {
+            assert_eq!(unknown(64, input), captured(input, false), "{input:?}");
+        }
+    }
+
+    // Zig: apc.zig "disabled known APC protocol is not unknown".
+    #[test]
+    fn disabled_known_apc_protocol_is_not_unknown() {
+        let mut h = Handler::new();
+        h.unknown_max_bytes = 64;
+        h.enable(Protocol::Glyph, false);
+        h.enable(Protocol::Kitty, false);
+        for input in [&b"25a1;q;cp=E0A0"[..], b"Ga=q;", b"25a"] {
+            h.start();
+            h.feed_slice(input);
+            assert_eq!(h.end(), None, "{input:?}");
+        }
+    }
+
+    // Zig: apc.zig "feedSlice identify split across slices" and "feedSlice
+    // valid Kitty command".
+    #[test]
+    fn feed_slice_identify_split_across_slices() {
+        let mut h = Handler::new();
+        h.start();
+        h.feed_slice(b"G");
+        h.feed_slice(b"f=24,s=10,");
+        h.feed_slice(b"v=20;aGVsbG8=");
+        assert_eq!(
+            h.end(),
+            Some(Command::KittyRaw(b"f=24,s=10,v=20;aGVsbG8=".to_vec()))
+        );
+    }
+
+    // Zig: apc.zig "feedSlice unknown APC command is ignored".
+    #[test]
+    fn feed_slice_unknown_apc_command_is_ignored() {
+        let mut h = Handler::new();
+        h.start();
+        h.feed_slice(b"Xabcdef1234");
+        assert!(matches!(h.state, State::Ignore));
+        h.feed_slice(b"more data that is dropped");
+        assert_eq!(h.end(), None);
     }
 
     /// The bulk `feed_slice` path must be byte-for-byte equivalent to feeding

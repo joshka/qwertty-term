@@ -1966,7 +1966,7 @@ impl<H: Handler> Stream<H> {
                 terminator,
             } => self.handler.color_operation(&requests, terminator),
             C::KittyColorProtocol(k) => self.handler.kitty_color(&k),
-            C::ClipboardContents { kind, data } => self.handler.clipboard(kind, &data),
+            C::ClipboardContents { kind, data, .. } => self.handler.clipboard(kind, &data),
             C::HyperlinkStart { id, uri } => self.handler.start_hyperlink(&uri, id.as_deref()),
             C::HyperlinkEnd => self.handler.end_hyperlink(),
             C::ShowDesktopNotification { title, body } => {
@@ -3241,6 +3241,8 @@ impl Handler for TerminalHandler {
             // handler already recognizes and buffers it, but there is no
             // consumer, so it is dropped here. `TODO(chunk:font-glyph-protocol)`.
             apc::Command::GlyphRaw(_) => {}
+            // Only produced when `Handler::unknown_max_bytes` is set.
+            apc::Command::Unknown(_) => {}
         }
     }
 }

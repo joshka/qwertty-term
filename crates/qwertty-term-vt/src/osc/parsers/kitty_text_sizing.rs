@@ -49,7 +49,7 @@ impl Default for KittyTextSizing {
 
 impl KittyTextSizing {
     fn update(&mut self, key: u8, value: &str) -> Result<(), ()> {
-        let v: u8 = value.parse().map_err(|_| ())?;
+        let v: u8 = crate::parse_int::parse_unsigned(value).ok_or(())?;
         if v > 15 {
             return Err(());
         }
@@ -96,7 +96,7 @@ impl KittyTextSizing {
 /// Parse OSC 66. Port of `kitty_text_sizing.zig` `parse`. Requires
 /// unbounded capture (checked by the caller).
 pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';').unwrap_or("");
+    let data = rest.strip_prefix(';')?;
 
     let payload_start = data.find(';')?;
     let payload = &data[payload_start + 1..];
@@ -223,5 +223,20 @@ mod tests {
         let long = "bobr".repeat(1025);
         let body = format!("66;;{long}");
         assert_eq!(run(&body), None);
+    }
+
+    // Zig: kitty_text_sizing.zig "OSC 66: numeric fields reject digit
+    // separators".
+    #[test]
+    fn numeric_fields_reject_digit_separators() {
+        let mut p = osc::Parser::new();
+        p.next_slice(b"66;s=0_2;text");
+        assert_eq!(
+            p.end(None),
+            Some(Command::KittyTextSizing(KittyTextSizing {
+                text: "text".to_string(),
+                ..KittyTextSizing::default()
+            }))
+        );
     }
 }

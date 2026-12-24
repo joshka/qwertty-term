@@ -21,6 +21,7 @@ pub mod modes;
 pub mod osc;
 pub mod page;
 pub mod pagelist;
+pub(crate) mod parse_int;
 pub mod parser;
 pub mod point;
 pub mod screen;

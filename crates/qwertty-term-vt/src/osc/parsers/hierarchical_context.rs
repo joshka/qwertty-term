@@ -1,8 +1,9 @@
 //! OSC 3008: hierarchical context signalling (UAPI spec). Port of
-//! `osc/parsers/context_signal.zig`.
+//! `osc/parsers/hierarchical_context.zig`.
 
 use crate::osc::Command;
 use crate::osc::support::read_semicolon_field;
+use crate::parse_int::parse_unsigned;
 
 const MAX_CONTEXT_ID_LEN: usize = 64;
 
@@ -68,67 +69,125 @@ impl ExitStatus {
     }
 }
 
-/// An OSC 3008 context signal command. Port of `context_signal.zig`
+/// An OSC 3008 hierarchical context command. Port of `hierarchical_context.zig`
 /// `Command`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextSignal {
+pub struct HierarchicalContext {
     pub action: ContextAction,
     pub id: String,
     pub metadata: String,
 }
 
-impl ContextSignal {
+/// A string field whose value may contain `\x3b` (`;`) and `\x5c` (`\`)
+/// escapes. Port of `hierarchical_context.zig` `UnescapedString`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnescapedString<'a> {
+    /// The value as sent, still escaped.
+    pub raw: &'a str,
+}
+
+impl<'a> UnescapedString<'a> {
+    /// The characters of the unescaped value. Other escapes are kept as sent.
+    pub fn chars(self) -> impl Iterator<Item = char> + 'a {
+        let mut rest = self.raw;
+        std::iter::from_fn(move || {
+            for (escape, c) in [(r"\x3b", ';'), (r"\x5c", '\\')] {
+                if let Some(after) = rest.strip_prefix(escape) {
+                    rest = after;
+                    return Some(c);
+                }
+            }
+            let c = rest.chars().next()?;
+            rest = &rest[c.len_utf8()..];
+            Some(c)
+        })
+    }
+}
+
+impl std::fmt::Display for UnescapedString<'_> {
+    /// Writes the unescaped value.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        self.chars().try_for_each(|c| f.write_char(c))
+    }
+}
+
+impl PartialEq<str> for UnescapedString<'_> {
+    fn eq(&self, other: &str) -> bool {
+        self.chars().eq(other.chars())
+    }
+}
+
+impl PartialEq<&str> for UnescapedString<'_> {
+    fn eq(&self, other: &&str) -> bool {
+        self == *other
+    }
+}
+
+impl HierarchicalContext {
+    fn string(&self, key: &str) -> Option<UnescapedString<'_>> {
+        read_semicolon_field(&self.metadata, key)
+            .filter(|v| !v.is_empty())
+            .map(|raw| UnescapedString { raw })
+    }
+
     pub fn r#type(&self) -> Option<ContextType> {
         read_semicolon_field(&self.metadata, "type").and_then(ContextType::parse)
     }
-    pub fn user(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "user")
+    pub fn user(&self) -> Option<UnescapedString<'_>> {
+        self.string("user")
     }
-    pub fn hostname(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "hostname")
+    pub fn hostname(&self) -> Option<UnescapedString<'_>> {
+        self.string("hostname")
     }
-    pub fn machineid(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "machineid")
+    pub fn machineid(&self) -> Option<UnescapedString<'_>> {
+        self.string("machineid")
     }
-    pub fn bootid(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "bootid")
+    pub fn bootid(&self) -> Option<UnescapedString<'_>> {
+        self.string("bootid")
     }
     pub fn pid(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "pid")
-            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse().ok())
+        read_semicolon_field(&self.metadata, "pid").and_then(parse_unsigned)
     }
     pub fn pidfdid(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "pidfdid")
-            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse().ok())
+        read_semicolon_field(&self.metadata, "pidfdid").and_then(parse_unsigned)
     }
-    pub fn comm(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "comm")
+    pub fn comm(&self) -> Option<UnescapedString<'_>> {
+        self.string("comm")
     }
-    pub fn cwd(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "cwd")
+    pub fn cwd(&self) -> Option<UnescapedString<'_>> {
+        self.string("cwd")
     }
-    pub fn cmdline(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "cmdline")
+    pub fn cmdline(&self) -> Option<UnescapedString<'_>> {
+        self.string("cmdline")
     }
-    pub fn container(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "container")
+    pub fn vm(&self) -> Option<UnescapedString<'_>> {
+        self.string("vm")
+    }
+    pub fn targetuser(&self) -> Option<UnescapedString<'_>> {
+        self.string("targetuser")
+    }
+    pub fn targethost(&self) -> Option<UnescapedString<'_>> {
+        self.string("targethost")
+    }
+    pub fn sessionid(&self) -> Option<UnescapedString<'_>> {
+        self.string("sessionid")
+    }
+    pub fn container(&self) -> Option<UnescapedString<'_>> {
+        self.string("container")
     }
     pub fn exit(&self) -> Option<ExitStatus> {
         read_semicolon_field(&self.metadata, "exit").and_then(ExitStatus::parse)
     }
     pub fn status(&self) -> Option<u64> {
-        read_semicolon_field(&self.metadata, "status")
-            .filter(|v| v.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|v| v.parse().ok())
+        read_semicolon_field(&self.metadata, "status").and_then(parse_unsigned)
     }
-    pub fn signal(&self) -> Option<&str> {
-        read_semicolon_field(&self.metadata, "signal")
+    pub fn signal(&self) -> Option<UnescapedString<'_>> {
+        self.string("signal")
     }
 }
 
-/// Parse OSC 3008. Port of `context_signal.zig` `parse`.
+/// Parse OSC 3008. Port of `hierarchical_context.zig` `parse`.
 pub fn parse(rest: &str) -> Option<Command> {
     let data = rest.strip_prefix(';')?;
     if data.is_empty() {
@@ -163,7 +222,7 @@ pub fn parse(rest: &str) -> Option<Command> {
         ""
     };
 
-    Some(Command::ContextSignal(ContextSignal {
+    Some(Command::HierarchicalContext(HierarchicalContext {
         action,
         id: id.to_string(),
         metadata: metadata.to_string(),
@@ -183,10 +242,10 @@ mod tests {
         p.end(None)
     }
 
-    fn signal(body: &str) -> ContextSignal {
+    fn signal(body: &str) -> HierarchicalContext {
         match run(body) {
-            Some(Command::ContextSignal(s)) => s,
-            other => panic!("expected ContextSignal, got {other:?}"),
+            Some(Command::HierarchicalContext(s)) => s,
+            other => panic!("expected HierarchicalContext, got {other:?}"),
         }
     }
 
@@ -217,8 +276,8 @@ mod tests {
         assert_eq!(s.action, ContextAction::Start);
         assert_eq!(s.id, "bed86fab93af4328bbed0a1224af6d40");
         assert_eq!(s.r#type(), Some(ContextType::Container));
-        assert_eq!(s.user(), Some("lennart"));
-        assert_eq!(s.hostname(), Some("zeta"));
+        assert_eq!(s.user().unwrap(), "lennart");
+        assert_eq!(s.hostname().unwrap(), "zeta");
     }
 
     // Zig: "OSC 3008: start with all common fields".
@@ -228,13 +287,13 @@ mod tests {
             "3008;start=myctx;type=shell;user=root;hostname=myhost;machineid=3deb5353d3ba43d08201c136a47ead7b;bootid=d4a3d0fdf2e24fdea6d971ce73f4fbf2;pid=1062862;pidfdid=1063162;comm=bash",
         );
         assert_eq!(s.r#type(), Some(ContextType::Shell));
-        assert_eq!(s.user(), Some("root"));
-        assert_eq!(s.hostname(), Some("myhost"));
-        assert_eq!(s.machineid(), Some("3deb5353d3ba43d08201c136a47ead7b"));
-        assert_eq!(s.bootid(), Some("d4a3d0fdf2e24fdea6d971ce73f4fbf2"));
+        assert_eq!(s.user().unwrap(), "root");
+        assert_eq!(s.hostname().unwrap(), "myhost");
+        assert_eq!(s.machineid().unwrap(), "3deb5353d3ba43d08201c136a47ead7b");
+        assert_eq!(s.bootid().unwrap(), "d4a3d0fdf2e24fdea6d971ce73f4fbf2");
         assert_eq!(s.pid(), Some(1062862));
         assert_eq!(s.pidfdid(), Some(1063162));
-        assert_eq!(s.comm(), Some("bash"));
+        assert_eq!(s.comm().unwrap(), "bash");
     }
 
     // Zig: "OSC 3008: end with exit metadata".
@@ -253,7 +312,7 @@ mod tests {
         let s = signal("3008;end=myctx;exit=failure;status=1;signal=SIGKILL");
         assert_eq!(s.exit(), Some(ExitStatus::Failure));
         assert_eq!(s.status(), Some(1));
-        assert_eq!(s.signal(), Some("SIGKILL"));
+        assert_eq!(s.signal().unwrap(), "SIGKILL");
     }
 
     // Zig: "OSC 3008: unknown fields are ignored".
@@ -261,7 +320,7 @@ mod tests {
     fn unknown_fields_are_ignored() {
         let s = signal("3008;start=myctx;type=shell;unknownfield=value;user=root");
         assert_eq!(s.r#type(), Some(ContextType::Shell));
-        assert_eq!(s.user(), Some("root"));
+        assert_eq!(s.user().unwrap(), "root");
     }
 
     // Zig: "OSC 3008: missing field returns null".
@@ -342,10 +401,10 @@ mod tests {
         assert_eq!(s.action, ContextAction::Start);
         assert_eq!(s.id, "bed86fab93af4328bbed0a1224af6d40");
         assert_eq!(s.r#type(), Some(ContextType::Container));
-        assert_eq!(s.user(), Some("lennart"));
-        assert_eq!(s.hostname(), Some("zeta"));
-        assert_eq!(s.comm(), Some("systemd-nspawn"));
-        assert_eq!(s.container(), Some("foobar"));
+        assert_eq!(s.user().unwrap(), "lennart");
+        assert_eq!(s.hostname().unwrap(), "zeta");
+        assert_eq!(s.comm().unwrap(), "systemd-nspawn");
+        assert_eq!(s.container().unwrap(), "foobar");
         assert_eq!(s.pid(), Some(1062862));
     }
 
@@ -361,8 +420,8 @@ mod tests {
     #[test]
     fn cwd_and_cmdline_fields() {
         let s = signal("3008;start=myctx;type=command;cwd=/home/user;cmdline=ls -la");
-        assert_eq!(s.cwd(), Some("/home/user"));
-        assert_eq!(s.cmdline(), Some("ls -la"));
+        assert_eq!(s.cwd().unwrap(), "/home/user");
+        assert_eq!(s.cmdline().unwrap(), "ls -la");
     }
 
     // Zig: "OSC 3008: start command with no fields".
@@ -374,5 +433,22 @@ mod tests {
         assert_eq!(s.r#type(), None);
         assert_eq!(s.user(), None);
         assert_eq!(s.exit(), None);
+    }
+
+    // Zig: "OSC 3008: numeric fields reject non-digits".
+    #[test]
+    fn numeric_fields_reject_non_digits() {
+        let s = signal("3008;start=myctx;pid=4_2;pidfdid=+42;status=-1");
+        assert_eq!(s.pid(), None);
+        assert_eq!(s.pidfdid(), None);
+        assert_eq!(s.status(), None);
+    }
+
+    // Zig: "OSC 3008: string unescaping".
+    #[test]
+    fn string_unescaping() {
+        let s = signal(r"3008;start=myctx;cmdline=echo \x3b \x5c;cwd=\x5csystem07\x5cC$\x5c");
+        assert_eq!(s.cmdline().unwrap(), r"echo ; \");
+        assert_eq!(s.cwd().unwrap(), r"\system07\C$\");
     }
 }

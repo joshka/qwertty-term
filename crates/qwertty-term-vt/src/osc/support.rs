@@ -5,13 +5,6 @@
 //! around the value" loop (`docs/analysis/osc.md`, "Per-parser structure"
 //! intro) — this module factors the common shape out once.
 
-/// The longest numeric OSC prefix (plus its trailing `;`) recognized by
-/// [`super::parsers::dispatch`], e.g. `"5522;"`. Used only to bound
-/// [`super::Parser::next`]'s safety cap when capture is not unbounded; the
-/// real per-command `MAX_BUF` check happens in `dispatch` against the body
-/// *after* the prefix, matching Zig's capture-starts-after-prefix timing.
-pub const MAX_PREFIX_LEN: usize = "5522;".len();
-
 /// Scan `metadata` for `key=value` pairs separated by `sep`, returning the
 /// (whitespace-trimmed) value for the first pair whose key exactly matches
 /// `key`, or `None` if not found. Case-sensitive key comparison (kitty's

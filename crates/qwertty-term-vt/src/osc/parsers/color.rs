@@ -4,6 +4,7 @@
 use crate::color::{ParseColorError, Rgb};
 use crate::osc::rgb::{Dynamic, Special};
 use crate::osc::{Command, Terminator};
+use crate::parse_int::parse_unsigned;
 
 /// The OSC number a color request came in on. Port of `color.zig`
 /// `Operation`.
@@ -174,7 +175,7 @@ fn parse_get_set_ansi_color(op: Op, it: &mut dyn Iterator<Item = &str>) -> Color
             return result;
         };
 
-        let Ok(color) = color_str.parse::<u32>() else {
+        let Ok(color) = parse_unsigned::<u32>(color_str).ok_or(()) else {
             return result;
         };
         if color > 0x1FF {
@@ -219,7 +220,7 @@ fn parse_reset_ansi_color(op: Op, buf: &str) -> ColorList {
             continue;
         }
         any = true;
-        let Ok(color) = color_str.parse::<u32>() else {
+        let Ok(color) = parse_unsigned::<u32>(color_str).ok_or(()) else {
             continue;
         };
         if color > 0x1FF {
@@ -560,6 +561,19 @@ mod tests {
             // xterm does NOT allow any whitespace.
             let list = run(op, " ");
             assert_eq!(list, vec![]);
+        }
+    }
+
+    // Zig: color.zig "OSC color indexes reject digit separators".
+    #[test]
+    fn indexes_reject_digit_separators() {
+        for op in [Op::Osc4, Op::Osc5] {
+            // Invalid indexes stop get/set requests at the valid prefix.
+            assert_eq!(parse_color(op, "1;red;0_3;blue;2;green").len(), 1);
+        }
+        for op in [Op::Osc104, Op::Osc105] {
+            // Invalid indexes are skipped in reset requests.
+            assert_eq!(parse_color(op, "1;0_3;2").len(), 2);
         }
     }
 }
