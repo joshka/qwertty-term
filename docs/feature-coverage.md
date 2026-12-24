@@ -415,7 +415,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 
 ## Clipboard & selection
 
-- [x] `copy-on-select`, OSC 52 read/write, selection string extraction
+- [x] `copy-on-select`, OSC 52 write with `clipboard-write` (reads are always refused),
+      selection string extraction
 - [x] Double-click-drag select (basic); per-pane selection
 - [x] Double-click *word* / triple-click *line* gestures (+ shift-click extend,
       ctrl/cmd-triple-click output select, option rectangle select, drag-past-
@@ -428,7 +429,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] `selection-clear-on-copy` (clear the selection after an *explicit* copy — the
       `copy_to_clipboard` action / Cmd-C / menu — but not after copy-on-select, matching
       upstream; config unit test + clear-copy smoke)
-- [ ] `clipboard-read`/`clipboard-write` permission gates
+- [x] `clipboard-write` permission gate
+- [ ] `clipboard-read` permission gate (OSC 52 reads are always refused)
 - [~] Primary selection / `primary-paste` (Linux) — the GTK app copies to **both** CLIPBOARD
       and PRIMARY on an explicit copy, and middle-click pastes PRIMARY
       (`qwertty-term-gtk/src/app.rs:775-936`). Missing: `copy-on-select` → PRIMARY isn't wired

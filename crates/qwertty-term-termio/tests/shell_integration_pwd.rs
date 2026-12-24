@@ -159,6 +159,58 @@ fn bash_directory_names_cannot_inject_sequences() {
     check(Shell::Bash, "bash");
 }
 
+/// The title comes from the prompt, which bash builds in a different way before 5.2. This covers
+/// Apple's bash 3.2 as well, with the script sourced from a startup file.
+#[test]
+fn bash_directory_names_cannot_inject_sequences_through_the_title() {
+    let script = Path::new(&shell_integration::resources_dir())
+        .join("shell-integration/bash/qwertty-term.bash")
+        .canonicalize()
+        .unwrap();
+    let mut shells: Vec<String> = find("bash").into_iter().collect();
+    if Path::new("/bin/bash").exists() {
+        shells.push("/bin/bash".into());
+    }
+    for (i, exe) in shells.iter().enumerate() {
+        let root = std::env::temp_dir().join(format!("qt-title-{}-{i}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = TempDir(root.canonicalize().unwrap());
+        // The system's own prompt can show the directory too, so replace it.
+        let rc = root.0.join("rc");
+        std::fs::write(&rc, format!("PS1='$ '\nsource '{}'\n", script.display())).unwrap();
+        for (n, dir) in [RAW, "$(echo ran)\x1bend", "$(echo ran)end", "plain-end"]
+            .iter()
+            .enumerate()
+        {
+            let cwd = root.0.join(dir);
+            std::fs::create_dir_all(&cwd).unwrap();
+            // An interactive shell with its input at the end prints one prompt and exits.
+            let output = std::process::Command::new(exe)
+                .args(["--noprofile", "--rcfile"])
+                .arg(&rc)
+                .arg("-i")
+                .current_dir(&cwd)
+                .env("QWERTTY_TERM_SHELL_FEATURES", "title")
+                .env("HOME", &root.0)
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&output.stderr);
+            let title = text.rfind("\x1b]2;").map(|at| &text[at..]);
+            let title = title.unwrap_or_else(|| panic!("{exe}: {dir:?} has no title: {text:?}"));
+            assert!(!text.contains("\x1b]2;INJECTED"), "{exe}: {text:?}");
+            let name = title.split('\x07').next().unwrap();
+            assert!(name.ends_with("end"), "{exe}: {title:?}");
+            if n == 1 {
+                assert!(name.contains("$(echo ran)"), "{exe}: {title:?}");
+            }
+            if n > 1 {
+                assert_eq!(name, format!("\x1b]2;~/{dir}"), "{exe}");
+            }
+        }
+    }
+}
+
 #[test]
 fn elvish_directory_names_cannot_inject_sequences() {
     check(Shell::Elvish, "elvish");
