@@ -12,6 +12,9 @@ use qwertty_term_vt::snapshot_format::kitty::Storage;
 use crate::ratchet::{FNV_START, fnv};
 use crate::state::{Aspect, State};
 
+/// Goes before the image placements in [`Aspect::ImageStorage`], which name pages.
+pub(crate) const PLACEMENTS: &str = "\nplacements by page: ";
+
 /// Record the `settings`, `screens` and `image-storage` aspects.
 ///
 /// What other aspects already cover is left out, so that one cause does not show up twice.
@@ -46,7 +49,11 @@ pub(crate) fn record(snapshot: Snapshot, state: &mut State) {
     let mut images = String::new();
     for screen in snapshot.screens {
         if let Some(storage) = screen.graphics.state() {
-            let _ = writeln!(images, "{:#?}", without_pixels(storage.clone()));
+            let mut storage = without_pixels(storage.clone());
+            let placements = std::mem::take(&mut storage.placements);
+            let history = std::mem::take(&mut storage.history);
+            let _ = write!(images, "{storage:#?}{PLACEMENTS}");
+            let _ = writeln!(images, "{placements:#?} {history:#?}");
         }
         let mut fields = screen.header;
         fields.page_count = 0;

@@ -38,6 +38,7 @@ fn main() {
     cases.extend((0..5_000).map(generate::option_case));
     cases.extend((0..5_000).map(generate::glyph_case));
     cases.extend((0..1_250).map(generate::history_case));
+    cases.extend((0..5_000).map(generate::restore_case));
 
     let results = in_parallel(cases.len(), |i| {
         compare(&cases[i])

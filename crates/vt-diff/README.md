@@ -49,8 +49,11 @@ If a baseline conflicts, take either side and run the update again.
 | generated-options | 5,000 with options changed as they run      | number    |
 | generated-glyphs  | 5,000 that register and use glyphs          | number    |
 | generated-history | 1,250 that fill the history, at 250 widths  | number    |
+| generated-restore | 5,000 that restore a snapshot, then go on   | number    |
 
 The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
+
+A restored terminal may differ in where its pages end. `src/restored.rs` says what is allowed.
 
 `writes_can_be_split_or_joined` checks the Rust engine against itself: where a write ends must not
 change the result. A panic fails it.

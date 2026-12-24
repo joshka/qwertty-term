@@ -408,12 +408,44 @@ MUTATIONS = {
         "let styles_layout = StyleSet::layout_for::<u128>(cap.styles as usize);",
         "let styles_layout = if MUTATED { StyleSet::layout(cap.styles as usize) } else { StyleSet::layout_for::<u128>(cap.styles as usize) };",
     ),
+    "restore-pages-after-width-change": (
+        VT + "snapshot_format/live.rs",
+        "target.apply &= t.cols == self.cols &&",
+        "target.apply &= (MUTATED || t.cols == self.cols) &&",
+    ),
+    "restore-old-placement-on-new-image": (
+        VT + "snapshot_format/live.rs",
+        ".is_some_and(|i| i.transmission == ticket.transmission)",
+        ".is_some_and(|i| MUTATED || i.transmission == ticket.transmission)",
+    ),
+    "restore-replaces-placement": (
+        # Restoring a placement checks for a newer one again, so remove that.
+        VT + "snapshot_format/live.rs",
+        "}) && !s\n                            .kitty_images\n                            .placements\n                            .contains_key(&placement.key.into())",
+        "}) && (MUTATED && { s.kitty_images.placements.remove(&placement.key.into()); true } || !s.kitty_images.placements.contains_key(&placement.key.into()))",
+    ),
+    "restore-forgets-unfinished-input": (
+        VT + "snapshot_format/live.rs",
+        "Ok((result, t, std::mem::take(&mut state.continuation)))",
+        "Ok((result, t, if MUTATED { Vec::new() } else { std::mem::take(&mut state.continuation) }))",
+    ),
+    "restore-counts-dropped-rows": (
+        VT + "snapshot_format/live.rs",
+        "rows: if target.apply { rows.len() } else { 0 },",
+        "rows: if target.apply || MUTATED { rows.len() } else { 0 },",
+    ),
+    "compress-ends-early": (
+        VT + "pagelist/compression.rs",
+        "let done = state.verifying && !state.changed;",
+        "let done = MUTATED || (state.verifying && !state.changed);",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
 
 # Most of the suite's time.
 SLOW = ["generated_base", "generated_wide", "generated_options", "generated_glyphs", "generated_history",
+        "generated_restore",
         "fuzz_inputs_all"]
 
 SWITCH = """

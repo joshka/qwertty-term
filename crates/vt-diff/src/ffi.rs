@@ -59,6 +59,16 @@ pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 /// Longest unfinished escape sequence to keep, so that a snapshot can be taken inside one.
 pub const GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES: c_int = 32;
 /// Whether CSI 21 t may report the title (`bool *`). Off by default.
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES: c_int = 1;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION: c_int = 2;
+pub const GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY: c_int = 3;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_SCREEN: c_int = 5;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_ROWS: c_int = 6;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_REMAINING: c_int = 7;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_KIND: c_int = 11;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_ID: c_int = 12;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_FRAME: c_int = 13;
+pub const GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_BYTES: c_int = 14;
 pub const GHOSTTY_TERMINAL_OPT_TITLE_REPORT: c_int = 33;
 
 /// More `GhosttyTerminalData` keys.
@@ -458,6 +468,37 @@ unsafe extern "C" {
         out: *mut c_void,
     ) -> c_int;
     pub fn ghostty_free(allocator: *const c_void, ptr: *mut u8, len: usize);
+    pub fn ghostty_snapshot_decoder_new_buf(
+        allocator: *const c_void,
+        decoder: *mut *mut c_void,
+        ptr: *const u8,
+        len: usize,
+    ) -> c_int;
+    pub fn ghostty_snapshot_decoder_free(decoder: *mut c_void);
+    pub fn ghostty_snapshot_decoder_set(
+        decoder: *mut c_void,
+        option: c_int,
+        value: *const c_void,
+    ) -> c_int;
+    pub fn ghostty_snapshot_decoder_ready(
+        decoder: *mut c_void,
+        terminal: *mut GhosttyTerminal,
+    ) -> c_int;
+    pub fn ghostty_snapshot_decoder_decode(
+        decoder: *mut c_void,
+        terminal: *mut GhosttyTerminal,
+    ) -> c_int;
+    pub fn ghostty_snapshot_decoder_next(decoder: *mut c_void) -> c_int;
+    pub fn ghostty_snapshot_decoder_get(
+        decoder: *mut c_void,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_terminal_compress(
+        terminal: GhosttyTerminal,
+        mode: c_int,
+        out: *mut c_int,
+    ) -> c_int;
     pub fn ghostty_snapshot_encode_alloc(
         terminal: GhosttyTerminal,
         allocator: *const c_void,

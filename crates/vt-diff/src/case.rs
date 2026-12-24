@@ -1,5 +1,7 @@
 //! A test case: a grid size and the steps to run on both engines.
 
+use std::sync::Arc;
+
 use crate::setting::Setting;
 use crate::state::{Aspect, State};
 
@@ -12,6 +14,47 @@ pub enum Step {
     Resize(u16, u16),
     /// Change an option, as an embedder does.
     Set(Setting),
+    /// Replace the terminal with one restored from this snapshot.
+    Restore(Restore),
+    /// Read up to this many more records of a live restore.
+    Advance(u32),
+    /// Compress history: one bounded step, or all of it.
+    Compress { full: bool },
+}
+
+/// A snapshot to restore, and how.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Restore {
+    /// From either engine.
+    pub bytes: Arc<[u8]>,
+    /// Restore only what shows, and leave the rest to [`Step::Advance`].
+    pub live: bool,
+    /// Compress history as it arrives. Only for a live restore.
+    pub compress: bool,
+}
+
+impl std::fmt::Debug for Restore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&Step::Restore(self.clone()).to_string())
+    }
+}
+
+impl std::fmt::Display for Step {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Step::Feed(bytes) => f.write_str(&crate::encode_escaped_stream(bytes)),
+            Step::Resize(cols, rows) => write!(f, "\\{{resize {cols}x{rows}}}"),
+            Step::Set(setting) => write!(f, "{setting}"),
+            Step::Restore(r) => {
+                let live = if r.live { " live" } else { "" };
+                let compress = if r.compress { " compressed" } else { "" };
+                write!(f, "\\{{restore {} bytes{live}{compress}}}", r.bytes.len())
+            }
+            Step::Advance(n) => write!(f, "\\{{advance {n}}}"),
+            Step::Compress { full: true } => f.write_str("\\{compress all}"),
+            Step::Compress { full: false } => f.write_str("\\{compress}"),
+        }
+    }
 }
 
 /// Input for both engines.
@@ -46,11 +89,7 @@ impl Case {
         }
         out.push_str(" | ");
         for step in &self.steps {
-            match step {
-                Step::Feed(bytes) => out.push_str(&crate::encode_escaped_stream(bytes)),
-                Step::Resize(cols, rows) => out.push_str(&format!("\\{{resize {cols}x{rows}}}")),
-                Step::Set(setting) => out.push_str(&setting.to_string()),
-            }
+            out.push_str(&step.to_string());
         }
         out
     }
@@ -77,6 +116,9 @@ pub struct WriteStop {
 pub trait Engine {
     /// Run every step on a new terminal, updating a render state after each, and capture both.
     fn run(case: &Case) -> State;
+
+    /// Run every step, and return a 1.1 snapshot with any unfinished input.
+    fn save(case: &Case) -> Vec<u8>;
 }
 
 /// One aspect on which the engines disagree.
@@ -126,7 +168,13 @@ impl Difference {
 pub fn compare(case: &Case) -> Vec<Difference> {
     let reference = crate::ReferenceTerminal::run(case);
     match run_rust(case) {
-        Ok(rust) => reference.differences(&rust),
+        Ok(rust) => {
+            let mut differences = reference.differences(&rust);
+            if case.steps.iter().any(|s| matches!(s, Step::Restore(_))) {
+                crate::restored::remove_expected(&mut differences);
+            }
+            differences
+        }
         Err(message) => vec![Difference {
             aspect: Aspect::Panic,
             reference: String::new(),

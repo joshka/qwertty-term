@@ -315,11 +315,16 @@ pub fn history_case(index: u32) -> Case {
         out.extend_from_slice(text.as_bytes());
         out.extend_from_slice(b"\r\n");
     }
+    let mut steps = vec![Step::Feed(out)];
+    if index.is_multiple_of(4) {
+        // One page at a time, until well after everything is compressed.
+        steps.extend((0..16).map(|_| Step::Compress { full: false }));
+    }
     Case {
         cols,
         rows,
         scrollback: limit,
-        steps: vec![Step::Feed(out)],
+        steps,
     }
 }
 
@@ -751,6 +756,152 @@ fn wide_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
     out.extend_from_slice(text.as_bytes());
 }
 
+/// A command for images 1 to 3, some with animation frames.
+#[cfg(feature = "reference")]
+fn image_op(rng: &mut Rng) -> String {
+    let id = rng.param(3);
+    let pixel = pick(rng, &["AAAAAA==", "/////w==", "AQIDBA=="]);
+    let text = match rng.below(12) {
+        0..=3 => format!(
+            "a=T,f=32,s=1,v=1,i={id},p={},c=2,r=2,q=1;{pixel}",
+            rng.below(3)
+        ),
+        4 => format!("a=t,f=32,s=1,v=1,i={id};{pixel}"),
+        5 => format!("a=T,f=24,s=1,v=1,i={id},U=1,c=2,r=1;AQID"),
+        6..=7 => format!("a=f,f=32,s=1,v=1,i={id},z={};{pixel}", rng.below(80)),
+        8 => format!("a=a,i={id},s={},c={}", rng.param(3), rng.below(4)),
+        9 => format!("a=p,i={id},p={},C=1,H=1,V=1", rng.below(4)),
+        10 => format!("a=d,d={},i={id}", pick(rng, &["i", "I"])),
+        _ => format!("a=t,f=32,s=1,v=1,i={id},m=1;{}", &pixel[..4]),
+    };
+    format!("\x1b_G{text}\x1b\\")
+}
+
+/// Case `index` of the restore sweep: a terminal with history and images, a snapshot of it from one
+/// engine or the other, and then output, resizes, new images and compression while it is restored.
+#[cfg(feature = "reference")]
+pub fn restore_case(index: u32) -> Case {
+    use crate::case::{Engine, Restore};
+    let mut rng = Rng::new(seed(index) ^ 0x5A4E_D000);
+    let rng = &mut rng;
+    let mut case = wide_case(index ^ 0x2000_0000);
+    let (mut cols, mut rows) = (case.cols, case.rows);
+    for step in &case.steps {
+        if let Step::Resize(c, r) = step {
+            (cols, rows) = (*c, *r);
+        }
+    }
+    if rng.below(3) > 0 {
+        // Several pages of history, with images in it.
+        // Far above what this fills. 1.1.0 makes larger pages than the Rust engine when it restores,
+        // so near the limit it drops history that the Rust engine keeps.
+        case.scrollback = 10_000_000;
+        for part in 0..rng.param(4) {
+            let mut out = image_op(rng).into_bytes();
+            for i in 0..rng.param(700) {
+                let text = match rng.below(12) {
+                    0 => format!("\x1b[3{}m{part} {i}\x1b[m", i % 8),
+                    1 => format!(
+                        "\x1b]8;;http://example.com/{}\x1b\\link\x1b]8;;\x1b\\",
+                        i % 9
+                    ),
+                    2 => "e\u{301}\u{302} 世界".to_string(),
+                    3 => "wraps ".repeat(rng.below(30) as usize),
+                    _ => format!("line {part} {i}"),
+                };
+                out.extend_from_slice(text.as_bytes());
+                out.extend_from_slice(b"\r\n");
+            }
+            let at = rng.below(case.steps.len() as u32 + 1) as usize;
+            case.steps.insert(at, Step::Feed(out));
+        }
+    }
+    for _ in 0..rng.below(4) {
+        case.steps.push(Step::Feed(image_op(rng).into()));
+    }
+    if rng.below(5) == 0 {
+        case.steps.push(Step::Compress { full: true });
+    }
+    if rng.below(3) == 0 {
+        // Input that stops partway.
+        let cut = pick(
+            rng,
+            &[
+                "\x1b",
+                "\x1b[3",
+                "\x1b[1;31",
+                "\x1b]2;ti",
+                "\x1bP$q",
+                "\x1b_Ga=q,i=1;AA",
+                "\u{e7}",
+                "é\x1b]8;;http",
+            ],
+        );
+        let cut = match cut {
+            "\u{e7}" => b"\xe4\xb8".to_vec(),
+            text => text.into(),
+        };
+        case.steps.push(Step::Feed(cut));
+    }
+    let bytes = if index.is_multiple_of(2) {
+        crate::ReferenceTerminal::save(&case)
+    } else {
+        crate::RustTerminal::save(&case)
+    };
+    let live = rng.below(5) > 0;
+    case.steps.push(Step::Restore(Restore {
+        bytes: bytes.into(),
+        live,
+        compress: live && rng.below(4) == 0,
+    }));
+    if live && index % 4 == 1 {
+        // Place every image again before its older placement comes with the history.
+        for (id, placement) in [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 2)] {
+            let text = format!("\x1b_Ga=p,i={id},p={placement},C=1,q=2\x1b\\");
+            case.steps.push(Step::Feed(text.into()));
+        }
+    }
+    for _ in 0..rng.below(24) {
+        let step = match rng.below(40) {
+            0..=13 => Step::Advance(1 + rng.below(3) / 2),
+            14..=15 => {
+                rows = 1 + rng.below(2 * u32::from(case.rows)) as u16;
+                if rng.below(3) == 0 {
+                    cols = 1 + rng.below(2 * u32::from(case.cols)) as u16;
+                }
+                Step::Resize(cols, rows)
+            }
+            16..=20 => Step::Feed(image_op(rng).into()),
+            21 => Step::Feed(
+                pick(
+                    rng,
+                    &["\x1bc", "\x1b[3J", "\x1b[2J", "\x1b[?1049h", "\x1b[?1049l"],
+                )
+                .into(),
+            ),
+            22 => Step::Compress {
+                full: rng.below(2) == 0,
+            },
+            23..=24 => Step::Feed("more\r\n".repeat(rng.param(300) as usize).into()),
+            n => {
+                let mut out = Vec::new();
+                if n < 33 {
+                    base_op(rng, &mut out, cols, rows);
+                } else {
+                    wide_op(rng, &mut out, cols, rows);
+                }
+                Step::Feed(out)
+            }
+        };
+        case.steps.push(step);
+    }
+    if rng.below(4) > 0 {
+        case.steps.push(Step::Advance(u32::MAX));
+    }
+    case.steps.push(Step::Feed("mZ界\r\nmore\x1b[m!".into()));
+    case
+}
+
 /// `case` with every write broken at random points, which must not change the result.
 pub fn split_writes(case: &Case, index: u32) -> Case {
     let mut rng = Rng::new(seed(index) ^ 0xB17E);
@@ -797,6 +948,9 @@ pub fn signature(case: &Case) -> String {
         .map(|step| match step {
             Step::Resize(..) => "resize".to_string(),
             Step::Set(setting) => setting.key.name().to_string(),
+            Step::Restore(restore) => format!("restore{}", if restore.live { " live" } else { "" }),
+            Step::Advance(_) => "advance".to_string(),
+            Step::Compress { .. } => "compress".to_string(),
             Step::Feed(bytes) => {
                 let text = crate::encode_escaped_stream(bytes);
                 if !text.starts_with('\\') {

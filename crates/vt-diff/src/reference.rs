@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 use std::ffi::c_void;
+use std::sync::Arc;
 
-use crate::case::{Case, Engine, Step, WriteStop};
+use crate::case::{Case, Engine, Restore, Step, WriteStop};
 use crate::ffi;
 use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
@@ -30,7 +31,25 @@ pub struct ReferenceTerminal {
     /// Boxed because the callbacks hold a pointer to it, which must survive moving the terminal.
     heard: Box<Heard>,
     image_ids: Vec<u32>,
+    restoring: Option<Restoring>,
 }
+
+/// A live restore into the terminal. Freed before it, as the library asks.
+struct Restoring {
+    decoder: *mut c_void,
+    /// Borrowed by the decoder.
+    _bytes: Arc<[u8]>,
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        // SAFETY: the decoder is live, and nothing else has its handle.
+        unsafe { ffi::ghostty_snapshot_decoder_free(self.decoder) };
+    }
+}
+
+/// Something for an option to point to.
+static TRUE: bool = true;
 
 /// What the callbacks were told.
 #[derive(Default)]
@@ -123,6 +142,12 @@ fn escaped(terminal: ffi::GhosttyTerminal, key: std::ffi::c_int) -> String {
 impl ReferenceTerminal {
     /// The complete state, through a 1.1 binary snapshot.
     fn snapshot(&self) -> qwertty_term_vt::snapshot_format::State {
+        let bytes = self.snapshot_bytes();
+        qwertty_term_vt::snapshot_format::State::decode(&bytes)
+            .expect("a reference snapshot decodes")
+    }
+
+    fn snapshot_bytes(&self) -> Vec<u8> {
         let mut data = std::ptr::null_mut();
         let mut len = 0;
         // SAFETY: the handle is live and a null allocator is the default one.
@@ -130,12 +155,11 @@ impl ReferenceTerminal {
             ffi::ghostty_snapshot_encode_alloc(self.handle, std::ptr::null(), &mut data, &mut len)
         };
         assert_eq!(result, ffi::GHOSTTY_SUCCESS, "snapshot failed");
-        // SAFETY: the call above returned `len` bytes at `data`, freed once after decoding.
+        // SAFETY: the call above returned `len` bytes at `data`, freed once after copying.
         unsafe {
-            let bytes = std::slice::from_raw_parts(data, len);
-            let state = qwertty_term_vt::snapshot_format::State::decode(bytes);
+            let bytes = std::slice::from_raw_parts(data, len).to_vec();
             ffi::ghostty_free(std::ptr::null(), data, len);
-            state.expect("a reference snapshot decodes")
+            bytes
         }
     }
 
@@ -185,13 +209,132 @@ impl ReferenceTerminal {
             )
         };
         assert_eq!(result, ffi::GHOSTTY_SUCCESS, "tracking input failed");
-        let title_report = true;
+        let mut terminal = Self {
+            handle,
+            heard: Box::default(),
+            image_ids: Vec::new(),
+            restoring: None,
+        };
+        terminal.install_callbacks();
+        terminal
+    }
+
+    /// Replace the terminal with one restored from a snapshot. A snapshot has no embedder options.
+    fn restore(&mut self, restore: &Restore) {
+        self.restoring = None;
+        let mut decoder = std::ptr::null_mut();
+        let max = 64usize << 20;
+        let bytes = restore.bytes.clone();
+        let mut handle: ffi::GhosttyTerminal = std::ptr::null_mut();
+        // SAFETY: the bytes live as long as the decoder, and the options get the types they name.
+        let result = unsafe {
+            let result = ffi::ghostty_snapshot_decoder_new_buf(
+                std::ptr::null(),
+                &mut decoder,
+                bytes.as_ptr(),
+                bytes.len(),
+            );
+            assert_eq!(result, ffi::GHOSTTY_SUCCESS, "creating a decoder failed");
+            for (option, value) in [
+                (
+                    ffi::GHOSTTY_SNAPSHOT_DECODER_OPT_MAX_CONTINUATION_BYTES,
+                    (&raw const max).cast(),
+                ),
+                (
+                    ffi::GHOSTTY_SNAPSHOT_DECODER_OPT_RETAIN_CONTINUATION,
+                    (&raw const TRUE).cast(),
+                ),
+                (
+                    ffi::GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY,
+                    (&raw const restore.compress).cast::<c_void>(),
+                ),
+            ] {
+                let result = ffi::ghostty_snapshot_decoder_set(decoder, option, value);
+                assert_eq!(result, ffi::GHOSTTY_SUCCESS, "decoder option {option}");
+            }
+            if restore.live {
+                ffi::ghostty_snapshot_decoder_ready(decoder, &mut handle)
+            } else {
+                ffi::ghostty_snapshot_decoder_decode(decoder, &mut handle)
+            }
+        };
+        let restoring = Restoring {
+            decoder,
+            _bytes: bytes,
+        };
+        if result != ffi::GHOSTTY_SUCCESS {
+            self.heard.events.push_str("restore failed\n");
+            return;
+        }
+        // SAFETY: the old terminal is live, and nothing borrows it since its decoder is gone.
+        unsafe { ffi::ghostty_terminal_free(self.handle) };
+        self.handle = handle;
+        self.restoring = restore.live.then_some(restoring);
+        self.install_callbacks();
+    }
+
+    /// Read more of a live restore, noting what came.
+    fn advance(&mut self, count: u32) {
+        for _ in 0..count {
+            let Some(Restoring { decoder, .. }) = self.restoring else {
+                return;
+            };
+            // SAFETY: the decoder and the terminal it fills are live.
+            let line = match unsafe { ffi::ghostty_snapshot_decoder_next(decoder) } {
+                ffi::GHOSTTY_SUCCESS => {
+                    let get = |key, initial: u64| {
+                        // SAFETY: every value asked for below is an integer of at most 64 bits,
+                        // and the rest of `initial` is zero.
+                        read(initial, |out| unsafe {
+                            ffi::ghostty_snapshot_decoder_get(decoder, key, out)
+                        })
+                        .expect("progress")
+                    };
+                    let screen = get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_SCREEN, 0);
+                    match get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_KIND, 0) {
+                        0 => format!(
+                            "page {screen} rows {} remaining {}",
+                            get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_ROWS, 0),
+                            get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_REMAINING, 0)
+                        ),
+                        _ => format!(
+                            "image {screen} {} frame {} bytes {}",
+                            get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_ID, 0),
+                            get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_FRAME, 0),
+                            get(ffi::GHOSTTY_SNAPSHOT_DECODER_DATA_PROGRESS_IMAGE_BYTES, 0)
+                        ),
+                    }
+                }
+                ffi::GHOSTTY_NO_VALUE => "restored".to_string(),
+                _ => "restore failed".to_string(),
+            };
+            if line.starts_with("restore") {
+                self.restoring = None;
+            }
+            self.heard.events.push_str(&line);
+            self.heard.events.push('\n');
+        }
+    }
+
+    fn compress(&mut self, full: bool) {
+        let mut out = 0;
+        // SAFETY: the handle is live, and `out` holds the result.
+        let result =
+            unsafe { ffi::ghostty_terminal_compress(self.handle, i32::from(full), &mut out) };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        let result = ["unsupported", "pending", "complete"][out as usize];
+        self.heard.events.push_str(&format!("compress {result}\n"));
+    }
+
+    /// Set what every terminal here has.
+    fn install_callbacks(&mut self) {
+        let handle = self.handle;
         // SAFETY: the handle is live and this option reads a `bool`.
         let result = unsafe {
             ffi::ghostty_terminal_set(
                 handle,
                 ffi::GHOSTTY_TERMINAL_OPT_TITLE_REPORT,
-                (&raw const title_report).cast(),
+                (&raw const TRUE).cast(),
             )
         };
         assert_eq!(
@@ -199,16 +342,6 @@ impl ReferenceTerminal {
             ffi::GHOSTTY_SUCCESS,
             "allowing title reports failed"
         );
-        let mut terminal = Self {
-            handle,
-            heard: Box::default(),
-            image_ids: Vec::new(),
-        };
-        terminal.install_callbacks();
-        terminal
-    }
-
-    fn install_callbacks(&mut self) {
         let userdata: *mut c_void = (&raw mut *self.heard).cast();
         for (option, value) in [
             (ffi::GHOSTTY_TERMINAL_OPT_USERDATA, userdata.cast_const()),
@@ -512,14 +645,16 @@ impl Oracle for ReferenceTerminal {
 
 impl Drop for ReferenceTerminal {
     fn drop(&mut self) {
+        self.restoring = None;
         // SAFETY: handle is valid; nothing borrows from it (formatters are
         // created and freed within single calls).
         unsafe { ffi::ghostty_terminal_free(self.handle) };
     }
 }
 
-impl Engine for ReferenceTerminal {
-    fn run(case: &Case) -> State {
+impl ReferenceTerminal {
+    /// Run every step, updating a render state after each.
+    fn steps(case: &Case) -> (Self, ReferenceRender) {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
         terminal.image_ids = image_ids(case);
         terminal.resize_with_cells(case.cols, case.rows, CELL_SIZE);
@@ -530,9 +665,28 @@ impl Engine for ReferenceTerminal {
                 Step::Feed(bytes) => terminal.feed(bytes),
                 Step::Resize(cols, rows) => terminal.resize_with_cells(*cols, *rows, CELL_SIZE),
                 Step::Set(setting) => terminal.set(*setting),
+                Step::Restore(restore) => {
+                    terminal.restore(restore);
+                    let log = std::mem::take(&mut render.log);
+                    render = ReferenceRender::new();
+                    render.log = log;
+                }
+                Step::Advance(count) => terminal.advance(*count),
+                Step::Compress { full } => terminal.compress(*full),
             }
             render.update(&terminal);
         }
+        (terminal, render)
+    }
+}
+
+impl Engine for ReferenceTerminal {
+    fn save(case: &Case) -> Vec<u8> {
+        Self::steps(case).0.snapshot_bytes()
+    }
+
+    fn run(case: &Case) -> State {
+        let (mut terminal, mut render) = Self::steps(case);
         let mut state = terminal.state();
         crate::hidden::record(terminal.snapshot(), &mut state);
         state.set(Aspect::Render, render.drawing().text());

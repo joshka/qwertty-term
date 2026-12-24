@@ -15,7 +15,7 @@ mod format;
 mod input;
 pub use esc::{decode_escaped_stream, encode_escaped_stream};
 
-mod case;
+pub mod case;
 #[cfg(feature = "reference")]
 pub use case::compare;
 pub use case::{Case, Difference, Engine, Step, WriteStop, run_rust, shrink};
@@ -42,6 +42,8 @@ mod hidden;
 #[cfg(feature = "reference")]
 mod reference;
 mod render;
+#[cfg(feature = "reference")]
+mod restored;
 mod view;
 #[cfg(feature = "reference")]
 pub use reference::ReferenceTerminal;
