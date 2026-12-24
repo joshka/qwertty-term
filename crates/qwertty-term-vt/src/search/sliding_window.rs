@@ -453,6 +453,11 @@ impl SlidingWindow {
         }
     }
 
+    /// The pages in the window, with their serials.
+    pub(super) fn pages(&self) -> impl Iterator<Item = (*mut Node, u64)> {
+        self.meta.iter().map(|m| (m.node, m.serial))
+    }
+
     /// Add a node only if its last row wraps, for the overlap around a region. Port of
     /// `SlidingWindow.appendIfWrapped`.
     ///

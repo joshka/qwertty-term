@@ -46,6 +46,18 @@ pub use sliding_window::{Direction, SlidingWindow};
 pub use terminal::{Results, SelectScroll, Status, TerminalSearch, Tick};
 pub use viewport::ViewportSearch;
 
+use crate::highlight::Flattened;
+use crate::pagelist::Node;
+
+impl Flattened {
+    /// If the last cell of this match is on one of these pages.
+    fn ends_on(&self, pages: &[(*mut Node, u64)]) -> bool {
+        self.chunks
+            .last()
+            .is_some_and(|c| pages.contains(&(c.node, c.serial)))
+    }
+}
+
 #[cfg(test)]
 fn history_page(first: &[u8], last: &[u8], wrap: bool) -> crate::page::Page {
     let page = crate::page::Page::init(crate::page::Capacity::new(10, 2));

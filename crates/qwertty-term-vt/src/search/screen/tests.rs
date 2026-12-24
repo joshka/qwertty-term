@@ -4,6 +4,7 @@
 //! failures, which abort in Rust.
 
 use super::*;
+use crate::compress::CompressionMode;
 use crate::point::Point;
 use crate::stream::{Stream, TerminalHandler};
 use crate::terminal::{Options, Terminal};
@@ -604,6 +605,71 @@ fn wrapped_line_over_pages() {
             assert_eq!(order, found, "newest first, {needle:?}");
             search.deinit(t.screen());
         }
+    }
+}
+
+/// Not upstream: the active area starts on the first row of its page, and a change to that row
+/// completes a match that starts on the page above, after the history was searched.
+#[test]
+fn new_match_across_the_top_of_the_active_area() {
+    let mut t = Term::unlimited();
+    loop {
+        t.feed("aaaaaaaaaa");
+        let top = t.pages().get_top_left(Tag::Active);
+        if top.y == 0 && t.pages().total_pages() > 1 {
+            break;
+        }
+    }
+    let mut search = t.search("ab");
+    assert_eq!(search.matches_len(), 0);
+    // The page above can be compressed by the time the active area changes.
+    t.pages().compress(CompressionMode::Full);
+    assert!(t.pages().memory_usage().compressed_pages > 0);
+
+    for (row, expected) in [("\x1b[Hb", 1), ("\x1b[Ha", 0)] {
+        t.feed(row);
+        search.reload_active(t.screen());
+        search.search_all(t.screen());
+        let fresh = t.search("ab");
+        assert_eq!(fresh.matches_len(), expected);
+        assert_eq!(t.matches(&search), t.matches(&fresh));
+        fresh.deinit(t.screen());
+    }
+}
+
+/// Not upstream: the active area moves on to new pages at any point of the history search, in the
+/// middle of a wrapped line. Every match must still be found once.
+#[test]
+fn active_area_moves_during_the_history_search() {
+    let mut seed = 0x7A6E_51DE_u64;
+    let mut rand = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for round in 0..10 {
+        let mut t = Term::unlimited();
+        let mut search = ScreenSearch::new(t.screen(), b"abc");
+        for _ in 0..12 {
+            // Often enough to move on by a page.
+            t.feed(&"xabcabxabcc".repeat(rand(250) as usize));
+            if rand(4) == 0 {
+                t.feed("\r\n");
+            }
+            search.reload_active(t.screen());
+            for _ in 0..rand(3) {
+                search.tick();
+                if rand(2) == 0 {
+                    search.feed(t.screen());
+                }
+            }
+        }
+        search.reload_active(t.screen());
+        search.search_all(t.screen());
+        let fresh = t.search("abc");
+        assert_eq!(t.matches(&search), t.matches(&fresh), "round {round}");
+        fresh.deinit(t.screen());
     }
 }
 
