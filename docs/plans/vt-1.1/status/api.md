@@ -6,8 +6,8 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 
 ## Finished
 
-- Betamax draws frames with this crate, and its whole test suite passes at `39e65b8f77da`
-  (369 passed, 11 ignored by Betamax). `proof` is comparing frames on both engines.
+- Betamax draws frames with this crate, and its whole test suite passes at `732bbd385853`
+  in an optimized build (369 passed, 11 ignored by Betamax). `proof` is comparing frames on both engines.
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
   render state. The only differences are cells made of random bits.
