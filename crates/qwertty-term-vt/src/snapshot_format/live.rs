@@ -1,12 +1,14 @@
 //! Read exactly through READY, then one history page or image at a time.
 //! Like snapshot.zig:nextPage, retain one lookahead header after a page.
 use super::*;
+use crate::kitty::storage::PendingImage;
 use std::io::Read;
 
 #[derive(Default, Debug, Clone, Copy)]
 pub struct DecodeOptions {
     pub max_continuation_bytes: usize,
     pub kitty_storage_limit: Option<usize>,
+    /// Reserved. It has no effect until history pages can be compressed.
     pub compress_history: bool,
 }
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -25,7 +27,8 @@ pub enum LiveProgress {
 }
 struct Target {
     generation: usize,
-    images: std::collections::HashMap<u32, u64>,
+    // Tickets by transmission, which survives a change of displayed frame.
+    images: std::collections::HashMap<u32, PendingImage>,
     graphics: Graphics,
     apply: bool,
     routed: bool,
@@ -140,7 +143,10 @@ impl LiveDecoder {
                 generation: t.screens.generation(KEYS[i]),
                 images: images
                     .iter()
-                    .map(|(&id, img)| (id, img.generation))
+                    .map(|(&id, img)| {
+                        let transmission = img.transmission;
+                        (id, PendingImage { id, transmission })
+                    })
                     .collect(),
                 graphics: std::mem::take(&mut s.graphics),
                 apply: true,
@@ -216,8 +222,9 @@ impl LiveDecoder {
         if target.apply
             && let Some(s) = screen
         {
-            let page = grid::native(&rows, &mut self.budget)?;
-            if s.pages.prepend_history(page, self.compress) {
+            let pages = grid::native(&rows, &mut self.budget, false)?;
+            if grid::prepend(&mut s.pages, pages, self.compress) {
+                s.semantic_prompt.seen |= rows.iter().any(Row::has_prompt);
                 applied = Some(s);
             }
         }
@@ -238,11 +245,11 @@ impl LiveDecoder {
                 if let Some(s) = applied {
                     for placement in target.graphics.take_history_placements() {
                         let id = placement.key.image_id;
-                        if target.images.get(&id).is_some_and(|&generation| {
+                        if target.images.get(&id).is_some_and(|ticket| {
                             s.kitty_images
                                 .images
                                 .get(&id)
-                                .is_some_and(|i| i.generation == generation)
+                                .is_some_and(|i| i.transmission == ticket.transmission)
                         }) && !s
                             .kitty_images
                             .placements
@@ -269,27 +276,35 @@ impl LiveDecoder {
         let mut bytes = 0;
         if t.screens.generation(KEYS[i]) == target.generation
             && let Some(s) = t.screens.get_mut(KEYS[i])
-            && let Some(img) = s.kitty_images.images.get_mut(&image_id)
-            && target.images.get(&image_id) == Some(&img.generation)
+            && let Some(ticket) = target.images.get(&image_id)
         {
-            if frame == 1 && img.pending_len == Some(len) {
-                img.data = pixels(p, len)?;
-                img.pending_len = None;
-                bytes = len;
-            } else if frame >= 2
-                && let Some(f) = img
-                    .animation
-                    .as_mut()
-                    .and_then(|a| a.frames.get_mut((frame - 2) as usize))
-                && f.is_pending()
-                && f.pending_len == len
-            {
-                f.data = pixels(p, len)?;
-                f.pending_len = 0;
-                bytes = len;
-            }
-            if bytes != 0 {
-                s.kitty_images.mark_dirty();
+            // Check the length before copying. The ticket rejects pixels for an
+            // image that was deleted or sent again since READY.
+            let store = &mut s.kitty_images;
+            let expected = store
+                .images
+                .get(&image_id)
+                .filter(|img| img.transmission == ticket.transmission)
+                .and_then(|img| match frame {
+                    0 => None,
+                    1 => img.pending_len,
+                    _ => img
+                        .animation
+                        .as_ref()
+                        .and_then(|a| a.frames.get(frame as usize - 2))
+                        .filter(|f| f.is_pending())
+                        .map(|f| f.pending_len),
+                });
+            if expected == Some(len) {
+                let data = pixels(p, len)?;
+                let done = if frame == 1 {
+                    ticket.complete(store, data)
+                } else {
+                    ticket.complete_frame(store, frame, data)
+                };
+                if done.is_ok() {
+                    bytes = len;
+                }
             }
         }
         Ok(LiveProgress::Image {

@@ -5,7 +5,6 @@ use super::grid::{Row, decode_link, decode_style};
 use super::grid::{encode_link, encode_style};
 use super::{Error, Result};
 use crate::charsets::{Charset, CharsetArray, CharsetState, Slots};
-use crate::page::SemanticPrompt;
 use crate::page::{SemanticContent, hyperlink::LinkKey, style::Style};
 use crate::pagelist::Direction;
 use crate::point::Point;
@@ -363,13 +362,7 @@ impl ScreenHeader {
         s.semantic_prompt.click = self.semantic_click;
         let retained = rows.len().saturating_sub(s.pages.total_rows());
         s.semantic_prompt.seen = self.semantic_content != SemanticContent::Output
-            || rows[retained..].iter().any(|row| {
-                row.semantic_prompt != SemanticPrompt::None
-                    || row
-                        .cells
-                        .iter()
-                        .any(|cell| cell.semantic_content == SemanticContent::Prompt)
-            });
+            || rows[retained..].iter().any(Row::has_prompt);
         Ok(())
     }
 }

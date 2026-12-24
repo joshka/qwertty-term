@@ -395,7 +395,7 @@ impl ImageStorage {
         self.dirty = self.dirty.wrapping_add(1);
     }
 
-    pub(super) fn mark_mutated(&mut self) {
+    pub(crate) fn mark_mutated(&mut self) {
         Self::stamp_mutation(&mut self.dirty, &mut self.generation);
     }
 

@@ -452,9 +452,10 @@ fn restore_full_hyperlink_map() {
     c.link = Some(link);
     let rows = vec![row(200, vec![c; 200]); 300];
     let mut budget = 64 << 20;
-    let page = native(&rows, &mut budget).unwrap();
-    let (_, last) = page.get_row_and_cell(199, 299);
-    // SAFETY: last is the in-bounds bottom-right cell of this live page.
+    let pages = native(&rows, &mut budget, false).unwrap();
+    let page = pages.last().unwrap();
+    let (_, last) = page.get_row_and_cell(199, usize::from(page.size.rows) - 1);
+    // SAFETY: last is the in-bounds bottom-right cell of the last live page.
     assert_eq!(
         unsafe { page.hyperlink_key(last) },
         rows[0].cells[0].link.as_deref().cloned()

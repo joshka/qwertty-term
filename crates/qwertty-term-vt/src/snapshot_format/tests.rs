@@ -377,8 +377,312 @@ fn limits_and_cursor_survive_resize_and_more_input() {
             term.print((*c).into());
             term.index();
         }
-        assert!(term.screen().pages.total_rows() <= 6);
+        // One standard page of history is always allowed, whatever the limit.
+        assert_eq!(term.screen().pages.explicit_max_lines(), 3);
+        assert_eq!(term.screen().pages.total_rows(), 16);
         assert_eq!(term.screen().cursor.cursor_style, CursorStyle::Bar);
     }
     assert_eq!(State::capture(&restored), State::capture(&t));
+}
+
+mod after_restore {
+    use super::*;
+    use crate::kitty::animation::State as Playback;
+    use crate::page::style::Style;
+    use crate::stream::{Stream, TerminalHandler};
+    use crate::terminal::Options;
+
+    fn plain(cols: u16, rows: u16) -> State {
+        State::capture(&Terminal::new(Options {
+            cols,
+            rows,
+            max_scrollback_bytes: Some(1 << 22),
+            ..Default::default()
+        }))
+    }
+
+    fn text(c: char, n: usize) -> Vec<Cell> {
+        let cell = Cell {
+            content: Content::Codepoint(c),
+            ..Default::default()
+        };
+        vec![cell; n]
+    }
+
+    fn with_history(cols: u16, history: u16) -> State {
+        let mut s = plain(cols, 4);
+        let sc = &mut s.screens[0];
+        let row = Row {
+            cols: history,
+            wrap: false,
+            wrap_continuation: false,
+            semantic_prompt: crate::page::SemanticPrompt::None,
+            cells: text('n', history.into()),
+        };
+        for r in &mut sc.rows {
+            r.cells = text('a', 1);
+        }
+        sc.rows.insert(0, row);
+        sc.history = vec![1];
+        sc.header.history_rows = 1;
+        sc.header.cursor_y = 3;
+        State::decode(&s.encode().unwrap()).unwrap()
+    }
+
+    fn live(state: &State) -> (Terminal, usize) {
+        let bytes = state.encode().unwrap();
+        let mut input = &bytes[..];
+        let (mut d, mut t, _) = LiveDecoder::ready(&mut input, Default::default()).unwrap();
+        let mut rows = 0;
+        while let Some(p) = d.advance(&mut input, &mut t).unwrap() {
+            if let LiveProgress::Page { rows: n, .. } = p {
+                rows += n;
+            }
+        }
+        (t, rows)
+    }
+
+    fn assert_active_width(t: &Terminal) {
+        for y in 0..t.rows {
+            let pin = t
+                .screen()
+                .pages
+                .pin(crate::point::Point::active(t.cols - 1, y.into()));
+            assert!(pin.is_some(), "active row {y} is narrower than the screen");
+        }
+    }
+
+    #[test]
+    fn narrow_or_wide_history_survives_every_resize() {
+        for history in [1, 5, 15, 20, 40] {
+            let state = with_history(20, history);
+            for wrap in [true, false] {
+                for (cols, rows) in [(20, 5), (10, 4), (30, 5), (10, 5), (4, 6), (30, 2)] {
+                    for t in [state.restore().unwrap(), live(&state).0] {
+                        let mut s = Stream::new(TerminalHandler::new(t));
+                        s.feed(if wrap { b"\x1b[?7h" } else { b"\x1b[?7l" });
+                        s.handler.terminal.resize(cols, rows);
+                        assert_active_width(&s.handler.terminal);
+                        s.feed(format!("\x1b[1;{cols}HZ\r\n\n\n\n\n\n\nend").as_bytes());
+                        s.handler.terminal.resize(cols + 7, rows + 3);
+                        assert_active_width(&s.handler.terminal);
+                        s.feed(format!("\x1b[1;{}HZ", cols + 7).as_bytes());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn widened_history_keeps_its_text() {
+        let mut t = with_history(20, 5).restore().unwrap();
+        t.resize(20, 5);
+        let rows = State::capture(&t).screens.remove(0).rows;
+        assert_eq!((rows[0].cols, &rows[0].cells), (20, &text('n', 5)));
+    }
+
+    #[test]
+    #[cfg(not(feature = "slow_runtime_safety"))] // Rechecks 90,000 cells per write.
+    fn large_pages_do_not_overflow_reference_counts() {
+        let bold = Style {
+            flags: crate::page::style::Flags {
+                bold: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let link = Some(std::sync::Arc::new(
+            crate::page::hyperlink::LinkKey::Implicit(1, b"https://example.com".to_vec()),
+        ));
+        let mut s = plain(300, 300);
+        let sc = &mut s.screens[0];
+        for r in &mut sc.rows {
+            r.cells = text('a', 300);
+            for c in &mut r.cells {
+                c.style = bold;
+                c.link = link.clone();
+            }
+        }
+        sc.active = vec![300];
+        sc.header.page_count = 1;
+        let t = s.restore().unwrap();
+        assert_eq!(State::capture(&t).screens[0].rows, s.screens[0].rows);
+        let mut out = Stream::new(TerminalHandler::new(t));
+        out.feed(b"\x1b[1mx\x1b[250;1H\x1b[1J\x1b[3mx\x1b[4mx\x1b[7mx");
+        let rows = State::capture(&out.handler.terminal).screens.remove(0).rows;
+        assert_eq!(rows[299], s.screens[0].rows[299]);
+    }
+
+    #[test]
+    fn large_history_pages_are_kept_or_dropped_whole() {
+        let mut s = plain(300, 4);
+        let sc = &mut s.screens[0];
+        let mut row = sc.rows[0].clone();
+        row.cells = text('h', 300);
+        sc.rows.splice(0..0, vec![row; 300]);
+        sc.history = vec![300];
+        sc.header.history_rows = 300;
+        for (limit, want) in [(None, 300), (Some(300), 300), (Some(299), 0)] {
+            s.header.max_scrollback_rows = limit;
+            assert_eq!(live(&s).1, want);
+            assert_eq!(s.restore().unwrap().screen().pages.total_rows(), want + 4);
+        }
+    }
+
+    #[test]
+    fn restored_pages_have_room_and_count_like_pool_pages() {
+        let mut t = plain(80, 4).restore().unwrap();
+        let size = t.screen().pages.page_size_bytes();
+        assert_eq!(size, crate::page::size_of_std_page());
+        for _ in 0..50 {
+            t.index();
+        }
+        assert_eq!(t.screen().pages.total_pages(), 1);
+        assert_eq!(t.screen().pages.page_size_bytes(), size);
+    }
+
+    #[test]
+    fn capture_does_not_change_page_memory() {
+        let t = with_history(20, 5).restore().unwrap();
+        let before = t.screen().pages.page_size_bytes();
+        let _ = State::capture(&t).encode().unwrap();
+        assert_eq!(t.screen().pages.page_size_bytes(), before);
+    }
+
+    fn assert_counts(t: &Terminal) {
+        for screen in KEYS.iter().filter_map(|&key| t.screens.get(key)) {
+            let k = &screen.kitty_images;
+            for (id, image) in &k.images {
+                let n = k.placements.keys().filter(|p| p.image_id == *id).count();
+                assert_eq!(image.placement_count as usize, n);
+            }
+        }
+    }
+
+    #[test]
+    fn placements_are_counted() {
+        for f in [
+            include_str!("testdata/kitty-animation-v1.hex"),
+            include_str!("testdata/kitty-relative-v1.hex"),
+            include_str!("testdata/kitty-history-v1.hex"),
+        ] {
+            let state = State::decode(&fixture(f)).unwrap();
+            for t in [state.restore().unwrap(), live(&state).0] {
+                assert_counts(&t);
+                // Delete visible placements, then all of image 1 and every
+                // image in the ID range.
+                let mut s = Stream::new(TerminalHandler::new(t));
+                for delete in ["d=A", "d=I,i=1", "d=R,x=1,y=4294967295"] {
+                    s.feed(format!("\x1b_Ga=d,{delete}\x1b\\").as_bytes());
+                    assert_counts(&s.handler.terminal);
+                }
+                assert!(s.handler.terminal.screen().kitty_images.images.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn live_history_marks_prompts_seen() {
+        let mut s = with_history(20, 20);
+        s.screens[0].rows[0].semantic_prompt = crate::page::SemanticPrompt::Prompt;
+        assert!(s.restore().unwrap().screen().semantic_prompt.seen);
+        assert!(live(&s).0.screen().semantic_prompt.seen);
+    }
+
+    #[test]
+    fn partial_frame_upload_resumes_by_id_or_number() {
+        for name in ["i=7", "I=9"] {
+            let mut a = Stream::new(TerminalHandler::new(Terminal::new(Options {
+                cols: 10,
+                rows: 4,
+                ..Default::default()
+            })));
+            a.feed(format!("\x1b_Ga=t,f=32,s=1,v=1,{name};/////w==\x1b\\").as_bytes());
+            a.feed(format!("\x1b_Ga=f,f=32,s=1,v=1,{name},m=1;////\x1b\\").as_bytes());
+            let bytes = State::capture_stream(&a).unwrap().encode().unwrap();
+            let mut b = State::decode(&bytes).unwrap().resume(1024).unwrap();
+            a.handler.take_output();
+            for s in [&mut a, &mut b] {
+                s.feed(b"\x1b_Ga=f,m=0;/w==\x1b\\");
+            }
+            let want = a.handler.take_output();
+            assert!(String::from_utf8_lossy(&want).contains("OK"));
+            assert_eq!(b.handler.take_output(), want);
+        }
+    }
+
+    /// Advancing an animation changes its image's generation, but pixels that
+    /// arrive afterwards still belong to it and must wake idle playback.
+    #[test]
+    fn late_pixels_reach_an_image_whose_content_changed() {
+        let state =
+            State::decode(&fixture(include_str!("testdata/kitty-animation-v1.hex"))).unwrap();
+        let bytes = state.encode().unwrap();
+        let mut input = &bytes[..];
+        let (mut d, mut t, _) = LiveDecoder::ready(&mut input, Default::default()).unwrap();
+        for key in KEYS {
+            let Some(s) = t.screens.get_mut(key) else {
+                continue;
+            };
+            let k = &mut s.kitty_images;
+            k.mark_mutated();
+            let generation = k.generation;
+            for image in k.images.values_mut() {
+                image.generation = generation;
+                if let Some(a) = &mut image.animation {
+                    a.state = Playback::Running;
+                }
+            }
+            assert_eq!(k.animation_tick(0), None);
+        }
+        let mut images = 0;
+        while let Some(p) = d.advance(&mut input, &mut t).unwrap() {
+            if let LiveProgress::Image { bytes, .. } = p {
+                assert_ne!(bytes, 0);
+                images += 1;
+            }
+        }
+        assert!(images > 1);
+        assert!(KEYS.iter().any(|&key| {
+            t.screens
+                .get_mut(key)
+                .is_some_and(|s| s.kitty_images.animation_tick(0).is_some())
+        }));
+    }
+
+    #[test]
+    fn declared_frame_sizes_do_not_overflow() {
+        // A gray 2^31 x 2^30 image with two full RGBA frames.
+        let mut p: Vec<u8> = vec![0, 0];
+        for v in [1u32, 1, 1, 0] {
+            p.extend(v.to_le_bytes());
+        }
+        p.push(0);
+        for v in [1u32, 0, 1 << 31, 1 << 30] {
+            p.extend(v.to_le_bytes());
+        }
+        p.extend([4, 0]);
+        p.extend((1u64 << 61).to_le_bytes());
+        p.extend([1, 2]);
+        for v in [0u32, 0, 0, 1, 2] {
+            p.extend(v.to_le_bytes());
+        }
+        for _ in 0..2 {
+            p.extend(1u32.to_le_bytes());
+            p.extend((1u64 << 63).to_le_bytes());
+        }
+        let b = plain(4, 2).encode().unwrap();
+        let mut i = &b[10..];
+        let mut out = record::ENVELOPE.to_vec();
+        while !i.is_empty() {
+            let (tag, payload) = record::read(&mut i).unwrap();
+            if tag == 7 {
+                record::write(&mut out, 8, &p).unwrap();
+            }
+            record::write(&mut out, tag, payload).unwrap();
+        }
+        let s = State::decode(&out).unwrap();
+        assert!(s.screens[0].graphics.state().is_some());
+        assert!(s.restore().unwrap().screen().kitty_images.images.is_empty());
+    }
 }

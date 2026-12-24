@@ -376,7 +376,15 @@ impl Loading {
             };
             kitty::image::FrameContext {
                 cmd,
-                image_generation: store.images.get(&f.image_id).map_or(0, |i| i.generation),
+                image_generation: // The client may have named the image by number instead.
+                if f.image_id != 0 {
+                    store.image_by_id(f.image_id)
+                } else if f.image_number != 0 {
+                    store.image_by_number(f.image_number)
+                } else {
+                    None
+                }
+                .map_or(0, |i| i.generation),
             }
         });
         Ok(kitty::LoadingImage {
@@ -486,8 +494,15 @@ impl Placement {
         screen: &mut Screen,
         starts: &[i64],
     ) -> Result<()> {
+        let key = kitty::PlacementKey::from(self.key);
         let store = &mut screen.kitty_images;
-        if !store.images.contains_key(&self.key.image_id) {
+        // Keep the count that deletion, eviction and animation rely on in step
+        // with the map (kitty.zig:1628). Upstream stores it in a packed u30.
+        let Some(image) = store.images.get(&key.image_id) else {
+            return Ok(());
+        };
+        let count = image.placement_count + 1;
+        if count >= 1 << 30 || store.placements.contains_key(&key) {
             return Ok(());
         }
         let location = match self.location {
@@ -520,7 +535,6 @@ impl Placement {
                 })
             }
         };
-        let key = self.key.into();
         let g = self.geometry;
         store.placements.insert(
             key,
@@ -537,6 +551,10 @@ impl Placement {
                 z: g.z,
             },
         );
+        if let Some(image) = store.images.get_mut(&key.image_id) {
+            image.placement_count = count;
+        }
+        store.mark_mutated();
         Ok(())
     }
 }

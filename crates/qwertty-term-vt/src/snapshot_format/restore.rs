@@ -31,12 +31,13 @@ impl State {
             let mut start = snapshot.active_start();
             let mut active = Vec::new();
             let mut offset = start;
-            for &n in &snapshot.active {
+            for (i, &n) in snapshot.active.iter().enumerate() {
                 let rows = &snapshot.rows[offset..offset + usize::from(n)];
                 if rows.first().is_none_or(|r| r.cols < h.cols) {
                     return Err(Error::Invalid("narrow active page"));
                 }
-                active.push(grid::native(rows, &mut budget)?);
+                let last = i + 1 == snapshot.active.len();
+                active.extend(grid::native(rows, &mut budget, last)?);
                 offset += usize::from(n);
             }
             let bytes = if key == ScreenKey::Primary {
@@ -48,8 +49,8 @@ impl State {
             let mut pages = PageList::from_pages(h.cols, h.rows, bytes, lines, active);
             for &n in &snapshot.history {
                 let older = start - usize::from(n);
-                let p = grid::native(&snapshot.rows[older..start], &mut budget)?;
-                if !pages.prepend_history(p, compress) {
+                let p = grid::native(&snapshot.rows[older..start], &mut budget, false)?;
+                if !grid::prepend(&mut pages, p, compress) {
                     break;
                 }
                 start = older;

@@ -86,7 +86,9 @@ impl Animation {
     }
 
     pub fn frame_bytes(&self) -> usize {
-        self.frames.iter().map(Frame::storage_size).sum()
+        self.frames
+            .iter()
+            .fold(0, |n: usize, f| n.saturating_add(f.storage_size()))
     }
 
     pub fn has_pending_frames(&self) -> bool {

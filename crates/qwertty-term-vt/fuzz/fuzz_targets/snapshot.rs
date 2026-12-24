@@ -2,13 +2,33 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use qwertty_term_vt::snapshot_format::{DecodeOptions, LiveDecoder, State};
+use qwertty_term_vt::stream::{Stream, TerminalHandler};
+use qwertty_term_vt::terminal::Terminal;
+
+fn corners(stream: &mut Stream<TerminalHandler>) {
+    stream.feed(b"\x1b[1;65535HZ\x1b[65535;65535HZ\x1b[1K\x1b[H");
+}
+
+fn tick(t: &mut Terminal, now: u64) {
+    t.screen_mut().kitty_images.animation_tick(now);
+}
 
 fn exercise(data: &[u8]) {
     if let Ok(s) = State::decode(data) {
         if let Ok(mut stream) = s.resume(1 << 20) {
             stream.feed("hi界\r\n\x1b[2J\x1b[?1049l\x1b8x\r\n\n\n\n".as_bytes());
+            let (cols, rows) = (stream.handler.terminal.cols, stream.handler.terminal.rows);
+            // Pull history into the active area, then shrink without reflow.
+            stream.handler.terminal.resize(cols, rows.saturating_add(3));
+            corners(&mut stream);
+            stream.feed(b"\x1b[?7l");
+            stream.handler.terminal.resize((cols / 2).max(1), rows);
+            corners(&mut stream);
+            stream.feed(b"\x1b[?7h");
             stream.handler.terminal.resize(28, 5);
             stream.feed(b"more");
+            tick(&mut stream.handler.terminal, 5000);
+            stream.feed(b"\x1b_Ga=d,d=A\x1b\\\x1b_Ga=d,d=R,x=1,y=4294967295\x1b\\");
             let _ = State::capture_stream(&stream).and_then(|s| s.encode());
         }
     }
@@ -21,9 +41,24 @@ fn exercise(data: &[u8]) {
         },
     ) {
         t.index();
+        let choice = data.iter().fold(0u8, |a, b| a.wrapping_add(*b)) % 4;
+        let mut n = 0;
         while let Ok(Some(_)) = d.advance(&mut input, &mut t) {
             t.print(65);
+            tick(&mut t, n * 1000);
+            n += 1;
+            // Later history is dropped after a change of width, not of height.
+            match choice {
+                1 => t.resize(t.cols, t.rows.saturating_add(1).min(200)),
+                2 if n == 2 => t.resize((t.cols / 2).max(1), t.rows),
+                3 if n == 2 => t.full_reset(),
+                _ => {}
+            }
         }
+        t.resize(t.cols, t.rows.saturating_add(2));
+        let mut stream = Stream::new(TerminalHandler::new(t));
+        corners(&mut stream);
+        let _ = State::capture(&stream.handler.terminal).encode();
     }
 }
 

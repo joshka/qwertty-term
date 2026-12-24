@@ -14,7 +14,7 @@ mod encode;
 pub(super) use encode::encode;
 mod packing;
 mod restore;
-pub(super) use restore::native;
+pub(super) use restore::{native, prepend};
 mod tables;
 use packing::Packing;
 pub(super) use tables::{decode_link, decode_style};
@@ -70,6 +70,15 @@ impl Row {
         while self.cells.last() == Some(&Cell::default()) {
             self.cells.pop();
         }
+    }
+
+    /// Whether the row or any of its cells is marked as a shell prompt.
+    pub(super) fn has_prompt(&self) -> bool {
+        self.semantic_prompt != SemanticPrompt::None
+            || self
+                .cells
+                .iter()
+                .any(|cell| cell.semantic_content == SemanticContent::Prompt)
     }
 
     fn valid_width(&self, x: usize) -> bool {
