@@ -976,7 +976,12 @@ impl Screen {
             },
         };
 
-        self.start_hyperlink_with_capacity(&link)
+        let result = self.start_hyperlink_with_capacity(&link);
+        if result.is_err() && id.is_none() {
+            // No link has the number, so the next one gets it.
+            self.cursor.hyperlink_implicit_id = self.cursor.hyperlink_implicit_id.wrapping_sub(1);
+        }
+        result
     }
 
     fn start_hyperlink_with_capacity(&mut self, link: &Hyperlink) -> Result<(), ()> {

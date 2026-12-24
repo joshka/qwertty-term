@@ -3028,3 +3028,23 @@ fn implicit_hyperlink_id_wraps() {
         HyperlinkId::Implicit(crate::page::size::OffsetInt::MAX)
     ));
 }
+
+/// The page grows until it can't, and then the link fails.
+#[test]
+fn a_link_that_cannot_be_stored_gives_its_number_back() {
+    let mut s = init(1, 20, 10_000);
+    let mut stored = 0;
+    loop {
+        assert_eq!(s.cursor.hyperlink_implicit_id, stored);
+        let uri = format!("http://example.com/{stored}");
+        if s.start_hyperlink(uri.as_bytes(), None).is_err() {
+            break;
+        }
+        // A cell in the history keeps using the link, or its room would be free again.
+        s.test_write_string("x\n");
+        stored += 1;
+        assert!(stored < 20_000, "the page never filled up");
+    }
+    assert!(stored > 0);
+    assert_eq!(s.cursor.hyperlink_implicit_id, stored);
+}
