@@ -229,6 +229,47 @@ impl Pin {
         r
     }
 
+    /// Move left across row boundaries, using each destination row's width.
+    ///
+    /// # Safety
+    /// The pin and node chain must be live.
+    #[allow(dead_code)]
+    pub(crate) unsafe fn left_wrap(mut self, mut n: usize) -> Option<Pin> {
+        while n > usize::from(self.x) {
+            n -= usize::from(self.x) + 1;
+            self = unsafe { self.up(1) }?;
+            self.x = unsafe { (*self.node).data.size.cols } - 1;
+        }
+        Some(self.left(n))
+    }
+
+    /// Move right across row boundaries, using each source row's width.
+    ///
+    /// # Safety
+    /// The pin and node chain must be live.
+    #[allow(dead_code)]
+    pub(crate) unsafe fn right_wrap(mut self, mut n: usize) -> Option<Pin> {
+        loop {
+            let available = usize::from(unsafe { (*self.node).data.size.cols } - self.x);
+            if n < available {
+                return Some(unsafe { self.right(n) });
+            }
+            n -= available;
+            self = unsafe { self.down(1) }?;
+            self.x = 0;
+        }
+    }
+
+    /// During reflow the destination page can be narrower than the source.
+    /// Clamp only on arrival, so intervening narrow pages do not lose the column.
+    ///
+    /// # Safety
+    /// The destination node must be live.
+    unsafe fn on_row(self, node: *mut Node, y: CellCountInt) -> Pin {
+        let x = self.x.min(unsafe { (*node).data.size.cols } - 1);
+        Pin::with(node, y, x)
+    }
+
     /// Move down `n` rows or None on overflow. Port of `down`.
     ///
     /// # Safety
@@ -271,14 +312,14 @@ impl Pin {
                 let next = (*node).next;
                 if next.is_null() {
                     return Overflow::Overflow {
-                        end: Pin::with(node, (*node).data.size.rows - 1, self.x),
+                        end: self.on_row(node, (*node).data.size.rows - 1),
                         remaining: n_left,
                     };
                 }
                 node = next;
                 let nrows = (*node).data.size.rows as usize;
                 if n_left <= nrows {
-                    return Overflow::Offset(Pin::with(node, (n_left - 1) as CellCountInt, self.x));
+                    return Overflow::Offset(self.on_row(node, (n_left - 1) as CellCountInt));
                 }
                 n_left -= nrows;
             }
@@ -313,18 +354,14 @@ impl Pin {
                 let prev = (*node).prev;
                 if prev.is_null() {
                     return Overflow::Overflow {
-                        end: Pin::with(node, 0, self.x),
+                        end: self.on_row(node, 0),
                         remaining: n_left,
                     };
                 }
                 node = prev;
                 let nrows = (*node).data.size.rows as usize;
                 if n_left <= nrows {
-                    return Overflow::Offset(Pin::with(
-                        node,
-                        (nrows - n_left) as CellCountInt,
-                        self.x,
-                    ));
+                    return Overflow::Offset(self.on_row(node, (nrows - n_left) as CellCountInt));
                 }
                 n_left -= nrows;
             }
@@ -422,37 +459,30 @@ impl PageList {
     /// Port of `pointFromPin`.
     pub fn point_from_pin(&self, tag: Tag, p: Pin) -> Option<Point> {
         let tl = self.get_top_left(tag);
-        let mut coord = Coordinate { x: p.x, y: 0 };
-        if p.node == tl.node {
-            if tl.y > p.y {
-                return None;
-            }
-            coord.y = (p.y - tl.y) as u32;
+        let y = if p.node == tl.node {
+            u32::from(p.y.checked_sub(tl.y)?)
         } else {
-            // The Y coordinate is a u32; an unbounded PageList with more than
-            // 2^32 rows could overflow while summing page heights. Use checked
-            // adds and reject the unrepresentable pin instead of panicking
-            // (overflow-checked builds) / wrapping (release). Port of upstream
-            // `30b42f42a`. Unreachable in practice (4 billion rows); a guard.
-            coord.y = coord
-                .y
-                .checked_add((unsafe { (*tl.node).data.size.rows } - tl.y) as u32)?;
-            let mut node = unsafe { (*tl.node).next };
-            loop {
-                if node.is_null() {
-                    return None;
-                }
-                if node == p.node {
-                    coord.y = coord.y.checked_add(p.y as u32)?;
-                    break;
-                }
-                coord.y = coord
-                    .y
-                    .checked_add(unsafe { (*node).data.size.rows } as u32)?;
-                node = unsafe { (*node).next };
+            // The first page may be partial. Count the rest from its successor.
+            let first_rows = unsafe { (*tl.node).data.size.rows } - tl.y;
+            unsafe { Self::row_from_page((*tl.node).next, u32::from(first_rows), p) }?
+        };
+        Some(Point::new(tag, Coordinate { x: p.x, y }))
+    }
+
+    /// Find the pin's row given the starting offset of the next page. An unbounded
+    /// history can exceed the u32 range of a screen coordinate.
+    ///
+    /// # Safety
+    /// The node chain must be live.
+    unsafe fn row_from_page(mut node: *mut Node, mut y: u32, p: Pin) -> Option<u32> {
+        while !node.is_null() {
+            if node == p.node {
+                return y.checked_add(u32::from(p.y));
             }
+            y = y.checked_add(u32::from(unsafe { (*node).data.size.rows }))?;
+            node = unsafe { (*node).next };
         }
-        Some(Point::new(tag, coord))
+        None
     }
 
     /// The top-left pin for a tag. Port of `getTopLeft`.
@@ -578,5 +608,121 @@ impl PageList {
     /// Set the cached viewport row offset.
     pub(crate) fn viewport_offset_cache_set(&mut self, v: Option<usize>) {
         self.viewport_pin_row_offset = v;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mixed_width_pages() -> PageList {
+        let mut s = PageList::init(4, 3, None);
+        for y in [2, 1] {
+            s.split(s.pin(Point::screen(0, y)).unwrap()).unwrap();
+        }
+        // Simulate a partially reflowed list with widths 2, 4, 3.
+        unsafe {
+            (*s.first_node()).data.size.cols = 2;
+            (*s.last_node()).data.size.cols = 3;
+        }
+        s
+    }
+
+    #[test]
+    fn row_movement_clamps_across_mixed_width_pages() {
+        let s = mixed_width_pages();
+        let middle = s.pin(Point::screen(3, 1)).unwrap();
+        let first = s.pin(Point::screen(1, 0)).unwrap();
+        let last = s.pin(Point::screen(2, 2)).unwrap();
+        unsafe {
+            assert!(middle.up(1).unwrap().eql(first));
+            assert!(middle.down(1).unwrap().eql(last));
+            for (movement, expected) in [
+                (middle.up_overflow(10), first),
+                (middle.down_overflow(10), last),
+            ] {
+                let Overflow::Overflow { end, remaining } = movement else {
+                    panic!("expected overflow");
+                };
+                assert!(end.eql(expected));
+                assert_eq!(remaining, 9);
+            }
+        }
+    }
+
+    #[test]
+    fn wrapping_crosses_mixed_width_pages() {
+        let s = mixed_width_pages();
+        let first = s.pin(Point::screen(1, 0)).unwrap();
+        let middle = s.pin(Point::screen(0, 1)).unwrap();
+        let last = s.pin(Point::screen(2, 2)).unwrap();
+        unsafe {
+            assert!(first.right_wrap(7).unwrap().eql(last));
+            assert!(last.left_wrap(6).unwrap().eql(middle));
+            assert!(first.left_wrap(2).is_none());
+            assert!(last.right_wrap(1).is_none());
+        }
+    }
+
+    #[test]
+    fn rejects_columns_beyond_mixed_width_page_bounds() {
+        let s = mixed_width_pages();
+        assert!(s.pin(Point::screen(1, 0)).is_some());
+        assert!(s.pin(Point::screen(2, 0)).is_none());
+        assert!(s.pin(Point::screen(3, 1)).is_some());
+        assert!(s.pin(Point::screen(3, 2)).is_none());
+    }
+
+    #[test]
+    fn wrap_exact_row_multiple() {
+        let s = PageList::init(10, 3, None);
+        let top = s.pin(Point::active(5, 0)).unwrap();
+        let bottom = s.pin(Point::active(5, 2)).unwrap();
+        let right = unsafe { top.right_wrap(14) }.unwrap();
+        let left = unsafe { bottom.left_wrap(15) }.unwrap();
+        assert_eq!(
+            s.point_from_pin(Tag::Active, right),
+            Some(Point::active(9, 1))
+        );
+        assert_eq!(
+            s.point_from_pin(Tag::Active, left),
+            Some(Point::active(0, 1))
+        );
+    }
+
+    #[test]
+    fn wrap_maximum_distance() {
+        let s = PageList::init(1, 3, None);
+        let top = s.get_top_left(Tag::Screen);
+        let bottom = s.get_bottom_right(Tag::Screen).unwrap();
+        assert!(unsafe { top.right_wrap(usize::MAX) }.is_none());
+        assert!(unsafe { bottom.left_wrap(usize::MAX) }.is_none());
+    }
+
+    #[test]
+    fn point_from_pin_rejects_overflowing_screen_coordinate() {
+        let mut s = PageList::init(1, 4, None);
+        s.split(s.pin(Point::screen(0, 2)).unwrap()).unwrap();
+        let p = s.get_bottom_right(Tag::Screen).unwrap();
+        // Model the final two pages after almost 2^32 rows of history.
+        let offset = u32::MAX - 3;
+        unsafe {
+            assert_eq!(
+                PageList::row_from_page(s.first_node(), offset, p),
+                Some(u32::MAX)
+            );
+            assert_eq!(PageList::row_from_page(s.first_node(), offset + 1, p), None);
+            assert_eq!(PageList::row_from_page(s.first_node(), offset + 2, p), None);
+        }
+    }
+
+    #[test]
+    fn cell_screen_point_supports_long_scrollback() {
+        let mut s = PageList::init(1, CellCountInt::MAX, None);
+        s.grow_rows(2);
+        let cell = s
+            .get_cell(Point::active(0, u32::from(CellCountInt::MAX) - 1))
+            .unwrap();
+        assert_eq!(cell.screen_point(), Point::screen(0, 65_536));
     }
 }
