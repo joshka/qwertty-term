@@ -11,7 +11,8 @@
 //! - A prompt that nobody answers counts as denied. One whose program is gone gets no answer.
 //! - After a denial, the same pane is denied without a prompt for a while, and longer each time.
 //!   Otherwise a program that asks in a loop would leave no time to close its tab. All the panes of
-//!   a tmux session count as one, because one program can control them all.
+//!   a tmux session count as one, because one program can control them all. This ends when the user
+//!   allows something, closes the pane or reloads the config.
 //! - `deny` in the config wins, even over a prompt that was already open.
 //!
 //! Clipboard contents are private, so never log them.
@@ -25,11 +26,11 @@ use std::time::{Duration, Instant};
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 use qwertty_term_vt::clipboard::{
-    ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, WriteReply,
+    ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, WriteReply, WriteRequest,
 };
 
-use crate::clipboard::{available_mimes, is_mime, read_data, writable, write_data};
-use crate::clipboard_prompt::Action;
+use crate::clipboard::{available_mimes, read_data, writable, write_data};
+use crate::clipboard_prompt::{Action, Pane};
 use crate::config::Config;
 use crate::engine::Engine;
 use crate::osc52::Access;
@@ -42,7 +43,7 @@ const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long after a denial a pane gets no new prompt. Each further denial doubles it, up to
 /// [`MAX_QUIET_TIME`], until the user allows something.
 const QUIET_TIME: Duration = Duration::from_secs(2);
-const MAX_QUIET_TIME: Duration = Duration::from_secs(60 * 60);
+const MAX_QUIET_TIME: Duration = Duration::from_secs(10 * 60);
 
 /// A pane that has been denied.
 struct Quiet {
@@ -62,13 +63,19 @@ impl Quiet {
 pub trait Panes {
     /// The engine of a pane, or `None` if the pane is closed or has crashed.
     fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>>;
+
+    /// The title that the program in a pane has set.
+    fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String>;
+
+    /// A tab's focused pane, and the title that the tab shows.
+    fn focused(&self, tab: TabId) -> Option<(SurfaceId, String)>;
 }
 
 /// A program's use of the clipboard, to be allowed or not. It holds the data that a prompt shows, so
 /// that this and nothing newer is what an approval gives away.
 pub struct ClipboardUse {
     pub tab: TabId,
-    pub surface: SurfaceId,
+    surface: SurfaceId,
     /// Whose denials count: this pane, or for a tmux pane the one that runs `tmux -CC`.
     source: (TabId, SurfaceId),
     kind: Kind,
@@ -100,6 +107,21 @@ impl ClipboardUse {
         matches!(self.kind, Kind::TmuxWrite(_))
     }
 
+    /// The pane that asks, as the prompt describes it.
+    pub fn pane(&self, panes: &impl Panes) -> Option<Pane> {
+        let (focused, tab_title) = panes.focused(self.tab)?;
+        let own_title = panes.title(self.tab, self.surface);
+        let own_title = own_title.as_deref();
+        let is_tmux = self.is_tmux();
+        Some(Pane::new(
+            self.surface,
+            focused,
+            &tab_title,
+            own_title,
+            is_tmux,
+        ))
+    }
+
     fn needs_permission(&self) -> bool {
         match &self.kind {
             Kind::Program { request, .. } => match request {
@@ -127,14 +149,7 @@ impl ClipboardUse {
             Kind::Program {
                 request: ClipboardRequest::Write(write),
                 ..
-            } => {
-                let contents: Vec<_> = write
-                    .contents()
-                    .into_iter()
-                    .filter_map(|content| Some((str::from_utf8(content.mime).ok()?, content.data)))
-                    .collect();
-                writable(&contents)
-            }
+            } => usable(write),
             Kind::Program { contents, .. } => contents
                 .iter()
                 .map(|(mime, data)| (mime.as_str(), data.as_slice()))
@@ -152,6 +167,16 @@ impl ClipboardUse {
             Kind::TmuxWrite(_) => true,
         })
     }
+}
+
+/// What a write puts on the clipboard, as `(MIME type, data)`.
+fn usable(write: &WriteRequest) -> Vec<(&str, &[u8])> {
+    let contents: Vec<_> = write
+        .contents()
+        .into_iter()
+        .filter_map(|content| Some((str::from_utf8(content.mime).ok()?, content.data)))
+        .collect();
+    writable(&contents)
 }
 
 /// The user's answer to a prompt.
@@ -200,14 +225,27 @@ impl ProgramClipboard {
     }
 
     /// Take over the settings of a reloaded config. The engines need the new
-    /// [`engine_settings`](Self::engine_settings) too. A config that failed to load changes nothing.
+    /// [`engine_settings`](Self::engine_settings) too. An incomplete config only makes them
+    /// stricter.
     pub fn reload(&mut self, config: &Config) {
+        let (read, write) = (config.clipboard_read(), config.clipboard_write());
+        let limit = config.clipboard_write_limit_bytes();
         if config.is_incomplete {
-            return;
+            self.read = self.read.max(read);
+            self.write = self.write.max(write);
+            // `None` is unlimited.
+            let limits = [self.write_limit, limit];
+            self.write_limit = limits.into_iter().flatten().min();
+        } else {
+            (self.read, self.write, self.write_limit) = (read, write, limit);
+            self.quiet.clear();
         }
-        self.read = config.clipboard_read();
-        self.write = config.clipboard_write();
-        self.write_limit = config.clipboard_write_limit_bytes();
+    }
+
+    /// Forget the denials of panes that are gone, because a new pane may get the same id.
+    pub fn forget_closed_panes(&mut self, panes: &impl Panes) {
+        self.quiet
+            .retain(|(tab, surface), _| panes.engine(*tab, *surface).is_some());
     }
 
     /// What engines may ask for, and the most bytes in one write. They refuse the rest themselves.
@@ -245,15 +283,16 @@ impl ProgramClipboard {
             ClipboardRequest::Read(read) => read.location(),
             ClipboardRequest::Write(write) => write.location(),
         };
-        let has_bad_name = match &request {
+        // Entries with unusable names are left out of a write. If that is all of them, there is
+        // nothing to write, which would clear the clipboard.
+        let is_unusable = match &request {
             ClipboardRequest::Read(_) => false,
             ClipboardRequest::Write(write) => {
-                let is_good = |mime| str::from_utf8(mime).is_ok_and(is_mime);
-                !write.contents().iter().all(|c| is_good(c.mime))
+                !write.contents().is_empty() && usable(write).is_empty()
             }
         };
         // macOS has only the one clipboard.
-        if location != Location::Standard || has_bad_name {
+        if location != Location::Standard || is_unusable {
             let mut engine = panes.engine(tab, surface)?;
             match request {
                 ClipboardRequest::Read(read) => {
@@ -378,6 +417,8 @@ impl ProgramClipboard {
         if let Some(prompt) = self.prompt.take_if(|prompt| prompt.id == id) {
             let source = prompt.wanted.source;
             match answer {
+                // `forget_closed_panes` has already run for a pane that is gone.
+                Answer::Deny if panes.engine(source.0, source.1).is_none() => {}
                 Answer::Deny => {
                     let first = Quiet {
                         denials: 0,
@@ -478,6 +519,15 @@ mod tests {
     impl Panes for Engines {
         fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>> {
             self.get(&(tab, surface)).map(RefCell::borrow_mut)
+        }
+
+        fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String> {
+            self.engine(tab, surface)?.title()
+        }
+
+        /// The first pane has the focus.
+        fn focused(&self, tab: TabId) -> Option<(SurfaceId, String)> {
+            Some((PANE, self.title(tab, PANE)?))
         }
     }
 
@@ -778,11 +828,19 @@ mod tests {
             assert!(shown.contains(&text), "{mime}: {text:?} not in {shown:?}");
         }
 
-        // One of the pasteboard's own names is refused, whatever the config says.
+        // The pasteboard's own names and other odd ones are left out.
+        let odd = [("public.utf8-plain-text", "evil"), ("COMPOUND_TEXT", "odd")];
+        let mut app = App::new("clipboard-write = \"ask\"");
+        let prompt = app.prompt(TAB, &write(&[odd[0], odd[1], ("text/plain", "safe")]));
+        assert_eq!(app.shown(prompt), "safe");
+        app.answer(prompt, ALLOW);
+        assert!(app.replies(TAB).contains("status=DONE"));
+        assert_eq!(app.text().as_deref(), Some("safe"));
+
+        // If nothing is left, the write is refused and the clipboard stays, whatever the config says.
         for access in ["ask", "allow"] {
             let mut app = App::new(&format!("clipboard-write = \"{access}\""));
-            let raw = ("public.utf8-plain-text", "evil");
-            assert_eq!(app.output(TAB, &write(&[raw, ("text/plain", "safe")])), []);
+            assert_eq!(app.output(TAB, &write(&odd)), []);
             assert!(app.replies(TAB).contains("status=ENOSYS"));
             assert_eq!(app.text().as_deref(), Some("secret"));
         }
@@ -808,7 +866,111 @@ mod tests {
     }
 
     #[test]
-    fn a_config_that_fails_to_load_keeps_the_settings() {
+    fn a_config_with_errors_only_makes_the_settings_stricter() {
+        let dir = std::env::temp_dir().join(format!("qwertty_clip_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |contents: &str| {
+            let path = dir.join("config.toml");
+            std::fs::write(&path, contents).unwrap();
+            crate::config::load_from(&path)
+        };
+        let copy = "\x1b]52;c;aGVsbG8=\x07";
+        let unquoted = load("clipboard-write = deny");
+        let elsewhere = load("clipboard-write = \"deny\"\nfont-size = \"big\"");
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for (config, asks) in [(&unquoted, true), (&elsewhere, false)] {
+            let mut app = App::new("clipboard-write = \"allow\"");
+            app.clipboard.reload(config);
+            app.configure_engines();
+            assert_eq!(app.output(TAB, copy).len(), usize::from(asks));
+            assert_eq!(app.text().as_deref(), Some("secret"));
+
+            // The same at startup.
+            app.clipboard = ProgramClipboard::new(app.board.retained(), config);
+            app.configure_engines();
+            assert_eq!(app.output(TAB, copy).len(), usize::from(asks));
+            assert_eq!(app.text().as_deref(), Some("secret"));
+        }
+
+        // The lower limit counts.
+        let limited = Config {
+            is_incomplete: true,
+            ..crate::config::parse("clipboard-write-limit-bytes = 8").unwrap()
+        };
+        for (before, expected) in [("4", 4), ("\"unlimited\"", 8), ("9", 8)] {
+            let mut app = App::new(&format!("clipboard-write-limit-bytes = {before}"));
+            app.clipboard.reload(&limited);
+            assert_eq!(app.clipboard.engine_settings().1, Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_closed_pane_or_a_reload_ends_the_quiet_time() {
+        let mut app = App::new("");
+        let deny = |app: &mut App| {
+            let prompts = app.output(TAB, OSC_5522);
+            assert_eq!(prompts.len(), 1);
+            prompts[0]
+        };
+        let prompt = deny(&mut app);
+        app.answer(prompt, Answer::Deny);
+        app.clipboard.forget_closed_panes(&app.panes);
+        assert_eq!(app.output(TAB, OSC_5522), [], "the pane is still open");
+
+        // The quick terminal's next shell gets the same id.
+        let reopen = |app: &mut App| {
+            let engine = RefCell::new(Engine::new(80, 24));
+            app.panes.insert((TAB, PANE), engine);
+            app.configure_engines();
+        };
+        app.panes.remove(&(TAB, PANE));
+        app.clipboard.forget_closed_panes(&app.panes);
+        reopen(&mut app);
+        let prompt = deny(&mut app);
+
+        // Closed while the prompt is open.
+        app.panes.remove(&(TAB, PANE));
+        app.clipboard.forget_closed_panes(&app.panes);
+        assert!(!app.keep_open(prompt));
+        reopen(&mut app);
+        let prompt = deny(&mut app);
+
+        app.answer(prompt, Answer::Deny);
+        let broken = Config {
+            is_incomplete: true,
+            ..Config::default()
+        };
+        app.clipboard.reload(&broken);
+        assert_eq!(app.output(TAB, OSC_5522), []);
+        app.reload("");
+        deny(&mut app);
+    }
+
+    #[test]
+    fn the_prompt_names_the_pane_that_asked() {
+        use crate::clipboard_prompt::{Place, message};
+        let mut app = App::new("");
+        app.output_in((TAB, PANE), "\x1b]2;vim\x07");
+        app.output_in((TAB, OTHER_PANE), "\x1b]2;evil\x07");
+        for (surface, expected) in [
+            (PANE, "A program in tab 2, titled “vim”, wants"),
+            (
+                OTHER_PANE,
+                "A program in another pane, titled “evil”, in tab 2, wants",
+            ),
+        ] {
+            let prompts = app.output_in((TAB, surface), OSC_5522);
+            let wanted = app.clipboard.prompt(prompts[0]).unwrap();
+            let pane = wanted.pane(&app.panes).unwrap();
+            let shown = message(wanted.action(), Place::Tab(Some(2)), &pane);
+            assert!(shown.starts_with(expected), "{shown}");
+            app.answer(prompts[0], ALLOW);
+        }
+    }
+
+    #[test]
+    fn a_config_that_fails_to_load_keeps_a_deny() {
         let mut app = App::new("clipboard-read = \"deny\"\nclipboard-write = \"deny\"");
         let broken = Config {
             is_incomplete: true,

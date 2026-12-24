@@ -1451,13 +1451,24 @@ fn merge_files(files: &[PathBuf], overrides: &[String]) -> Config {
     }
     is_complete &= apply_cli_overrides(&mut merged, overrides);
 
-    let config: Option<Config> = toml::Value::Table(merged)
-        .try_into()
-        .inspect_err(|err| eprintln!("failed to load merged config: {err}"))
-        .ok();
-    Config {
-        is_incomplete: !is_complete || config.is_none(),
-        ..config.unwrap_or_default()
+    match toml::Value::Table(merged.clone()).try_into::<Config>() {
+        Ok(config) => Config {
+            is_incomplete: !is_complete,
+            ..config
+        },
+        Err(err) => {
+            eprintln!("failed to load merged config: {err}");
+            // A `deny` counts, whatever is wrong elsewhere.
+            let text = |key| Some(merged.get(key)?.as_str()?.to_string());
+            let limit = merged.get("clipboard-write-limit-bytes");
+            Config {
+                is_incomplete: true,
+                clipboard_read: text("clipboard-read"),
+                clipboard_write: text("clipboard-write"),
+                clipboard_write_limit_bytes: limit.and_then(|l| l.clone().try_into().ok()),
+                ..Config::default()
+            }
+        }
     }
 }
 
@@ -1531,7 +1542,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) -> bool {
 /// Test-only thin wrapper: load a single file (plus includes) into a fresh
 /// [`Config`], bypassing the default-location search and CLI overrides.
 #[cfg(test)]
-fn load_from(root: &Path) -> Config {
+pub(crate) fn load_from(root: &Path) -> Config {
     merge_files(&[root.to_path_buf()], &[])
 }
 
@@ -2515,6 +2526,18 @@ mod tests {
             let config = load_from(&load("config.toml", bad));
             assert!(config.is_incomplete, "{bad}");
             assert_eq!(access(&config), (Access::Ask, Access::Ask), "{bad}");
+        }
+
+        // A `deny` survives an error elsewhere, but an `allow` doesn't.
+        for (setting, expected) in [("deny", Access::Deny), ("allow", Access::Ask)] {
+            let contents = format!(
+                "clipboard-read = \"{setting}\"\nclipboard-write = \"{setting}\"\n\
+                 clipboard-write-limit-bytes = 8\nfont-size = \"big\""
+            );
+            let config = load_from(&load("config.toml", &contents));
+            assert!(config.is_incomplete);
+            assert_eq!(access(&config), (expected, expected), "{setting}");
+            assert_eq!(config.clipboard_write_limit_bytes(), Some(8));
         }
 
         // Another file may allow it, but the broken one may have denied it.

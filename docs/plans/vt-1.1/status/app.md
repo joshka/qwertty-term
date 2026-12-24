@@ -27,6 +27,13 @@ Done:
 Next: whether programs in `tmux -CC` panes may read the clipboard and use OSC 5522 is Josh's
 decision. For now they can only copy with OSC 52.
 
+Open, for Josh to decide: three config mistakes that go unnoticed, so programs can still write to
+the clipboard without asking although the user meant `deny`. All are older than this work.
+
+- `--clipboard-write deny`, with a space instead of `=`, is dropped.
+- A `config-file` value of the wrong type is ignored.
+- A config path that is a broken symlink counts as no config.
+
 ## Decisions to justify
 
 - A local file or directory that looks harmless is confirmed before it opens. Upstream opens it
@@ -43,17 +50,18 @@ decision. For now they can only copy with OSC 52.
   leaves out the program's own name.
 - If a pane other than the tab's focused one asks, the prompt says so and shows that pane's title.
 - A clipboard prompt counts as denied after 60 seconds. After a denial the pane gets no new prompt
-  for 2 seconds, and each further denial doubles that, up to an hour, until the user allows
-  something. All panes of a `tmux -CC` session count as one. Upstream has none of this. One prompt
-  is open at a time for the whole app.
+  for 2 seconds, and each further denial doubles that, up to 10 minutes, until the user allows
+  something, closes the pane or reloads the config. All panes of a `tmux -CC` session count as one.
+  Upstream has none of this. One prompt is open at a time for the whole app.
 - A prompt can also open for a pane in the background. Upstream waits until the pane has focus.
 - The prompt shows exactly what will be written, with all its text. If several entries are the same
   type on the pasteboard, only the first is written. Upstream shows one text.
 - The prompt writes out invisible characters in text as `\u{…}`. Upstream shows the text as it is.
-- A write that uses one of the pasteboard's own type names, such as `public.utf8-plain-text`, is
-  refused with `ENOSYS`, and a read of one finds nothing. Upstream accepts those names.
-- If the config has errors, a reload keeps the clipboard settings, and at startup nothing is allowed
-  without asking. Other settings still fall back to their defaults. Upstream skips only the bad line.
+- A write leaves out entries whose names aren't MIME types, such as `public.utf8-plain-text`, and is
+  refused with `ENOSYS` if none are left. A read of one finds nothing. Upstream accepts those names.
+- If the config has errors, a reload can only make the clipboard settings stricter, and at startup
+  nothing is allowed without asking. A readable `deny` still counts. Other settings still fall back
+  to their defaults. Upstream skips only the bad line.
 - Images of more than 64 Mi pixels aren't shown in the prompt, only listed with their size.
 - `objc2-image-io` is a new dependency, from the family the app already uses. It reads an image's
   size without decoding it and makes the small version for the prompt.

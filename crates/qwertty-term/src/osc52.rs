@@ -4,8 +4,8 @@
 //! Clipboard contents are private, so never log them.
 
 /// Whether programs may read or write the clipboard (`clipboard-read` and `clipboard-write`,
-/// `Config.zig:2480`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `Config.zig:2480`). The stricter one is the greater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     Allow,
     Ask,

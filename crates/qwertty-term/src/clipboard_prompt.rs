@@ -177,9 +177,21 @@ fn is_invisible(c: char) -> bool {
             | '\u{e0000}'..='\u{e0fff}')
 }
 
+/// The image that a prompt shows, made small. A program that wants to write one only gets it listed.
+pub fn image(action: Action, contents: &[(&str, &[u8])]) -> Option<CFRetained<CGImage>> {
+    let is_image = |(mime, _): &&(&str, &[u8])| mime.starts_with("image/");
+    match action {
+        Action::Read => contents
+            .iter()
+            .filter(is_image)
+            .find_map(|(_, data)| thumbnail(data)),
+        Action::Write => None,
+    }
+}
+
 /// A small version of an image, or `None` if it is no image or too large to decode. A program may
 /// have put it on the clipboard, so its size is checked before anything is decoded.
-pub fn thumbnail(data: &[u8]) -> Option<CFRetained<CGImage>> {
+fn thumbnail(data: &[u8]) -> Option<CFRetained<CGImage>> {
     thumbnail_up_to(MAX_PIXELS, data)
 }
 
@@ -386,6 +398,36 @@ mod tests {
         let size = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
         assert_eq!(size, (30, 20));
         assert!(thumbnail_up_to(599, &small).is_none());
+    }
+
+    #[test]
+    fn the_prompt_shows_no_huge_image() {
+        use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+        let encode = |side: u32| {
+            let mut png = Vec::new();
+            let encoder =
+                PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::NoFilter);
+            image::GrayImage::new(side, side)
+                .write_with_encoder(encoder)
+                .unwrap();
+            png
+        };
+        // A whole image that is just over the limit, but only some hundred kilobytes.
+        let huge = encode(8193);
+        assert!(i64::from(8193u32).pow(2) > MAX_PIXELS);
+        let source = unsafe { CGImageSource::with_data(&CFData::from_bytes(&huge), None) };
+        assert_eq!(image_size(&source.unwrap()), Some((8193, 8193)));
+        assert!(image(Action::Read, &[("image/png", &huge)]).is_none());
+
+        let small = encode(3);
+        let contents = [
+            ("text/plain", &b"text"[..]),
+            ("image/png", &huge),
+            ("image/png", &small),
+        ];
+        let shown = image(Action::Read, &contents).unwrap();
+        assert_eq!(CGImage::width(Some(&shown)), 3);
+        assert!(image(Action::Write, &contents).is_none());
     }
 
     #[test]

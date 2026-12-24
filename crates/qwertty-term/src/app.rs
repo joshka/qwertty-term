@@ -2106,6 +2106,23 @@ impl Panes for HashMap<TabId, Tab> {
         let engine = surface.engine();
         (!surface.is_dead()).then_some(engine)
     }
+
+    fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String> {
+        let pane = self.get(&tab)?.surfaces.get(&surface)?;
+        let Some(source) = pane.display_source() else {
+            return pane.engine().title();
+        };
+        // A tmux pane's terminal is part of the session.
+        let control = self.get(&source.control_tab)?;
+        let control = control.surfaces.get(&source.control_surface)?;
+        let terminal = control.tmux_session()?.pane_terminal(surface)?;
+        Some(String::from_utf8_lossy(terminal.get_title()?).into_owned())
+    }
+
+    fn focused(&self, tab: TabId) -> Option<(SurfaceId, String)> {
+        let tab = self.get(&tab)?;
+        Some((tab.tree.focused(), tab.last_title.borrow().clone()))
+    }
 }
 
 /// The reserved [`TabId`] for the quick-terminal surface. Uses the top of the
@@ -2146,29 +2163,6 @@ impl ControllerState {
             .and_then(|windows| windows.iter().position(|window| window == tab.window))
             .map(|index| index + 1);
         Some(Place::Tab(number))
-    }
-
-    /// The pane that asks for the clipboard, as the prompt describes it.
-    fn clipboard_pane(&self, wanted: &ClipboardUse) -> Option<Pane> {
-        let tab = self.tabs.get(&wanted.tab)?;
-        let surface = tab.surfaces.get(&wanted.surface)?;
-        let own_title = match surface.display_source() {
-            // A tmux pane's terminal is part of the session.
-            Some(source) => self
-                .tabs
-                .get(&source.control_tab)
-                .and_then(|tab| tab.surfaces.get(&source.control_surface)?.tmux_session())
-                .and_then(|session| session.pane_terminal(wanted.surface)?.get_title())
-                .map(|title| String::from_utf8_lossy(title).into_owned()),
-            None => surface.engine().title(),
-        };
-        Some(Pane::new(
-            wanted.surface,
-            tab.tree.focused(),
-            &tab.last_title.borrow(),
-            own_title.as_deref(),
-            wanted.is_tmux(),
-        ))
     }
 }
 
@@ -2482,7 +2476,9 @@ impl Controller {
             // windowDidBecomeKey → set_active re-entrancy is now safe.
             t.window.close();
         }
-        self.0.borrow_mut().registry.remove(tab);
+        let state = &mut *self.0.borrow_mut();
+        state.program_clipboard.forget_closed_panes(&state.tabs);
+        state.registry.remove(tab);
     }
 
     /// The active tab, if any.
@@ -4602,7 +4598,7 @@ impl Controller {
         let config = crate::config::load();
         if config.is_incomplete {
             eprintln!(
-                "qwertty-term: the config has errors, so clipboard settings stay as they are"
+                "qwertty-term: the config has errors, so clipboard settings only get stricter"
             );
         }
         self.apply_config(&config);
@@ -6162,7 +6158,7 @@ impl Controller {
             let state = self.0.borrow();
             state.program_clipboard.prompt(id).and_then(|wanted| {
                 let place = state.clipboard_place(wanted.tab)?;
-                let pane = state.clipboard_pane(wanted)?;
+                let pane = wanted.pane(&state.tabs)?;
                 Some((clipboard_alert(state.mtm, wanted, place, &pane), state.mtm))
             })
         };
@@ -7564,6 +7560,10 @@ impl Controller {
             }
         };
 
+        {
+            let state = &mut *self.0.borrow_mut();
+            state.program_clipboard.forget_closed_panes(&state.tabs);
+        }
         match outcome {
             Outcome::CloseTab => self.close_tab(tab),
             Outcome::Refocus(view) => {
@@ -13045,23 +13045,12 @@ fn clipboard_alert(
     }));
     let message = clipboard_prompt::message(action, place, pane);
     alert.setInformativeText(&NSString::from_str(&message));
-    // A program can write an image and then ask to read it, so none of them is trusted.
-    let image = match action {
-        Action::Read => contents
-            .iter()
-            .filter(|(mime, _)| mime.starts_with("image/"))
-            .find_map(|(_, data)| clipboard_prompt::thumbnail(data))
-            .map(|image| {
-                // An empty size means the image's own.
-                let size = NSSize::new(0.0, 0.0);
-                objc2_app_kit::NSImage::initWithCGImage_size(
-                    objc2_app_kit::NSImage::alloc(),
-                    &image,
-                    size,
-                )
-            }),
-        Action::Write => None,
-    };
+    let image = clipboard_prompt::image(action, &contents).map(|image| {
+        // An empty size means the image's own.
+        let size = NSSize::new(0.0, 0.0);
+        let new = objc2_app_kit::NSImage::alloc();
+        objc2_app_kit::NSImage::initWithCGImage_size(new, &image, size)
+    });
     let preview = clipboard_prompt::preview(&contents);
     let view = clipboard_preview_view(mtm, &preview, image.as_deref());
     alert.setAccessoryView(Some(&view));
