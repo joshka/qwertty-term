@@ -501,6 +501,24 @@ fn clone_partial_cursor_out_of_bounds() {
     assert_eq!(s2.cursor.y, 0);
 }
 
+/// A clone that keeps history but not the cursor puts the cursor at the top of
+/// the active area. 1.1.0 leaves its pin on the first history row instead.
+#[test]
+fn clone_with_history_but_not_the_cursor() {
+    let mut s = init(10, 3, 1000);
+    s.test_write_string("1\n2\n3\n4\n5\n6");
+    assert_eq!(s.cursor.y, 2);
+
+    // Five rows, so two are history in the clone. The cursor's row is left out.
+    let s2 = s.clone(Point::screen(0, 0), Some(Point::screen(0, 4)));
+    let pin = unsafe { *s2.cursor.page_pin };
+    let at = s2.pages.point_from_pin(Tag::Active, pin).expect("active");
+    assert_eq!((at.coord.x, at.coord.y), (0, 0));
+    assert_eq!((s2.cursor.x, s2.cursor.y), (0, 0));
+    let cell = unsafe { *s2.cursor.page_cell };
+    assert_eq!(cell.codepoint(), u32::from('3'));
+}
+
 // Port of `test "Screen: clone basic"`.
 #[test]
 fn clone_basic() {

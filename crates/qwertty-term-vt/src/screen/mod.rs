@@ -261,8 +261,8 @@ impl Screen {
         let mut remap: Vec<(*mut Pin, *mut Pin)> = Vec::new();
         let mut pages = self.pages.clone(top, bot, Some(&mut remap));
 
-        // Find the cursor in the clone. If it isn't in the cloned area, move it
-        // to the top-left (a screen must have SOME cursor).
+        // Find the cursor in the clone. If it isn't in the clone's active area,
+        // move it to the top-left of that area (a screen must have SOME cursor).
         let cursor = {
             let remapped = remap
                 .iter()
@@ -282,7 +282,9 @@ impl Screen {
                 }
             }
             chosen.unwrap_or_else(|| {
-                let page_pin = pages.track_pin(Pin::at(pages.head_node()));
+                // 1.1.0 uses the first row, which is history when the clone
+                // has more rows than the screen, so its pin and position differ.
+                let page_pin = pages.track_pin(pages.get_top_left(Tag::Active));
                 // SAFETY: just tracked.
                 let (row, cell) = unsafe { (*page_pin).row_and_cell() };
                 Cursor::new(page_pin, row, cell)
