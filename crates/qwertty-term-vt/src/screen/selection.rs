@@ -8,9 +8,7 @@
 //! and a fixup walk per mutating op). All ordering (`topLeft`/`bottomRight`/
 //! containment) is recovered lazily from screen points via [`Selection::order`].
 //!
-//! `SelectionGesture.zig` (input-phase drag/click state) is out of scope — it is
-//! frontend territory above `Screen`; the engine only exposes the value and the
-//! query/adjust primitives it drives.
+//! [`selection_gesture`](super::selection_gesture) turns pointer events into selections.
 
 use crate::page::Cell;
 use crate::pagelist::{Direction, PageList, Pin};
@@ -72,7 +70,7 @@ pub struct Selection {
 /// one). Used to clamp a swapped rectangle-corner column to the corner's own
 /// page during incomplete reflow. Port of the `p.node.cols() - 1` clamp in
 /// upstream `b6f34be44`.
-fn pin_max_x(p: Pin) -> crate::page::size::CellCountInt {
+pub(super) fn pin_max_x(p: Pin) -> crate::page::size::CellCountInt {
     // SAFETY: `p.node` is a live node for the selection's lifetime.
     unsafe { (*p.node).data.size.cols }.saturating_sub(1)
 }

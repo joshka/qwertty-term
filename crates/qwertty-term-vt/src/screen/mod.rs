@@ -16,6 +16,7 @@ pub mod cursor;
 pub mod hyperlink;
 pub mod kitty_key;
 pub mod selection;
+pub mod selection_gesture;
 pub mod semantic;
 
 use crate::page::ref_set::AddError;
