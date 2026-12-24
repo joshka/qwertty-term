@@ -6999,14 +6999,14 @@ fn print_slice_pending_wrap_state() {
 }
 
 /// Small, deterministic, dependency-free splitmix64 PRNG used only by
-/// [`print_slice_differential_fuzz_vs_print`] below. Not intended to match
+/// the `print_slice` fuzz tests. Not intended to match
 /// Zig's `std.Random` bit-for-bit -- this is a self-consistency differential
 /// test (print vs print_slice must agree with EACH OTHER on the same random
 /// op stream), not a golden-value test, so any decent PRNG suffices.
-struct SplitMix64(u64);
+pub(super) struct SplitMix64(u64);
 
 impl SplitMix64 {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self(seed)
     }
 
@@ -7019,232 +7019,19 @@ impl SplitMix64 {
     }
 
     /// Inclusive-inclusive range, matching the Zig helper's usage pattern.
-    fn range_inclusive(&mut self, lo: usize, hi: usize) -> usize {
+    pub(super) fn range_inclusive(&mut self, lo: usize, hi: usize) -> usize {
         debug_assert!(lo <= hi);
         let span = (hi - lo) as u64 + 1;
         lo + (self.next_u64() % span) as usize
     }
 
-    fn bool(&mut self) -> bool {
+    pub(super) fn bool(&mut self) -> bool {
         self.next_u64() & 1 == 0
     }
 
-    fn byte(&mut self) -> u8 {
+    pub(super) fn byte(&mut self) -> u8 {
         (self.next_u64() & 0xFF) as u8
     }
-}
-
-/// Differential testing helper: applies the same logical print operations to
-/// two terminals, one using per-codepoint [`Terminal::print`] and the other
-/// using [`Terminal::print_slice`] with random chunking, verifying that the
-/// results are identical. Port of `testPrintSliceDifferential`.
-fn print_slice_differential(
-    rng: &mut SplitMix64,
-    ops: usize,
-    cols: CellCountInt,
-    rows: CellCountInt,
-) {
-    let mut t1 = term(cols, rows);
-    let mut t2 = term(cols, rows);
-
-    // Alphabet of interesting codepoints: ascii, latin-1, combining marks,
-    // CJK (wide), emoji (wide), ZWJ, variation selectors.
-    let alphabet: [u32; 40] = [
-        'a' as u32,
-        'b' as u32,
-        'Z' as u32,
-        '0' as u32,
-        ' ' as u32,
-        0x10,
-        0x1F,
-        0x7F,
-        'é' as u32,
-        0xFF,
-        0x301,
-        0x4E00,
-        0x4E01,
-        0x1F600,
-        0x200D,
-        0xFE0F,
-        'x' as u32,
-        'y' as u32,
-        0x1F9D1,
-        0x0308,
-        0xAD,
-        0x3042,
-        0xAC00,
-        'q' as u32,
-        'r' as u32,
-        's' as u32,
-        't' as u32,
-        'u' as u32,
-        'v' as u32,
-        'w' as u32,
-        '1' as u32,
-        '2' as u32,
-        0x1F1E6,
-        0x1F1E7,
-        0x1100,
-        0x1161,
-        0x11A8,
-        0x200C,
-        0x0430,
-        0x03B1,
-    ];
-
-    let mut cps_buf = [0u32; 64];
-
-    for _ in 0..ops {
-        match rng.range_inclusive(0, 20) {
-            // Print a run of codepoints (most common op).
-            0..=9 => {
-                let n = rng.range_inclusive(1, cps_buf.len());
-                for slot in cps_buf.iter_mut().take(n) {
-                    *slot = alphabet[rng.range_inclusive(0, alphabet.len() - 1)];
-                }
-
-                // t1: per-codepoint print.
-                for &cp in &cps_buf[0..n] {
-                    t1.print(cp);
-                }
-
-                // t2: print_slice with random chunking.
-                let mut i = 0;
-                while i < n {
-                    let chunk = rng.range_inclusive(1, n - i);
-                    t2.print_slice(&cps_buf[i..i + chunk]);
-                    i += chunk;
-                }
-            }
-            10 => {
-                t1.carriage_return();
-                t2.carriage_return();
-                t1.linefeed();
-                t2.linefeed();
-            }
-            11 => {
-                let row = rng.range_inclusive(1, rows as usize);
-                let col = rng.range_inclusive(1, cols as usize);
-                t1.set_cursor_pos(row, col);
-                t2.set_cursor_pos(row, col);
-            }
-            12 => {
-                let attr = match rng.range_inclusive(0, 3) {
-                    0 => Attribute::Unset,
-                    1 => Attribute::Bold,
-                    2 => Attribute::DirectColorFg(crate::color::Rgb::new(
-                        rng.byte(),
-                        rng.byte(),
-                        rng.byte(),
-                    )),
-                    3 => Attribute::Fg8(crate::color::Name::Red),
-                    _ => unreachable!(),
-                };
-                t1.set_attribute(attr);
-                t2.set_attribute(attr);
-            }
-            13 => {
-                let v = rng.bool();
-                t1.modes.set(Mode::Insert, v);
-                t2.modes.set(Mode::Insert, v);
-            }
-            14 => {
-                let v = rng.bool();
-                t1.modes.set(Mode::Wraparound, v);
-                t2.modes.set(Mode::Wraparound, v);
-            }
-            15 => {
-                // Toggle mode 2027 live, without erasing first: grapheme
-                // clusters created while the mode was off used to trip a debug
-                // assert in print()'s cluster walk when the mode was toggled on;
-                // that's fixed now (b287f6d1a — the walk resets at stored
-                // breaks instead of asserting none), so this exercises the live
-                // mode change directly.
-                let v = rng.bool();
-                t1.modes.set(Mode::GraphemeCluster, v);
-                t2.modes.set(Mode::GraphemeCluster, v);
-            }
-            16 => {
-                // Margins.
-                t1.modes.set(Mode::EnableLeftAndRightMargin, true);
-                t2.modes.set(Mode::EnableLeftAndRightMargin, true);
-                let left = rng.range_inclusive(1, (cols / 2) as usize);
-                let right = rng.range_inclusive((cols / 2) as usize, cols as usize);
-                t1.set_left_and_right_margin(left, right);
-                t2.set_left_and_right_margin(left, right);
-            }
-            17 => {
-                t1.set_left_and_right_margin(0, 0);
-                t2.set_left_and_right_margin(0, 0);
-            }
-            18 => {
-                let _ = t1.screen_mut().start_hyperlink(b"http://example.com", None);
-                let _ = t2.screen_mut().start_hyperlink(b"http://example.com", None);
-            }
-            19 => {
-                t1.screen_mut().end_hyperlink();
-                t2.screen_mut().end_hyperlink();
-            }
-            20 => {
-                let set = if rng.bool() {
-                    Charset::DecSpecial
-                } else {
-                    Charset::Utf8
-                };
-                t1.configure_charset(crate::charsets::Slots::G0, set);
-                t2.configure_charset(crate::charsets::Slots::G0, set);
-            }
-            _ => unreachable!(),
-        }
-
-        // Cursor state must match exactly after every op.
-        assert_eq!(t1.screen().cursor.x, t2.screen().cursor.x);
-        assert_eq!(t1.screen().cursor.y, t2.screen().cursor.y);
-        assert_eq!(
-            t1.screen().cursor.pending_wrap,
-            t2.screen().cursor.pending_wrap
-        );
-
-        // Full screen contents must match after every op.
-        let str1 = t1.screen().dump_string(crate::point::Tag::Screen, false);
-        let str2 = t2.screen().dump_string(crate::point::Tag::Screen, false);
-        assert_eq!(str1, str2, "last print cps: {:?}", cps_buf);
-    }
-
-    // Page integrity (styles refcounts, grapheme maps, etc.) must hold.
-    unsafe {
-        (*t1.screen().cursor_page())
-            .verify_integrity()
-            .expect("t1 integrity");
-        (*t2.screen().cursor_page())
-            .verify_integrity()
-            .expect("t2 integrity");
-    }
-}
-
-// Zig: "Terminal: printSlice differential fuzz vs print". NOTE: this uses a
-// local dependency-free PRNG rather than Zig's `std.Random` -- see
-// `SplitMix64`'s doc comment for why bit-exact parity isn't needed here.
-#[test]
-fn print_slice_differential_fuzz_vs_print() {
-    // Multiple seeds and terminal sizes for coverage, including a tiny
-    // terminal to stress wrap/scroll edge cases. Fixed sizes (not randomized)
-    // to match upstream's `testPrintSliceDifferential` call sites exactly --
-    // margin-setting ops below assume `cols >= 2` (`cols / 2` is used as a
-    // margin bound), so degenerate 1-column terminals are out of scope here,
-    // same as upstream.
-    //
-    // Op counts match upstream's `testPrintSliceDifferential` call sites:
-    // (500, 80, 24), (500, 10, 4), (500, 5, 2), (200, 2, 2). They were
-    // temporarily held down while `RefCountedSet::add`'s float rehash
-    // threshold made `Screen::start_hyperlink` retry `SetNeedsRehash`
-    // forever on a fully-living hyperlink set (see
-    // `unique_hyperlinks_grow_capacity_without_hanging`).
-    let mut rng = SplitMix64::new(0xC0FFEE);
-    print_slice_differential(&mut rng, 500, 80, 24);
-    print_slice_differential(&mut rng, 500, 10, 4);
-    print_slice_differential(&mut rng, 500, 5, 2);
-    print_slice_differential(&mut rng, 200, 2, 2);
 }
 
 // Zig: "Terminal: printAttributes".

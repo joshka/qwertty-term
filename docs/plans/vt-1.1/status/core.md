@@ -15,14 +15,31 @@ Owns `terminal/`, `screen/` and `tabstops.rs`.
 - Tab stops.
 - Word and line selection, `SGR` sequences applied as a whole, and `REP` in batches.
 
-With `DECSTR`, `DECIC`, `DECDC` and the origin mode cursor columns dispatched in a scratch copy, the
-comparison found no difference in cells, rows, cursor, pen, scrollback or images over 30,308 cases.
+- Batched printing: ASCII from bytes, text inside links, mapped character sets, text that mixes wide
+  and narrow characters, and text with grapheme clustering on. It is in `terminal/print_slice.rs`.
+- Scrolling between prompts, and which media images may load from.
+
+The comparison finds no difference from 1.1.0 in any area over 30,313 cases.
+
+Batched printing, in millions of instructions for 16 MiB of `profile_streams` input:
+
+| Stream       | Before | After |
+| ------------ | -----: | ----: |
+| ascii        |   2552 |  2484 |
+| utf8         |   3981 |  3652 |
+| cjk          |   2821 |  2915 |
+| cjk-mixed    |   4274 |  4081 |
+| linked       |   7748 |  4936 |
+| line-drawing |   5550 |  2862 |
+| clustered    |   5440 |  4223 |
+| sgr          |   4825 |  4486 |
 
 ## Next
 
-1. Scrollback limits as options, and jumping between prompts.
-2. The remaining 1.1 tests: grapheme width parity, `IL` and `DL` across pages, `printSlice` fuzz.
-3. Print fast paths, with before and after numbers.
+Timings from the proof lane on a quiet machine. The table above only counts instructions.
+
+The 1.1 tests without a port are the ones that make Zig's allocator fail, the ones that pass a value
+the terminal owns back to its own setter (Rust does not allow that call), and `promptClickMove`.
 
 ## Blocking
 
@@ -41,5 +58,11 @@ Nothing.
   null. A review pointed this out for `select_word`. It is older than this work and applies to the
   whole pin API, so it stays until pins become a checked type.
 - The unlanded changes `tuwtyutr` and `zorkqzsv` are the same diff, a tighter loop for writing wide
-  cells. It is not applied yet. Settle it with the 1.1 print fast paths, which rewrite that loop:
-  measure both, then either keep it or abandon both changes.
+  cells. That loop had already landed, and the 1.1 fill has replaced it at the same cost. Both can
+  be abandoned.
+- `Options::max_scrollback` stays a byte count, where Zig has a byte and a line limit that can both
+  be absent. `set_scrollback_max_bytes` and `set_scrollback_max_lines` cover the rest. Changing the
+  option would break every caller, so do it with the next breaking release.
+- `promptClickMove` is not ported. No C function needs it, only the app does.
+- A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
+  1.1.0 has the same limit.

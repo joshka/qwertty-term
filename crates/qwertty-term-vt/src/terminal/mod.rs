@@ -19,6 +19,7 @@
 //! - the stream handler that drives these methods (`stream`)
 
 mod print;
+mod print_slice;
 mod screen_set;
 
 pub use screen_set::{ScreenKey, ScreenSet};
@@ -91,6 +92,9 @@ pub enum ScrollViewport {
     Delta(isize),
     /// Scroll to an absolute row offset from the top of the scrollable area.
     Row(usize),
+    /// Scroll by a number of prompts from the top of the viewport; up is
+    /// negative. Nothing happens for zero or if there is no such prompt.
+    DeltaPrompt(isize),
 }
 
 /// The dynamic color configuration. Port of `Terminal.Colors`.
@@ -1285,6 +1289,7 @@ impl Terminal {
             ScrollViewport::Bottom => crate::screen::Scroll::Active,
             ScrollViewport::Delta(d) => crate::screen::Scroll::DeltaRow(d),
             ScrollViewport::Row(r) => crate::screen::Scroll::Row(r),
+            ScrollViewport::DeltaPrompt(n) => crate::screen::Scroll::DeltaPrompt(n),
         };
         self.screen_mut().scroll(s);
     }
@@ -2196,6 +2201,16 @@ impl Terminal {
         self.screens.set_kitty_image_storage_limit(limit);
     }
 
+    /// Set which media Kitty graphics commands may load images from, on every
+    /// screen. Port of `setKittyGraphicsLoadingLimits`.
+    pub fn set_kitty_graphics_loading_limits(&mut self, limits: crate::kitty::image::Limits) {
+        for key in [ScreenKey::Primary, ScreenKey::Alternate] {
+            if let Some(screen) = self.screens.get_mut(key) {
+                screen.kitty_images.image_limits = limits;
+            }
+        }
+    }
+
     // ---- alt-screen / reset --------------------------------------------
 
     /// Build the [`screen::Options`] a lazily-initialized screen should be
@@ -2859,3 +2874,5 @@ mod tests;
 mod tests_1_1;
 #[cfg(test)]
 mod tests_1_1_rows;
+#[cfg(test)]
+mod tests_print_slice;

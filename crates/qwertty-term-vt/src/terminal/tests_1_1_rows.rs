@@ -948,6 +948,52 @@ fn scrolling_without_scrollback_drops_the_wrap_of_the_discarded_row() {
     }
 }
 
+// Not a Zig test: the terminal-wide image settings, which a screen created later copies, and which
+// RIS keeps.
+#[test]
+fn kitty_graphics_settings_reach_every_screen() {
+    use crate::kitty::image::Limits;
+    let settings = |t: &Terminal| {
+        let images = &t.screen().kitty_images;
+        (images.image_limits, images.temporary_directory.clone())
+    };
+    let mut t = term(5, 5);
+    let limits = Limits {
+        file: true,
+        ..Limits::DIRECT
+    };
+    let dir = Some(std::path::PathBuf::from("/somewhere"));
+    t.set_kitty_graphics_loading_limits(limits);
+    t.screen_mut().kitty_images.temporary_directory = dir.clone();
+    vt_write(&mut t, "\x1b[?1049h");
+    assert_eq!(settings(&t), (limits, dir.clone()));
+    t.set_kitty_graphics_loading_limits(Limits::DIRECT);
+    assert_eq!(settings(&t), (Limits::DIRECT, dir.clone()));
+    vt_write(&mut t, "\x1b[?1049l");
+    assert_eq!(settings(&t), (Limits::DIRECT, dir.clone()));
+    vt_write(&mut t, "\x1bc");
+    assert_eq!(settings(&t), (Limits::DIRECT, dir));
+}
+
+// Not a Zig test: `scrollViewport` with `delta_prompt` moves between prompts.
+#[test]
+fn scroll_viewport_by_prompts() {
+    let mut t = term(5, 2);
+    vt_write(
+        &mut t,
+        "\x1b]133;A\x07a\r\n\x1b]133;C\x07\r\n\r\n\x1b]133;A\x07b\r\n\x1b]133;C\x07\r\n\r\n",
+    );
+    let first = |t: &Terminal| t.plain_string().lines().next().unwrap_or("").to_owned();
+    t.scroll_viewport(ScrollViewport::DeltaPrompt(-1));
+    assert_eq!(first(&t), "b");
+    t.scroll_viewport(ScrollViewport::DeltaPrompt(-1));
+    assert_eq!(first(&t), "a");
+    t.scroll_viewport(ScrollViewport::DeltaPrompt(0));
+    assert_eq!(first(&t), "a");
+    t.scroll_viewport(ScrollViewport::DeltaPrompt(1));
+    assert_eq!(first(&t), "b");
+}
+
 fn clear_dirty(t: &mut Terminal) {
     t.screen_mut().pages.clear_dirty();
 }

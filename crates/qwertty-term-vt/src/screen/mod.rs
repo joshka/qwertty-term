@@ -207,6 +207,9 @@ impl Screen {
         images.total_limit = from.total_limit;
         images.png_decoder = from.png_decoder;
         images
+            .temporary_directory
+            .clone_from(&from.temporary_directory);
+        images
     }
 
     /// Reset per DEC RIS. Port of `reset`.

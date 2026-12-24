@@ -47,9 +47,17 @@ impl BreakState {
 /// plus one index into an 8 KiB transition table precomputed at compile time over
 /// every `(state, class1, class2)` triple.
 pub fn grapheme_break(cp1: u32, cp2: u32, state: &mut BreakState) -> bool {
-    let gb1 = properties(cp1).grapheme_break as usize;
-    let gb2 = properties(cp2).grapheme_break as usize;
-    let value = TRANSITIONS[*state as usize | (gb1 << 3) | (gb2 << 8)];
+    grapheme_break_class(
+        properties(cp1).grapheme_break,
+        properties(cp2).grapheme_break,
+        state,
+    )
+}
+
+/// [`grapheme_break`] for codepoints whose break classes are already known.
+#[inline]
+pub(crate) fn grapheme_break_class(gb1: G, gb2: G, state: &mut BreakState) -> bool {
+    let value = TRANSITIONS[*state as usize | ((gb1 as usize) << 3) | ((gb2 as usize) << 8)];
     *state = BreakState::from_u8(value >> 1);
     value & 1 != 0
 }

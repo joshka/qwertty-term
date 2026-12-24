@@ -12,6 +12,7 @@ mod grapheme;
 mod props;
 mod tables;
 
+pub(crate) use grapheme::grapheme_break_class;
 pub use grapheme::{
     BreakState, GraphemeWidth, GraphemeWidthEffect, grapheme_break, grapheme_width,
     grapheme_width_effect,
