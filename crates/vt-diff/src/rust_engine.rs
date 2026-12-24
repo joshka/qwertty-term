@@ -21,6 +21,7 @@ use crate::case::{Case, Engine, Step, WriteStop};
 use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, Update, UpdateLog, row_text};
+use crate::setting::{Key, Setting};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
@@ -303,6 +304,7 @@ impl Engine for RustTerminal {
                 Step::Resize(cols, rows) => {
                     terminal.resize_with_cells(*cols, *rows);
                 }
+                Step::Set(setting) => terminal.set(*setting),
             }
             render.update(&mut terminal);
         }
@@ -330,6 +332,83 @@ impl Engine for RustTerminal {
 }
 
 impl RustTerminal {
+    /// Change an option as `ghostty_terminal_set` does in the compatible crate.
+    fn set(&mut self, Setting { key, value }: Setting) {
+        use qwertty_term_vt::color::Rgb;
+        use qwertty_term_vt::modes;
+        use qwertty_term_vt::screen::cursor::CursorStyle;
+        use qwertty_term_vt::terminal::ScreenKey;
+        let size = value.map(|v| v as usize);
+        let on = value.map(|v| v != 0);
+        if key == Key::KittyMaxBytes {
+            let protocol = qwertty_term_vt::apc::Protocol::Kitty;
+            return self.stream.set_apc_max_bytes(protocol, size);
+        }
+        if key == Key::ChecksumReport {
+            let handler = &mut self.stream.handler;
+            return handler.set_xt_checksum_reporting(on.unwrap_or(false));
+        }
+        let t = &mut self.stream.handler.terminal;
+        let color = value.map(|v| {
+            let [_, r, g, b] = (v as u32).to_be_bytes();
+            Rgb { r, g, b }
+        });
+        match key {
+            Key::Foreground | Key::Background | Key::CursorColor => {
+                let colors = &mut t.colors;
+                let which = match key {
+                    Key::Foreground => &mut colors.foreground,
+                    Key::Background => &mut colors.background,
+                    _ => &mut colors.cursor,
+                };
+                which.default = color;
+                t.flags.dirty.palette = true;
+            }
+            Key::ImageLimit => t.set_kitty_graphics_size_limit(size.unwrap_or(10_000_000)),
+            Key::CursorStyle => t.set_default_cursor_style(match value {
+                Some(0) => CursorStyle::Bar,
+                Some(2) => CursorStyle::Underline,
+                Some(3) => CursorStyle::BlockHollow,
+                _ => CursorStyle::Block,
+            }),
+            Key::CursorBlink => t.set_default_cursor_blink(Some(on.unwrap_or(false))),
+            Key::ScrollbackBytes | Key::ScrollbackLines => {
+                let primary = t.screens.get_mut(ScreenKey::Primary).expect("primary");
+                if key == Key::ScrollbackLines {
+                    primary.pages.set_max_lines(size);
+                } else {
+                    let max = size.unwrap_or(10_000);
+                    primary.pages.set_max_bytes(Some(max));
+                    primary.no_scrollback = max == 0;
+                    if max == 0 {
+                        primary.erase_history(None);
+                    }
+                }
+                primary.kitty_images.mark_dirty();
+            }
+            Key::DefaultModeOn | Key::DefaultModeOff | Key::ModeOn | Key::ModeOff => {
+                let mode = value.and_then(|v| modes::mode_from_int(v as u16, false));
+                let Some(mode) = mode else { return };
+                match key {
+                    Key::ModeOn => t.modes.set(mode, true),
+                    Key::ModeOff => t.modes.set(mode, false),
+                    _ if modes::default_configurable(mode) => {
+                        t.modes.set_default(mode, key == Key::DefaultModeOn);
+                    }
+                    _ => {}
+                }
+            }
+            Key::PullScrollback => t.flags.resize_pull_scrollback = on.unwrap_or(true),
+            Key::ChecksumExtension => {
+                let bits = value.unwrap_or(0);
+                if bits < 32 {
+                    t.set_default_xt_checksum(bits as u8);
+                }
+            }
+            Key::KittyMaxBytes | Key::ChecksumReport => unreachable!("handled above"),
+        }
+    }
+
     /// Resize as an embedder does, which also reports the size if mode 2048 is set.
     fn resize_with_cells(&mut self, cols: u16, rows: u16) {
         let (width, height) = CELL_SIZE;

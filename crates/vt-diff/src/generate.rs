@@ -4,6 +4,7 @@
 //! [`wide_case`] and refresh that baseline rather than editing [`base_case`].
 
 use crate::case::{Case, Step};
+use crate::setting::{Key, Setting};
 
 /// A small xorshift64* generator, so that cases need no dependency.
 struct Rng(u64);
@@ -240,6 +241,41 @@ pub fn wide_case(index: u32) -> Case {
         }
         case.steps.push(Step::Feed(bytes));
     }
+    case
+}
+
+/// Case `index` of the options sweep: a wide case with options changed between its writes, and
+/// resets, checksum queries and output that depend on them.
+pub fn option_case(index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0x0971_0125);
+    let mut case = wide_case(index ^ 0x4000_0000);
+    let mut steps = Vec::new();
+    for step in std::mem::take(&mut case.steps) {
+        match rng.below(10) {
+            0..=2 => {
+                let key = pick(&mut rng, Key::ALL);
+                let value = (rng.below(6) > 0).then(|| pick(&mut rng, key.samples()));
+                steps.push(Step::Set(Setting { key, value }));
+            }
+            3 => {
+                let text = pick(
+                    &mut rng,
+                    &[
+                        "\x1bc",
+                        "\x1b[!p",
+                        "\x1b[1;1;1;1;9;9*y",
+                        "\x1b[1;1;1;1;9;9*y",
+                        "\x1b[3#y",
+                        "a\r\nb\r\nc\r\nd\r\ne\r\n",
+                    ],
+                );
+                steps.push(Step::Feed(text.into()));
+            }
+            _ => {}
+        }
+        steps.push(step);
+    }
+    case.steps = steps;
     case
 }
 
@@ -481,7 +517,7 @@ pub fn split_writes(case: &Case, index: u32) -> Case {
                     rest = later;
                 }
             }
-            resize => steps.push(resize.clone()),
+            other => steps.push(other.clone()),
         }
     }
     Case {
@@ -512,6 +548,7 @@ pub fn signature(case: &Case) -> String {
         .iter()
         .map(|step| match step {
             Step::Resize(..) => "resize".to_string(),
+            Step::Set(setting) => setting.key.name().to_string(),
             Step::Feed(bytes) => {
                 let text = crate::encode_escaped_stream(bytes);
                 if !text.starts_with('\\') {

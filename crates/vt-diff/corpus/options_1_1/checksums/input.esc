@@ -1,0 +1,1 @@
+a \e[1mb\e[0m\{set checksum-report 1}\e[1;1;1;1;2;5*y\{set checksum-extension 7}\e[1;1;1;1;2;5*y\e[8#y\e[1;1;1;1;2;5*y\e[!p\e[1;1;1;1;2;5*y\{set checksum-report 0}\e[1;1;1;1;2;5*y

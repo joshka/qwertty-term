@@ -39,13 +39,14 @@ changes them. Use it when a suite gains cases or compares something new, and say
 
 If a baseline conflicts, take either side and run the update again.
 
-| Suite          | Cases                                       | Named by  |
-| -------------- | ------------------------------------------- | --------- |
-| corpus         | `corpus/`, written by hand or captured      | path      |
-| fuzz           | Ghostty's hand-written fuzzer inputs        | file name |
-| fuzz-all       | also its 3,900 minimized ones               | file name |
-| generated-base | 20,000 short streams on small grids         | number    |
-| generated-wide | 10,000 longer ones with resizes and queries | number    |
+| Suite             | Cases                                       | Named by  |
+| ----------------- | ------------------------------------------- | --------- |
+| corpus            | `corpus/`, written by hand or captured      | path      |
+| fuzz              | Ghostty's hand-written fuzzer inputs        | file name |
+| fuzz-all          | also its 3,900 minimized ones               | file name |
+| generated-base    | 20,000 short streams on small grids         | number    |
+| generated-wide    | 10,000 longer ones with resizes and queries | number    |
+| generated-options | 5,000 with options changed as they run      | number    |
 
 The fuzzer inputs must be exactly those of `vt-1.1.0`, so a missing one fails.
 
@@ -91,14 +92,15 @@ all boundaries or one.
 
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 29 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in 33 ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 
 ## Add a case
 
 Make a directory under `corpus/` with an `input.esc`. `\e`, `\n`, `\r`, `\t`, `\\` and `\xHH` are
-bytes, `\{resize 100x30}` resizes the grid, `\{write}` starts a new write, and anything else is text.
+bytes, `\{resize 100x30}` resizes the grid, `\{set scrollback-lines 5}` changes one of the options in
+`src/setting.rs`, `\{write}` starts a new write, and anything else is text.
 An optional `size.txt` holds columns, rows and scrollback bytes, and defaults to `80 24 0`. Reports
 print cases in this form, so they can be copied.
 

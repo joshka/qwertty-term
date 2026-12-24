@@ -1,5 +1,6 @@
 //! A test case: a grid size and the steps to run on both engines.
 
+use crate::setting::Setting;
 use crate::state::{Aspect, State};
 
 /// One step of a [`Case`].
@@ -9,6 +10,8 @@ pub enum Step {
     Feed(Vec<u8>),
     /// Resize the grid.
     Resize(u16, u16),
+    /// Change an option, as an embedder does.
+    Set(Setting),
 }
 
 /// Input for both engines.
@@ -46,6 +49,7 @@ impl Case {
             match step {
                 Step::Feed(bytes) => out.push_str(&crate::encode_escaped_stream(bytes)),
                 Step::Resize(cols, rows) => out.push_str(&format!("\\{{resize {cols}x{rows}}}")),
+                Step::Set(setting) => out.push_str(&setting.to_string()),
             }
         }
         out

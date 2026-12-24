@@ -35,6 +35,7 @@ fn main() {
     }
     cases.extend((0..20_000).map(generate::base_case));
     cases.extend((0..10_000).map(generate::wide_case));
+    cases.extend((0..5_000).map(generate::option_case));
 
     let results = in_parallel(cases.len(), |i| {
         compare(&cases[i])

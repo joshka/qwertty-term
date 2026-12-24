@@ -9,11 +9,13 @@ runs the reference suite for each, quick tests first. It fails if a mutation goe
 the suite fails with none. Takes under two minutes after the first build.
 """
 
+import json
 import os
 import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -176,12 +178,32 @@ MUTATIONS = {
         "fn scroll_prompt(&mut self, delta: isize) {",
         "fn scroll_prompt(&mut self, delta: isize) { if MUTATED { return; }",
     ),
+    "line-limit-ignored": (
+        VT + "pagelist/ops.rs",
+        "self.explicit_max_lines = max.unwrap_or(usize::MAX);",
+        "self.explicit_max_lines = max.filter(|_| !MUTATED).unwrap_or(usize::MAX);",
+    ),
+    "rows-always-pulled": (
+        VT + "terminal/mod.rs",
+        "let pull_scrollback = self.flags.resize_pull_scrollback;",
+        "let pull_scrollback = self.flags.resize_pull_scrollback || MUTATED;",
+    ),
+    "default-mode-lost-in-reset": (
+        VT + "modes.rs",
+        "        self.default.set(mode, value);",
+        "        if !MUTATED { self.default.set(mode, value); }",
+    ),
+    "default-checksum-lost-in-reset": (
+        VT + "terminal/mod.rs",
+        "        self.default_xt_checksum = flags;",
+        "        if !MUTATED { self.default_xt_checksum = flags; }",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]
 
 # Most of the suite's time.
-SLOW = ["generated_base", "generated_wide", "fuzz_inputs_all"]
+SLOW = ["generated_base", "generated_wide", "generated_options", "fuzz_inputs_all"]
 
 SWITCH = """
 /// Whether this run is to break the code in the way `name` says.
@@ -208,18 +230,33 @@ def prepare() -> None:
         file.write_text(text.replace(old, new.replace("MUTATED", ON % name)))
 
 
-def run(name: str, *args: str) -> tuple[bool, list[str]]:
+def build() -> list[str]:
+    """Build the tests once and return their programs, so that no later run waits for cargo."""
+    command = [*TEST, "--no-run", "--message-format=json"]
+    result = subprocess.run(command, cwd=COPY, check=True, stdout=subprocess.PIPE, text=True)
+    lines = (json.loads(line) for line in result.stdout.splitlines() if line.startswith("{"))
+    # Examples are built as well, but are not tests.
+    tests = (line for line in lines if line.get("profile", {}).get("test"))
+    programs = [program for line in tests if (program := line.get("executable"))]
+    return programs or sys.exit("cargo built no tests")
+
+
+def run(programs: list[str], name: str, *args: str) -> tuple[bool, list[str]]:
     """Run the suite with one mutation. Returns whether it passed, and what failed."""
-    result = subprocess.run([*TEST, "--no-fail-fast", "--", *args], cwd=COPY,
-                            env={**os.environ, "MUTATION": name}, capture_output=True, text=True)
-    return result.returncode == 0, re.findall(r"^test (\S+) \.\.\. FAILED", result.stdout, re.M)
+    passed, failed = True, []
+    for program in programs:
+        result = subprocess.run([program, *args], cwd=COPY / "crates" / "vt-diff",
+                                env={**os.environ, "MUTATION": name}, capture_output=True, text=True)
+        passed &= result.returncode == 0
+        failed += re.findall(r"^test (\S+) \.\.\. FAILED", result.stdout, re.M)
+    return passed, failed
 
 
-def check(name: str) -> tuple[str, bool, list[str]]:
+def check(programs: list[str], name: str) -> tuple[str, bool, list[str]]:
     """Try the quick tests, then the whole suite if they pass."""
-    passed, failed = run(name, *(arg for test in SLOW for arg in ("--skip", test)))
+    passed, failed = run(programs, name, *(arg for test in SLOW for arg in ("--skip", test)))
     if passed:
-        passed, failed = run(name)
+        passed, failed = run(programs, name)
     return name, passed, failed
 
 
@@ -228,13 +265,13 @@ def main() -> None:
     if unknown := set(names) - set(MUTATIONS):
         sys.exit(f"unknown mutation: {', '.join(sorted(unknown))}")
     prepare()
-    subprocess.run([*TEST, "--no-run"], cwd=COPY, check=True, stderr=subprocess.DEVNULL)
-    passed, failed = run("")
+    programs = build()
+    passed, failed = run(programs, "")
     if not passed:
         sys.exit(f"the suite fails without a mutation: {', '.join(failed) or 'see cargo test'}")
     missed = 0
     with ThreadPoolExecutor(2) as pool:
-        for name, passed, failed in pool.map(check, names):
+        for name, passed, failed in pool.map(partial(check, programs), names):
             missed += passed
             print(f"{'MISSED' if passed else 'caught'}  {name:<28} {', '.join(failed)}", flush=True)
     print(f"{len(names) - missed} of {len(names)} caught")

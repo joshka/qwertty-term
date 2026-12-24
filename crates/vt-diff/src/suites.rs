@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::case::{Case, Step};
 use crate::ratchet::{FNV_START, fnv};
+use crate::setting::Setting;
 
 /// Every case under `corpus/`, by its path.
 pub fn corpus() -> Vec<(String, Case)> {
@@ -49,7 +50,8 @@ fn read_case(dir: &Path) -> Case {
     }
 }
 
-/// Parse `input.esc`. `\{resize COLSxROWS}` resizes the grid and `\{write}` starts a new write.
+/// Parse `input.esc`. `\{resize COLSxROWS}` resizes the grid, `\{set NAME VALUE}` changes an option
+/// and `\{write}` starts a new write.
 fn parse_steps(text: &str) -> Vec<Step> {
     let mut steps = Vec::new();
     let mut parts = text.split("\\{");
@@ -65,6 +67,8 @@ fn parse_steps(text: &str) -> Vec<Step> {
                 cols.parse().expect("columns"),
                 rows.parse().expect("rows"),
             ));
+        } else if let Some(setting) = command.strip_prefix("set ") {
+            steps.push(Step::Set(Setting::parse(setting)));
         } else {
             assert_eq!(command, "write", "unknown corpus command");
         }

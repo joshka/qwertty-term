@@ -107,6 +107,12 @@ fn generated_wide() {
     check_generated("generated-wide", 10_000, generate::wide_case);
 }
 
+/// Options changed between writes, by an embedder.
+#[test]
+fn generated_options() {
+    check_generated("generated-options", 5_000, generate::option_case);
+}
+
 /// A sweep of new cases, `VT_DIFF_SCALE` times as many as the default. The baseline does not
 /// list these, so this reports how many differ and what they look like.
 #[test]
@@ -130,6 +136,7 @@ fn writes(case: &Case) -> String {
                 out.push_str(&vt_diff::encode_escaped_stream(bytes));
             }
             Step::Resize(cols, rows) => out.push_str(&format!("\\{{resize {cols}x{rows}}}")),
+            Step::Set(setting) => out.push_str(&setting.to_string()),
         }
     }
     out

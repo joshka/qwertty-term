@@ -8,6 +8,7 @@ use crate::ffi;
 use crate::format::{self, Call, Emit, Select};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, ImageValues, Update, UpdateLog, row_text};
+use crate::setting::{Kind, Setting};
 use crate::state::{
     Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
     image_ids, images_text, modes_text, reply_text, style_text, write_row,
@@ -528,6 +529,7 @@ impl Engine for ReferenceTerminal {
             match step {
                 Step::Feed(bytes) => terminal.feed(bytes),
                 Step::Resize(cols, rows) => terminal.resize_with_cells(*cols, *rows, CELL_SIZE),
+                Step::Set(setting) => terminal.set(*setting),
             }
             render.update(&terminal);
         }
@@ -576,6 +578,38 @@ impl ReferenceTerminal {
         read(initial, |out| unsafe {
             ffi::ghostty_terminal_get(self.handle, key, out)
         })
+    }
+
+    /// Change an option. One that does not take the value is left as it was.
+    fn set(&mut self, Setting { key, value }: Setting) {
+        let set = |value: *const c_void| {
+            // SAFETY: the handle is live, and `value` is null or of the type `Key::kind` gives.
+            let result = unsafe { ffi::ghostty_terminal_set(self.handle, key.option(), value) };
+            assert!(
+                [ffi::GHOSTTY_SUCCESS, ffi::GHOSTTY_INVALID_VALUE].contains(&result),
+                "{key:?}"
+            );
+        };
+        let Some(value) = value else {
+            return set(std::ptr::null());
+        };
+        match key.kind() {
+            Kind::Bool => set(std::ptr::from_ref(&(value != 0)).cast()),
+            Kind::U8 => set(std::ptr::from_ref(&(value as u8)).cast()),
+            Kind::Enum => set(std::ptr::from_ref(&(value as i32)).cast()),
+            Kind::Size => set((&raw const value).cast()),
+            Kind::Color => {
+                let [_, r, g, b] = (value as u32).to_be_bytes();
+                set(std::ptr::from_ref(&ffi::GhosttyColorRgb { r, g, b }).cast());
+            }
+            Kind::Mode(on) => {
+                let mode = ffi::GhosttyTerminalModeConfig {
+                    mode: value as u16,
+                    value: on,
+                };
+                set((&raw const mode).cast());
+            }
+        }
     }
 
     /// The value of a mode, or `None` if the reference does not know it.

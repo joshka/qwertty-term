@@ -20,6 +20,8 @@ mod case;
 pub use case::compare;
 pub use case::{Case, Difference, Engine, Step, WriteStop, run_rust, shrink};
 
+mod setting;
+pub use setting::{Key, Setting};
 mod state;
 pub use state::{Aspect, State};
 
