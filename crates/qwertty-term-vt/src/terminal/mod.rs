@@ -433,6 +433,8 @@ pub struct Terminal {
 
     /// Packed terminal flags.
     pub flags: Flags,
+    /// Registered private-use outlines shared by both screens.
+    pub glyph_glossary: crate::apc::glyph::Glossary,
 
     /// The configured cursor defaults.
     pub cursor: CursorDefaults,
@@ -495,6 +497,7 @@ impl Terminal {
             previous_char: None,
             modes: ModeState::new(),
             flags: Flags::default(),
+            glyph_glossary: Default::default(),
             cursor: CursorDefaults {
                 is_default: true,
                 default_style: opts.default_cursor_style,
@@ -2325,8 +2328,22 @@ impl Terminal {
         }
     }
 
+    /// Execute a glyph request. Even failed writes invalidate visible PUA
+    /// cells, matching Terminal.zig glyphProtocol.
+    pub fn glyph_protocol(
+        &mut self,
+        request: &crate::apc::glyph::Request,
+    ) -> Option<crate::apc::glyph::Response> {
+        use crate::apc::glyph::Request;
+        if matches!(request, Request::Register(_) | Request::Clear(_)) {
+            self.flags.dirty.glyph_glossary = true;
+        }
+        self.glyph_glossary.execute(request)
+    }
+
     /// Full reset (RIS). Port of `fullReset`.
     pub fn full_reset(&mut self) {
+        self.glyph_glossary.clear();
         self.screens.switch_to(ScreenKey::Primary);
         self.screens.remove(ScreenKey::Alternate);
         self.screen_mut().reset();

@@ -9,10 +9,10 @@
 //! [`crate::parser::Action::ApcPut`] byte, and [`Handler::end`] on
 //! [`crate::parser::Action::ApcEnd`].
 //!
-//! Kitty graphics commands go to [`kitty::CommandParser`] as they arrive. The glyph
-//! protocol (`25a1;`) is recognized, but its parser is not ported, so its bytes are
-//! only collected: `TODO(chunk:font-glyph-protocol)`.
+//! Kitty graphics commands are parsed incrementally. Glyph requests are parsed
+//! from their bounded option and payload buffer at the end of the APC.
 
+pub mod glyph;
 use crate::kitty;
 
 /// A completed APC command (mirrors ghostty's `Command` union, `apc.zig:213-231`).
@@ -21,11 +21,7 @@ pub enum Command {
     /// Kitty graphics protocol.
     Kitty(kitty::Command),
 
-    /// Glyph protocol. `TODO(chunk:font-glyph-protocol)`: replace with the real
-    /// parsed `glyph.Request`; today this is the raw payload bytes fed after the
-    /// identifying `25a1;` prefix (verb + options + payload, semicolon-joined,
-    /// exactly as received).
-    GlyphRaw(Vec<u8>),
+    Glyph(glyph::Request),
 
     /// A sequence this handler does not recognize. Only produced when
     /// [`Handler::unknown_max_bytes`] is nonzero.
@@ -170,8 +166,7 @@ enum State {
     /// Kitty graphics protocol.
     Kitty(Box<kitty::CommandParser>),
 
-    /// Glyph protocol. Seam: raw byte buffer standing in for `glyph.CommandParser`.
-    /// `TODO(chunk:font-glyph-protocol)`.
+    /// Bounded request buffer, as in glyph.CommandParser.
     Glyph { data: Vec<u8>, max_bytes: usize },
 
     /// An unsupported APC, kept for the embedder.
@@ -322,8 +317,6 @@ impl Handler {
             }
 
             State::Glyph { data, max_bytes } => {
-                // TODO(chunk:font-glyph-protocol): forward to the real glyph
-                // protocol command parser instead of buffering raw bytes.
                 if data.len() >= *max_bytes {
                     self.state = State::Ignore;
                     return;
@@ -398,7 +391,7 @@ impl Handler {
             }
             State::Ignore | State::Identify { .. } => None,
             State::Kitty(mut parser) => parser.complete().ok().map(Command::Kitty),
-            State::Glyph { data, .. } => Some(Command::GlyphRaw(data)),
+            State::Glyph { data, .. } => glyph::Request::parse(data).map(Command::Glyph),
             State::Unknown { unknown, .. } => Some(Command::Unknown(unknown)),
         }
     }
@@ -539,11 +532,6 @@ mod tests {
         assert!(h.end().is_none());
     }
 
-    /// Port of `apc.zig:368-377`, "garbage glyph command". Ported against the
-    /// seam's `GlyphRaw` payload (`TODO(chunk:font-glyph-protocol)`): the real
-    /// glyph command parser would reject `"X"` as an unknown verb and yield
-    /// `None`, but the seam has no verb validation yet, so it identifies the
-    /// `25a1;` prefix and buffers the remaining byte.
     #[test]
     fn garbage_glyph_command() {
         let mut h = Handler::new();
@@ -552,12 +540,9 @@ mod tests {
             h.feed(*byte);
         }
         let cmd = h.end();
-        assert_eq!(cmd, Some(Command::GlyphRaw(b"X".to_vec())));
+        assert_eq!(cmd, None);
     }
 
-    /// Port of `apc.zig:379-391`, "valid glyph command". Ported against the seam's
-    /// `GlyphRaw` payload (`TODO(chunk:font-glyph-protocol)`) rather than the real
-    /// `Request::query` variant.
     #[test]
     fn valid_glyph_command() {
         let mut h = Handler::new();
@@ -566,7 +551,10 @@ mod tests {
             h.feed(*byte);
         }
         let cmd = h.end();
-        assert_eq!(cmd, Some(Command::GlyphRaw(b"q;cp=E0A0".to_vec())));
+        assert_eq!(
+            cmd,
+            Some(Command::Glyph(glyph::Request::Query(Some(0xe0a0))))
+        );
     }
 
     /// Port of `apc.zig:393-402`, "disabled glyph command is ignored".

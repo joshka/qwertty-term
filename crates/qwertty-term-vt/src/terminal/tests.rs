@@ -6,9 +6,8 @@
 //! DECCOLM, semantic prompt/OSC133, and printSlice/printAttributes groups.
 //! "print kitty unicode placeholder" is now ported (`print_kitty_unicode_placeholder`
 //! below) — the print path sets `Row::kitty_virtual_placeholder` (see
-//! `crate::terminal::print::print_cell`). One test remains genuinely blocked:
-//! "glyph APC stores session glossary entries" (the `glyph`/APC protocol module
-//! doesn't exist in this crate at all yet).
+//! `crate::terminal::print::print_cell`). The session glossary tests live in
+//! `apc/glyph/tests.rs`.
 
 use super::*;
 

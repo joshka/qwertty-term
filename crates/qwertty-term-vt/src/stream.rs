@@ -894,6 +894,19 @@ const CP_BUF_LEN: usize = 4096;
 const ASCII_RUN_MIN: usize = 16;
 
 impl Stream<TerminalHandler> {
+    /// Opt into glyph APCs. Disabling releases all session registrations,
+    /// but an already identified request can still complete. Change this
+    /// setting between sequences. As in the C library, disabling updates the
+    /// glossary generation without setting the terminal redraw flag.
+    pub fn set_glyph_protocol(&mut self, enabled: bool) {
+        self.handler
+            .apc_handler
+            .enable(apc::Protocol::Glyph, enabled);
+        if !enabled {
+            self.handler.terminal.glyph_glossary.clear();
+        }
+    }
+
     /// Capture at most this many bytes of each unrecognized OSC or APC.
     /// Zero disables capture for that family. Set before starting a sequence.
     pub fn set_unknown_limits(&mut self, osc: usize, apc: usize) {
@@ -2187,12 +2200,8 @@ pub struct TerminalHandler {
     /// lands, tmux control mode is not app-observable; the parsers are proven by
     /// unit tests.
     pending_tmux: Vec<Notification>,
-    /// The APC sub-protocol handler (kitty graphics / glyph). Port of
-    /// `stream_terminal.Handler.apc_handler`. The stream's `apc_start`/
-    /// `apc_put`/`apc_end` events drive it; on `end` a completed
-    /// [`apc::Command::Kitty`] is
-    /// executed against the terminal ([`kitty::execute`]), with any response
-    /// pushed onto `output`. Glyph commands are a documented seam.
+    /// The APC sub-protocol handler (kitty graphics / glyph).
+    /// Completed requests execute against the terminal and may emit replies.
     apc_handler: apc::Handler,
     /// The current OS light/dark color scheme, if the embedder has told us one
     /// via [`TerminalHandler::set_color_scheme`]. `None` until then. Consumed
@@ -2283,6 +2292,8 @@ impl Stream<TerminalHandler> {
 
 impl TerminalHandler {
     pub fn new(terminal: Terminal) -> Self {
+        let mut apc_handler = apc::Handler::new();
+        apc_handler.enable(apc::Protocol::Glyph, false);
         Self {
             terminal,
             output: Vec::new(),
@@ -2295,7 +2306,7 @@ impl TerminalHandler {
             pending_command_boundaries: Vec::new(),
             pending_progress: None,
             pending_tmux: Vec::new(),
-            apc_handler: apc::Handler::new(),
+            apc_handler,
             color_scheme: None,
             cell_size: None,
             enquiry_response: Vec::new(),
@@ -3536,9 +3547,6 @@ impl Handler for TerminalHandler {
         drop(self.apc_handler.end());
     }
     fn apc_end(&mut self) {
-        // Port of `stream_terminal.Handler.apcEnd`. Finalize the APC handler;
-        // a completed kitty-graphics command is executed against the terminal, and any response is written back out the reply queue. Glyph
-        // commands remain a documented seam (`TODO(chunk:font-glyph-protocol)`).
         let Some(cmd) = self.apc_handler.end() else {
             return;
         };
@@ -3555,10 +3563,11 @@ impl Handler for TerminalHandler {
                     }
                 }
             }
-            // Glyph protocol needs the font subsystem (not yet ported); the APC
-            // handler already recognizes and buffers it, but there is no
-            // consumer, so it is dropped here. `TODO(chunk:font-glyph-protocol)`.
-            apc::Command::GlyphRaw(_) => {}
+            apc::Command::Glyph(request) => {
+                if let Some(response) = self.terminal.glyph_protocol(&request) {
+                    self.write_pty(response.to_string().as_bytes());
+                }
+            }
             // Only produced when `Handler::unknown_max_bytes` is set.
             apc::Command::Unknown(sequence) => {
                 if self.supports(EffectKind::UnknownSequence) {

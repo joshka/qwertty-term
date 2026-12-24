@@ -91,9 +91,8 @@ platform-free model code** the GTK app can consume today — Linux needs view la
       shipped OSC parsers (`src/osc/parsers/`) that this matrix previously left uncredited
 - [x] XTVERSION (`CSI > q`), XTSHIFTESCAPE, DECSCA, DECRQM; x11 color names; tabstops;
       hyperlink pages; pagelist reflow
-- [ ] **APC glyph protocol** (`apc/glyph.zig` + `glyph/`, ~2.2k Zig LoC — seam only:
-      `src/apc/mod.rs:19`, `src/stream.rs:3199`). The largest single unported VT feature and
-      most of the residual ~15%; depends on the font subsystem
+- [x] **APC glyph protocol** (opt in with `Stream::set_glyph_protocol`). The engine decodes
+      simple TrueType outlines, maintains session registrations and signals redraws.
 - [~] tmux control mode — engine parsers + DCS wiring done (slices 1–4); the native Viewer
       **core landed** (slice 5a: `qwertty-term/src/tmux_viewer.rs` — session→windows→panes
       tree, per-pane `Terminal`, `%output` routing, + `tmux_session.rs`/`tmux_reconcile.rs`).
@@ -600,5 +599,5 @@ GL 4.5). Build floor is GTK 4.6 / libadwaita 1.0 (Debian bookworm = 4.8 / 1.2).
 - [x] `write_scrollback_file`/`write_screen_file`/`write_selection_file` actions
       (copy/paste/open the dumped path)
 - [ ] Inspector / debug overlay
-- [ ] `command-palette`, APC glyph protocol, animation
+- [ ] `command-palette`, drawing registered glyphs in the native app, animation
       (`resize-overlay` was listed here as `[ ]` a third time — it is done; see Window chrome)
