@@ -42,7 +42,7 @@ pub struct Handler {
 
     /// Maximum bytes any DCS command can take, to prevent malicious input from
     /// allocating unbounded memory. Arbitrarily 1 MiB, matching ghostty
-    /// (`dcs.zig:16-19`). Applies to XTGETTCAP; DECRQSS has its own fixed 2-byte cap
+    /// (`dcs.zig:16-19`). Applies to XTGETTCAP; DECRQSS has its own fixed 3-byte cap
     /// and tmux control mode manages its own buffering (in `tmux_parser`).
     max_bytes: usize,
 
@@ -181,19 +181,13 @@ impl Handler {
             }
 
             State::Decrqss { data, len } => {
-                let decrqss = match len {
-                    0 => Decrqss::None,
-                    1 => match data[0] {
-                        b'm' => Decrqss::Sgr,
-                        b'r' => Decrqss::Decstbm,
-                        b's' => Decrqss::Decslrm,
-                        _ => Decrqss::None,
-                    },
-                    2 => match (data[0], data[1]) {
-                        (b' ', b'q') => Decrqss::Decscusr,
-                        _ => Decrqss::None,
-                    },
-                    _ => unreachable!("DECRQSS buffer caps at 2 bytes"),
+                let decrqss = match &data[..usize::from(len)] {
+                    b"m" => Decrqss::Sgr,
+                    b"r" => Decrqss::Decstbm,
+                    b"s" => Decrqss::Decslrm,
+                    b" q" => Decrqss::Decscusr,
+                    b">4m" => Decrqss::ModifyOtherKeys,
+                    _ => Decrqss::None,
                 };
                 Some(Command::Decrqss(decrqss))
             }
@@ -250,7 +244,7 @@ fn try_hook(dcs: Dcs<'_>) -> Option<Hook> {
             // DECRQSS: `ESC P $ q <setting> ESC \` (dcs.zig:96-103).
             b'q' => Some(Hook {
                 state: State::Decrqss {
-                    data: [0; 2],
+                    data: [0; 3],
                     len: 0,
                 },
                 command: None,
@@ -275,8 +269,8 @@ enum State {
     /// XTGETTCAP: growable byte buffer.
     XtGetTcap(Vec<u8>),
 
-    /// DECRQSS: fixed 2-byte buffer.
-    Decrqss { data: [u8; 2], len: u8 },
+    /// DECRQSS: fixed 3-byte buffer.
+    Decrqss { data: [u8; 3], len: u8 },
 
     /// Tmux control mode. The control-mode parser lives in the Handler's
     /// `tmux_parser` field (our `State` is a unit enum); see module docs.
@@ -328,7 +322,7 @@ impl XtGetTcap {
 }
 
 /// Supported DECRQSS settings (mirrors `Command.DECRQSS`, `dcs.zig:250-257`). Ghostty
-/// currently recognizes exactly these four settings; anything else hooks successfully
+/// currently recognizes exactly these five settings; anything else hooks successfully
 /// but reports `None` at unhook.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decrqss {
@@ -337,6 +331,7 @@ pub enum Decrqss {
     Decscusr,
     Decstbm,
     Decslrm,
+    ModifyOtherKeys,
 }
 
 #[cfg(test)]
@@ -451,7 +446,8 @@ mod tests {
         assert!(h.hook(dcs(b"$", &[], b'q')).is_none());
         h.put(b'"');
         h.put(b' ');
-        // 3rd put overflows the 2-byte buffer -> discard -> ignore.
+        h.put(b'0');
+        // The fourth byte overflows the request buffer and discards the command.
         h.put(b'q');
         assert!(h.unhook().is_none());
     }

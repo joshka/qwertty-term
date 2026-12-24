@@ -129,6 +129,7 @@ pub trait Effects {
     fn title_changed(&mut self, ctx: &mut TerminalHandler) {}
     fn pwd_changed(&mut self, ctx: &mut TerminalHandler) {}
     fn progress_report(&mut self, ctx: &mut TerminalHandler, report: osc::ProgressReport) {}
+    fn program_status(&mut self, ctx: &mut TerminalHandler, report: &osc::ProgramStatusReport) {}
     fn semantic_prompt(&mut self, ctx: &mut TerminalHandler, event: &SemanticPrompt<'_>) {}
     fn reset(&mut self, ctx: &mut TerminalHandler) {}
     fn resize_window(&mut self, ctx: &mut TerminalHandler, request: ResizeWindow) {}
@@ -176,7 +177,7 @@ impl TerminalHandler {
         if !self.supports(EffectKind::SemanticPrompt) {
             return;
         }
-        let mut command = String::new();
+        let mut command = Vec::new();
         let mut event = SemanticPrompt {
             kind: SemanticPromptKind::PromptStart,
             prompt_kind: osc::PromptKind::Initial,
@@ -194,8 +195,8 @@ impl TerminalHandler {
             }
             A::EndInputStartOutput => {
                 event.kind = SemanticPromptKind::OutputStart;
-                if cmd.write_command_line(&mut command).is_ok() {
-                    event.command = command.as_bytes();
+                if cmd.write_command_line_bytes(&mut command).is_ok() {
+                    event.command = &command;
                 }
             }
             A::EndCommand => {
@@ -425,7 +426,7 @@ mod tests {
         use osc::PromptKind::*;
         let (mut s, events) = capture();
         s.feed(b"abc\x1b]133;A\x07\x1b]133;P;k=r\x07\x1b]133;N;k=c\x07\x1b]133;A;k=s\x07");
-        s.feed(b"\x1b]133;B\x07\x1b]133;I\x07\x1b]133;C;cmdline_url=ls%20-la\x07");
+        s.feed(b"\x1b]133;B\x07\x1b]133;I\x07\x1b]133;C;cmdline_url=%FF\x07\x1b]133;C;cmdline_url=ls%20-la\x07");
         s.feed(b"\x1b]133;C;cmdline='echo hi'\x07\x1b]133;C;cmdline='bad\x07\x1b]133;C\x07");
         s.feed(b"\x1b]133;D;-2;err=boom\x07\x1b]133;D\x07\x1b]133;L\x07\x1b]133;Z\x07");
         assert_eq!(
@@ -437,6 +438,7 @@ mod tests {
                 Prompt(Secondary, 0),
                 Input,
                 Input,
+                Output(vec![0xff]),
                 Output(b"ls -la".to_vec()),
                 Output(b"echo hi".to_vec()),
                 Output(vec![]),

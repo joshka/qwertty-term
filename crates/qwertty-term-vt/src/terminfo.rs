@@ -11,13 +11,8 @@
 //! terminfo Source), with the same value encoding — string caps containing a
 //! `%` parameter are returned verbatim in terminfo source form, everything else
 //! has `\E` mapped to ESC (0x1B) and a leading `^X` mapped to its control byte.
-//! The one deliberate divergence is `TN` (terminal name): we answer
-//! `qwertty-term`, never `xterm-ghostty` (product identity — trademark).
-//!
-//! XTGETTCAP is answered only by the app/termio layer upstream (the lib-vt core
-//! ignores DCS), so it has no differential-oracle coverage and is verified by
-//! unit tests. Regenerate the table from upstream with
-//! `scripts/gen_terminfo.py` (kept alongside this file's history).
+//! The static map names the app's entry. The stream overrides `TN` with the
+//! embedder's configured name, leaving it unanswered by default.
 
 /// A terminfo capability value, mirroring `Source.Capability.Value`
 /// (`ghostty/src/terminfo/Source.zig`). String values are stored in terminfo
@@ -60,6 +55,8 @@ static CAPABILITIES: &[(&[u8], CapValue)] = &[
     (b"pairs", CapValue::Numeric(32767)),
     (b"acsc", CapValue::Str(br"++\,\,--..00``aaffgghhiijjkkllmmnnooppqqrrssttuuvvwwxxyyzz{{||}}~~")),
     (b"Smulx", CapValue::Str(br"\E[4:%p1%dm")),
+    (b"Smol", CapValue::Str(br"\E[53m")),
+    (b"Rmol", CapValue::Str(br"\E[55m")),
     (b"Setulc", CapValue::Str(br"\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%d%;m")),
     (b"Ss", CapValue::Str(br"\E[%p1%d q")),
     (b"Se", CapValue::Str(br"\E[0 q")),
@@ -315,19 +312,22 @@ static CAPABILITIES: &[(&[u8], CapValue)] = &[
 /// value) has no `=value`. Port of the `xtgettcapMap` lookup + reply framing in
 /// `stream_handler.zig:467-473` / `Source.zig:124-146`.
 pub fn xtgettcap_response(hex_name: &[u8]) -> Option<Vec<u8>> {
-    let value = xtgettcap_value(hex_name)?;
+    Some(encode_response(hex_name, &xtgettcap_value(hex_name)?))
+}
+
+pub(crate) fn encode_response(hex_name: &[u8], value: &[u8]) -> Vec<u8> {
     let mut resp = Vec::with_capacity(6 + hex_name.len() + 1 + value.len() * 2 + 2);
     resp.extend_from_slice(b"\x1bP1+r");
     resp.extend_from_slice(hex_name);
     if !value.is_empty() {
         resp.push(b'=');
-        for &b in &value {
+        for &b in value {
             resp.push(hex_digit(b >> 4));
             resp.push(hex_digit(b & 0x0f));
         }
     }
     resp.extend_from_slice(b"\x1b\\");
-    Some(resp)
+    resp
 }
 
 /// Resolve a hex-encoded capability name to its raw (pre-hex) terminfo value, or
@@ -337,7 +337,8 @@ pub fn xtgettcap_response(hex_name: &[u8]) -> Option<Vec<u8>> {
 fn xtgettcap_value(hex_name: &[u8]) -> Option<Vec<u8>> {
     let name = hex_decode(hex_name)?;
     // Query specials, added ahead of the capability list upstream
-    // (`Source.zig:80-82`). `TN` is our sole deliberate divergence.
+    // (`Source.zig:80-82`). The standalone helper uses the app identity.
+    // The stream handles TN separately using its configured name.
     match name.as_slice() {
         b"TN" => return Some(b"qwertty-term".to_vec()),
         b"Co" => return Some(b"256".to_vec()),
@@ -562,6 +563,6 @@ mod tests {
             assert!(resp.ends_with(b"\x1b\\"));
         }
         // Sanity: the whole ghostty table plus 3 specials.
-        assert_eq!(CAPABILITIES.len(), 268);
+        assert_eq!(CAPABILITIES.len(), 270);
     }
 }

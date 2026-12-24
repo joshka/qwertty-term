@@ -47,6 +47,9 @@ use crate::utf8_decoder::Utf8Decoder;
 mod effects;
 pub use effects::*;
 
+mod checksum;
+pub use checksum::ChecksumRequest;
+
 /// A device-status-report / device-attributes / DECRQSS reply, collected in
 /// order so a caller (or the pty layer) can drain them.
 pub type Reply = Vec<u8>;
@@ -479,6 +482,8 @@ pub trait Handler {
     fn index(&mut self) {}
     fn next_line(&mut self) {}
     fn reverse_index(&mut self) {}
+    fn back_index(&mut self) {}
+    fn forward_index(&mut self) {}
     fn bell(&mut self) {}
     fn enquiry(&mut self) {}
 
@@ -511,6 +516,8 @@ pub trait Handler {
     fn insert_lines(&mut self, count: u16) {}
     fn insert_blanks(&mut self, count: u16) {}
     fn delete_lines(&mut self, count: u16) {}
+    fn insert_columns(&mut self, count: u16) {}
+    fn delete_columns(&mut self, count: u16) {}
     fn scroll_up(&mut self, count: u16) {}
     fn scroll_down(&mut self, count: u16) {}
 
@@ -533,6 +540,12 @@ pub trait Handler {
     }
 
     // ---- SGR / attributes ----------------------------------------------
+    /// Process one complete SGR sequence. Handlers may intern its final style once.
+    fn set_attributes(&mut self, mut attrs: sgr::Parser<'_>) {
+        while let Some(attr) = attrs.next() {
+            self.set_attribute(attr);
+        }
+    }
     fn set_attribute(&mut self, attr: sgr::Attribute) {}
 
     // ---- protected mode / status ---------------------------------------
@@ -542,6 +555,7 @@ pub trait Handler {
     // ---- reset / alignment ---------------------------------------------
     fn decaln(&mut self) {}
     fn full_reset(&mut self) {}
+    fn soft_reset(&mut self) {}
 
     // ---- REP (repeat previous char, CSI b) ------------------------------
     /// Repeat the previously printed character `count` times. Port of
@@ -621,6 +635,10 @@ pub trait Handler {
     /// Upstream surfaces this to the apprt, which renders an in-surface progress
     /// bar (gated by `progress-style`); this trait method is the same seam.
     fn progress_report(&mut self, report: osc::ProgressReport) {}
+    /// OSC 7501 query or report.
+    fn program_status(&mut self, status: &osc::ProgramStatus) {}
+    /// An unrecognized OSC retained by the parser.
+    fn unknown_osc(&mut self, sequence: &osc::UnknownOsc) {}
 
     /// A tmux control-mode notification arrived on the DCS `1000p` seam
     /// (ADR 004 slice 4): the enter/exit lifecycle or a decoded control-mode line
@@ -634,6 +652,10 @@ pub trait Handler {
     fn device_attributes(&mut self, req: DeviceAttributesReq) {}
     fn device_status(&mut self, req: DeviceStatusReq) {}
     fn request_mode(&mut self, mode: Mode) {}
+    /// DECRQCRA (CSI Pi ; Pg ; Pt ; Pl ; Pb ; Pr * y).
+    fn request_xt_checksum(&mut self, request: ChecksumRequest) {}
+    /// XTCHECKSUM (CSI Ps # y). Only the low five bits are significant.
+    fn xt_checksum_extension(&mut self, flags: u8) {}
     fn request_mode_unknown(&mut self, mode_raw: u16, ansi: bool) {}
     fn decrqss(&mut self, setting: dcs::Decrqss) {}
     fn xtversion(&mut self) {}
@@ -662,12 +684,13 @@ pub trait Handler {
     fn dcs_put(&mut self, byte: u8) {}
     fn dcs_unhook(&mut self) {}
 
-    // ---- XTWINOPS size reports (CSI 14/16/18/21 t) ----------------------
+    // ---- XTWINOPS size reports (CSI 14/16/18/19/21 t) ----------------------
     fn size_report(&mut self, style: SizeReportStyle) {}
     fn resize_window(&mut self, request: ResizeWindow) {}
 
     // ---- XTMODKEYS (CSI > Pp ; Pv m) ------------------------------------
     fn modify_key_format(&mut self, format: ModifyKeyFormat) {}
+    fn modify_key_query(&mut self) {}
 }
 
 /// DECSCUSR cursor styles (`CSI Ps SP q`). Port of `ansi.CursorStyle`.
@@ -695,23 +718,42 @@ pub enum DeviceAttributesReq {
 pub enum DeviceStatusReq {
     OperatingStatus,
     CursorPosition,
+    ExtendedCursorPosition,
+    Printer,
+    UserDefinedKeys,
+    Keyboard,
+    Locator,
+    LocatorType,
+    MacroSpace,
+    MemoryChecksum(u16),
+    DataIntegrity,
+    MultipleSessions,
+    Visibility,
     /// `CSI ? 996 n` — report the current light/dark color scheme (mode 2031
     /// family). The `?` prefix is required.
     ColorScheme,
 }
 
 impl DeviceStatusReq {
-    /// Port of `device_status.reqFromInt`. The `question` flag is the `?`
-    /// private-marker: upstream's entry table pins each request to a specific
-    /// marker, so `CSI 6 n` (CPR) is valid but the private `CSI ? 6 n` is not,
-    /// and the color-scheme report is only valid as `CSI ? 996 n`.
-    fn from_int(value: u16, question: bool) -> Option<DeviceStatusReq> {
-        match (value, question) {
-            (5, false) => Some(DeviceStatusReq::OperatingStatus),
-            (6, false) => Some(DeviceStatusReq::CursorPosition),
-            (996, true) => Some(DeviceStatusReq::ColorScheme),
-            _ => None,
-        }
+    fn from_params(params: &[u16], private: bool) -> Option<Self> {
+        Some(match (params, private) {
+            ([5], false) => Self::OperatingStatus,
+            ([6], false) => Self::CursorPosition,
+            ([6], true) => Self::ExtendedCursorPosition,
+            ([15], true) => Self::Printer,
+            ([25], true) => Self::UserDefinedKeys,
+            ([26], true) => Self::Keyboard,
+            ([55], true) => Self::Locator,
+            ([56], true) => Self::LocatorType,
+            ([62], true) => Self::MacroSpace,
+            ([63], true) => Self::MemoryChecksum(0),
+            ([63, id], true) => Self::MemoryChecksum(*id),
+            ([75], true) => Self::DataIntegrity,
+            ([85], true) => Self::MultipleSessions,
+            ([996], true) => Self::ColorScheme,
+            ([998], true) => Self::Visibility,
+            _ => return None,
+        })
     }
 }
 
@@ -733,6 +775,7 @@ pub enum ModifyKeyFormat {
     CursorKeys,
     FunctionKeys,
     OtherKeysNone,
+    OtherKeysNumericExcept,
     OtherKeysNumeric,
 }
 
@@ -761,7 +804,7 @@ fn modify_key_format_from_params(params: &[u16]) -> Option<ModifyKeyFormat> {
     Some(format)
 }
 
-/// XTWINOPS size-report style (`CSI 14/16/18/21 t`). Port of
+/// XTWINOPS size-report style (`CSI 14/16/18/19/21 t`). Port of
 /// `csi.SizeReportStyle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeReportStyle {
@@ -771,18 +814,40 @@ pub enum SizeReportStyle {
     Csi16t,
     /// `CSI 18 t` — text-area size in characters.
     Csi18t,
+    /// Screen size in characters, approximated by the text area.
+    Csi19t,
     /// `CSI 21 t` — window title report.
     Csi21t,
 }
 
 /// Cell dimensions in pixels, supplied by the embedder for XTWINOPS pixel/cell
-/// size reports (`CSI 14/16/18 t`). The terminal derives the text-area pixel
+/// size reports (`CSI 14/16/18/19 t`). The terminal derives the text-area pixel
 /// size as `columns × width` / `rows × height`. Port of the `cell_width`/
 /// `cell_height` fields of `size_report.Size`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CellSize {
     pub width: u32,
     pub height: u32,
+}
+
+impl Size {
+    fn height_px(self) -> u64 {
+        u64::from(self.rows) * u64::from(self.cell_height)
+    }
+
+    fn width_px(self) -> u64 {
+        u64::from(self.columns) * u64::from(self.cell_width)
+    }
+
+    fn in_band(self) -> String {
+        format!(
+            "\x1b[48;{};{};{};{}t",
+            self.rows,
+            self.columns,
+            self.height_px(),
+            self.width_px()
+        )
+    }
 }
 
 /// The stream: composes decoder + parser and routes parser actions to a
@@ -804,6 +869,15 @@ pub struct Stream<H: Handler> {
 /// Bulk-decode codepoint buffer length (matches upstream's `cp_buf` in
 /// `nextSlice`). Boxed so the `Stream` struct stays small on the stack.
 const CP_BUF_LEN: usize = 4096;
+
+impl Stream<TerminalHandler> {
+    /// Capture at most this many bytes of each unrecognized OSC or APC.
+    /// Zero disables capture for that family. Set before starting a sequence.
+    pub fn set_unknown_limits(&mut self, osc: usize, apc: usize) {
+        self.osc.unknown_max_bytes = osc;
+        self.handler.apc_handler.unknown_max_bytes = apc;
+    }
+}
 
 impl<H: Handler> Stream<H> {
     pub fn new(handler: H) -> Self {
@@ -951,9 +1025,7 @@ impl<H: Handler> Stream<H> {
                     // OSC carries raw UTF-8, including high bytes that resemble
                     // C1 controls. Only a C0 requires the transition table.
                     let len = payload_len::<false>(&input[offset..]);
-                    for &byte in &input[offset..offset + len] {
-                        self.osc.next(byte);
-                    }
+                    self.osc.next_slice(&input[offset..offset + len]);
                     offset += len;
                     if offset == input.len() {
                         return None;
@@ -1250,10 +1322,6 @@ impl<H: Handler> Stream<H> {
     }
 
     fn dcs_command(&mut self, cmd: dcs::Command) {
-        // DECRQSS and XTGETTCAP both produce a reply but no terminal-state
-        // change. Upstream answers XTGETTCAP only at the app/termio layer (the
-        // lib core ignores dcs_hook/put/unhook), so this has no differential
-        // oracle coverage — it is verified by unit tests.
         match cmd {
             dcs::Command::Decrqss(setting) => self.handler.decrqss(setting),
             dcs::Command::XtGetTcap(mut cmd) => self.handler.xtgettcap(&mut cmd),
@@ -1556,15 +1624,11 @@ impl<H: Handler> Stream<H> {
                 }
             }
             // TBC
-            b'g' => {
-                if intermediates.is_empty() && params.len() == 1 {
-                    match TabClear::from_param(params[0] as u8) {
-                        TabClear::Current => self.handler.tab_clear(TabClear::Current),
-                        TabClear::All => self.handler.tab_clear(TabClear::All),
-                        TabClear::Other(_) => {}
-                    }
-                }
-            }
+            b'g' if intermediates.is_empty() => match params {
+                [] | [0] => self.handler.tab_clear(TabClear::Current),
+                [3] => self.handler.tab_clear(TabClear::All),
+                _ => {}
+            },
             // SM
             b'h' => {
                 if let Some(ansi) = mode_ansi(intermediates) {
@@ -1588,14 +1652,11 @@ impl<H: Handler> Stream<H> {
             // SGR / XTMODKEYS
             b'm' => {
                 if intermediates.is_empty() {
-                    let mut p = sgr::Parser {
+                    self.handler.set_attributes(sgr::Parser {
                         params,
                         params_sep: input.params_sep,
                         idx: 0,
-                    };
-                    while let Some(attr) = p.next() {
-                        self.handler.set_attribute(attr);
-                    }
+                    });
                 } else if intermediates.len() == 1 && intermediates[0] == b'>' {
                     // XTMODKEYS `CSI > Pp ; Pv m`. No params resets to legacy;
                     // otherwise params[0] selects the resource. Only the
@@ -1605,40 +1666,33 @@ impl<H: Handler> Stream<H> {
                     if let Some(format) = modify_key_format_from_params(params) {
                         self.handler.modify_key_format(format);
                     }
+                } else if intermediates == b"?" && params == [4] {
+                    self.handler.modify_key_query();
                 }
             }
-            // DSR
-            b'n' => {
-                if intermediates.is_empty()
-                    || (intermediates.len() == 1 && intermediates[0] == b'?')
-                {
-                    if params.len() != 1 {
-                        return;
-                    }
-                    let question = intermediates.len() == 1;
-                    if let Some(req) = DeviceStatusReq::from_int(params[0], question) {
+            // Only DECCKSR accepts a second parameter.
+            b'n' => match intermediates {
+                b"" | b"?" => {
+                    if let Some(req) = DeviceStatusReq::from_params(params, intermediates == b"?") {
                         self.handler.device_status(req);
                     }
                 }
-            }
-            // DECRQM. Upstream (`stream.zig`, both commit 2da015cd6 and current)
-            // only reaches this dispatch for `intermediates.len == 2`, i.e. the
-            // private form `CSI ? $ p` (ansi = false). The ANSI form `CSI $ p`
-            // (one intermediate) is *dead code* in upstream: its inner
-            // `len == 1 => $` branch sits under an outer `2 =>` arm that a
-            // single-intermediate sequence never matches, so `CSI $ p` falls to
-            // the `else` (log-and-ignore). We match that reachable behavior
-            // exactly — only `? $ p` is answered.
+                b">" => self
+                    .handler
+                    .modify_key_format(ModifyKeyFormat::OtherKeysNumericExcept),
+                _ => {}
+            },
+            // DECSTR
+            b'p' if intermediates == b"!" && params.is_empty() => self.handler.soft_reset(),
+            // DECRQM. Retain all 16 bits even for an unknown mode.
             b'p' => {
-                if intermediates.len() == 2
-                    && intermediates[0] == b'?'
-                    && intermediates[1] == b'$'
-                    && params.len() == 1
+                if let [raw] = params
+                    && matches!(intermediates, b"$" | b"?$")
                 {
-                    let raw = params[0];
-                    match modes::mode_from_int(raw, false) {
+                    let ansi = intermediates == b"$";
+                    match modes::mode_from_int(*raw, ansi) {
                         Some(m) => self.handler.request_mode(m),
-                        None => self.handler.request_mode_unknown(raw, false),
+                        None => self.handler.request_mode_unknown(*raw, ansi),
                     }
                 }
             }
@@ -1725,7 +1779,7 @@ impl<H: Handler> Stream<H> {
                 }
                 _ => {}
             },
-            // XTWINOPS (`CSI … t`). Size reports (14/16/18/21) + title push/pop
+            // XTWINOPS (`CSI … t`). Size reports (14/16/18/19/21) + title push/pop
             // (22/23). Port of the `'t'` prong.
             b't' => {
                 if intermediates.is_empty() && !params.is_empty() {
@@ -1746,6 +1800,9 @@ impl<H: Handler> Stream<H> {
                         }
                         18 if params.len() == 1 => {
                             self.handler.size_report(SizeReportStyle::Csi18t)
+                        }
+                        19 if params.len() == 1 => {
+                            self.handler.size_report(SizeReportStyle::Csi19t)
                         }
                         21 if params.len() == 1 => {
                             self.handler.size_report(SizeReportStyle::Csi21t)
@@ -1821,6 +1878,7 @@ impl<H: Handler> Stream<H> {
                 },
                 _ => {}
             },
+            b'y' => checksum::dispatch(&mut self.handler, intermediates, params),
             // ICH
             b'@' => {
                 if intermediates.is_empty() {
@@ -1831,6 +1889,16 @@ impl<H: Handler> Stream<H> {
                     };
                     if let Some(v) = v {
                         self.handler.insert_blanks(v);
+                    }
+                }
+            }
+            // DECIC / DECDC
+            b'}' | b'~' if intermediates == b"'" => {
+                if let Some(count) = one(params) {
+                    if input.final_byte == b'}' {
+                        self.handler.insert_columns(count.max(1));
+                    } else {
+                        self.handler.delete_columns(count.max(1));
                     }
                 }
             }
@@ -1875,6 +1943,9 @@ impl<H: Handler> Stream<H> {
                     self.handler.decaln();
                 }
             }
+            // DECBI / DECFI
+            b'6' if no_inter => self.handler.back_index(),
+            b'9' if no_inter => self.handler.forward_index(),
             // IND
             b'D' if no_inter => self.handler.index(),
             // NEL
@@ -1949,6 +2020,8 @@ impl<H: Handler> Stream<H> {
                 self.handler.show_desktop_notification(&title, &body);
             }
             C::ConemuProgressReport(report) => self.handler.progress_report(report),
+            C::ProgramStatus(status) => self.handler.program_status(&status),
+            C::Unknown(sequence) => self.handler.unknown_osc(&sequence),
             // Everything else has no terminal-modifying effect (other conemu
             // ops, kitty text/dnd, hierarchical context).
             _ => {}
@@ -2084,7 +2157,7 @@ pub struct TerminalHandler {
     /// OS theme; the terminal core just relays it.)
     color_scheme: Option<ColorScheme>,
     /// The cell dimensions in pixels, if the embedder has provided them via
-    /// [`TerminalHandler::set_cell_size`]. Consumed by the `CSI 14/16/18 t`
+    /// [`TerminalHandler::set_cell_size`]. Consumed by the `CSI 14/16/18/19 t`
     /// XTWINOPS size reports; `None` until set, in which case those reports
     /// stay silent (mirroring the lib layer's null `size` effect).
     cell_size: Option<CellSize>,
@@ -2102,15 +2175,11 @@ pub struct TerminalHandler {
     /// `corpus/real_apps/tmux_session`). The app should set its full version
     /// string (e.g. `qwertty-term 0.1.0`) via [`set_xtversion`].
     xtversion: String,
-    /// Whether the terminal answers the window-title report query
-    /// (`CSI 21 t`), set via config (`title-report`). Defaults to `true` so the
-    /// engine matches the libghostty-vt reference oracle (which always answers);
-    /// the app should set it to the config value — upstream's `title-report`
-    /// defaults to `false`, gating the reply at the Surface layer
-    /// (`Surface.zig:983`) to avoid title read-back injection. When `false` the
-    /// `CSI 21 t` reply is suppressed; the 14/16/18 t geometry reports are
-    /// unaffected.
+    /// Optional XTGETTCAP TN value, kept separate from XTVERSION.
+    terminfo_name: Vec<u8>,
+    /// Allow CSI 21 t title readback only when the embedder opts in.
     title_reporting: bool,
+    xt_checksum_reporting: bool,
     /// When set, ground-state printing (`print`/`print_slice`/`print_repeat`) is
     /// dropped instead of painting the grid — everything else (control
     /// sequences, DCS/tmux interception, replies) is unaffected. The app enables
@@ -2186,8 +2255,10 @@ impl TerminalHandler {
             enquiry_response: Vec::new(),
             osc_color_report_format: OscColorReportFormat::Bit16,
             xtversion: String::from("qwertty-term"),
-            title_reporting: true,
+            terminfo_name: Vec::new(),
+            title_reporting: false,
             suppress_print: false,
+            xt_checksum_reporting: false,
         }
     }
 
@@ -2204,7 +2275,7 @@ impl TerminalHandler {
         self.suppress_print = suppress;
     }
 
-    /// Provide the cell dimensions in pixels so `CSI 14/16/18 t` XTWINOPS size
+    /// Provide the cell dimensions in pixels so `CSI 14/16/18/19 t` XTWINOPS size
     /// reports can be answered. Until set, those reports stay silent (the app
     /// should set this on startup and on font-size / DPI changes).
     pub fn set_cell_size(&mut self, width: u32, height: u32) {
@@ -2223,11 +2294,24 @@ impl TerminalHandler {
     }
 
     /// Enable or disable answering the window-title report query (`CSI 21 t`),
-    /// per config `title-report`. Defaults to enabled (libghostty-vt parity);
-    /// the app should set it to the config value (upstream defaults it off to
-    /// prevent title read-back injection — `Surface.zig:983`).
+    /// per config title-report. Disabled by default to prevent title readback.
     pub fn set_title_reporting(&mut self, enabled: bool) {
         self.title_reporting = enabled;
+    }
+
+    /// Allow DECRQCRA and XTCHECKSUM. Disabled by default because single-cell
+    /// checksums let a program read the contents of the screen.
+    pub fn set_xt_checksum_reporting(&mut self, enabled: bool) {
+        self.xt_checksum_reporting = enabled;
+    }
+
+    /// Configure the name reported for XTGETTCAP `TN`. By default, or if the
+    /// name is empty or exceeds 128 bytes, this query receives no reply.
+    pub fn set_terminfo_name(&mut self, name: &[u8]) {
+        self.terminfo_name.clear();
+        if name.len() <= 128 {
+            self.terminfo_name.extend_from_slice(name);
+        }
     }
 
     /// Set the XTVERSION (`CSI > q`) reply name. The app should pass its full
@@ -2317,6 +2401,58 @@ impl TerminalHandler {
         }
     }
 
+    /// Commit geometry, release a held frame, then report the new size if requested.
+    pub fn resize(
+        &mut self,
+        value: crate::terminal::TerminalResize,
+    ) -> Result<(), crate::terminal::ResizeError> {
+        let held = self.terminal.modes.get(Mode::SynchronizedOutput);
+        self.terminal.resize_with(value)?;
+        if held {
+            self.render_hold(false);
+        }
+        // A resize supplies geometry for this event only. Queries still
+        // require the embedder's size callback or an explicit set_cell_size.
+        if let Some(cell) = value.cell_size_px
+            && self.terminal.modes.get(Mode::InBandSizeReports)
+        {
+            let size = Size {
+                rows: value.rows,
+                columns: value.cols,
+                cell_width: cell.width,
+                cell_height: cell.height,
+            };
+            self.write_pty(size.in_band().as_bytes());
+        }
+        Ok(())
+    }
+
+    fn report_size(&mut self) -> Option<Size> {
+        if self.effects.is_none() {
+            let cell = self.cell_size?;
+            return Some(Size {
+                rows: self.terminal.rows,
+                columns: self.terminal.cols,
+                cell_width: cell.width,
+                cell_height: cell.height,
+            });
+        }
+        if !self.supports(EffectKind::Size) {
+            return None;
+        }
+        self.with_effects(|fx, ctx| fx.size(ctx)).flatten()
+    }
+
+    fn attributes(&mut self) -> Attributes {
+        if self.supports(EffectKind::DeviceAttributes) {
+            self.with_effects(|fx, ctx| fx.device_attributes(ctx))
+                .flatten()
+                .unwrap_or_default()
+        } else {
+            Attributes::default()
+        }
+    }
+
     /// Resolve the current color for an xterm OSC color query target, or `None`
     /// if unsupported / unset. Palette entries always resolve; foreground and
     /// background resolve to their current value if set; cursor falls back to
@@ -2358,6 +2494,12 @@ impl TerminalHandler {
     /// terminal state; mouse/format flags and pure seams are elided).
     fn apply_mode_side_effects(&mut self, mode: Mode, enabled: bool) {
         match mode {
+            Mode::ReportVisibility if enabled => self.device_status(DeviceStatusReq::Visibility),
+            Mode::InBandSizeReports if enabled => {
+                if let Some(size) = self.report_size() {
+                    self.write_pty(size.in_band().as_bytes());
+                }
+            }
             Mode::Origin => self.terminal.set_cursor_pos(1, 1),
             Mode::EnableLeftAndRightMargin => {
                 if !enabled {
@@ -2453,6 +2595,12 @@ impl TerminalHandler {
 }
 
 impl Handler for TerminalHandler {
+    fn print_ascii(&mut self, bytes: &[u8]) {
+        if !self.suppress_print {
+            self.terminal.print_slice_ascii(bytes);
+        }
+    }
+
     fn print(&mut self, cp: u32) {
         if self.suppress_print {
             return;
@@ -2501,6 +2649,38 @@ impl Handler for TerminalHandler {
             });
         }
     }
+    fn program_status(&mut self, status: &osc::ProgramStatus) {
+        if !self.supports(EffectKind::ProgramStatus) {
+            return;
+        }
+        match status {
+            osc::ProgramStatus::Query(end) => {
+                let reply = format!(
+                    "\x1b]7501;{}{}",
+                    osc::program_status::QUERY_REPLY,
+                    end.as_str()
+                );
+                self.write_pty(reply.as_bytes());
+            }
+            osc::ProgramStatus::Report(report) => {
+                self.with_effects(|fx, ctx| fx.program_status(ctx, report));
+            }
+        }
+    }
+    fn unknown_osc(&mut self, sequence: &osc::UnknownOsc) {
+        if self.supports(EffectKind::UnknownSequence) {
+            self.with_effects(|fx, ctx| {
+                fx.unknown_sequence(
+                    ctx,
+                    &UnknownSequence::Osc {
+                        content: &sequence.content,
+                        truncated: sequence.truncated,
+                        terminator: sequence.terminator,
+                    },
+                )
+            });
+        }
+    }
     fn progress_report(&mut self, report: osc::ProgressReport) {
         if self.effects.is_none() {
             self.pending_progress = Some(report);
@@ -2541,22 +2721,28 @@ impl Handler for TerminalHandler {
         self.terminal.set_cursor_pos(row as usize, col as usize);
     }
     fn cursor_col(&mut self, col: u16) {
-        let y = self.terminal.screen().cursor.y as usize;
-        self.terminal.set_cursor_pos(y + 1, col as usize);
+        self.terminal.set_cursor_col(col as usize);
     }
     fn cursor_row(&mut self, row: u16) {
-        let x = self.terminal.screen().cursor.x as usize;
-        self.terminal.set_cursor_pos(row as usize, x + 1);
+        self.terminal.set_cursor_row(row as usize);
     }
     fn cursor_col_relative(&mut self, count: u16) {
-        let y = self.terminal.screen().cursor.y as usize;
-        let x = self.terminal.screen().cursor.x as usize;
-        self.terminal.set_cursor_pos(y + 1, x + 1 + count as usize);
+        self.terminal.cursor_col_relative(count as usize);
     }
     fn cursor_row_relative(&mut self, count: u16) {
-        let y = self.terminal.screen().cursor.y as usize;
-        let x = self.terminal.screen().cursor.x as usize;
-        self.terminal.set_cursor_pos(y + 1 + count as usize, x + 1);
+        self.terminal.cursor_row_relative(count as usize);
+    }
+    fn insert_columns(&mut self, count: u16) {
+        self.terminal.insert_columns(count as usize);
+    }
+    fn delete_columns(&mut self, count: u16) {
+        self.terminal.delete_columns(count as usize);
+    }
+    fn back_index(&mut self) {
+        self.terminal.back_index();
+    }
+    fn forward_index(&mut self) {
+        self.terminal.forward_index();
     }
     fn save_cursor(&mut self) {
         self.terminal.save_cursor();
@@ -2716,22 +2902,11 @@ impl Handler for TerminalHandler {
     }
 
     fn cursor_style(&mut self, style: CursorStyle) {
-        // Port of `stream_terminal.zig`'s `.cursor_style` handler: sets
-        // `cursor_blinking` mode + `cursor.cursor_style`. `Default` (CSI 0 q /
-        // CSI SP q) resets to the default style (block, since we don't expose
-        // a configurable default) and the default blink (off).
-        use crate::screen::cursor::CursorStyle as ScreenCursorStyle;
-        let (blink, shape) = match style {
-            CursorStyle::Default => (false, ScreenCursorStyle::Block),
-            CursorStyle::BlinkingBlock => (true, ScreenCursorStyle::Block),
-            CursorStyle::SteadyBlock => (false, ScreenCursorStyle::Block),
-            CursorStyle::BlinkingUnderline => (true, ScreenCursorStyle::Underline),
-            CursorStyle::SteadyUnderline => (false, ScreenCursorStyle::Underline),
-            CursorStyle::BlinkingBar => (true, ScreenCursorStyle::Bar),
-            CursorStyle::SteadyBar => (false, ScreenCursorStyle::Bar),
-        };
-        self.terminal.modes.set(Mode::CursorBlinking, blink);
-        self.terminal.screen_mut().cursor.cursor_style = shape;
+        self.terminal.set_cursor_style(style);
+    }
+
+    fn soft_reset(&mut self) {
+        self.terminal.soft_reset();
     }
 
     fn window_title(&mut self, title: &str) {
@@ -2816,8 +2991,13 @@ impl Handler for TerminalHandler {
                     ColorTarget::Special(_) => {}
                 },
                 ColorRequest::ResetPalette => {
-                    self.terminal.flags.dirty.palette = true;
-                    self.terminal.colors.palette.reset_all();
+                    let palette = &mut self.terminal.colors.palette;
+                    // OSC 104 resets only entries explicitly changed by OSC.
+                    for index in palette.mask.iter_set() {
+                        self.terminal.flags.dirty.palette = true;
+                        palette.current[index] = palette.original[index];
+                    }
+                    palette.mask = Default::default();
                 }
                 // Query: report the current color in the xterm 16-bit form.
                 // Port of `colorOperation`'s `.query` arm + `writeXtermColorReport`
@@ -2921,7 +3101,9 @@ impl Handler for TerminalHandler {
         // ignored (upstream logs and drops it). The apprt reads
         // `terminal.mouse_shape` and applies the native cursor. Port of
         // `stream_handler.setMouseShape`.
-        if let Some(shape) = crate::terminal::MouseShape::from_name(value) {
+        if value.is_empty() {
+            self.terminal.mouse_shape = crate::terminal::MouseShape::Text;
+        } else if let Some(shape) = crate::terminal::MouseShape::from_name(value) {
             self.terminal.mouse_shape = shape;
         }
     }
@@ -2945,25 +3127,68 @@ impl Handler for TerminalHandler {
     }
 
     // ---- reports: build the reply bytes and push onto `output` ----------
-    fn device_attributes(&mut self, req: DeviceAttributesReq) {
-        // Match libghostty's default DA responses.
-        match req {
-            // Primary: VT220 with common feature bits (same set libghostty
-            // advertises: 62;22 at minimum). We emit the widely-compatible
-            // `\e[?62;22c`.
-            DeviceAttributesReq::Primary => self.write_pty(b"\x1b[?62;22c"),
-            // Secondary: `\e[>1;0;0c` — upstream's Secondary{} defaults
-            // firmware_version = 0 (device_attributes.zig:80-94, pinned by its
-            // own test). Corpus round 2 caught this port hardcoding 10.
-            DeviceAttributesReq::Secondary => self.write_pty(b"\x1b[>1;0;0c"),
-            // Tertiary: DECRPTUI, empty unit id.
-            DeviceAttributesReq::Tertiary => self.write_pty(b"\x1bP!|00000000\x1b\\"),
+    fn request_xt_checksum(&mut self, request: ChecksumRequest) {
+        if self.xt_checksum_reporting {
+            let reply = request.reply(&self.terminal);
+            self.write_pty(reply.as_bytes());
         }
+    }
+
+    fn xt_checksum_extension(&mut self, flags: u8) {
+        if self.xt_checksum_reporting {
+            self.terminal.flags.xt_checksum = flags;
+        }
+    }
+
+    fn device_attributes(&mut self, req: DeviceAttributesReq) {
+        if self.effects.is_some() && !self.supports(EffectKind::DeviceAttributes) {
+            return;
+        }
+        let attr = self.attributes();
+        let reply = match req {
+            DeviceAttributesReq::Primary => {
+                let mut s = format!("\x1b[?{}", attr.conformance_level);
+                for feature in &attr.features {
+                    let _ = write!(s, ";{feature}");
+                }
+                s.push('c');
+                s
+            }
+            DeviceAttributesReq::Secondary => format!(
+                "\x1b[>{};{};{}c",
+                attr.device_type, attr.firmware_version, attr.rom_cartridge
+            ),
+            DeviceAttributesReq::Tertiary => format!("\x1bP!|{:08X}\x1b\\", attr.unit_id),
+        };
+        self.write_pty(reply.as_bytes());
     }
     fn device_status(&mut self, req: DeviceStatusReq) {
         match req {
             DeviceStatusReq::OperatingStatus => self.write_pty(b"\x1b[0n"),
-            DeviceStatusReq::CursorPosition => {
+            DeviceStatusReq::Visibility => self.write_pty(if self.terminal.flags.visible {
+                b"\x1b[?999;1n"
+            } else {
+                b"\x1b[?999;2n"
+            }),
+            DeviceStatusReq::Printer => self.write_pty(b"\x1b[?13n"),
+            DeviceStatusReq::UserDefinedKeys => self.write_pty(b"\x1b[?21n"),
+            DeviceStatusReq::Keyboard => {
+                let level = self.attributes().conformance_level;
+                self.write_pty(match level {
+                    64.. => b"\x1b[?27;0;0;0n",
+                    63 => b"\x1b[?27;0;0n",
+                    _ => b"\x1b[?27;0n",
+                });
+            }
+            DeviceStatusReq::Locator => self.write_pty(b"\x1b[?50n"),
+            DeviceStatusReq::LocatorType => self.write_pty(b"\x1b[?57;0n"),
+            DeviceStatusReq::MacroSpace => self.write_pty(b"\x1b[0*{"),
+            DeviceStatusReq::MemoryChecksum(id) => {
+                self.write_pty(format!("\x1bP{id}!~0000\x1b\\").as_bytes())
+            }
+            DeviceStatusReq::DataIntegrity => self.write_pty(b"\x1b[?70n"),
+            DeviceStatusReq::MultipleSessions => self.write_pty(b"\x1b[?83n"),
+            DeviceStatusReq::CursorPosition | DeviceStatusReq::ExtendedCursorPosition => {
                 let (x, y) = if self.terminal.modes.get(Mode::Origin) {
                     (
                         self.terminal
@@ -2983,7 +3208,11 @@ impl Handler for TerminalHandler {
                         self.terminal.screen().cursor.y,
                     )
                 };
-                let resp = format!("\x1b[{};{}R", y + 1, x + 1);
+                let resp = if req == DeviceStatusReq::ExtendedCursorPosition {
+                    format!("\x1b[?{};{};1R", y + 1, x + 1)
+                } else {
+                    format!("\x1b[{};{}R", y + 1, x + 1)
+                };
                 self.write_pty(resp.as_bytes());
             }
             DeviceStatusReq::ColorScheme => {
@@ -2991,7 +3220,14 @@ impl Handler for TerminalHandler {
                 // `CSI ? 997 ; 1 n`, light → `CSI ? 997 ; 2 n`. With no scheme
                 // known we stay silent (upstream's `color_scheme` effect
                 // returns null → no reply).
-                match self.color_scheme {
+                let scheme = if self.effects.is_none() {
+                    self.color_scheme
+                } else if self.supports(EffectKind::ColorScheme) {
+                    self.with_effects(|fx, ctx| fx.color_scheme(ctx)).flatten()
+                } else {
+                    None
+                };
+                match scheme {
                     Some(ColorScheme::Dark) => self.write_pty(b"\x1b[?997;1n"),
                     Some(ColorScheme::Light) => self.write_pty(b"\x1b[?997;2n"),
                     None => {}
@@ -3000,6 +3236,10 @@ impl Handler for TerminalHandler {
         }
     }
     fn request_mode(&mut self, mode: Mode) {
+        if mode == Mode::KittyPasteEvents && !self.supports(EffectKind::ClipboardRead) {
+            self.write_pty(b"\x1b[?5522;0$y");
+            return;
+        }
         let report = self
             .terminal
             .modes
@@ -3038,14 +3278,8 @@ impl Handler for TerminalHandler {
         }
     }
     fn decrqss(&mut self, setting: dcs::Decrqss) {
-        // Build the `\eP{valid}$r{body}\e\\` reply. Port of the DECRQSS handler
-        // in `termio/stream_handler.zig`: we ALWAYS reply — `valid` is 1 when
-        // we produced a payload for the setting, else 0 (`\eP0$r\e\\`), which
-        // is how xterm signals an unrecognized/unhandled request. (Upstream's
-        // *lib* core has no DECRQSS logic, so the vt-diff reference stays
-        // silent here — this reply path is a documented divergence covered by
-        // unit tests, not the differential corpus; see the SKIP on
-        // `corpus/reply_diffing/decrqss_sgr_scope`.)
+        // dcs.zig Command.DECRQSS.encode emits an invalid reply for an
+        // unrecognized request, including a disabled margin query.
         use crate::screen::cursor::CursorStyle;
         let body = match setting {
             // SGR: the params from `printAttributes`, suffixed with the
@@ -3103,6 +3337,7 @@ impl Handler for TerminalHandler {
                     String::new()
                 }
             }
+            dcs::Decrqss::ModifyOtherKeys => self.terminal.modify_other_keys_report(),
             // Unrecognized / unhandled request: empty payload → valid=0.
             dcs::Decrqss::None => String::new(),
         };
@@ -3111,68 +3346,67 @@ impl Handler for TerminalHandler {
         self.write_pty(reply.as_bytes());
     }
     fn xtversion(&mut self) {
-        let resp = format!("\x1bP>|{}\x1b\\", self.xtversion);
-        self.write_pty(resp.as_bytes());
+        let mut response = b"\x1bP>|".to_vec();
+        if self.effects.is_none() {
+            response.extend_from_slice(self.xtversion.as_bytes());
+        } else {
+            let mut version = Vec::new();
+            if self.supports(EffectKind::Xtversion) {
+                self.with_effects(|fx, ctx| fx.xtversion(ctx, &mut version));
+            }
+            // Compatibility wire identifier for the 1.1 library callback API.
+            response.extend_from_slice(if version.is_empty() {
+                b"libghostty"
+            } else {
+                &version
+            });
+        }
+        response.extend_from_slice(b"\x1b\\");
+        if response.len() < 288 {
+            self.write_pty(&response);
+        }
     }
     fn xtgettcap(&mut self, cmd: &mut dcs::XtGetTcap) {
-        // Reply to each requested terminfo capability we know, concatenating
-        // the individual `\eP1+r...\e\\` replies. Unknown caps are skipped with
-        // no reply (matching upstream). Accumulate into a local buffer so the
-        // request iterator's borrow doesn't overlap `write_pty`.
-        let mut out: Vec<u8> = Vec::new();
-        while let Some(key) = cmd.next_key() {
-            if let Some(resp) = crate::terminfo::xtgettcap_response(key) {
-                out.extend_from_slice(&resp);
-            }
+        if !self.write_pty_enabled {
+            return;
         }
-        if !out.is_empty() {
-            self.write_pty(&out);
+        // Each supported key produces a separate write effect. Never fall
+        // back to the app's static TN entry for an unconfigured embedder.
+        while let Some(key) = cmd.next_key() {
+            let reply = if key == b"544E" {
+                if self.terminfo_name.is_empty() {
+                    continue;
+                }
+                crate::terminfo::encode_response(key, &self.terminfo_name)
+            } else if let Some(reply) = crate::terminfo::xtgettcap_response(key) {
+                reply
+            } else {
+                continue;
+            };
+            self.write_pty(&reply);
         }
     }
     fn size_report(&mut self, style: SizeReportStyle) {
-        // Port of `stream_terminal.reportSize`. CSI 21 t (window title) is
-        // always answerable from terminal state; the pixel/cell/char geometry
-        // reports (14/16/18 t) require the embedder-supplied cell size and stay
-        // silent until `set_cell_size` is called (mirroring the lib layer's
-        // null `size` effect, which the vt-diff reference also lacks).
-        match style {
-            SizeReportStyle::Csi21t => {
-                // `OSC l <title> ST` — the window title, empty if unset. Gated
-                // on `title_reporting` (config `title-report`): upstream defers
-                // this to the Surface, which drops it when disabled
-                // (`Surface.zig:983`). Default-on preserves reference parity.
-                if !self.title_reporting {
-                    return;
-                }
-                let title = self.terminal.get_title().unwrap_or(b"");
-                let mut resp = Vec::with_capacity(title.len() + 5);
-                resp.extend_from_slice(b"\x1b]l");
-                resp.extend_from_slice(title);
-                resp.extend_from_slice(b"\x1b\\");
-                self.write_pty(&resp);
+        if style == SizeReportStyle::Csi21t {
+            if self.title_reporting {
+                let title = self.terminal.get_title().unwrap_or_default();
+                self.write_pty(&[b"\x1b]l", title, b"\x1b\\"].concat());
             }
-            SizeReportStyle::Csi14t => {
-                if let Some(cell) = self.cell_size {
-                    // Text-area size in pixels: `CSI 4 ; height ; width t`.
-                    let h = u64::from(self.terminal.rows) * u64::from(cell.height);
-                    let w = u64::from(self.terminal.cols) * u64::from(cell.width);
-                    self.write_pty(format!("\x1b[4;{h};{w}t").as_bytes());
+            return;
+        }
+        if let Some(size) = self.report_size() {
+            let reply = match style {
+                SizeReportStyle::Csi14t => {
+                    format!("\x1b[4;{};{}t", size.height_px(), size.width_px())
                 }
-            }
-            SizeReportStyle::Csi16t => {
-                if let Some(cell) = self.cell_size {
-                    // Cell size in pixels: `CSI 6 ; height ; width t`.
-                    self.write_pty(format!("\x1b[6;{};{}t", cell.height, cell.width).as_bytes());
+                SizeReportStyle::Csi16t => {
+                    format!("\x1b[6;{};{}t", size.cell_height, size.cell_width)
                 }
-            }
-            SizeReportStyle::Csi18t => {
-                if self.cell_size.is_some() {
-                    // Text-area size in characters: `CSI 8 ; rows ; cols t`.
-                    self.write_pty(
-                        format!("\x1b[8;{};{}t", self.terminal.rows, self.terminal.cols).as_bytes(),
-                    );
-                }
-            }
+                SizeReportStyle::Csi18t => format!("\x1b[8;{};{}t", size.rows, size.columns),
+                SizeReportStyle::Csi19t => format!("\x1b[9;{};{}t", size.rows, size.columns),
+                SizeReportStyle::Csi21t => unreachable!(),
+            };
+            self.write_pty(reply.as_bytes());
         }
     }
 
@@ -3226,6 +3460,10 @@ impl Handler for TerminalHandler {
         } else {
             crate::terminal::MouseShiftCapture::False
         };
+    }
+
+    fn modify_key_query(&mut self) {
+        self.write_pty(format!("\x1b[{}", self.terminal.modify_other_keys_report()).as_bytes());
     }
 
     fn modify_key_format(&mut self, format: ModifyKeyFormat) {
@@ -3283,7 +3521,19 @@ impl Handler for TerminalHandler {
             // consumer, so it is dropped here. `TODO(chunk:font-glyph-protocol)`.
             apc::Command::GlyphRaw(_) => {}
             // Only produced when `Handler::unknown_max_bytes` is set.
-            apc::Command::Unknown(_) => {}
+            apc::Command::Unknown(sequence) => {
+                if self.supports(EffectKind::UnknownSequence) {
+                    self.with_effects(|fx, ctx| {
+                        fx.unknown_sequence(
+                            ctx,
+                            &UnknownSequence::Apc {
+                                content: &sequence.content,
+                                truncated: sequence.truncated,
+                            },
+                        )
+                    });
+                }
+            }
         }
     }
 }

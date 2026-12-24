@@ -1,17 +1,19 @@
 # Stream
 
-Local changes cover synchronous effects, render holds, feed boundaries, parser controls and
-cancellation, mode queries, device and size reports, DCS replies, checksums, colors and Unicode 18.
-Core's terminal methods are needed for resize, visibility, cursor/column operations, soft reset,
-ASCII printing and checksum state. Its SGR serialization fixes two DECRQSS tests. Protocols supplies
-bulk OSC, unknown strings, program status and command bytes. Clipboard grants and drag and drop are
-parked until Betamax matches. The glyph glossary is still a stub.
+The first stack landed at 78b62f4dfa32. It covers synchronous effects, render holds, feed
+boundaries, controls, cancellation, modes, colors and Unicode 18. The reply stack adds DCS,
+checksums, device and size reports, terminal cursor and reset dispatch, unknown OSC/APC capture,
+program status and raw OSC 133 command bytes. The comparison harness needs to route resize through
+`TerminalHandler::resize` (proof notified). Clipboard grants, drag and drop and the glyph glossary
+remain parked pending Betamax parity. Snapshot owns continuation.
 
 ## Decisions to justify
 
 - The app keeps its draining queues. Installing callbacks switches to synchronous delivery so a
   frame can be captured mid-feed. The library compatibility identifier is confined to the callback
-  reply path. The app keeps its own product identity.
+  reply path. The app sets its own XTGETTCAP name explicitly. A bare
+  library stream leaves it unset. Native DA1 replies preserve every feature. Only the C adapter
+  bounds its fixed-size array to 64.
 - Title reports require opt-in. The app test now enables readback explicitly. Primary device
   attributes still have the original `da_primary_reply` test. The old private-6 rejection test
   became `decxcpr_extended_cursor_position` and `cpr_and_decxcpr_relative_to_origin` per 1.1.
@@ -26,26 +28,24 @@ parked until Betamax matches. The glyph glossary is still a stub.
 
 ## Claims
 
-The protocols lane handed off DCS parsing. App changes cover only the title opt-in test and docs.
+The protocols lane handed off DCS parsing. App changes configure the terminal name and test
+name and title reports.
 
 ## Verification
 
 Opus checked the parser, Unicode, boundaries, modes, effects, queries and checksum logic against
 the frozen Zig. Added all 19 uucode linker cases, combined DCS-to-OSC stops, state assertions and
-the numeric-except action for CSI > n. Raw OSC 133 command bytes await the protocol decoder.
+the numeric-except action for CSI > n. Raw OSC 133 command bytes include invalid UTF-8.
 All 270 static XTGETTCAP values, 32 checksum flag combinations and 25 targeted reply probes matched
 the reference. The checksum traversal and SGR style test use the existing unsafe page accessors
 under an immutable borrow. Replace those reads when safe page views are available.
 
-The first stack exposes effects and feed boundaries, updates Unicode and palettes, and adds modes.
-The pending reply change is separate. With that change, 48 of 181 curated cases, 5 of 94 seeds
-and 14,390 generated cases differed before core integration. DECSTR still needs the core reset.
-Both release lanes passed 1,742 tests and failed only decrqss_responses and
-decrqss_largest_response on missing underline style and overline in Terminal::print_attributes.
+After core and protocol integration, all 205 stream tests passed including the external corpus.
+The earlier DECRQSS underline and overline failures are fixed. Triage on 78b62f4dfa32 plus replies
+found 0 mode or color differences in 30,313 cases. All 57 input differences reduce to mouse shape
+after RIS. Of 136 reply differences, 78 reduce to mode 2048 resize in the harness. The rest involve
+image removal or cursor positions after erase and reflow. Core is addressing those paths.
+The landing script owns baseline reductions. The coordinator runs the speed floors.
 
-First stack alone passed 1,685 VT unit tests in release and with slow_runtime_safety. The expanded
-reference suite passed. Mode mismatches fell from 214 to 1 curated, 4,001 to 0 fuzz, 20,000 to 891
-base and 10,000 to 519 wide. Sampled remaining mode differences all reduce to DECSTR. Fuzz cell
-mismatches fell from 1,963 to 413. Baselines only decreased. The coordinator owns quiet speed runs.
-
-Three concurrent landings conflicted on baseline TSVs. Refresh them with the reply change.
+Reply stack passed 2,177 engine tests in debug, release and slow_runtime_safety plus 353 app unit
+tests, the app integrations, fmt, pinned Clippy, Markdown lint and the reference suite.
