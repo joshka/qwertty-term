@@ -68,18 +68,17 @@ impl SepList {
     /// The empty separator list (all semicolons).
     pub const EMPTY: SepList = SepList(0);
 
-    /// Mark the separator after param `index` as a colon. `pub(crate)`
-    /// because sibling modules (e.g. `sgr`) construct `SepList`s directly in
-    /// their own tests to mirror the Zig `sgr.zig` tests, which build
-    /// `Action.CSI.SepList` values by hand the same way.
-    pub(crate) fn set(&mut self, index: usize) {
+    /// Mark the separator after param `index` as a colon. Callers that
+    /// parse parameters without a [`Parser`] build the list this way.
+    pub fn set(&mut self, index: usize) {
         debug_assert!(index < MAX_PARAMS);
         self.0 |= 1 << index;
     }
 
-    /// Whether the separator after param `index` was a colon.
+    /// Whether the separator after param `index` was a colon. Params past [`MAX_PARAMS`] have no
+    /// recorded separator, so they read as semicolons.
     pub const fn is_set(self, index: usize) -> bool {
-        self.0 & (1 << index) != 0
+        index < MAX_PARAMS && self.0 & (1 << index) != 0
     }
 
     /// The separator after param `index`.

@@ -1500,6 +1500,8 @@ impl<'a> TerminalFormatter<'a> {
             if extra.pwd && !t.pwd.is_empty() {
                 out.bytes.extend_from_slice(b"\x1b]7;");
                 out.bytes.extend_from_slice(&t.pwd);
+                // 1.1.0 also prints the terminator of its stored string. Parsers ignore a NUL here.
+                out.bytes.push(0);
                 out.bytes.extend_from_slice(b"\x1b\\");
             }
             out.map_rest_to_pin(|map| map.last().unwrap_or_else(|| top_left(map)));

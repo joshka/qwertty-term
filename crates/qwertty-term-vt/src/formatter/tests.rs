@@ -605,7 +605,7 @@ fn terminal_vt_pwd() {
     };
     let out = t.format(&Options::vt(), &extra);
     assert!(
-        out.contains("\x1b]7;file:///home/user\x1b\\"),
+        out.contains("\x1b]7;file:///home/user\0\x1b\\"),
         "pwd emit: {out:?}"
     );
     let t2 = feed(80, 24, out.as_bytes());
