@@ -1159,8 +1159,24 @@ impl Page {
         // rebuilt page reuses — a use-after-free. This mirrors Zig's
         // `self.* = initBuf(...)`, which runs no destructor.
         unsafe {
+            // Zero-mode release already cleared idle mappings. Writing
+            // again would fault in unused rows on Linux and FreeBSD.
+            // Windows leaves the contents after DiscardVirtualMemory
+            // unspecified, so keep the explicit clear there.
+            let cleared = self.backing.is_idle() && !cfg!(windows);
             let mem = self.backing.discard(self.mem_len);
-            std::ptr::write_bytes(mem, 0, self.mem_len);
+            if !cleared {
+                std::ptr::write_bytes(mem, 0, self.mem_len);
+            }
+            // Check the entire mapping before writing row offsets. Future
+            // layouts can expose bytes beyond the previous page's prefix.
+            #[cfg(feature = "slow_runtime_safety")]
+            assert!(
+                std::slice::from_raw_parts(mem, self.mem_len)
+                    .iter()
+                    .all(|&byte| byte == 0),
+                "reused page contains stale bytes"
+            );
             let owned = self.owned;
             let len = self.mem_len;
             let mut rebuilt = Page::init_buf(mem, len, l, owned);

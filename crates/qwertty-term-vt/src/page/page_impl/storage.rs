@@ -68,6 +68,11 @@ impl Backing {
         self.residency.set(Residency::Resident);
     }
 
+    /// Only pool release in zero mode can put a mapping in this state.
+    pub(super) fn is_idle(&self) -> bool {
+        self.residency.get() == Residency::Idle
+    }
+
     pub(super) fn discard(&mut self, len: usize) -> *mut u8 {
         let len = match self.residency.replace(Residency::Resident) {
             Residency::Resident => return self.base,
