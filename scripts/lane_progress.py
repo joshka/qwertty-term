@@ -5,6 +5,7 @@
 "waiting" is what the lane's workspace has on top of the branch.
 """
 
+import json
 import re
 import subprocess
 import time
@@ -68,6 +69,8 @@ def last_edit(path):
     return f"{int((time.time() - newest) / 60)} min ago" if newest else "?"
 
 
+links_file = WORK / ".vt-1.1-lane-links.json"  # optional, local only
+links = json.loads(links_file.read_text()) if links_file.exists() else {}
 branch = commit("vt-1.1@origin")
 main = commit("main@origin")
 print(f"Branch `vt-1.1` is {git('rev-list', '--count', f'{main}..{branch}').strip()} commits "
@@ -82,14 +85,15 @@ for lane, paths in LANES.items():
     base = git("merge-base", branch, head).strip()
     plus, minus, tests_out = sizes(git("diff", base, head, "--", ":(glob)**/*.rs"))
     waiting = f"+{plus:,} / -{minus:,}"
-    print(f"| {lane} | {landed} | {waiting} | {tests_in} | {tests_out} | "
+    name = f"[{lane}]({links[lane]})" if lane in links else lane
+    print(f"| {name} | {landed} | {waiting} | {tests_in} | {tests_out} | "
           f"{last_edit(WORK / f'vt-{lane}')} |")
 
 print("\nLatest landings:\n")
 print(git("log", "-8", "--format=- %h %s (%cr)", f"{main}..{branch}") or "none")
+names = {"cleanup": ("cleanup", "input")}
 for lane in LANES:
-    for base in (WORK / f"vt-{lane}", ROOT):
-        status = base / "docs/plans/vt-1.1/status" / f"{lane}.md"
-        if status.exists():
-            print(f"\n--- status file: {status}\n{status.read_text()[:1800]}")
-            break
+    found = [base / "docs/plans/vt-1.1/status" / f"{name}.md"
+             for base in (WORK / f"vt-{lane}", ROOT) for name in names.get(lane, (lane,))]
+    text = next((f.read_text() for f in found if f.exists()), "no status yet")
+    print(f"\n--- {lane} status\n{text if len(text) < 1100 else text[:1100] + ' [cut]'}")
