@@ -108,7 +108,7 @@ impl RustTerminal {
         let mut terminal = Terminal::new(Options {
             cols,
             rows,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             colors: Default::default(),
             ..Options::default()
         });

@@ -22,7 +22,7 @@ fn stream() -> Stream<TerminalHandler> {
     let terminal = Terminal::new(Options {
         cols: 40,
         rows: 12,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..Options::default()
     });

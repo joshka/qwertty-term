@@ -116,9 +116,6 @@ Nothing.
 - The unlanded changes `tuwtyutr` and `zorkqzsv` are the same diff, a tighter loop for writing wide
   cells. That loop had already landed, and the 1.1 fill has replaced it at the same cost. Both can
   be abandoned.
-- `Options::max_scrollback` stays a byte count, where Zig has a byte and a line limit that can both
-  be absent. `set_scrollback_max_bytes` and `set_scrollback_max_lines` cover the rest. Changing the
-  option would break every caller, so do it with the next breaking release.
 - `promptClickMove` is not ported. No C function needs it, only the app does.
 - A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
   1.1.0 has the same limit.

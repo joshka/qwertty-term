@@ -131,7 +131,7 @@ pub struct QwerttyTermSurfaceConfig {
     pub cols: u16,
     /// Height in cells; must be > 0.
     pub rows: u16,
-    /// Maximum scrollback lines retained.
+    /// Maximum scrollback retained, in bytes. Zero disables scrollback.
     pub max_scrollback: usize,
 }
 
@@ -334,7 +334,7 @@ pub unsafe extern "C" fn qwertty_term_surface_new(
         let terminal = Terminal::new(TerminalOptions {
             cols: cfg.cols,
             rows: cfg.rows,
-            max_scrollback: cfg.max_scrollback,
+            max_scrollback_bytes: Some(cfg.max_scrollback),
             ..TerminalOptions::default()
         });
         let stream = Stream::new(TerminalHandler::new(terminal));

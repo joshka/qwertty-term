@@ -669,7 +669,7 @@ mod tests {
         Terminal::new(Options {
             cols,
             rows,
-            max_scrollback: 0,
+            max_scrollback_bytes: Some(0),
             colors: crate::terminal::Colors::default(),
             ..Options::default()
         })

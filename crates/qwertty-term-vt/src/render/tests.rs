@@ -19,7 +19,7 @@ impl Term {
         Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
             cols,
             rows,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             ..Default::default()
         }))))
     }

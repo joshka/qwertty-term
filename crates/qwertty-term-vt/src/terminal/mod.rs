@@ -322,7 +322,13 @@ impl Default for Flags {
 pub struct Options {
     pub cols: CellCountInt,
     pub rows: CellCountInt,
-    pub max_scrollback: usize,
+    /// How many bytes of scrollback to keep. `None` is unlimited, and zero
+    /// disables scrollback.
+    pub max_scrollback_bytes: Option<usize>,
+    /// How many rows of scrollback to keep, not counting the active area. `None`
+    /// is unlimited. Only whole pages are dropped, so a bit more is kept, and at
+    /// least one page.
+    pub max_scrollback_lines: Option<usize>,
     pub colors: Colors,
     /// The cursor shape restored by `CSI 0 SP q`, RIS and DECSTR.
     pub default_cursor_style: CursorStyle,
@@ -338,7 +344,8 @@ impl Default for Options {
         Options {
             cols: 80,
             rows: 24,
-            max_scrollback: 10_000,
+            max_scrollback_bytes: Some(10_000),
+            max_scrollback_lines: None,
             colors: Colors::default(),
             default_cursor_style: CursorStyle::Block,
             default_cursor_blink: Some(false),
@@ -477,7 +484,8 @@ impl Terminal {
         let screens = ScreenSet::new(crate::screen::Options {
             cols,
             rows,
-            max_scrollback: opts.max_scrollback,
+            max_scrollback_bytes: opts.max_scrollback_bytes,
+            max_scrollback_lines: opts.max_scrollback_lines,
         });
 
         let mut terminal = Terminal {
@@ -2223,21 +2231,22 @@ impl Terminal {
 
     /// Build the [`screen::Options`] a lazily-initialized screen should be
     /// created with, using the terminal's *current* dimensions. Mirrors the
-    /// `.{ .cols = self.cols, .rows = self.rows, .max_scrollback = ... }` block
+    /// `.{ .cols = self.cols, .rows = self.rows, .max_scrollback_bytes = ... }` block
     /// upstream passes to `screens.getInit`: the primary inherits the primary's
     /// scrollback budget, the alternate screen never keeps scrollback.
     fn screen_opts(&self, key: ScreenKey) -> crate::screen::Options {
-        let max_scrollback = match key {
-            ScreenKey::Primary => self.screens.get(ScreenKey::Primary).map_or(0, |s| {
-                let m = s.pages.explicit_max_size();
-                if m == usize::MAX { 0 } else { m }
-            }),
-            ScreenKey::Alternate => 0,
+        let max_scrollback_bytes = match key {
+            ScreenKey::Primary => self
+                .screens
+                .get(ScreenKey::Primary)
+                .map(|s| s.pages.explicit_max_size()),
+            ScreenKey::Alternate => Some(0),
         };
         crate::screen::Options {
             cols: self.cols,
             rows: self.rows,
-            max_scrollback,
+            max_scrollback_bytes,
+            max_scrollback_lines: None,
         }
     }
 

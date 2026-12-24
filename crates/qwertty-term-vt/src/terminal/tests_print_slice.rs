@@ -363,7 +363,7 @@ fn check_new_page(setup: Setup, cps: &[u32]) {
         let opts = || Options {
             cols: 200,
             rows: 3,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             ..Options::default()
         };
         let mut before = Terminal::new(opts());

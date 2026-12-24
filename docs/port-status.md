@@ -56,7 +56,7 @@ lib-layer parity work):
 - **OSC 21** kitty color protocol — already fully implemented (#28, set/reset/query); checkbox.
 - **VT config toggles** (#249) — engine seams for all six (app-tails wires the config keys):
   `set_title_reporting`, `set_kitty_graphics_size_limit` (new); `set_enquiry_response`,
-  `set_osc_color_report_format`, `Options::max_scrollback`, KAM mode-2 via `Terminal::modes`
+  `set_osc_color_report_format`, `Options::max_scrollback_bytes`, KAM mode-2 via `Terminal::modes`
   (pre-existing). Seam map handed to app-tails' Inbox.
 - **Tertiary Device Attributes** — the stream-handler delta's flagged `= c` divergence
   reverified: our `DECRPTUI` reply agrees with the libghostty-vt oracle; locked in with a

@@ -6,7 +6,7 @@ fn sample() -> Header {
     let mut t = Terminal::new(Options {
         cols: 10,
         rows: 3,
-        max_scrollback: 12_345,
+        max_scrollback_bytes: Some(12_345),
         ..Options::default()
     });
     t.width_px = 800;
@@ -187,7 +187,7 @@ fn terminal_rejects_malformed_records() {
 #[test]
 fn capture_row_limit_independently_of_byte_limit() {
     let mut t = Terminal::new(Options {
-        max_scrollback: 12_345,
+        max_scrollback_bytes: Some(12_345),
         ..Options::default()
     });
     t.screen_mut().pages.set_max_lines(Some(42));

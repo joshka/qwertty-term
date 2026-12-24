@@ -44,6 +44,35 @@ fn history() -> (Terminal, usize) {
     (t, rows)
 }
 
+// Zig: "Terminal forwards optional scrollback limits" and "Screen forwards
+// optional scrollback limits".
+#[test]
+fn options_forward_optional_scrollback_limits() {
+    let mut t = Terminal::new(Options {
+        max_scrollback_bytes: None,
+        max_scrollback_lines: Some(123),
+        ..Options::default()
+    });
+    let s = t.screen();
+    assert_eq!(s.pages.explicit_max_size(), usize::MAX);
+    assert_eq!(s.pages.explicit_max_lines(), 123);
+    assert!(!s.no_scrollback);
+
+    // The line limit applies on its own: at least one page, dropped by the page.
+    let rows = cursor_page(&t).capacity.rows as usize;
+    feed_lines(&mut t, 4 * rows);
+    let history = t.screen().pages.total_rows() - t.rows as usize;
+    assert!((1..=2 * rows).contains(&history), "{history} of {rows}");
+}
+
+// Zig: the defaults of `Terminal.Options`.
+#[test]
+fn default_scrollback_limits() {
+    let t = Terminal::new(Options::default());
+    assert_eq!(t.screen().pages.explicit_max_size(), 10_000);
+    assert_eq!(t.screen().pages.explicit_max_lines(), usize::MAX);
+}
+
 // Zig: "Terminal setScrollbackMaxBytes".
 #[test]
 fn set_scrollback_max_bytes() {

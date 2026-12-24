@@ -21,6 +21,11 @@ additive.
   - `qwertty-term-renderer`: `OpenGL::from_glow` and
     `OpenGL::set_default_framebuffer` (Linux) take `glow` 0.18 types.
   - `qwertty-term`: `config::parse` returns a `toml` 1.x error.
+- **Breaking:** `qwertty-term-vt`: `Options::max_scrollback` is now
+  `max_scrollback_bytes` and `max_scrollback_lines`, each an `Option` where
+  `None` is unlimited. Replace `max_scrollback: n` with
+  `max_scrollback_bytes: Some(n)`. This applies to `terminal::Options` and
+  `screen::Options`, and the default limit stays the same.
 
 ## [0.4.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.3.0...qwertty-term-v0.4.0) - 2026-07-15
 

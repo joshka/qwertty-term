@@ -241,7 +241,7 @@ fn feed(stream: &[u8], iters: usize) {
         let terminal = Terminal::new(Options {
             cols,
             rows,
-            max_scrollback: 0,
+            max_scrollback_bytes: Some(0),
             colors: Default::default(),
             ..Options::default()
         });

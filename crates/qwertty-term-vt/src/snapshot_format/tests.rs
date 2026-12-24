@@ -118,7 +118,7 @@ fn live_reference_state() {
     let mut t = Terminal::new(crate::terminal::Options {
         cols: 24,
         rows: 4,
-        max_scrollback: 1 << 20,
+        max_scrollback_bytes: Some(1 << 20),
         ..Default::default()
     });
     // The C constructor differs from both native constructors

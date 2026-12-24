@@ -100,14 +100,14 @@ impl Engine {
     /// Create a new engine with the given grid size, startup colors, and
     /// scrollback byte limit. Used by the app to thread the `scrollback-limit`
     /// config value (bytes of history per surface) into
-    /// [`Options::max_scrollback`] at construction — a reload only affects new
+    /// [`Options::max_scrollback_bytes`] at construction — a reload only affects new
     /// surfaces, matching upstream (`Config.zig:1387`).
     pub fn with_options(cols: usize, rows: usize, colors: Colors, max_scrollback: usize) -> Self {
         let terminal = Terminal::new(Options {
             cols: clamp_dim(cols),
             rows: clamp_dim(rows),
             colors,
-            max_scrollback,
+            max_scrollback_bytes: Some(max_scrollback),
             ..Options::default()
         });
         Self::from_terminal(terminal)
@@ -1028,7 +1028,7 @@ mod tests {
         let terminal = Terminal::new(Options {
             cols: 120,
             rows: 40,
-            max_scrollback: 64 * 1024 * 1024,
+            max_scrollback_bytes: Some(64 * 1024 * 1024),
             colors: Colors::default(),
             ..Options::default()
         });
@@ -1272,7 +1272,7 @@ mod tests {
 
     #[test]
     fn with_options_sets_scrollback_limit() {
-        // `max_scrollback` is a byte budget; a tiny limit prunes history fast,
+        // `max_scrollback_bytes` is a byte budget; a tiny limit prunes history fast,
         // an ample one retains it. Push 50 rows over a 3-row grid.
         let write_rows = |engine: &mut Engine| {
             for i in 0..50 {

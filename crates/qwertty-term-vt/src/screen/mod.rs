@@ -63,8 +63,13 @@ pub struct Dirty {
 pub struct Options {
     pub cols: CellCountInt,
     pub rows: CellCountInt,
-    /// Max scrollback in bytes; 0 = no scrollback.
-    pub max_scrollback: usize,
+    /// How many bytes of scrollback to keep. `None` is unlimited, and zero
+    /// disables scrollback.
+    pub max_scrollback_bytes: Option<usize>,
+    /// How many rows of scrollback to keep, not counting the active area. `None`
+    /// is unlimited. Only whole pages are dropped, so a bit more is kept, and at
+    /// least one page.
+    pub max_scrollback_lines: Option<usize>,
 }
 
 impl Default for Options {
@@ -72,7 +77,8 @@ impl Default for Options {
         Options {
             cols: 80,
             rows: 24,
-            max_scrollback: 0,
+            max_scrollback_bytes: Some(0),
+            max_scrollback_lines: None,
         }
     }
 }
@@ -154,7 +160,8 @@ pub struct Screen {
 impl Screen {
     /// Initialize a new screen. Port of `init`.
     pub fn init(opts: Options) -> Screen {
-        let mut pages = PageList::init(opts.cols, opts.rows, Some(opts.max_scrollback));
+        let mut pages = PageList::init(opts.cols, opts.rows, opts.max_scrollback_bytes);
+        pages.set_max_lines(opts.max_scrollback_lines);
 
         // Track a pin for the cursor at the first page's top-left.
         let page_pin = pages.track_pin(Pin::at(pages.head_node()));
@@ -163,7 +170,7 @@ impl Screen {
 
         Screen {
             pages,
-            no_scrollback: opts.max_scrollback == 0,
+            no_scrollback: opts.max_scrollback_bytes == Some(0),
             cursor: Cursor::new(page_pin, page_row, page_cell),
             saved_cursor: None,
             selection: None,

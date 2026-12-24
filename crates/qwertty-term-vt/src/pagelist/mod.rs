@@ -711,7 +711,7 @@ impl PageList {
     }
 
     /// The explicitly-requested max scrollback size (bytes), i.e. the
-    /// `max_scrollback` the list was constructed with. `usize::MAX` means
+    /// `max_scrollback_bytes` the list was constructed with. `usize::MAX` means
     /// "unbounded". Port of reading `pages.explicit_max_size`.
     pub fn explicit_max_size(&self) -> usize {
         self.explicit_max_size

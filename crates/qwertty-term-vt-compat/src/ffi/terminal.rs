@@ -546,10 +546,10 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             if option == O::SCROLLBACK_MAX_LINES {
                 primary.pages.set_max_lines(max);
             } else {
-                let max = max.unwrap_or(Options::default().max_scrollback);
-                primary.pages.set_max_bytes(Some(max));
-                primary.no_scrollback = max == 0;
-                if max == 0 {
+                let max = max.or(Options::default().max_scrollback_bytes);
+                primary.pages.set_max_bytes(max);
+                primary.no_scrollback = max == Some(0);
+                if primary.no_scrollback {
                     primary.erase_history(None);
                 }
             }

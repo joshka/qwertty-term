@@ -22,7 +22,7 @@ fn terminal(cols: CellCountInt, rows: CellCountInt) -> Terminal {
     let mut t = Terminal::new(Options {
         cols,
         rows,
-        max_scrollback: usize::MAX,
+        max_scrollback_bytes: Some(usize::MAX),
         ..Default::default()
     });
     t.width_px = u32::from(cols) * 10;

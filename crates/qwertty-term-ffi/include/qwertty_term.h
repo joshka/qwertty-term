@@ -162,7 +162,7 @@ typedef struct {
    */
   uint16_t rows;
   /**
-   * Maximum scrollback lines retained.
+   * Maximum scrollback retained, in bytes. Zero disables scrollback.
    */
   size_t max_scrollback;
 } QwerttyTermSurfaceConfig;

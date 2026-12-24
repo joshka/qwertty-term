@@ -24,7 +24,7 @@ fn stream(cols: u16, rows: u16) -> Stream<TerminalHandler> {
     let t = Terminal::new(Options {
         cols,
         rows,
-        max_scrollback: 10_000,
+        max_scrollback_bytes: Some(10_000),
         ..Default::default()
     });
     Stream::new(TerminalHandler::new(t))

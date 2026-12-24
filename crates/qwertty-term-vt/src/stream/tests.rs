@@ -387,7 +387,7 @@ fn term(cols: u16, rows: u16) -> Stream<TerminalHandler> {
     let t = Terminal::new(Options {
         cols,
         rows,
-        max_scrollback: 0,
+        max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..Options::default()
     });
