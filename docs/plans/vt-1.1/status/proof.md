@@ -5,6 +5,9 @@
 - `crates/vt-diff` compares 16 areas of state with libghostty-vt 1.1.0. Known differences are in
   `baseline/`, and only a new one fails. Its README has the commands.
 - `scripts/land-vt-1.1.sh` runs that comparison before pushing.
+- `scripts/betamax-ab/` records Betamax's calls to its terminal once and replays them on two engines.
+  All 57 recorded example tapes repeat exactly on 1.1.0 against 1.1.0: frames, text, cells, state,
+  titles, replies and mouse bytes.
 
 ## Counts at the start
 
@@ -32,7 +35,9 @@ do not exist here yet.
 
 ## Next
 
-1. Betamax against itself on 1.1.0, then against the `api` crate.
+1. Betamax on the `api` crate. It builds, but every session stops at the first frame until render
+   state lands from `output`. The scrollback line limit from `memory` is also missing; the
+   comparison checkout ignores that error for now.
 2. Compare render state, dirty rows, key and mouse encoding, and hidden state through snapshots.
 3. Options that are off by default: title reports, checksum reports, size and attribute callbacks.
 4. Speed, once other lanes have stopped building.
@@ -44,3 +49,6 @@ do not exist here yet.
   it and reading the binary snapshot instead.
 - Generated suites record how many cases differ, not which. A fix can therefore hide one new
   failure. The alternative is a baseline of over a megabyte that every lane would conflict on.
+- Betamax is compared by replaying recorded calls, not by running tapes twice, because timing alone
+  changes the frames. This does not cover Betamax choosing different calls on the other engine, for
+  example when a wait never matches. Betamax's own tests cover that.
