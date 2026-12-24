@@ -3,7 +3,7 @@
 The terminal emulation core of [qwertty-term](https://github.com/joshka/qwertty-term):
 parser, stream handler, terminal state machine, screen, and the page-based
 scrollback memory model. A subsystem-by-subsystem Rust port of Ghostty's
-`src/terminal/` (commit `2da015cd6`), with differential testing against the
+`src/terminal/` (tag `vt-1.1.0`), with differential testing against the
 original `libghostty-vt` as the correctness oracle.
 
 It is deliberately **dependency-light, synchronous, and runtime-free** so it can

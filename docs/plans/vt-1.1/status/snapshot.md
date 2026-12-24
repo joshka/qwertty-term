@@ -33,7 +33,7 @@ constructor sets `shell_redraws_prompt` to false, so set that on the Rust side f
 
 ## Next
 
-- Allocator failures are not tested.
+Nothing. Allocator failures are not tested.
 
 ## Decisions to justify
 

@@ -135,5 +135,5 @@ committing** — the recurring orchestrator mistake is commit-then-check.
   territories were fuzzy.
 - Perf changes cite the committed bench
   (`cargo test -p vt-diff --features reference --release -- --ignored --nocapture throughput`)
-  against the ReleaseFast reference (`mise exec zig@0.15.2 -- zig build -Demit-lib-vt=true
-  -Doptimize=ReleaseFast` in `~/local/ghostty`).
+  against the ReleaseFast reference (`mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true
+  -Doptimize=ReleaseFast` in `~/local/ghostty-vt-1.1.0`).

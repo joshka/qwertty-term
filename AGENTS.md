@@ -4,11 +4,12 @@ qwertty-term is a full Rust rewrite of [Ghostty](https://ghostty.org): a native 
 terminal emulator plus a family of reusable, embeddable crates. It is a byte-faithful port
 of Ghostty's Zig, verified by differential testing against the original.
 
-The port is moving from Ghostty commit `77190bd02` to the `vt-1.1.0` tag (`58deb5fb9`). The
-reference library that `vt-diff` compares against is already built from `vt-1.1.0`, so
-differences are expected until that work is done. **`docs/plans/vt-1.1/README.md` has the plan,
-the lanes, the work ledger and the landing steps; read it first.** Comments that cite older
-commits record where that code was originally ported from.
+The engine is pinned to Ghostty's `vt-1.1.0` tag (`58deb5fb9`), checked out at
+`~/local/ghostty-vt-1.1.0`, and so is the reference library that `vt-diff` compares against. The few
+known differences are in `crates/vt-diff/baseline/` and `docs/plans/vt-1.1/status/proof.md`; any
+other one is a bug.
+`docs/plans/vt-1.1/` records that work and its decisions. The other crates were ported from
+`2da015cd6`. Comments that cite older commits record where that code was originally ported from.
 
 **Start here:** `docs/rewrite-prompt.md` (the constitution), then `docs/threads/README.md`
 (the parallel-thread model + PR/gate/status protocol), then `docs/handoff.md` /

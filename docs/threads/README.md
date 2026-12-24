@@ -181,7 +181,8 @@ the other status files at session start — that's the coordination read.
 
 ### Upstream reference & provenance
 
-Zig source at `~/local/ghostty`, pinned `2da015cd6` (a main-build checkout for A/B lives at
+Zig source for the engine at `~/local/ghostty-vt-1.1.0`, pinned to the tag `vt-1.1.0`. The other
+crates were ported from `2da015cd6`, in `~/local/ghostty` (a main-build checkout for A/B lives at
 `~/local/ghostty-main`). Port rule: verify semantics in source, cite `file:line` in the PR;
 Zig `assert` evaluates in ReleaseSafe (never wrap side effects in `debug_assert!`); match
 numeric truncation semantics exactly (see memory notes in `docs/orchestration.md`).

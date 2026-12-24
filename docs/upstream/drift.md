@@ -4,8 +4,53 @@ Tracks upstream Ghostty commits landed since the port's pin, classified by wheth
 should mirror them. Maintained by thread T8. Re-run each session: `git -C ~/local/ghostty fetch`
 then diff `origin/main` against the pin for the ported subsystems.
 
-- **Port pin:** `2da015cd6` (2026-07-06)
-- **Upstream main at last scan:** `73534c468` (2026-07-15, drift pass 3)
+- **Port pin:** tag `vt-1.1.0`, `58deb5fb9` (2026-12-10), for the engine and its input encoders
+- **Earlier pins:** `77190bd02` (from 2026-07-15) and `2da015cd6` (2026-07-06)
+- **Upstream main at last count:** `44d45fd82` (2026-12-24)
+
+## From `77190bd02` to `vt-1.1.0`: 1,845 commits
+
+Non-merge commits. The engine was brought to the tag one subsystem at a time, not commit by commit,
+and then compared with the original library, so there is no classification per commit.
+`docs/plans/vt-1.1/README.md` has the method, and `status/proof.md` there has the result. The lists
+of commits by lane are in `ledger/`.
+
+The app, renderer, fonts and termio did **not** follow. In that range, 78 commits touch
+`src/renderer/`, 42 `src/font/`, 76 `src/termio/`, 182 `src/apprt/` and 129 `macos/`. Some reached
+this project through the engine work or as fixes in `docs/plans/vt-1.1/status/app.md`. The rest have
+not been looked at.
+
+## Since `vt-1.1.0` (`58deb5fb9..44d45fd82`): 47 commits, not classified
+
+Porting these would move the engine away from 1.1.0, so they wait for the next pin. These touch the
+engine or the renderer:
+
+- `985fc37c2` terminal: scroll images off the top without scrollback
+- `8c5812b5b` terminal/kitty: clip scaled images by their displayed size
+- `2112fd558` terminal/kitty: free unplaced images on ED3
+- `f7944512f` terminal/kitty: free anonymous images with their last placement
+- `b9b80141c` terminal/kitty: free anonymous images orphaned by a pruned parent
+- `67d06e00b` terminal/kitty: free anonymous images that leave history
+- `7a40eebdb` terminal: match xterm for DECCOLM erase and RIS, document resize timing
+- `567eb0601` terminal: route DECCOLM through window resize requests
+- `ef34846e7` fix: implement requested changes
+- `078c188f0` terminal: don't grow a capacity to a max that adds no room
+- `859e12586` terminal/kitty: check the storage limit before decoding images
+- `176823e54` terminal: erase protected cells when switching alt screens
+- `d198135a3` terminal: copy the primary cursor before erasing on mode 1049 entry
+- `30c0c079f` renderer: remove unused image conversion code
+- `575d74882` renderer: cancel queued unloads for visible Kitty images
+- `86836ac85` termio: don't pass an inherited OSC7577_TOKEN to child processes
+
+Several are fixes in how images are freed and how the alternate screen is entered. This engine
+copies 1.1.0, so expect it to have the same bugs.
+
+## Passes 1 to 3, against `2da015cd6`
+
+These three passes used the first pin.
+
+- **Port pin then:** `2da015cd6` (2026-07-06)
+- **Upstream main at pass 3:** `73534c468` (2026-07-15, drift pass 3)
 - **Last scan:** 2026-07-15 (drift3, drift pass 3 — incremental `a3ac713b7..73534c468`)
 - **Range (cumulative, pin → pass-1 scan `a887df42c`):** 102 non-merge commits upstream since the
   pin; 92 unique touch a ported subsystem (`src/terminal/` 80, `src/renderer/` 9, `src/termio/` 5,
