@@ -946,6 +946,9 @@ fn gather_main(fd: OwnedFd, quit: OwnedFd, pipeline: Arc<Pipeline>) {
 
     use rustix::event::{PollFd, PollFlags, poll};
 
+    // Whether the child's side of the pty has closed.
+    let mut hung_up = false;
+
     loop {
         // Claim the next free buffer. Blocks only when parse is a full ring
         // behind — exactly when we should stop reading and let the kernel
@@ -1118,6 +1121,11 @@ fn gather_main(fd: OwnedFd, quit: OwnedFd, pipeline: Arc<Pipeline>) {
             continue;
         }
 
+        // The pty is closed, and that was the last of its output.
+        if hung_up {
+            return;
+        }
+
         // Wait for data / quit / HUP.
         let mut fds = [
             PollFd::new(&fd_b, PollFlags::IN),
@@ -1130,10 +1138,9 @@ fn gather_main(fd: OwnedFd, quit: OwnedFd, pipeline: Arc<Pipeline>) {
             // Quit signal.
             return;
         }
-        if fds[0].revents().contains(PollFlags::HUP) {
-            // pty closed.
-            return;
-        }
+        // The child can write and exit before this thread wakes up, so read what is left before
+        // stopping. Upstream stops here (`Exec.zig` `gatherMainPosix`) and loses that output.
+        hung_up = fds[0].revents().contains(PollFlags::HUP);
     }
 }
 
