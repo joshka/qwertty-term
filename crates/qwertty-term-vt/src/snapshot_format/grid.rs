@@ -411,7 +411,12 @@ impl Header {
     }
 }
 
-pub(super) fn decode(mut input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
+#[cfg(test)]
+pub(super) fn decode(input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
+    decode_page(input).map(|(_, rows)| rows)
+}
+
+pub(super) fn decode_page(mut input: &[u8]) -> Result<(page::Capacity, Vec<Row>)> {
     let Header { cap, styles, links } = Header::read(&mut input)?;
     let (cols, rows) = (cap.cols, cap.rows);
     if cols == 0 || rows == 0 {
@@ -430,7 +435,7 @@ pub(super) fn decode(mut input: &[u8], _screen_cols: u16) -> Result<Vec<Row>> {
     if !input.is_empty() {
         return Err(Error::Invalid("trailing page bytes"));
     }
-    Ok(result)
+    Ok((cap, result))
 }
 
 #[cfg(test)]

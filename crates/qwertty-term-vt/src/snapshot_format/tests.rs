@@ -139,3 +139,31 @@ fn live_reference_state() {
     assert_eq!(reference.header, actual.header);
     assert_eq!(reference.screens, actual.screens);
 }
+
+#[test]
+fn cursor_style_needs_a_usable_slot_after_one_growth() {
+    use crate::stream::{Stream, TerminalHandler};
+    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(
+        crate::terminal::Options::default(),
+    )));
+    for (pen, capacity, valid) in [
+        (true, 1u16, false),
+        (true, 2, true),
+        (false, 1, true),
+        (true, 0, true),
+    ] {
+        stream.feed(if pen { b"\x1b[31m" } else { b"\x1b[0m" });
+        let bytes = State::capture(&stream.handler.terminal).encode().unwrap();
+        let mut input = &bytes[10..];
+        let mut damaged = record::ENVELOPE.to_vec();
+        while !input.is_empty() {
+            let (tag, payload) = record::read(&mut input).unwrap();
+            let mut payload = payload.to_vec();
+            if tag == 3 {
+                payload[8..10].copy_from_slice(&capacity.to_le_bytes());
+            }
+            record::write(&mut damaged, tag, &payload).unwrap();
+        }
+        assert_eq!(State::decode(&damaged).is_ok(), valid);
+    }
+}

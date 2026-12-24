@@ -44,8 +44,12 @@ fn history(payload: &[u8]) -> Result<(u16, u32)> {
     ))
 }
 
-fn page(input: &mut &[u8], screen: &mut Screen, history: bool, cols: u16) -> Result<Vec<Row>> {
-    let rows = grid::decode(record::expect(input, 3)?, cols)?;
+fn page(
+    input: &mut &[u8],
+    screen: &mut Screen,
+    history: bool,
+) -> Result<(crate::page::Capacity, Vec<Row>)> {
+    let (cap, rows) = grid::decode_page(record::expect(input, 3)?)?;
     let count = rows.len() as u16;
     screen.graphics.page(count, rows[0].cols, history);
     if history {
@@ -61,7 +65,7 @@ fn page(input: &mut &[u8], screen: &mut Screen, history: bool, cols: u16) -> Res
     } else {
         screen.active.push(count);
     }
-    Ok(rows)
+    Ok((cap, rows))
 }
 
 impl Decoder {
@@ -84,8 +88,10 @@ impl Decoder {
                 history: vec![],
                 active: vec![],
             };
+            let mut capacities = Vec::new();
             for _ in 0..screen.header.page_count {
-                let rows = page(input, &mut screen, false, header.cols)?;
+                let (cap, rows) = page(input, &mut screen, false)?;
+                capacities.push(cap);
                 screen.rows.extend(rows);
             }
             if screen.rows.len() < usize::from(header.rows) {
@@ -93,6 +99,20 @@ impl Decoder {
             }
             let cursor_row =
                 screen.rows.len() - usize::from(header.rows) + usize::from(screen.header.cursor_y);
+            // Screen.manualStyleUpdate retries once after growing the set.
+            // A one-slot hint doubles to two, which still leaves no usable
+            // entry after load-factor rounding and reserving ID zero.
+            let mut end = 0;
+            let cursor_page = capacities
+                .iter()
+                .find(|cap| {
+                    end += usize::from(cap.rows);
+                    end > cursor_row
+                })
+                .ok_or(Error::Invalid("cursor page"))?;
+            if cursor_page.styles == 1 && !screen.header.cursor_pen.is_default() {
+                return Err(Error::Invalid("cursor style capacity"));
+            }
             screen.header.cursor_x = screen.header.cursor_x.min(screen.rows[cursor_row].cols - 1);
             if record::peek(input)? == 8 {
                 let payload = record::expect(input, 8)?;
@@ -163,7 +183,7 @@ impl Decoder {
             }
             if self.remaining != 0 {
                 let screen = &mut self.state.screens[self.current];
-                let rows = page(input, screen, true, self.state.header.cols)?;
+                let (_, rows) = page(input, screen, true)?;
                 let event = Progress::Page {
                     key: screen.header.key,
                     rows: rows.len() as u16,
