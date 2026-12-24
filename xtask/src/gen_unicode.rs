@@ -4,7 +4,7 @@
 //! `src/build/uucode_config.zig` + the uucode property derivations). See
 //! `docs/analysis/unicode.md` for the full derivation spec.
 //!
-//! Data source: UCD 17.0.0 files downloaded into `xtask/data/ucd/` (gitignored;
+//! Data source: UCD 18.0.0 files downloaded into `xtask/data/ucd/` (gitignored;
 //! network at codegen time only — the generated tables.rs is checked in). Files are
 //! parsed with `ucd-parse`, except three things it does not model, which are parsed
 //! by hand: `# @missing: ...; W` directives in DerivedEastAsianWidth.txt, InCB
@@ -19,8 +19,7 @@ use ucd_parse::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-pub const UNICODE_VERSION: &str = "17.0.0";
-const UCD_BASE: &str = "https://www.unicode.org/Public/17.0.0/ucd";
+pub const UNICODE_VERSION: &str = "18.0.0";
 const UCD_FILES: &[&str] = &[
     "extracted/DerivedGeneralCategory.txt",
     "extracted/DerivedEastAsianWidth.txt",
@@ -34,7 +33,7 @@ const NUM_CP: usize = 0x110000;
 const BLOCK_SIZE: usize = 256;
 
 pub fn run() -> Result<()> {
-    let ucd_dir = PathBuf::from("xtask/data/ucd");
+    let ucd_dir = PathBuf::from("xtask/data/ucd").join(UNICODE_VERSION);
     download_ucd(&ucd_dir)?;
 
     let props = compute_properties(&ucd_dir)?;
@@ -92,7 +91,7 @@ fn download_ucd(ucd_dir: &Path) -> Result<()> {
             continue;
         }
         fs::create_dir_all(dest.parent().unwrap())?;
-        let url = format!("{UCD_BASE}/{rel}");
+        let url = format!("https://www.unicode.org/Public/{UNICODE_VERSION}/ucd/{rel}");
         eprintln!("gen-unicode: downloading {url}");
         let status = Command::new("curl")
             .args(["-fsSL", "-o"])
@@ -146,7 +145,7 @@ enum Incb {
     Consonant,
 }
 
-/// The 17-value grapheme class stored in the table. Discriminants must match
+/// The 18-value grapheme class stored in the table. Discriminants must match
 /// `qwertty_term_vt::unicode::GraphemeBreakClass` (which mirrors uucode's
 /// `GraphemeBreakNoControl`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,12 +166,13 @@ enum Gbnc {
     EmojiModifierBase,
     EmojiModifier,
     IndicConjunctBreakExtend,
-    IndicConjunctBreakLinker,
+    IndicConjunctBreakLinkerExtend,
+    IndicConjunctBreakLinkerOther,
     IndicConjunctBreakConsonant,
 }
 
 impl Gbnc {
-    const NAMES: [&'static str; 17] = [
+    const NAMES: [&'static str; 18] = [
         "Other",
         "Prepend",
         "RegionalIndicator",
@@ -188,7 +188,8 @@ impl Gbnc {
         "EmojiModifierBase",
         "EmojiModifier",
         "IndicConjunctBreakExtend",
-        "IndicConjunctBreakLinker",
+        "IndicConjunctBreakLinkerExtend",
+        "IndicConjunctBreakLinkerOther",
         "IndicConjunctBreakConsonant",
     ];
 }
@@ -401,11 +402,8 @@ fn compute_properties(ucd_dir: &Path) -> Result<Vec<Props>> {
     Ok(props)
 }
 
-/// Per-codepoint derivation. This fuses three layers of the Zig pipeline, in order:
-/// uucode's grapheme_break derivation (uucode src/build/tables.zig:1008-1070) plus the
-/// no-control collapse (uucode src/x/config_x/grapheme_break.zig), uucode's wcwidth
-/// extension (uucode src/x/config_x/wcwidth.zig), and ghostty's width/property fusion
-/// (ghostty src/build/uucode_config.zig `computeWidth`, src/unicode/props.zig).
+/// Fuse uucode's grapheme classes and wcwidth (src/components.zig) with
+/// the terminal's width rules (src/build/uucode_config.zig and src/unicode/props.zig).
 fn compute_one(ucd: &Ucd, cp: u32) -> Props {
     let i = cp as usize;
     let gc = ucd.gc[i];
@@ -433,10 +431,11 @@ fn compute_one(ucd: &Ucd, cp: u32) -> Props {
                     Gbnc::IndicConjunctBreakExtend
                 }
             }
-            Incb::Linker => {
-                assert_eq!(gcb, Gcb::Extend);
-                Gbnc::IndicConjunctBreakLinker
-            }
+            Incb::Linker => match gcb {
+                Gcb::Extend => Gbnc::IndicConjunctBreakLinkerExtend,
+                Gcb::Other => Gbnc::IndicConjunctBreakLinkerOther,
+                _ => panic!("unexpected linker class at U+{cp:04X}"),
+            },
             Incb::Consonant => {
                 assert_eq!(gcb, Gcb::Other);
                 Gbnc::IndicConjunctBreakConsonant
@@ -501,7 +500,8 @@ fn compute_one(ucd: &Ucd, cp: u32) -> Props {
 
     Props {
         width: ghostty_width,
-        width_zero_in_grapheme: wcwidth_zero_in_grapheme,
+        // props_uucode.zig lets a skin tone widen its text-default emoji base.
+        width_zero_in_grapheme: wcwidth_zero_in_grapheme && !ucd.emoji_modifier[i],
         grapheme_break: gbnc,
         emoji_vs_base: ucd.emoji_vs_base[i],
     }
