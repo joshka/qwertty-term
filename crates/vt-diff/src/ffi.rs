@@ -48,6 +48,156 @@ pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: c_int = 2;
 /// Scrollback byte budget (`size_t *`).
 pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 
+/// More `GhosttyTerminalData` keys.
+pub const GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS: c_int = 8;
+pub const GHOSTTY_TERMINAL_DATA_SCROLLBAR: c_int = 9;
+pub const GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE: c_int = 10;
+pub const GHOSTTY_TERMINAL_DATA_TITLE: c_int = 12;
+pub const GHOSTTY_TERMINAL_DATA_PWD: c_int = 13;
+pub const GHOSTTY_TERMINAL_DATA_TOTAL_ROWS: c_int = 14;
+pub const GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND: c_int = 18;
+pub const GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND: c_int = 19;
+pub const GHOSTTY_TERMINAL_DATA_COLOR_CURSOR: c_int = 20;
+pub const GHOSTTY_TERMINAL_DATA_COLOR_PALETTE: c_int = 21;
+pub const GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS: c_int = 30;
+pub const GHOSTTY_TERMINAL_DATA_MODE: c_int = 37;
+pub const GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE: c_int = 41;
+
+/// `GhosttyPointTag` (point.h): the whole screen including scrollback.
+pub const GHOSTTY_POINT_TAG_SCREEN: c_int = 2;
+
+/// `GhosttyCellData` (screen.h) keys for `ghostty_cell_get`.
+pub const GHOSTTY_CELL_DATA_CODEPOINT: c_int = 1;
+pub const GHOSTTY_CELL_DATA_CONTENT_TAG: c_int = 2;
+pub const GHOSTTY_CELL_DATA_WIDE: c_int = 3;
+pub const GHOSTTY_CELL_DATA_HAS_HYPERLINK: c_int = 7;
+pub const GHOSTTY_CELL_DATA_PROTECTED: c_int = 8;
+pub const GHOSTTY_CELL_DATA_SEMANTIC_CONTENT: c_int = 9;
+pub const GHOSTTY_CELL_DATA_COLOR_PALETTE: c_int = 10;
+pub const GHOSTTY_CELL_DATA_COLOR_RGB: c_int = 11;
+
+/// `GhosttyRowData` (screen.h) keys for `ghostty_row_get`.
+pub const GHOSTTY_ROW_DATA_WRAP: c_int = 1;
+pub const GHOSTTY_ROW_DATA_WRAP_CONTINUATION: c_int = 2;
+pub const GHOSTTY_ROW_DATA_SEMANTIC_PROMPT: c_int = 6;
+pub const GHOSTTY_ROW_DATA_KITTY_VIRTUAL_PLACEHOLDER: c_int = 7;
+
+/// `GhosttyKittyGraphicsData` (kitty_graphics.h).
+pub const GHOSTTY_KITTY_GRAPHICS_DATA_PLACEMENT_ITERATOR: c_int = 1;
+/// `GhosttyKittyGraphicsPlacementData` (kitty_graphics.h). The keys that follow, up to 12, are
+/// offset x and y, source x, y, width and height, columns, rows and z.
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID: c_int = 1;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID: c_int = 2;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IS_VIRTUAL: c_int = 3;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_X_OFFSET: c_int = 4;
+pub const GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_Z: c_int = 12;
+/// `GhosttyKittyGraphicsImageData` (kitty_graphics.h).
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER: c_int = 2;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH: c_int = 3;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT: c_int = 4;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT: c_int = 5;
+pub const GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS: c_int = 7;
+
+/// `GhosttyString` (types.h). Borrowed from the terminal.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyString {
+    pub ptr: *const u8,
+    pub len: usize,
+}
+
+/// `GhosttyColorRgb` (color.h).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GhosttyColorRgb {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+}
+
+/// `GhosttyStyleColor` (style.h). `value` is the C union: a palette index in the first byte, or
+/// red, green and blue.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GhosttyStyleColor {
+    pub tag: u8,
+    pub value: [u8; 3],
+}
+
+/// `GhosttyStyle` (style.h).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GhosttyStyle {
+    pub fg_color: GhosttyStyleColor,
+    pub bg_color: GhosttyStyleColor,
+    pub underline_color: GhosttyStyleColor,
+    pub flags: u16,
+    pub reserved: u16,
+}
+
+/// `GhosttyTerminalModeConfig` (terminal.h). `mode` has the top bit set for ANSI modes.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyTerminalModeConfig {
+    pub mode: u16,
+    pub value: bool,
+}
+
+/// `GhosttyTerminalScrollbar` (terminal.h).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GhosttyTerminalScrollbar {
+    pub total: u64,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// `GhosttyPointCoordinate` (point.h).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct GhosttyPointCoordinate {
+    pub x: u16,
+    pub y: u32,
+}
+
+/// `GhosttyPoint` (point.h). The C union is 16 bytes and 8-aligned.
+#[repr(C, align(8))]
+#[derive(Clone, Copy)]
+pub struct GhosttyPoint {
+    pub tag: c_int,
+    pub _align: u32,
+    pub coordinate: GhosttyPointCoordinate,
+    pub _padding: u64,
+}
+
+/// `GhosttyGridRef` (grid_ref.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyGridRef {
+    pub node: *mut c_void,
+    pub x: u16,
+    pub y: u16,
+}
+
+/// `GhosttySelection` (selection.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttySelection {
+    pub start: GhosttyGridRef,
+    pub end: GhosttyGridRef,
+    pub rectangle: bool,
+}
+
+/// `GhosttyCell` and `GhosttyRow` (screen.h): opaque values read with `ghostty_cell_get` and
+/// `ghostty_row_get`.
+pub type GhosttyCell = u64;
+pub type GhosttyRow = u64;
+
+/// Handles from kitty_graphics.h.
+pub type GhosttyKittyGraphics = *mut c_void;
+pub type GhosttyKittyGraphicsImage = *const c_void;
+pub type GhosttyKittyGraphicsPlacementIterator = *mut c_void;
+
 /// `GhosttyFormatterOption` (formatter.h) — keys for `ghostty_formatter_set`.
 pub const GHOSTTY_FORMATTER_OPT_EMIT: c_int = 1;
 pub const GHOSTTY_FORMATTER_OPT_TRIM: c_int = 3;
@@ -150,4 +300,85 @@ unsafe extern "C" {
 
     /// Free a formatter. NULL is a no-op.
     pub fn ghostty_formatter_free(formatter: GhosttyFormatter);
+
+    /// Look up a cell. The result is valid until the terminal changes.
+    pub fn ghostty_terminal_grid_ref(
+        terminal: GhosttyTerminal,
+        point: GhosttyPoint,
+        out: *mut GhosttyGridRef,
+    ) -> c_int;
+    pub fn ghostty_terminal_point_from_grid_ref(
+        terminal: GhosttyTerminal,
+        grid_ref: *const GhosttyGridRef,
+        tag: c_int,
+        out: *mut GhosttyPointCoordinate,
+    ) -> c_int;
+    pub fn ghostty_grid_ref_cell(grid_ref: *const GhosttyGridRef, out: *mut GhosttyCell) -> c_int;
+    pub fn ghostty_grid_ref_row(grid_ref: *const GhosttyGridRef, out: *mut GhosttyRow) -> c_int;
+    pub fn ghostty_grid_ref_style(grid_ref: *const GhosttyGridRef, out: *mut GhosttyStyle)
+    -> c_int;
+    pub fn ghostty_grid_ref_graphemes(
+        grid_ref: *const GhosttyGridRef,
+        buf: *mut u32,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> c_int;
+    pub fn ghostty_grid_ref_hyperlink_uri(
+        grid_ref: *const GhosttyGridRef,
+        buf: *mut u8,
+        buf_len: usize,
+        out_written: *mut usize,
+    ) -> c_int;
+    pub fn ghostty_cell_get(cell: GhosttyCell, data: c_int, out: *mut c_void) -> c_int;
+    pub fn ghostty_row_get(row: GhosttyRow, data: c_int, out: *mut c_void) -> c_int;
+
+    pub fn ghostty_kitty_graphics_get(
+        graphics: GhosttyKittyGraphics,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_image(
+        graphics: GhosttyKittyGraphics,
+        image_id: u32,
+    ) -> GhosttyKittyGraphicsImage;
+    pub fn ghostty_kitty_graphics_image_get(
+        image: GhosttyKittyGraphicsImage,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_placement_iterator_new(
+        allocator: *const GhosttyAllocator,
+        out: *mut GhosttyKittyGraphicsPlacementIterator,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_placement_iterator_free(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+    );
+    pub fn ghostty_kitty_graphics_placement_next(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+    ) -> bool;
+    pub fn ghostty_kitty_graphics_placement_get(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+        data: c_int,
+        out: *mut c_void,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_placement_rect(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+        image: GhosttyKittyGraphicsImage,
+        terminal: GhosttyTerminal,
+        out: *mut GhosttySelection,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_placement_pixel_size(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+        image: GhosttyKittyGraphicsImage,
+        terminal: GhosttyTerminal,
+        out_width: *mut u32,
+        out_height: *mut u32,
+    ) -> c_int;
+    pub fn ghostty_kitty_graphics_placement_grid_size(
+        iterator: GhosttyKittyGraphicsPlacementIterator,
+        image: GhosttyKittyGraphicsImage,
+        terminal: GhosttyTerminal,
+        out_cols: *mut u32,
+        out_rows: *mut u32,
+    ) -> c_int;
 }

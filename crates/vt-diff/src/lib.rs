@@ -9,7 +9,19 @@
 //! Zig-built static library; see the crate README.
 
 mod esc;
-pub use esc::decode_escaped_stream;
+pub use esc::{decode_escaped_stream, encode_escaped_stream};
+
+mod case;
+#[cfg(feature = "reference")]
+pub use case::compare;
+pub use case::{Case, Difference, Engine, Step, run_rust, shrink};
+
+mod state;
+pub use state::{Aspect, State};
+
+pub mod generate;
+pub mod ratchet;
+pub mod suites;
 
 mod oracle;
 pub use oracle::{CursorPos, Oracle, ScreenDump, TermState, normalize_screen_text};

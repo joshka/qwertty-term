@@ -1,0 +1,561 @@
+//! Generated cases. Every case comes from its index alone, so a failure can be run again.
+//!
+//! Changing what a generator emits changes every count in its baseline, so add new vocabulary to
+//! [`wide_case`] and refresh that baseline rather than editing [`base_case`].
+
+use crate::case::{Case, Step};
+
+/// A small xorshift64* generator, so that cases need no dependency.
+struct Rng(u64);
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(seed | 1)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    /// Uniform in `0..n`.
+    fn below(&mut self, n: u32) -> u32 {
+        (self.next_u64() % n as u64) as u32
+    }
+    /// Small param `1..=max`.
+    fn param(&mut self, max: u32) -> u32 {
+        1 + self.below(max)
+    }
+}
+
+/// Append one random well-defined operation to `out`, given the grid size (used
+/// to bias coordinates toward — and just past — the edges).
+fn base_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
+    // Weighted by the roll below; printing dominates so the grid fills.
+    match rng.below(168) {
+        // --- printing (0..40): mostly ASCII, some wide/combining UTF-8 ---
+        0..=33 => {
+            let c = 0x21 + rng.below(0x5e) as u8; // printable ASCII
+            out.push(c);
+        }
+        34..=37 => {
+            // A 2-byte UTF-8 letter (é) and a wide CJK char, to exercise width.
+            out.extend_from_slice(if rng.below(2) == 0 {
+                "é".as_bytes()
+            } else {
+                "世".as_bytes()
+            });
+        }
+        38..=39 => out.push(b' '),
+        // --- C0 movement ---
+        40..=43 => out.push(b'\r'),
+        44..=47 => out.push(b'\n'),
+        48..=49 => out.push(0x08), // BS
+        50..=51 => out.push(0x09), // HT
+        // --- cursor positioning (bias just past the edges to test clamping) ---
+        52..=57 => {
+            let r = rng.param(rows as u32 + 2);
+            let c = rng.param(cols as u32 + 2);
+            out.extend_from_slice(format!("\x1b[{r};{c}H").as_bytes());
+        }
+        58..=61 => {
+            let n = rng.param(8);
+            let dir = b"ABCD"[rng.below(4) as usize];
+            out.extend_from_slice(format!("\x1b[{n}").as_bytes());
+            out.push(dir);
+        }
+        62..=63 => {
+            out.extend_from_slice(format!("\x1b[{}G", rng.param(cols as u32 + 2)).as_bytes())
+        }
+        64..=65 => {
+            out.extend_from_slice(format!("\x1b[{}d", rng.param(rows as u32 + 2)).as_bytes())
+        }
+        // --- erase ---
+        66..=68 => out.extend_from_slice(format!("\x1b[{}J", rng.below(3)).as_bytes()),
+        69..=71 => out.extend_from_slice(format!("\x1b[{}K", rng.below(3)).as_bytes()),
+        72..=73 => out.extend_from_slice(format!("\x1b[{}X", rng.param(cols as u32)).as_bytes()),
+        // --- insert/delete ---
+        74 => out.extend_from_slice(format!("\x1b[{}L", rng.param(4)).as_bytes()),
+        75 => out.extend_from_slice(format!("\x1b[{}M", rng.param(4)).as_bytes()),
+        76 => out.extend_from_slice(format!("\x1b[{}@", rng.param(4)).as_bytes()),
+        77 => out.extend_from_slice(format!("\x1b[{}P", rng.param(4)).as_bytes()),
+        // --- scroll region + origin/autowrap/insert modes ---
+        78..=80 => {
+            let t = rng.param(rows as u32);
+            let b = rng.param(rows as u32);
+            out.extend_from_slice(format!("\x1b[{t};{b}r").as_bytes());
+        }
+        81 => out.extend_from_slice(b"\x1b[?7h"), // autowrap on
+        82 => out.extend_from_slice(b"\x1b[?7l"), // autowrap off
+        83 => out.extend_from_slice(b"\x1b[?6h"), // origin on
+        84 => out.extend_from_slice(b"\x1b[?6l"), // origin off
+        85 => out.extend_from_slice(b"\x1b[4h"),  // insert mode on
+        86 => out.extend_from_slice(b"\x1b[4l"),  // insert mode off
+        // --- ESC single-byte movers + tab control ---
+        87..=88 => out.extend_from_slice(b"\x1bM"), // RI
+        89..=90 => out.extend_from_slice(b"\x1bD"), // IND
+        91 => out.extend_from_slice(b"\x1bE"),      // NEL
+        92 => out.extend_from_slice(b"\x1bH"),      // HTS
+        93 => out.extend_from_slice(format!("\x1b[{}g", 3 * rng.below(2)).as_bytes()), // TBC 0/3
+        // --- REP (repeat previous printable) ---
+        94..=95 => out.extend_from_slice(format!("\x1b[{}b", rng.param(6)).as_bytes()),
+        // --- alt screen enter/leave (well-defined) ---
+        96 => out.extend_from_slice(b"\x1b[?1049h"),
+        97 => out.extend_from_slice(b"\x1b[?1049l"),
+        // --- DECSC / DECRC: save + restore cursor (ESC 7 / ESC 8) ---
+        98..=99 => out.extend_from_slice(b"\x1b7"),
+        100..=101 => out.extend_from_slice(b"\x1b8"),
+        // --- SU / SD: scroll the region up / down ---
+        102..=103 => out.extend_from_slice(format!("\x1b[{}S", rng.param(4)).as_bytes()),
+        104..=105 => out.extend_from_slice(format!("\x1b[{}T", rng.param(4)).as_bytes()),
+        // --- DECSLRM left/right margins (+ DECLRMM mode 69 enable/disable) ---
+        106 => out.extend_from_slice(b"\x1b[?69h"),
+        107 => out.extend_from_slice(b"\x1b[?69l"),
+        108..=109 => {
+            let l = rng.param(cols as u32);
+            let r = rng.param(cols as u32);
+            out.extend_from_slice(format!("\x1b[{l};{r}s").as_bytes());
+        }
+        // --- DECALN: fill the screen with 'E' (ESC # 8) ---
+        110 => out.extend_from_slice(b"\x1b#8"),
+        // --- reverse-wraparound mode 45 ---
+        111 => out.extend_from_slice(b"\x1b[?45h"),
+        112 => out.extend_from_slice(b"\x1b[?45l"),
+        // --- resets: DECSTR (soft, CSI ! p) / RIS (hard, ESC c) ---
+        113 => out.extend_from_slice(b"\x1b[!p"),
+        114 => out.extend_from_slice(b"\x1bc"),
+        // --- charset designation + shift: DEC special graphics (line drawing) ---
+        120 => out.extend_from_slice(b"\x1b(0"), // G0 = DEC special graphics
+        121 => out.extend_from_slice(b"\x1b(B"), // G0 = ASCII
+        122 => out.extend_from_slice(b"\x1b)0"), // G1 = DEC special graphics
+        123 => out.push(0x0e),                   // SO: invoke G1 into GL
+        124 => out.push(0x0f),                   // SI: invoke G0 into GL
+        // --- DECSCA protected attribute (gates selective erase) ---
+        125 => out.extend_from_slice(b"\x1b[1\"q"), // protect on
+        126 => out.extend_from_slice(b"\x1b[0\"q"), // protect off
+        // --- DECSED / DECSEL: selective erase display / line (respect protect) ---
+        127..=128 => out.extend_from_slice(format!("\x1b[?{}J", rng.below(3)).as_bytes()),
+        129..=130 => out.extend_from_slice(format!("\x1b[?{}K", rng.below(3)).as_bytes()),
+        // --- rectangular area ops: DECERA (erase) / DECFRA (fill) ---
+        131..=132 => {
+            let t = rng.param(rows as u32);
+            let l = rng.param(cols as u32);
+            let b = rng.param(rows as u32);
+            let r = rng.param(cols as u32);
+            out.extend_from_slice(format!("\x1b[{t};{l};{b};{r}$z").as_bytes()); // DECERA
+        }
+        133..=134 => {
+            let ch = 0x41 + rng.below(26); // fill glyph 'A'..'Z'
+            let t = rng.param(rows as u32);
+            let l = rng.param(cols as u32);
+            let b = rng.param(rows as u32);
+            let r = rng.param(cols as u32);
+            out.extend_from_slice(format!("\x1b[{ch};{t};{l};{b};{r}$x").as_bytes()); // DECFRA
+        }
+        // --- DECIC / DECDC: insert / delete column at the cursor ---
+        135 => out.extend_from_slice(format!("\x1b[{}'}}", rng.param(3)).as_bytes()),
+        136 => out.extend_from_slice(format!("\x1b[{}'~", rng.param(3)).as_bytes()),
+        // --- mouse tracking modes (mouse_tracking state; reports not compared) ---
+        137 => out.extend_from_slice(b"\x1b[?9h"), // X10
+        138 => out.extend_from_slice(b"\x1b[?1000h"), // normal
+        139 => out.extend_from_slice(b"\x1b[?1002h"), // button-event
+        140 => out.extend_from_slice(b"\x1b[?1003h"), // any-event
+        141 => out.extend_from_slice(b"\x1b[?1000l"), // disable (normal)
+        142 => out.extend_from_slice(b"\x1b[?1003l"), // disable (any-event)
+        // --- richer SGR to exercise the styled diff: italic/dim/strike/
+        //     overline, 256-color and truecolor fg/bg ---
+        115..=119 => {
+            let choices: [&[u8]; 8] = [
+                b"\x1b[3m",
+                b"\x1b[2m",
+                b"\x1b[9m",
+                b"\x1b[53m",
+                b"\x1b[38;5;200m",
+                b"\x1b[48;5;24m",
+                b"\x1b[38;2;10;20;30m",
+                b"\x1b[48;2;90;10;70m",
+            ];
+            out.extend_from_slice(choices[rng.below(8) as usize]);
+        }
+        // --- SGR (parser exercise; base attributes) ---
+        _ => {
+            let n = [0u32, 1, 4, 7, 30, 31, 37, 40, 44, 47][rng.below(10) as usize];
+            out.extend_from_slice(format!("\x1b[{n}m").as_bytes());
+        }
+    }
+}
+
+fn seed(index: u32) -> u64 {
+    0x9E37_79B9_7F4A_7C15u64
+        .wrapping_mul(u64::from(index) + 1)
+        .wrapping_add(0xD1B5)
+}
+
+/// Case `index` of the original sweep: one short stream on a small grid without scrollback.
+pub fn base_case(index: u32) -> Case {
+    const GRIDS: [(u16, u16); 5] = [(8, 4), (10, 6), (20, 5), (16, 8), (5, 3)];
+    let (cols, rows) = GRIDS[index as usize % GRIDS.len()];
+    let mut rng = Rng::new(seed(index));
+    let op_count = 8 + rng.below(48);
+    let steps = (0..op_count)
+        .map(|_| {
+            let mut bytes = Vec::new();
+            base_op(&mut rng, &mut bytes, cols, rows);
+            Step::Feed(bytes)
+        })
+        .collect();
+    Case {
+        cols,
+        rows,
+        scrollback: 0,
+        steps,
+    }
+}
+
+/// Case `index` of the wide sweep: the original vocabulary plus queries, OSC, graphemes, images,
+/// modes, scrollback, and resizes between writes.
+pub fn wide_case(index: u32) -> Case {
+    const GRIDS: [(u16, u16); 6] = [(8, 4), (10, 6), (20, 5), (40, 12), (5, 3), (80, 24)];
+    let mut rng = Rng::new(seed(index) ^ 0x51DE_CA5E);
+    let (mut cols, mut rows) = GRIDS[index as usize % GRIDS.len()];
+    let scrollback = [0, 10_000, 10_000_000][rng.below(3) as usize];
+    let mut case = Case {
+        cols,
+        rows,
+        scrollback,
+        steps: Vec::new(),
+    };
+    for _ in 0..8 + rng.below(80) {
+        let mut bytes = Vec::new();
+        match rng.below(100) {
+            0..=59 => base_op(&mut rng, &mut bytes, cols, rows),
+            60..=95 => wide_op(&mut rng, &mut bytes, cols, rows),
+            _ => {
+                cols = 1 + rng.below(2 * u32::from(case.cols)) as u16;
+                rows = 1 + rng.below(2 * u32::from(case.rows)) as u16;
+                case.steps.push(Step::Resize(cols, rows));
+                continue;
+            }
+        }
+        case.steps.push(Step::Feed(bytes));
+    }
+    case
+}
+
+fn pick<T: Copy>(rng: &mut Rng, items: &[T]) -> T {
+    items[rng.below(items.len() as u32) as usize]
+}
+
+/// Append one operation that the original vocabulary does not have.
+fn wide_op(rng: &mut Rng, out: &mut Vec<u8>, cols: u16, rows: u16) {
+    const MODES: [u32; 32] = [
+        1, 3, 4, 5, 6, 7, 8, 9, 12, 25, 40, 45, 47, 66, 67, 69, 1000, 1002, 1003, 1004, 1005, 1006,
+        1007, 1015, 1016, 1045, 1047, 1048, 2004, 2027, 2048, 9001,
+    ];
+    let text = match rng.below(40) {
+        // A run of text long enough to wrap, and lines that push rows into scrollback.
+        0..=3 => {
+            let n = rng.param(2 * u32::from(cols)) as usize;
+            "the quick brown fox jumps over the lazy dog "
+                .chars()
+                .cycle()
+                .skip(rng.below(40) as usize)
+                .take(n)
+                .collect()
+        }
+        4..=5 => "line\r\n".repeat(rng.param(u32::from(rows)) as usize),
+        // Grapheme clusters: combining marks, joined emoji, flags, variation selectors, Indic.
+        6..=9 => pick(
+            rng,
+            &[
+                "e\u{301}",
+                "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+                "\u{1F1FA}\u{1F1F8}",
+                "\u{2764}\u{FE0F}",
+                "\u{2764}\u{FE0E}",
+                "\u{1F44D}\u{1F3FD}",
+                "\u{0915}\u{094D}\u{0937}",
+                "\u{200B}",
+                "\u{AD}",
+                "\u{1100}\u{1161}\u{11A8}",
+                "\u{E0B0}",
+                "\u{FF21}",
+            ],
+        )
+        .to_string(),
+        10 => "\x1b[?2027h".to_string(),
+        // Modes: set, reset, save, restore, query.
+        11..=14 => {
+            let end = pick(rng, &["h", "l", "h", "l", "s", "r", "$p"]);
+            format!("\x1b[?{}{end}", pick(rng, &MODES))
+        }
+        15 => {
+            let mode = pick(rng, &[2, 4, 12, 20]);
+            format!("\x1b[{mode}{}", pick(rng, &["h", "l", "$p"]))
+        }
+        // Queries.
+        16..=18 => pick(
+            rng,
+            &[
+                "\x1b[c",
+                "\x1b[>c",
+                "\x1b[=c",
+                "\x1b[5n",
+                "\x1b[6n",
+                "\x1b[?6n",
+                "\x1b[?996n",
+                "\x1b[?u",
+                "\x1b[?4m",
+                "\x1b[>q",
+                "\x1bP$qm\x1b\\",
+                "\x1bP$qr\x1b\\",
+                "\x1bP$qs\x1b\\",
+                "\x1bP$q q\x1b\\",
+                "\x1bP$q>4m\x1b\\",
+                "\x1bP+q544e;616d\x1b\\",
+                "\x1b]10;?\x1b\\",
+                "\x1b]11;?\x07",
+                "\x1b]4;1;?\x07",
+                "\x1b[14t",
+                "\x1b[18t",
+                "\x1b[21t",
+                "\x1b[1;1;1;1;2;2*y",
+            ],
+        )
+        .to_string(),
+        // Colors.
+        19..=20 => pick(
+            rng,
+            &[
+                "\x1b]4;1;#123456\x07",
+                "\x1b]104;1\x07",
+                "\x1b]104\x07",
+                "\x1b]10;rgb:12/34/56\x07",
+                "\x1b]11;red\x1b\\",
+                "\x1b]12;#abc\x07",
+                "\x1b]110\x07",
+                "\x1b]111\x07",
+                "\x1b]112\x07",
+                "\x1b]21;foreground=#fff;cursor=?\x1b\\",
+            ],
+        )
+        .to_string(),
+        // Hyperlinks.
+        21..=22 => pick(
+            rng,
+            &[
+                "\x1b]8;;http://a\x1b\\",
+                "\x1b]8;id=x;http://b\x1b\\",
+                "\x1b]8;id=x;http://a\x07",
+                "\x1b]8;;\x1b\\",
+                "\x1b]8;;\x1b\\",
+            ],
+        )
+        .to_string(),
+        // Shell integration.
+        23..=24 => pick(
+            rng,
+            &[
+                "\x1b]133;A\x07",
+                "\x1b]133;A;k=s\x07",
+                "\x1b]133;B\x07",
+                "\x1b]133;C\x07",
+                "\x1b]133;D;0\x07",
+                "\x1b]133;P;k=c\x07",
+            ],
+        )
+        .to_string(),
+        // Title, directory, pointer shape.
+        25 => pick(
+            rng,
+            &[
+                "\x1b]0;title\x07",
+                "\x1b]2;\x07",
+                "\x1b]7;file:///tmp\x07",
+                "\x1b]22;pointer\x07",
+                "\x1b[22;0t",
+                "\x1b[23;0t",
+            ],
+        )
+        .to_string(),
+        // Keyboard protocols and cursor shape.
+        26..=27 => {
+            let n = rng.below(33);
+            match rng.below(5) {
+                0 => format!("\x1b[>{n}u"),
+                1 => format!("\x1b[<{}u", rng.below(3)),
+                2 => format!("\x1b[={n};{}u", rng.param(3)),
+                3 => format!("\x1b[>4;{}m", rng.below(3)),
+                _ => format!("\x1b[{} q", rng.below(7)),
+            }
+        }
+        // SGR that the original vocabulary does not have.
+        28..=32 => pick(
+            rng,
+            &[
+                "\x1b[4:3m",
+                "\x1b[4:5m",
+                "\x1b[21m",
+                "\x1b[24m",
+                "\x1b[22m",
+                "\x1b[27m",
+                "\x1b[39m",
+                "\x1b[49m",
+                "\x1b[58;2;1;2;3m",
+                "\x1b[58:5:9m",
+                "\x1b[59m",
+                "\x1b[5;8m",
+                "\x1b[38:2::1:2:3;1m",
+                "\x1b[91;102m",
+                "\x1b[;m",
+                "\x1b[38;5m",
+            ],
+        )
+        .to_string(),
+        // Kitty graphics, with and without a placement.
+        33..=35 => {
+            let id = rng.param(3);
+            let z = pick(rng, &[-1, 0, 5]);
+            match rng.below(8) {
+                0..=1 => format!("\x1b_Ga=T,f=24,s=1,v=1,i={id},z={z};AAAA\x1b\\"),
+                2 => format!("\x1b_Ga=t,f=32,s=1,v=1,i={id};AAAAAA==\x1b\\"),
+                3 => format!("\x1b_Ga=p,i={id},p={},c=2,r=2\x1b\\", rng.below(3)),
+                4 => format!("\x1b_Ga=p,i={id},U=1,c=2,r=1\x1b\\"),
+                5 => format!("\x1b_Ga=d,d={}\x1b\\", pick(rng, &["a", "A", "c", "C"])),
+                6 => format!("\x1b_Ga=d,d=i,i={id}\x1b\\"),
+                _ => "\u{10EEEE}\u{0305}\u{0305}".to_string(),
+            }
+        }
+        // Erase scrollback, and scroll the cursor's line up to the top.
+        36 => pick(rng, &["\x1b[3J", "\x1b[22J", "\x1b[2J"]).to_string(),
+        37 => pick(rng, &["\x1b[?5W", "\x1b[W", "\x1b[2I", "\x1b[Z"]).to_string(),
+        // Malformed and interrupted sequences.
+        38 => pick(
+            rng,
+            &[
+                "\x1b[1;2\x18",
+                "\x1b[1\x1b[2C",
+                "\x1b]2;x\x1b[C",
+                "\x1b[?1;2$",
+                "\x1b[99999999C",
+                "\x1b[1:2H",
+                "\x1b[<1;2",
+                "\x1bPabc\x1b\\",
+                "\x1b(A",
+                "\x1b*0",
+                "\x1bN",
+            ],
+        )
+        .to_string(),
+        _ => {
+            out.extend_from_slice(pick(
+                rng,
+                &[
+                    b"\xe4\xb8".as_slice(),
+                    b"\xff",
+                    b"\xc3",
+                    b"\x9b2C",
+                    b"\x00",
+                    b"\x7f",
+                    b"\x84",
+                ],
+            ));
+            return;
+        }
+    };
+    out.extend_from_slice(text.as_bytes());
+}
+
+/// `case` with every write broken at random points, which must not change the result.
+pub fn split_writes(case: &Case, index: u32) -> Case {
+    let mut rng = Rng::new(seed(index) ^ 0xB17E);
+    let mut steps = Vec::new();
+    for step in &case.steps {
+        match step {
+            Step::Feed(bytes) => {
+                let mut rest = bytes.as_slice();
+                while !rest.is_empty() {
+                    let (now, later) = rest.split_at(rng.param(rest.len() as u32) as usize);
+                    steps.push(Step::Feed(now.to_vec()));
+                    rest = later;
+                }
+            }
+            resize => steps.push(resize.clone()),
+        }
+    }
+    Case {
+        steps,
+        ..case.clone()
+    }
+}
+
+/// `case` with neighboring writes joined, so that the parser sees long runs at once.
+pub fn join_writes(case: &Case) -> Case {
+    let mut steps: Vec<Step> = Vec::new();
+    for step in &case.steps {
+        match (steps.last_mut(), step) {
+            (Some(Step::Feed(last)), Step::Feed(bytes)) => last.extend_from_slice(bytes),
+            _ => steps.push(step.clone()),
+        }
+    }
+    Case {
+        steps,
+        ..case.clone()
+    }
+}
+
+/// What a shrunk case does, with numbers removed, so that cases with one cause group together.
+pub fn signature(case: &Case) -> String {
+    let mut names: Vec<String> = case
+        .steps
+        .iter()
+        .map(|step| match step {
+            Step::Resize(..) => "resize".to_string(),
+            Step::Feed(bytes) => {
+                let text = crate::encode_escaped_stream(bytes);
+                if !text.starts_with('\\') {
+                    return if text.is_ascii() { "text" } else { "wide text" }.to_string();
+                }
+                let mut name = String::new();
+                for ch in text.chars().take(24) {
+                    let ch = if ch.is_ascii_digit() { '#' } else { ch };
+                    if !(ch == '#' && name.ends_with('#')) {
+                        name.push(ch);
+                    }
+                }
+                name
+            }
+        })
+        .collect();
+    names.dedup();
+    names.join("  ")
+}
+
+/// `case` with one step per escape sequence or run of text, so that it can be shrunk.
+pub fn split_sequences(case: &Case) -> Case {
+    let mut steps = Vec::new();
+    for step in &case.steps {
+        let Step::Feed(bytes) = step else {
+            steps.push(step.clone());
+            continue;
+        };
+        let mut start = 0;
+        for i in 1..bytes.len() {
+            let after_final = bytes[start] == 0x1b
+                && i - start >= 2
+                && bytes[start + 1] == b'['
+                && (i - start > 2 && (0x40..0x7f).contains(&bytes[i - 1]));
+            let string_end = bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\');
+            if after_final || (bytes[i] == 0x1b && !string_end) {
+                steps.push(Step::Feed(bytes[start..i].to_vec()));
+                start = i;
+            }
+        }
+        steps.push(Step::Feed(bytes[start..].to_vec()));
+    }
+    Case {
+        steps,
+        ..case.clone()
+    }
+}

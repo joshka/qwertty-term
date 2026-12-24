@@ -14,6 +14,8 @@ pub mod csi;
 pub mod dcs;
 pub mod formatter;
 pub mod highlight;
+#[doc(hidden)]
+pub mod inspect;
 pub mod kitty;
 pub mod modes;
 pub mod osc;

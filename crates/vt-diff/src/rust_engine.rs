@@ -6,10 +6,17 @@
 //! (screen text + cursor) the same way [`crate::ReferenceTerminal`] does for
 //! the Zig library, so the two can be diffed byte-for-byte.
 
+use std::collections::BTreeSet;
+
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
 
+use crate::case::{Case, Engine, Step};
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
+use crate::state::{
+    Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
+    image_ids, images_text, modes_text, reply_text, style_text, write_row,
+};
 
 /// The Rust `qwertty-term-vt` terminal, used as the in-tree oracle in differential
 /// tests (the counterpart to [`crate::ReferenceTerminal`]).
@@ -129,4 +136,254 @@ impl Oracle for RustTerminal {
             scrollback_rows: pages.total_rows().saturating_sub(pages.rows() as usize),
         }
     }
+}
+
+impl Engine for RustTerminal {
+    fn run(case: &Case) -> State {
+        let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
+        terminal.set_pixels();
+        for step in &case.steps {
+            match step {
+                Step::Feed(bytes) => terminal.feed(bytes),
+                Step::Resize(cols, rows) => {
+                    terminal.resize(*cols, *rows);
+                    terminal.set_pixels();
+                }
+            }
+        }
+        terminal.state()
+    }
+}
+
+impl RustTerminal {
+    /// Set the pixel size that [`CELL_SIZE`] gives the current grid.
+    fn set_pixels(&mut self) {
+        let terminal = &mut self.stream.handler.terminal;
+        terminal.width_px = u32::from(terminal.cols) * CELL_SIZE.0;
+        terminal.height_px = u32::from(terminal.rows) * CELL_SIZE.1;
+    }
+
+    /// Capture every aspect of the terminal's state.
+    pub fn state(&mut self) -> State {
+        use qwertty_term_vt::formatter::{Options, TerminalExtra};
+        use qwertty_term_vt::inspect::screen_rows;
+        use qwertty_term_vt::modes::mode_from_int;
+        use qwertty_term_vt::terminal::ScreenKey;
+
+        let mut state = State::default();
+        let scrollbar = self.stream.handler.terminal.screen_mut().pages.scrollbar();
+        let t = self.terminal();
+        let screen = t.screen();
+
+        let mut cells = String::new();
+        let mut rows = String::new();
+        for (y, row) in screen_rows(&screen.pages).iter().enumerate() {
+            let start = cells.len();
+            for (x, cell) in row.cells.iter().enumerate() {
+                cell_text(cell).write(x, &mut cells);
+            }
+            if cells.len() > start {
+                cells.insert_str(start, &format!("{y}"));
+                cells.push('\n');
+            }
+            write_row(
+                y,
+                row.wrap,
+                row.wrap_continuation,
+                row.semantic_prompt as u32,
+                row.kitty_virtual_placeholder,
+                &mut rows,
+            );
+        }
+        state.set(Aspect::Cells, cells);
+        state.set(Aspect::Rows, rows);
+        let cursor = &screen.cursor;
+        state.set(
+            Aspect::Cursor,
+            format!(
+                "row {} col {} wrap {}",
+                cursor.y, cursor.x, cursor.pending_wrap
+            ),
+        );
+        state.set(Aspect::Pen, rust_style(&cursor.style));
+        let alternate = t.screens.active_key() == ScreenKey::Alternate;
+        state.set(
+            Aspect::Screen,
+            if alternate { "alternate" } else { "primary" },
+        );
+        let total = screen.pages.total_rows();
+        state.set(
+            Aspect::Scrollback,
+            format!(
+                "total {total} scrollback {} scrollbar {}+{}/{}",
+                total.saturating_sub(screen.pages.rows() as usize),
+                scrollbar.offset,
+                scrollbar.len,
+                scrollbar.total
+            ),
+        );
+        state.set(
+            Aspect::Modes,
+            modes_text(|value, ansi| mode_from_int(value, ansi).map(|mode| t.modes.get(mode))),
+        );
+        state.set(
+            Aspect::Input,
+            format!(
+                "kitty {} mouse {} shape {}",
+                screen.kitty_keyboard.current().int(),
+                self.term_state().mouse_tracking,
+                t.mouse_shape as u32
+            ),
+        );
+        let rgb = |c: qwertty_term_vt::color::Rgb| (c.r, c.g, c.b);
+        state.set(
+            Aspect::Colors,
+            colors_text(
+                [
+                    t.colors.foreground.get().map(rgb),
+                    t.colors.background.get().map(rgb),
+                    t.colors.cursor.get().map(rgb),
+                ],
+                t.colors.palette.current.iter().map(|c| rgb(*c)),
+            ),
+        );
+        state.set(
+            Aspect::Metadata,
+            format!(
+                "title {:?}\npwd {:?}",
+                String::from_utf8_lossy(t.get_title().unwrap_or_default()),
+                String::from_utf8_lossy(t.get_pwd().unwrap_or_default())
+            ),
+        );
+        state.set(Aspect::Reply, reply_text(self.output()));
+        state.set(Aspect::Images, self.images_text());
+        state.set(Aspect::Plain, self.formatter_raw_text());
+        state.set(
+            Aspect::Vt,
+            crate::encode_escaped_stream(self.formatter_vt_text().as_bytes()).replace("\\n", "\n"),
+        );
+        state.set(
+            Aspect::Html,
+            t.format(&Options::html(), &TerminalExtra::none()),
+        );
+        state
+    }
+
+    fn images_text(&self) -> String {
+        use qwertty_term_vt::kitty::storage::Location;
+        use qwertty_term_vt::kitty::{TerminalGeometry, command};
+        use qwertty_term_vt::point::Tag;
+
+        let t = self.terminal();
+        let pages = &t.screen().pages;
+        let storage = &t.screen().kitty_images;
+        let geometry = TerminalGeometry::new(t.cols, t.rows, t.width_px, t.height_px);
+        let images = image_ids()
+            .chain(storage.placements.keys().map(|key| key.image_id))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter_map(|id| storage.image_by_id(id))
+            .map(|image| ImageText {
+                id: image.id,
+                number: image.number,
+                size: (image.width, image.height),
+                format: match image.format {
+                    command::Format::Rgb => 0,
+                    command::Format::Rgba => 1,
+                    command::Format::Png => 2,
+                    command::Format::GrayAlpha => 3,
+                    command::Format::Gray => 4,
+                },
+                data: image.data.clone(),
+            })
+            .collect();
+        let placements = storage
+            .placements
+            .iter()
+            .map(|(key, p)| {
+                let image = storage.image_by_id(key.image_id);
+                let position = match p.location {
+                    // SAFETY: the storage keeps the pin tracked in `pages` while the placement
+                    // exists.
+                    Location::Pin(pin) => pages
+                        .point_from_pin(Tag::Screen, unsafe { *pin })
+                        .map(|pt| (i64::from(pt.coord().x), i64::from(pt.coord().y))),
+                    Location::Virtual => None,
+                };
+                PlacementText {
+                    image: key.image_id,
+                    placement: key.placement_id.id,
+                    is_virtual: matches!(p.location, Location::Virtual),
+                    offset: (p.x_offset, p.y_offset),
+                    source: [p.source_x, p.source_y, p.source_width, p.source_height],
+                    grid: (p.columns, p.rows),
+                    z: p.z,
+                    position,
+                    pixels: image.map(|image| p.pixel_size(image, &geometry)),
+                    cells: image.map(|image| p.grid_size(image, &geometry)),
+                }
+            })
+            .collect();
+        images_text(images, placements)
+    }
+}
+
+fn cell_text(inspect: &qwertty_term_vt::inspect::InspectCell) -> CellText {
+    use qwertty_term_vt::page::ContentTag;
+    use qwertty_term_vt::page::hyperlink::LinkKey;
+    let cell = inspect.cell;
+    let value = match cell.content_tag() {
+        ContentTag::Codepoint | ContentTag::CodepointGrapheme => {
+            let mut value = vec![cell.codepoint()];
+            value.extend(&inspect.extra_codepoints);
+            value
+        }
+        ContentTag::BgColorPalette => vec![u32::from(cell.color_palette())],
+        ContentTag::BgColorRgb => {
+            let (r, g, b) = cell.color_rgb();
+            vec![u32::from(r), u32::from(g), u32::from(b)]
+        }
+    };
+    CellText {
+        content: cell.content_tag() as u32,
+        value,
+        wide: cell.wide() as u32,
+        protected: cell.protected(),
+        semantic: cell.semantic_content() as u32,
+        style: rust_style(&inspect.style),
+        link: inspect.link.as_ref().map(|link| match link {
+            LinkKey::Implicit(_, uri) | LinkKey::Explicit(_, uri) => uri.clone(),
+        }),
+    }
+}
+
+fn rust_style(style: &qwertty_term_vt::page::style::Style) -> String {
+    use qwertty_term_vt::page::style::Color;
+    let color = |c: Color| match c {
+        Color::None => StyleColor::None,
+        Color::Palette(i) => StyleColor::Palette(i),
+        Color::Rgb(c) => StyleColor::Rgb(c.r, c.g, c.b),
+    };
+    let f = style.flags;
+    let flags = [
+        f.bold,
+        f.italic,
+        f.faint,
+        f.blink,
+        f.inverse,
+        f.invisible,
+        f.strikethrough,
+        f.overline,
+    ]
+    .iter()
+    .enumerate()
+    .fold((f.underline as u16) << 8, |flags, (i, on)| {
+        flags | (u16::from(*on) << i)
+    });
+    style_text(
+        color(style.fg_color),
+        color(style.bg_color),
+        color(style.underline_color),
+        flags,
+    )
 }

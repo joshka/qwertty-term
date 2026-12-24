@@ -44,6 +44,8 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo test -p qwertty-term-vt --lib
 cargo test -p vt-diff
+# Fails only for a difference from libghostty-vt that is not in crates/vt-diff/baseline/.
+cargo test -p vt-diff --release --features reference
 
 jj bookmark set vt-1.1 -r @-
 jj git push --bookmark vt-1.1

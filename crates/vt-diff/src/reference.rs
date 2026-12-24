@@ -1,9 +1,15 @@
 //! Safe wrapper around the libghostty-vt reference terminal.
 
+use std::collections::BTreeSet;
 use std::ffi::c_void;
 
+use crate::case::{Case, Engine, Step};
 use crate::ffi;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
+use crate::state::{
+    Aspect, CELL_SIZE, CellText, ImageText, PlacementText, State, StyleColor, colors_text,
+    image_ids, images_text, modes_text, reply_text, style_text, write_row,
+};
 
 /// The Zig-built libghostty-vt terminal, used as the reference oracle in
 /// differential tests.
@@ -134,11 +140,15 @@ impl ReferenceTerminal {
         &self.reply_buf
     }
 
-    /// Resize the grid. Cell pixel size is fixed at 1x1; the harness never
-    /// exercises pixel-based reports.
+    /// Resize the grid with a cell size of 1x1 pixels.
     pub fn resize(&mut self, cols: u16, rows: u16) {
+        self.resize_with_cells(cols, rows, (1, 1));
+    }
+
+    fn resize_with_cells(&mut self, cols: u16, rows: u16, cell: (u32, u32)) {
         // SAFETY: handle is valid for the lifetime of self.
-        let result = unsafe { ffi::ghostty_terminal_resize(self.handle, cols, rows, 1, 1) };
+        let result =
+            unsafe { ffi::ghostty_terminal_resize(self.handle, cols, rows, cell.0, cell.1) };
         assert_eq!(
             result,
             ffi::GHOSTTY_SUCCESS,
@@ -294,7 +304,8 @@ impl ReferenceTerminal {
                 "ghostty_formatter_format_buf failed: {result}"
             );
             buf.truncate(written);
-            String::from_utf8(buf).expect("formatter output is UTF-8")
+            // Hyperlinks keep the bytes the program sent, which need not be UTF-8.
+            String::from_utf8_lossy(&buf).into_owned()
         };
 
         // SAFETY: formatter is valid and not used after this call.
@@ -343,4 +354,500 @@ impl Drop for ReferenceTerminal {
         // created and freed within single calls).
         unsafe { ffi::ghostty_terminal_free(self.handle) };
     }
+}
+
+impl Engine for ReferenceTerminal {
+    fn run(case: &Case) -> State {
+        let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
+        terminal.resize_with_cells(case.cols, case.rows, CELL_SIZE);
+        for step in &case.steps {
+            match step {
+                Step::Feed(bytes) => terminal.feed(bytes),
+                Step::Resize(cols, rows) => terminal.resize_with_cells(*cols, *rows, CELL_SIZE),
+            }
+        }
+        terminal.state()
+    }
+}
+
+/// Call a C getter that fills `value`. Returns `None` if it reports that there is no value.
+fn read<T>(mut value: T, get: impl FnOnce(*mut c_void) -> std::ffi::c_int) -> Option<T> {
+    match get(&raw mut value as *mut c_void) {
+        ffi::GHOSTTY_SUCCESS => Some(value),
+        ffi::GHOSTTY_NO_VALUE => None,
+        result => panic!("libghostty-vt getter failed: {result}"),
+    }
+}
+
+impl ReferenceTerminal {
+    /// Read data whose C type is `T`.
+    fn get<T>(&self, key: std::ffi::c_int, initial: T) -> Option<T> {
+        // SAFETY: handle is valid and callers pass the type documented for `key`.
+        read(initial, |out| unsafe {
+            ffi::ghostty_terminal_get(self.handle, key, out)
+        })
+    }
+
+    fn get_string(&self, key: std::ffi::c_int) -> String {
+        let empty = ffi::GhosttyString {
+            ptr: std::ptr::null(),
+            len: 0,
+        };
+        match self.get(key, empty) {
+            Some(s) if s.len > 0 => {
+                // SAFETY: the string is valid until the terminal changes; it is copied here.
+                let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
+                String::from_utf8_lossy(bytes).into_owned()
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The value of a mode, or `None` if the reference does not know it.
+    fn mode(&self, value: u16, ansi: bool) -> Option<bool> {
+        let mut config = ffi::GhosttyTerminalModeConfig {
+            mode: value | (u16::from(ansi) << 15),
+            value: false,
+        };
+        // SAFETY: handle is valid and `config` is the documented type.
+        let result = unsafe {
+            ffi::ghostty_terminal_get(
+                self.handle,
+                ffi::GHOSTTY_TERMINAL_DATA_MODE,
+                &raw mut config as *mut c_void,
+            )
+        };
+        (result == ffi::GHOSTTY_SUCCESS).then_some(config.value)
+    }
+
+    /// Capture every aspect of the terminal's state.
+    pub fn state(&self) -> State {
+        let mut state = State::default();
+        let cols = usize::from(self.get_u16(ffi::GHOSTTY_TERMINAL_DATA_COLS));
+        let total = self
+            .get(ffi::GHOSTTY_TERMINAL_DATA_TOTAL_ROWS, 0usize)
+            .expect("total rows");
+
+        let mut cells = String::new();
+        let mut rows = String::new();
+        for y in 0..total {
+            let start = cells.len();
+            for x in 0..cols {
+                let grid_ref = self.grid_ref(x, y);
+                if x == 0 {
+                    self.write_row_flags(y, &grid_ref, &mut rows);
+                }
+                cell_text(&grid_ref).write(x, &mut cells);
+            }
+            if cells.len() > start {
+                cells.insert_str(start, &format!("{y}"));
+                cells.push('\n');
+            }
+        }
+        state.set(Aspect::Cells, cells);
+        state.set(Aspect::Rows, rows);
+
+        let cursor = self.cursor();
+        let scalar = self.term_state();
+        state.set(
+            Aspect::Cursor,
+            format!(
+                "row {} col {} wrap {}",
+                cursor.row, cursor.col, scalar.pending_wrap
+            ),
+        );
+        let pen = self
+            .get(
+                ffi::GHOSTTY_TERMINAL_DATA_CURSOR_SGR_STYLE,
+                ffi::GhosttyStyle::default(),
+            )
+            .expect("cursor style");
+        state.set(Aspect::Pen, reference_style(&pen));
+        state.set(
+            Aspect::Screen,
+            if scalar.alt_screen {
+                "alternate"
+            } else {
+                "primary"
+            },
+        );
+        let scrollbar = self
+            .get(
+                ffi::GHOSTTY_TERMINAL_DATA_SCROLLBAR,
+                ffi::GhosttyTerminalScrollbar::default(),
+            )
+            .expect("scrollbar");
+        state.set(
+            Aspect::Scrollback,
+            format!(
+                "total {total} scrollback {} scrollbar {}+{}/{}",
+                scalar.scrollback_rows, scrollbar.offset, scrollbar.len, scrollbar.total
+            ),
+        );
+        state.set(
+            Aspect::Modes,
+            modes_text(|value, ansi| self.mode(value, ansi)),
+        );
+        state.set(
+            Aspect::Input,
+            format!(
+                "kitty {} mouse {} shape {}",
+                self.get(ffi::GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, 0u8)
+                    .expect("keyboard flags"),
+                scalar.mouse_tracking,
+                self.get_enum(ffi::GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)
+            ),
+        );
+        let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
+        let dynamic = [
+            ffi::GHOSTTY_TERMINAL_DATA_COLOR_FOREGROUND,
+            ffi::GHOSTTY_TERMINAL_DATA_COLOR_BACKGROUND,
+            ffi::GHOSTTY_TERMINAL_DATA_COLOR_CURSOR,
+        ]
+        .map(|key| self.get(key, ffi::GhosttyColorRgb::default()).map(rgb));
+        let palette = self
+            .get(
+                ffi::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE,
+                [ffi::GhosttyColorRgb::default(); 256],
+            )
+            .expect("palette");
+        state.set(
+            Aspect::Colors,
+            colors_text(dynamic, palette.into_iter().map(rgb)),
+        );
+        state.set(
+            Aspect::Metadata,
+            format!(
+                "title {:?}\npwd {:?}",
+                self.get_string(ffi::GHOSTTY_TERMINAL_DATA_TITLE),
+                self.get_string(ffi::GHOSTTY_TERMINAL_DATA_PWD)
+            ),
+        );
+        state.set(Aspect::Reply, reply_text(self.output()));
+        state.set(Aspect::Images, self.images_text());
+        state.set(Aspect::Plain, self.raw_text());
+        state.set(
+            Aspect::Vt,
+            crate::encode_escaped_stream(self.raw_text_vt().as_bytes()).replace("\\n", "\n"),
+        );
+        state.set(
+            Aspect::Html,
+            self.format_with_emit(ffi::GHOSTTY_FORMATTER_FORMAT_HTML),
+        );
+        state
+    }
+
+    fn grid_ref(&self, x: usize, y: usize) -> ffi::GhosttyGridRef {
+        let mut out = ffi::GhosttyGridRef {
+            node: std::ptr::null_mut(),
+            x: 0,
+            y: 0,
+        };
+        let point = ffi::GhosttyPoint {
+            tag: ffi::GHOSTTY_POINT_TAG_SCREEN,
+            _align: 0,
+            coordinate: ffi::GhosttyPointCoordinate {
+                x: x as u16,
+                y: y as u32,
+            },
+            _padding: 0,
+        };
+        // SAFETY: handle is valid and `out` is the documented type.
+        let result = unsafe { ffi::ghostty_terminal_grid_ref(self.handle, point, &mut out) };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "grid_ref {x},{y} failed");
+        out
+    }
+
+    fn write_row_flags(&self, y: usize, grid_ref: &ffi::GhosttyGridRef, out: &mut String) {
+        let mut row = 0;
+        // SAFETY: the reference is live; the terminal does not change while it is used.
+        let result = unsafe { ffi::ghostty_grid_ref_row(grid_ref, &mut row) };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        let flag = |key| {
+            // SAFETY: these keys are documented as `bool *`.
+            read(false, |out| unsafe { ffi::ghostty_row_get(row, key, out) }).expect("row flag")
+        };
+        // SAFETY: the semantic prompt is an int-sized enum.
+        let prompt = read(0u32, |out| unsafe {
+            ffi::ghostty_row_get(row, ffi::GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, out)
+        });
+        write_row(
+            y,
+            flag(ffi::GHOSTTY_ROW_DATA_WRAP),
+            flag(ffi::GHOSTTY_ROW_DATA_WRAP_CONTINUATION),
+            prompt.expect("semantic prompt"),
+            flag(ffi::GHOSTTY_ROW_DATA_KITTY_VIRTUAL_PLACEHOLDER),
+            out,
+        );
+    }
+
+    fn images_text(&self) -> String {
+        let Some(graphics) = self.get(
+            ffi::GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
+            std::ptr::null_mut::<c_void>(),
+        ) else {
+            return String::new();
+        };
+        let mut iterator: ffi::GhosttyKittyGraphicsPlacementIterator = std::ptr::null_mut();
+        // SAFETY: a new iterator is filled from the live graphics storage, and freed below
+        // before the terminal can change.
+        unsafe {
+            let result =
+                ffi::ghostty_kitty_graphics_placement_iterator_new(std::ptr::null(), &mut iterator);
+            assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+            let result = ffi::ghostty_kitty_graphics_get(
+                graphics,
+                ffi::GHOSTTY_KITTY_GRAPHICS_DATA_PLACEMENT_ITERATOR,
+                &raw mut iterator as *mut c_void,
+            );
+            assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+        }
+        let mut ids: BTreeSet<u32> = image_ids().collect();
+        let mut placements = Vec::new();
+        // SAFETY: the iterator is live.
+        while unsafe { ffi::ghostty_kitty_graphics_placement_next(iterator) } {
+            let placement = self.placement(graphics, iterator);
+            ids.insert(placement.image);
+            placements.push(placement);
+        }
+        // SAFETY: not used again.
+        unsafe { ffi::ghostty_kitty_graphics_placement_iterator_free(iterator) };
+
+        let images = ids
+            .into_iter()
+            .filter_map(|id| {
+                // SAFETY: the storage is live; a missing image is NULL.
+                let image = unsafe { ffi::ghostty_kitty_graphics_image(graphics, id) };
+                (!image.is_null()).then(|| image_text(id, image))
+            })
+            .collect();
+        images_text(images, placements)
+    }
+
+    /// Read the placement the iterator is on.
+    fn placement(
+        &self,
+        graphics: ffi::GhosttyKittyGraphics,
+        iterator: ffi::GhosttyKittyGraphicsPlacementIterator,
+    ) -> PlacementText {
+        let get = |key| {
+            // SAFETY: callers use keys documented as `uint32_t *`.
+            read(0u32, |out| unsafe {
+                ffi::ghostty_kitty_graphics_placement_get(iterator, key, out)
+            })
+            .expect("placement value")
+        };
+        // SAFETY: these keys are documented as `bool *` and `int32_t *`.
+        let (is_virtual, z) = unsafe {
+            let is_virtual = read(false, |out| {
+                ffi::ghostty_kitty_graphics_placement_get(
+                    iterator,
+                    ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IS_VIRTUAL,
+                    out,
+                )
+            });
+            let z = read(0i32, |out| {
+                ffi::ghostty_kitty_graphics_placement_get(
+                    iterator,
+                    ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_Z,
+                    out,
+                )
+            });
+            (is_virtual.expect("virtual"), z.expect("z"))
+        };
+        let id = get(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_IMAGE_ID);
+        // Offsets, source rectangle and grid size are consecutive keys.
+        let [ox, oy, sx, sy, sw, sh, columns, rows] = std::array::from_fn(|i| {
+            get(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_X_OFFSET + i as std::ffi::c_int)
+        });
+        // SAFETY: the storage is live; a missing image is NULL.
+        let image = unsafe { ffi::ghostty_kitty_graphics_image(graphics, id) };
+        let mut text = PlacementText {
+            image: id,
+            placement: get(ffi::GHOSTTY_KITTY_GRAPHICS_PLACEMENT_DATA_PLACEMENT_ID),
+            is_virtual,
+            offset: (ox, oy),
+            source: [sx, sy, sw, sh],
+            grid: (columns, rows),
+            z,
+            position: None,
+            pixels: None,
+            cells: None,
+        };
+        if image.is_null() {
+            return text;
+        }
+        let nowhere = ffi::GhosttyGridRef {
+            node: std::ptr::null_mut(),
+            x: 0,
+            y: 0,
+        };
+        let mut rect = ffi::GhosttySelection {
+            start: nowhere,
+            end: nowhere,
+            rectangle: false,
+        };
+        let mut point = ffi::GhosttyPointCoordinate::default();
+        let (mut a, mut b) = (0, 0);
+        // SAFETY: every handle is live and every out-pointer has the documented type.
+        unsafe {
+            if ffi::ghostty_kitty_graphics_placement_rect(iterator, image, self.handle, &mut rect)
+                == ffi::GHOSTTY_SUCCESS
+                && ffi::ghostty_terminal_point_from_grid_ref(
+                    self.handle,
+                    &rect.start,
+                    ffi::GHOSTTY_POINT_TAG_SCREEN,
+                    &mut point,
+                ) == ffi::GHOSTTY_SUCCESS
+            {
+                text.position = Some((i64::from(point.x), i64::from(point.y)));
+            }
+            if ffi::ghostty_kitty_graphics_placement_pixel_size(
+                iterator,
+                image,
+                self.handle,
+                &mut a,
+                &mut b,
+            ) == ffi::GHOSTTY_SUCCESS
+            {
+                text.pixels = Some((a, b));
+            }
+            if ffi::ghostty_kitty_graphics_placement_grid_size(
+                iterator,
+                image,
+                self.handle,
+                &mut a,
+                &mut b,
+            ) == ffi::GHOSTTY_SUCCESS
+            {
+                text.cells = Some((a, b));
+            }
+        }
+        text
+    }
+}
+
+fn image_text(id: u32, image: ffi::GhosttyKittyGraphicsImage) -> ImageText {
+    let get = |key| {
+        // SAFETY: callers use keys documented as 32-bit values.
+        read(0u32, |out| unsafe {
+            ffi::ghostty_kitty_graphics_image_get(image, key, out)
+        })
+        .expect("image value")
+    };
+    let empty = ffi::GhosttyString {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    // SAFETY: the pixels are documented as `GhosttyString *`, valid until the terminal changes.
+    let data = unsafe {
+        read(empty, |out| {
+            ffi::ghostty_kitty_graphics_image_get(
+                image,
+                ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS,
+                out,
+            )
+        })
+        .filter(|s| s.len > 0)
+        .map(|s| std::slice::from_raw_parts(s.ptr, s.len).to_vec())
+        .unwrap_or_default()
+    };
+    ImageText {
+        id,
+        number: get(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_NUMBER),
+        size: (
+            get(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH),
+            get(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT),
+        ),
+        format: get(ffi::GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT),
+        data,
+    }
+}
+
+fn cell_text(grid_ref: &ffi::GhosttyGridRef) -> CellText {
+    let mut cell = 0;
+    // SAFETY: the reference is live; the terminal does not change while it is used.
+    let result = unsafe { ffi::ghostty_grid_ref_cell(grid_ref, &mut cell) };
+    assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+    if cell == 0 {
+        return CellText::default();
+    }
+    let number = |key| {
+        // SAFETY: callers use keys documented as 32-bit values or int-sized enums.
+        read(0u32, |out| unsafe { ffi::ghostty_cell_get(cell, key, out) }).expect("cell value")
+    };
+    let flag = |key| {
+        // SAFETY: callers use keys documented as `bool *`.
+        read(false, |out| unsafe {
+            ffi::ghostty_cell_get(cell, key, out)
+        })
+        .expect("cell flag")
+    };
+    let content = number(ffi::GHOSTTY_CELL_DATA_CONTENT_TAG);
+    let value = match content {
+        2 => {
+            // SAFETY: a palette index is one byte.
+            let index = read(0u8, |out| unsafe {
+                ffi::ghostty_cell_get(cell, ffi::GHOSTTY_CELL_DATA_COLOR_PALETTE, out)
+            });
+            vec![u32::from(index.expect("palette index"))]
+        }
+        3 => {
+            // SAFETY: documented as `GhosttyColorRgb *`.
+            let c = read(ffi::GhosttyColorRgb::default(), |out| unsafe {
+                ffi::ghostty_cell_get(cell, ffi::GHOSTTY_CELL_DATA_COLOR_RGB, out)
+            })
+            .expect("cell color");
+            vec![u32::from(c.r), u32::from(c.g), u32::from(c.b)]
+        }
+        1 => {
+            let mut buf = [0u32; 256];
+            let mut len = 0;
+            // SAFETY: `buf` has room for `buf.len()` codepoints.
+            let result = unsafe {
+                ffi::ghostty_grid_ref_graphemes(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
+            };
+            assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+            buf[..len].to_vec()
+        }
+        _ => vec![number(ffi::GHOSTTY_CELL_DATA_CODEPOINT)],
+    };
+    let mut style = ffi::GhosttyStyle::default();
+    // SAFETY: the reference is live and `style` is the documented type.
+    let result = unsafe { ffi::ghostty_grid_ref_style(grid_ref, &mut style) };
+    assert_eq!(result, ffi::GHOSTTY_SUCCESS);
+    let link = flag(ffi::GHOSTTY_CELL_DATA_HAS_HYPERLINK).then(|| {
+        let mut buf = vec![0u8; 4096];
+        let mut len = 0;
+        // SAFETY: `buf` has room for `buf.len()` bytes.
+        let result = unsafe {
+            ffi::ghostty_grid_ref_hyperlink_uri(grid_ref, buf.as_mut_ptr(), buf.len(), &mut len)
+        };
+        assert_eq!(result, ffi::GHOSTTY_SUCCESS, "URI over 4096 bytes?");
+        buf.truncate(len);
+        buf
+    });
+    CellText {
+        content,
+        value,
+        wide: number(ffi::GHOSTTY_CELL_DATA_WIDE),
+        protected: flag(ffi::GHOSTTY_CELL_DATA_PROTECTED),
+        semantic: number(ffi::GHOSTTY_CELL_DATA_SEMANTIC_CONTENT),
+        style: reference_style(&style),
+        link,
+    }
+}
+
+fn reference_style(style: &ffi::GhosttyStyle) -> String {
+    let color = |c: ffi::GhosttyStyleColor| match c.tag {
+        0 => StyleColor::None,
+        1 => StyleColor::Palette(c.value[0]),
+        _ => StyleColor::Rgb(c.value[0], c.value[1], c.value[2]),
+    };
+    style_text(
+        color(style.fg_color),
+        color(style.bg_color),
+        color(style.underline_color),
+        style.flags,
+    )
 }
