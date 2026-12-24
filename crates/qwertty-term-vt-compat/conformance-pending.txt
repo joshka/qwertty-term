@@ -1,0 +1,137 @@
+alloc::tests::empty_output_is_an_empty_buffer
+effect::tests::callbacks_survive_explicit_relocation
+effect::tests::clipboard_read_empty_reply_contents
+effect::tests::clipboard_read_primary_location
+effect::tests::clipboard_write_decodes_base64
+effect::tests::clipboard_write_max_bytes_bounds_kitty_writes
+effect::tests::desktop_notifications_are_not_assumed_to_be_utf8
+effect::tests::osc52_clipboard_read
+effect::tests::osc5522_clipboard_read
+effect::tests::osc5522_clipboard_read_errors
+effect::tests::osc5522_clipboard_read_remembers_password_grants
+effect::tests::osc5522_clipboard_read_targets_only
+effect::tests::program_status_clears_every_record_on_full_reset
+effect::tests::program_status_delivers_every_field
+effect::tests::program_status_drops_invalid_reports
+effect::tests::program_status_is_not_cleared_by_reset
+effect::tests::program_status_leaves_unsent_values_empty
+effect::tests::program_status_progress_and_kind_follow_state
+effect::tests::program_status_query_is_answered_only_with_a_callback
+effect::tests::pwd_changed_callback_returns_correct_pwd
+effect::tests::render_hold_reports_start_and_end_in_pairs
+effect::tests::reset_callback_fires_only_on_ris
+effect::tests::resize_window_delivers_rows_then_columns
+effect::tests::resize_window_reports_omitted_and_zero_params_as_none
+effect::tests::semantic_prompt_command_is_raw_bytes
+effect::tests::semantic_prompt_reports_each_command_step
+effect::tests::title_changed_callback_returns_correct_title
+effect::tests::unknown_sequences_are_reported
+fmt::tests::current_selection_formats_only_selected_text_and_keeps_its_snapshot
+fmt::tests::empty_output_needs_no_buffer
+fmt::tests::format_buf_reports_the_required_size
+fmt::tests::large_output_streams_in_several_writes
+fmt::tests::only_untrimmed_vt_keeps_trailing_blank_rows
+fmt::tests::only_untrimmed_vt_keeps_trailing_blank_rows_in_selection
+fmt::tests::options_round_trip_and_invalid_extras_leave_state_unchanged
+fmt::tests::partial_writes_are_retried_until_complete
+fmt::tests::selection_is_copied_and_can_be_cleared
+fmt::tests::writer_failure_is_an_io_error
+fmt::tests::writer_output_matches_buffer_output_in_every_format
+kitty::graphics::animation_tests::advances_one_frame_per_tick_and_reports_the_next_frame_time
+kitty::graphics::animation_tests::nothing_playing_returns_none
+kitty::graphics::placement_tests::layer_masks_combine_clear_and_reject_unknown_bits
+kitty::graphics::placement_tests::rect_is_none_for_virtual_placements
+match_storage_reuses_only_fresh_snapshots
+multiple_searches_share_identity_and_detach_on_terminal_drop
+panicking_decoder_rejects_the_image_instead_of_aborting
+paste::tests::kitty_paste_events_replace_user_pastes
+paste::tests::nothing_to_paste_and_failures_write_nothing
+paste::tests::refused_writes_fail_the_paste_even_if_ignored
+paste::tests::text_paste_follows_bracketed_paste_mode
+registered_source_replaces_the_platform_default
+render::tests::bulk_cursor_matches_individual_getters
+render::tests::cell_get_multi_matches_scalar_getters
+render::tests::cell_get_multi_reads_background_colors
+render::tests::cells_raw_matches_cell_iteration_and_outlives_the_row
+render::tests::dirty_decodes_after_set_dirty_then_update
+render::tests::graphemes_buf_rejects_short_buffer
+render::tests::graphemes_utf8_replaces_the_buffer
+render::tests::image_iteration_is_empty_without_a_cell_size
+render::tests::image_iteration_reports_a_fixed_placement
+render::tests::image_iteration_reports_a_virtual_placement
+render::tests::image_iteration_reports_the_source_rectangle
+render::tests::image_iteration_stays_exhausted
+render::tests::image_iterator_allocation_failure_is_reported
+render::tests::image_iterator_uses_its_allocator
+render::tests::image_layer_follows_the_z_index
+render::tests::image_placements_follow_scrolling_and_track_changes
+render::tests::next_dirty_follows_global_and_row_dirty_state
+render::tests::overscan_captures_only_rows_that_exist
+render::tests::overscan_request_defaults_to_none_and_round_trips
+render::tests::row_ids_follow_rows_as_the_viewport_scrolls
+replacing_and_freeing_original_rejects_new_terminal
+search::tests::alternate_screen_results_are_separate
+search::tests::feeding_and_ticking_finds_matches
+search::tests::match_storage_is_reused_across_snapshots
+search::tests::search_can_be_dropped_from_an_effect_callback
+search::tests::selecting_scrolls_according_to_policy
+search::tests::selection_moves_newest_to_oldest_and_wraps
+search::tests::ticking_after_terminal_drop_is_rejected
+search_can_be_dropped_before_terminal
+selection::tests::set_selection_round_trips_and_does_not_corrupt_progress_callback
+snapshot::tests::corrupted_record_fails_to_decode
+snapshot::tests::decode_compresses_history_when_enabled
+snapshot::tests::decoded_continuation_can_be_exported_and_resumed
+snapshot::tests::decoded_continuation_is_not_retained_by_default
+snapshot::tests::decoder_is_queryable_before_history_and_after_finish
+snapshot::tests::decoder_reports_kitty_metadata_for_each_screen
+snapshot::tests::finish_is_an_empty_marker_record
+snapshot::tests::ground_snapshot_keeps_tracking_enabled
+snapshot::tests::kitty_image_storage_limit_defaults_to_a_new_terminals_and_is_applied
+snapshot::tests::kitty_image_storage_limit_keeps_the_newest_images
+snapshot::tests::next_reports_kitty_image_pixels
+snapshot::tests::next_restores_history
+snapshot::tests::ready_retains_continuation_before_history_is_restored
+snapshot::tests::truncated_snapshot_is_invalid_value
+snapshot::tests::zero_limit_leaves_tracking_disabled
+src/fmt.rs - fmt
+src/lib.rs - effect
+src/lib.rs - effect::OnResizeWindow
+src/lib.rs - osc
+src/osc.rs - osc::CommandType
+src/osc.rs - osc::CommandType::ChangeWindowTitle
+src/osc.rs - osc::Parser<'alloc>::end
+src/osc.rs - osc::keys::super::Parser<'alloc>::set_unknown_max_bytes
+src/paste.rs - paste
+src/render.rs - render::ImageIterator
+src/render.rs - render::RenderState
+src/render.rs - render::RenderState #2
+src/render.rs - render::RenderState #3
+src/render.rs - render::RenderState #4
+src/render.rs - render::RenderState #5
+src/render.rs - render::RenderState #6
+src/render.rs - render::RenderState #7
+src/render.rs - render::RenderState #8
+src/render.rs - render::RenderState #9
+src/search.rs - search
+src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
+terminal::tests::default_cursor_reset_uses_configured_style_and_blink
+terminal::tests::glyph_protocol_enabled_setting_updates
+terminal::tests::grid_ref_converts_back_to_point
+terminal::tests::memory_usage_reports_each_screen
+terminal::tests::mouse_shape_follows_osc_22
+terminal::tests::multibyte_utf8_is_decoded
+terminal::tests::terminfo_name_answers_xtgettcap
+terminal::tests::tracked_grid_ref_follows_scroll
+terminal::tests::tracked_grid_ref_rejects_different_terminal
+terminal::tests::tracked_grid_ref_reports_loss_and_can_set_point
+terminal::tests::tracked_grid_ref_survives_terminal_drop
+terminal::tests::vt_write_until_c1_ends_apc_and_starts_osc
+terminal::tests::vt_write_until_finds_esc_apc
+terminal::tests::vt_write_until_finds_esc_dcs
+terminal::tests::vt_write_until_osc_bel_end_reaches_ground
+terminal::tests::vt_write_until_stops_at_ground
+terminal::tests::xt_checksum_extension_changes_calculation
+terminal::tests::xt_checksum_extension_unwritten_and_full_codepoints
+terminal::tests::xt_checksum_report_requires_opt_in
+terminal::tests::xt_checksum_xtchecksum_ignored_while_disabled
