@@ -16,7 +16,7 @@ use qwertty_term_vt::snapshot_format::State as Snapshot;
 use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
-use crate::case::{Case, Engine, Step};
+use crate::case::{Case, Engine, Step, WriteStop};
 use crate::esc::escape_invalid_utf8;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
 use crate::render::{Drawing, Update, UpdateLog};
@@ -124,6 +124,44 @@ impl RustTerminal {
     /// Resize the grid.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.stream.handler.terminal.resize(cols, rows);
+    }
+
+    /// Feed bytes up to the first one that reaches a boundary in `boundaries`.
+    pub fn feed_until(&mut self, bytes: &[u8], boundaries: u32) -> WriteStop {
+        use qwertty_term_vt::stream::{Boundaries, EndReason, Introducer};
+        let wanted = Boundaries::from_bits(boundaries).expect("known boundaries");
+        let Some(stop) = self.stream.feed_until(bytes, wanted) else {
+            return WriteStop {
+                consumed: bytes.len(),
+                ..WriteStop::default()
+            };
+        };
+        let mut out = WriteStop {
+            consumed: stop.consumed,
+            reached: stop.reached.bits(),
+            ..WriteStop::default()
+        };
+        if let Some(start) = stop.start {
+            out.kind = start.kind as u32;
+            out.introducer = match start.introducer {
+                Introducer::Esc => 0,
+                Introducer::C1 => 1,
+            };
+            out.byte = start.byte;
+        }
+        // A byte that ends one string and starts another reports the kind that ended.
+        if let Some(end) = stop.end {
+            out.kind = end.kind as u32;
+            out.end = match end.reason {
+                EndReason::StEsc => 0,
+                EndReason::StC1 => 1,
+                EndReason::Cancelled => 2,
+                EndReason::Aborted => 3,
+                EndReason::Bel => 4,
+            };
+            out.byte = end.byte;
+        }
+        out
     }
 
     /// Access the accumulated reply bytes (DSR/DA/CPR/DECRQSS), in order.

@@ -52,6 +52,23 @@ impl Case {
     }
 }
 
+/// Where a write stopped, with the numbers that the C API uses. Fields that do not apply are zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WriteStop {
+    /// Bytes consumed, which is all of them if no boundary was reached.
+    pub consumed: usize,
+    /// Boundaries reached.
+    pub reached: u32,
+    /// Kind of string that started or ended.
+    pub kind: u32,
+    /// How it started.
+    pub introducer: u32,
+    /// How it ended.
+    pub end: u32,
+    /// The byte that started or ended it.
+    pub byte: u8,
+}
+
 /// An engine that can run a [`Case`].
 pub trait Engine {
     /// Run every step on a new terminal, updating a render state after each, and capture both.

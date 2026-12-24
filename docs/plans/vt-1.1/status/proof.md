@@ -55,8 +55,8 @@ own, so that is compared only after each write.
 ## Review of the comparison tools
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
-fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again
-in about two minutes.
+fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
+with two more for the parser, in about two minutes.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -86,8 +86,7 @@ Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`)
 ## Next
 
 1. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
-2. Snapshots through `State::decode` and `State::capture`, `feed_until` stop positions, and a
-   placement whose pin became garbage.
+2. Snapshots through `State::decode` and `State::capture`, and a placement whose pin became garbage.
 3. Speed, once other lanes have stopped building.
 
 ## Decisions to justify

@@ -220,6 +220,19 @@ pub const GHOSTTY_FORMATTER_OPT_EXTRAS: c_int = 5;
 pub struct GhosttyTerminalImpl {
     _opaque: [u8; 0],
 }
+/// `GhosttyTerminalWriteStop` (terminal.h).
+#[repr(C)]
+#[derive(Default)]
+pub struct GhosttyTerminalWriteStop {
+    pub size: usize,
+    pub consumed: usize,
+    pub reached: u32,
+    pub kind: c_int,
+    pub introducer: c_int,
+    pub end: c_int,
+    pub byte: u8,
+}
+
 /// `GhosttyTerminal` — opaque terminal handle.
 pub type GhosttyTerminal = *mut GhosttyTerminalImpl;
 
@@ -355,6 +368,15 @@ unsafe extern "C" {
 
     /// Feed raw VT bytes. Never fails; malformed input is logged internally.
     pub fn ghostty_terminal_vt_write(terminal: GhosttyTerminal, data: *const u8, len: usize);
+
+    /// Feed raw VT bytes up to the first one that reaches a boundary in `boundaries`.
+    pub fn ghostty_terminal_vt_write_until(
+        terminal: GhosttyTerminal,
+        data: *const u8,
+        len: usize,
+        boundaries: u32,
+        out: *mut GhosttyTerminalWriteStop,
+    ) -> c_int;
 
     /// Resize the grid (primary screen reflows).
     pub fn ghostty_terminal_resize(

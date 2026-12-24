@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::ffi::c_void;
 
-use crate::case::{Case, Engine, Step};
+use crate::case::{Case, Engine, Step, WriteStop};
 use crate::esc::escape_invalid_utf8;
 use crate::ffi;
 use crate::oracle::{CursorPos, Oracle, normalize_screen_text};
@@ -251,6 +251,36 @@ impl ReferenceTerminal {
     /// [`RustTerminal::output`](crate::RustTerminal::output).
     pub fn output(&self) -> &[u8] {
         &self.heard.replies
+    }
+
+    /// Feed bytes up to the first one that reaches a boundary in `boundaries`.
+    pub fn feed_until(&mut self, bytes: &[u8], boundaries: u32) -> WriteStop {
+        let mut stop = ffi::GhosttyTerminalWriteStop {
+            size: size_of::<ffi::GhosttyTerminalWriteStop>(),
+            ..Default::default()
+        };
+        // SAFETY: the handle is live, `bytes` is a live slice and `stop` has its size set.
+        let result = unsafe {
+            ffi::ghostty_terminal_vt_write_until(
+                self.handle,
+                bytes.as_ptr(),
+                bytes.len(),
+                boundaries,
+                &mut stop,
+            )
+        };
+        assert!(
+            [ffi::GHOSTTY_SUCCESS, ffi::GHOSTTY_NO_VALUE].contains(&result),
+            "ghostty_terminal_vt_write_until failed: {result}"
+        );
+        WriteStop {
+            consumed: stop.consumed,
+            reached: stop.reached,
+            kind: stop.kind as u32,
+            introducer: stop.introducer as u32,
+            end: stop.end as u32,
+            byte: stop.byte,
+        }
     }
 
     /// Resize the grid with a cell size of 1x1 pixels.

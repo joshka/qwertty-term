@@ -29,6 +29,17 @@ MUTATIONS = {
         "pub fn feed(&mut self, input: &[u8]) {",
         'pub fn feed(&mut self, input: &[u8]) { if input == b"\\x1b_Ga=T," && MUTATED { panic!("mutation") }',
     ),
+    "cancel-reported-as-abort": (
+        VT + "stream/boundary.rs",
+        "0x18 | 0x1a => EndReason::Cancelled,",
+        "0x18 | 0x1a if MUTATED => EndReason::Aborted, 0x18 | 0x1a => EndReason::Cancelled,",
+    ),
+    "cancelled-osc-runs": (
+        # Both the stream and the OSC parser drop these, so make both see a BEL.
+        VT + "stream.rs",
+        "if matches!(term, 0x18 | 0x1a) {",
+        "let term = if MUTATED { 0x07 } else { term }; if matches!(term, 0x18 | 0x1a) {",
+    ),
     "any-motion-ignored": (
         VT + "stream.rs",
         "crate::terminal::MouseEvent::Any\n",

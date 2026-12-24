@@ -76,9 +76,13 @@ The product name in the XTVERSION reply is left out, because it differs on purpo
 its own terminal. `tests/input_encoding.rs` compares the encoders themselves on 1.6 million random events.
 It has no baseline, because nothing differs.
 
+`tests/write_until.rs` compares where `feed_until` stops, and why, with the C API's
+`ghostty_terminal_vt_write_until`. Every input is run four ways: whole and in small pieces, and with
+all boundaries or one.
+
 ## Check the checks
 
-`scripts/vt_diff_mutations.py` breaks the engine in 12 ways, one at a time, and fails if the suite
+`scripts/vt_diff_mutations.py` breaks the engine in 14 ways, one at a time, and fails if the suite
 does not notice. Run it after changing what is compared. Add a mutation for anything a review finds
 missing.
 

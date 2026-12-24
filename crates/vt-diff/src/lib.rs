@@ -17,7 +17,7 @@ pub use esc::{decode_escaped_stream, encode_escaped_stream};
 mod case;
 #[cfg(feature = "reference")]
 pub use case::compare;
-pub use case::{Case, Difference, Engine, Step, run_rust, shrink};
+pub use case::{Case, Difference, Engine, Step, WriteStop, run_rust, shrink};
 
 mod state;
 pub use state::{Aspect, State};
