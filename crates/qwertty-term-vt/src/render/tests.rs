@@ -985,3 +985,22 @@ fn placements_generation_changes_with_placeholder_rows() {
     t.feed("x");
     assert!(!changed(&mut t), "none left");
 }
+
+/// Runs that end inside a group, on its edge, and in the cells after the last whole group.
+#[test]
+fn style_runs_end_anywhere() {
+    for len in 1..=20 {
+        for end in 1..=len {
+            let mut cells = vec![page::Cell::init(u32::from('a')); len];
+            for cell in &mut cells {
+                cell.set_style_id(3);
+            }
+            // Only the style ID ends a run.
+            cells[end - 1].set_wide(Wide::Wide);
+            if let Some(cell) = cells.get_mut(end) {
+                cell.set_style_id(4);
+            }
+            assert_eq!(style_run_len(&cells), end, "{len} cells");
+        }
+    }
+}

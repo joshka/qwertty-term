@@ -403,6 +403,12 @@ impl Cell {
         }
     }
 
+    /// Whether two cells have different style IDs.
+    #[inline]
+    pub(crate) fn style_differs(self, other: Cell) -> bool {
+        (self.0 ^ other.0) & (Self::STYLE_MASK << Self::STYLE_SHIFT) != 0
+    }
+
     /// Whether this cell only makes room for a wide character.
     #[inline]
     pub(crate) fn is_spacer(self) -> bool {
