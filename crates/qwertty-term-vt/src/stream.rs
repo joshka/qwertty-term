@@ -1134,33 +1134,42 @@ impl<H: Handler> Stream<H> {
                 return Some(Stop::ground(offset));
             }
 
-            if offset >= input.len() {
-                return None;
-            }
-
-            // Printable ASCII goes straight from the input to the sink.
-            // The control and high-byte cases never call the run scanner.
-            match input[offset] {
-                0x00..=0x1f => {
-                    self.handle_codepoint(char::from(input[offset]));
-                    offset += 1;
-                }
-                0x20..=0x7f => {
-                    let run = payload_len::<true>(&input[offset..]);
-                    let end = offset + run;
-                    if run < ASCII_RUN_MIN && input.get(end).is_some_and(|b| *b >= 0x80) {
-                        let (consumed, decoded) = self.decode_run(&input[offset..]);
-                        self.dispatch_ground_run(decoded);
-                        offset += consumed;
-                    } else {
+            // Text and control characters other than ESC stay in ground, so go on
+            // here without the checks above until something can leave it.
+            while let Some(&byte) = input.get(offset) {
+                // Printable ASCII goes straight from the input to the sink.
+                // The control and high-byte cases never call the run scanner.
+                match byte {
+                    0x00..=0x1f => {
+                        self.handle_codepoint(char::from(byte));
+                        offset += 1;
+                        if byte == 0x1b {
+                            break;
+                        }
+                    }
+                    0x20..=0x7f => {
+                        let run = payload_len::<true>(&input[offset..]);
+                        let end = offset + run;
+                        if run < ASCII_RUN_MIN && input.get(end).is_some_and(|b| *b >= 0x80) {
+                            let (consumed, decoded) = self.decode_run(&input[offset..]);
+                            self.dispatch_ground_run(decoded);
+                            offset += consumed;
+                            // The run can end inside a UTF-8 sequence.
+                            break;
+                        }
                         self.handler.print_ascii(&input[offset..end]);
                         offset = end;
                     }
+                    _ => {
+                        let (consumed, decoded) = self.decode_run(&input[offset..]);
+                        self.dispatch_ground_run(decoded);
+                        offset += consumed;
+                        break;
+                    }
                 }
-                _ => {
-                    let (consumed, decoded) = self.decode_run(&input[offset..]);
-                    self.dispatch_ground_run(decoded);
-                    offset += consumed;
+                // Boundaries are reported after each step.
+                if UNTIL {
+                    break;
                 }
             }
         }

@@ -538,11 +538,12 @@ impl Screen {
     /// Move the cursor to an absolute column. Port of `cursorHorizontalAbsolute`.
     pub fn cursor_horizontal_absolute(&mut self, x: CellCountInt) {
         debug_assert!(x < self.pages.cols());
-        // SAFETY: cursor pin valid; x in bounds.
+        // SAFETY: cursor pin valid; the cell pointer stays within the row.
         unsafe {
-            (*self.cursor.page_pin).x = x;
-            let (_, cell) = (*self.cursor.page_pin).row_and_cell();
-            self.cursor.page_cell = cell;
+            let pin = self.cursor.page_pin;
+            let old = (*pin).x;
+            self.cursor.page_cell = self.cursor.page_cell.sub(old.into()).add(x.into());
+            (*pin).x = x;
         }
         self.cursor.x = x;
         self.assert_integrity();
@@ -1362,7 +1363,10 @@ impl Screen {
             let page: *mut Page = self.pages.node_page_ptr(node);
             let top_y = pin_y - limit;
             let cols = (*page).size.cols as usize;
-            let top_row = (*page).get_row(top_y);
+            // The region is within one page, so its rows are next to each other.
+            let top_row = self.cursor.page_row.sub(limit);
+            debug_assert_eq!(top_row, (*page).get_row(top_y));
+            let cells = (*top_row).cells().ptr((*page).mem());
 
             // Clear the erased (top) row.
             if blank_is_zero
@@ -1374,8 +1378,7 @@ impl Screen {
                 // of `cols` u64-sized cells is bit-identical to clear_cells —
                 // the overwhelmingly common region-scroll case. Mirrors
                 // upstream's `@memset(@as([]u64, ...), 0)`.
-                let base = (*top_row).cells().ptr((*page).mem());
-                std::ptr::write_bytes(base, 0u8, cols);
+                std::ptr::write_bytes(cells, 0u8, cols);
             } else {
                 // Generic clear: releases managed memory, recomputes row flags,
                 // and fills with the blank (preserving the SGR background). The
@@ -1403,9 +1406,9 @@ impl Screen {
                 self.cursor.page_pin,
             );
 
-            // The cursor pin is unchanged, but the Row at its position now holds
-            // the blank row, so refresh the cached row/cell pointers.
-            self.refresh_cursor_pointers();
+            // The cursor pin and its Row are where they were, but the Row now
+            // has the cells of the blank row.
+            self.cursor.page_cell = cells.add((*self.cursor.page_pin).x.into());
         }
         self.assert_integrity();
     }

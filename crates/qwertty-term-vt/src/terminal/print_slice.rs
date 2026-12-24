@@ -11,6 +11,8 @@ use crate::page::ref_set::SetId;
 use crate::page::size::{CellCountInt, StyleCountInt};
 use crate::page::style::DEFAULT_ID;
 use crate::page::{Cell, ContentTag, Page, Wide};
+use crate::screen::Screen;
+use crate::screen::cursor::Cursor;
 use crate::unicode::{BreakState, Properties, grapheme_break_class, properties};
 
 use super::Terminal;
@@ -224,8 +226,7 @@ impl Terminal {
 
     /// The bits of a narrow cell with no codepoint in the cursor's style.
     #[inline(always)]
-    fn slice_template(&self, linked: bool) -> u64 {
-        let cursor = &self.screen().cursor;
+    fn slice_template(cursor: &Cursor, linked: bool) -> u64 {
         let mut t = Cell::default();
         t.set_content_tag(ContentTag::Codepoint);
         t.set_style_id(cursor.style_id);
@@ -238,8 +239,8 @@ impl Terminal {
 
     /// The column after the last one that text from the cursor can use.
     #[inline(always)]
-    fn slice_right_limit(&self) -> CellCountInt {
-        if self.screen().cursor.x > self.scrolling_region.right {
+    fn slice_right_limit(&self, x: CellCountInt) -> CellCountInt {
+        if x > self.scrolling_region.right {
             self.cols
         } else {
             self.scrolling_region.right + 1
@@ -258,16 +259,17 @@ impl Terminal {
     #[inline(always)]
     unsafe fn slice_finish_row<const LINKED: bool>(&mut self, k: usize, avail: usize, last: u32) {
         debug_assert!(k > 0 && k <= avail);
+        self.previous_char = Some(last);
+        let screen = self.screen_mut();
         // SAFETY: the cursor's row, cells and page are live. See above.
         unsafe {
-            self.slice_mark_written::<LINKED>(k);
+            Self::slice_mark_written::<LINKED>(screen, k);
         }
-        self.previous_char = Some(last);
         if k == avail {
-            self.screen_mut().cursor_right((k - 1) as CellCountInt);
-            self.screen_mut().cursor.pending_wrap = true;
+            screen.cursor_right((k - 1) as CellCountInt);
+            screen.cursor.pending_wrap = true;
         } else {
-            self.screen_mut().cursor_right(k as CellCountInt);
+            screen.cursor_right(k as CellCountInt);
         }
     }
 
@@ -277,8 +279,8 @@ impl Terminal {
     ///
     /// As for [`slice_finish_row`](Self::slice_finish_row).
     #[inline(always)]
-    unsafe fn slice_mark_written<const LINKED: bool>(&mut self, k: usize) {
-        let cursor = &self.screen().cursor;
+    unsafe fn slice_mark_written<const LINKED: bool>(screen: &Screen, k: usize) {
+        let cursor = &screen.cursor;
         let (row, cells, link) = (cursor.page_row, cursor.page_cell, cursor.hyperlink_id);
         let styled = cursor.style_id != DEFAULT_ID;
         // SAFETY: guaranteed by the caller.
@@ -288,7 +290,7 @@ impl Terminal {
                 (*row).set_styled(true);
             }
             if LINKED {
-                let page: *mut Page = self.screen().cursor_page();
+                let page: *mut Page = screen.cursor_page();
                 let cells = std::slice::from_raw_parts(cells, k);
                 (*page).set_hyperlink_run(row, cells, link);
             }
@@ -318,7 +320,7 @@ impl Terminal {
                 bits = with_wide(bits, Wide::SpacerHead);
             }
             *cell = Cell::from_cval(bits);
-            self.slice_mark_written::<LINKED>(1);
+            Self::slice_mark_written::<LINKED>(self.screen(), 1);
         }
         self.print_wrap();
     }
@@ -355,7 +357,9 @@ impl Terminal {
             if self.screen().cursor.pending_wrap {
                 self.print_wrap();
             }
-            let right_limit = self.slice_right_limit();
+            let screen = self.screen();
+            let cursor = &screen.cursor;
+            let right_limit = self.slice_right_limit(cursor.x);
 
             // print() has special handling for a wide character in a region
             // that is one column wide.
@@ -366,7 +370,6 @@ impl Terminal {
             // Style and hyperlink IDs are per page and a wrap can move the
             // cursor to another page, so read them for every row. If the link
             // couldn't be moved there is none any more.
-            let cursor = &self.screen().cursor;
             let (style_id, cells, row) = (cursor.style_id, cursor.page_cell, cursor.page_row);
             if LINKED && cursor.hyperlink_id == 0 {
                 break;
@@ -374,12 +377,12 @@ impl Terminal {
             debug_assert_eq!(LINKED, cursor.hyperlink_id != 0);
             let avail = usize::from(right_limit - cursor.x);
             debug_assert!(avail > 0);
-            let template = self.slice_template(LINKED);
+            let template = Self::slice_template(cursor, LINKED);
             let expected = Cell::simple_check_expected(style_id);
 
             // SAFETY: the cursor's page is live, and nothing below moves or
             // replaces it before the next iteration reads it again.
-            let page: *mut Page = unsafe { self.screen().cursor_page() };
+            let page: *mut Page = unsafe { screen.cursor_page() };
             let links_free = if LINKED {
                 // SAFETY: as above.
                 unsafe { (*page).hyperlink_cells_free() }
@@ -522,7 +525,7 @@ impl Terminal {
             if self.screen().cursor.pending_wrap {
                 self.print_wrap();
             }
-            let right_limit = self.slice_right_limit();
+            let right_limit = self.slice_right_limit(self.screen().cursor.x);
             if right_limit - self.scrolling_region.left <= 1 {
                 break;
             }
@@ -536,9 +539,9 @@ impl Terminal {
             state.cells = cursor.page_cell;
             state.avail = usize::from(right_limit - cursor.x);
             state.k = 0;
-            state.template = self.slice_template(LINKED);
+            state.template = Self::slice_template(cursor, LINKED);
             state.expected = Cell::simple_check_expected(style_id);
-            let simple = Cell::from_cval(self.slice_template(false));
+            let simple = Cell::from_cval(Self::slice_template(cursor, false));
             let styled = style_id != DEFAULT_ID;
 
             // SAFETY: the cursor's page is live, and nothing moves or replaces

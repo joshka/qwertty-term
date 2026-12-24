@@ -941,44 +941,26 @@ impl Terminal {
     /// in `docs/analysis/terminal.md`. This implements the no-scroll moves and
     /// the full-screen `erase_row_bounded` hot path.
     pub fn index(&mut self) {
+        let region = self.scrolling_region;
+        let full_width = region.left == 0 && region.right == self.cols - 1;
+        let last_row = self.rows - 1;
+        // Every line of output comes through here, so look the screen up once.
+        let screen = self.screens.active_mut();
+
         // Unset pending wrap.
-        self.screen_mut().cursor.pending_wrap = false;
+        screen.cursor.pending_wrap = false;
 
-        // Semantic-content propagation after any scroll.
-        let apply_semantic = |t: &mut Terminal| {
-            let clear_eol = t.screen().cursor.semantic_content_clear_eol;
-            if t.screen().cursor.semantic_content != crate::page::SemanticContent::Output {
-                if clear_eol {
-                    t.screen_mut().cursor.semantic_content = crate::page::SemanticContent::Output;
-                    t.screen_mut().cursor.semantic_content_clear_eol = false;
-                } else {
-                    // SAFETY: cursor row live.
-                    unsafe {
-                        (*t.screen().cursor.page_row)
-                            .set_semantic_prompt(RowSemanticPrompt::PromptContinuation);
-                    }
-                }
+        let (x, y) = (screen.cursor.x, screen.cursor.y);
+        if y < region.top || y > region.bottom {
+            // Outside the scroll region: move down one (if room).
+            if y < last_row {
+                screen.cursor_down(1);
             }
-        };
-
-        let y = self.screen().cursor.y;
-        let top = self.scrolling_region.top;
-        let bottom = self.scrolling_region.bottom;
-
-        // Outside the scroll region: move down one (if room).
-        if y < top || y > bottom {
-            if y < self.rows - 1 {
-                self.screen_mut().cursor_down(1);
-            }
-            apply_semantic(self);
-            return;
-        }
-
-        let x = self.screen().cursor.x;
-        // Inside the region and on the bottom-most line: scroll up.
-        if y == bottom && x >= self.scrolling_region.left && x <= self.scrolling_region.right {
+        } else if y == region.bottom && x >= region.left && x <= region.right {
+            // Inside the region and on the bottom-most line: scroll up.
             // Scrolling moves the rows that placements are pinned to.
-            self.screen_mut().kitty_images.mark_dirty();
+            screen.kitty_images.mark_dirty();
+            let has_images = !screen.kitty_images.placements.is_empty();
 
             // If the scrolling region is at the top, we create scrollback — but
             // only if the screen retains scrollback. If it doesn't (the alt
@@ -990,50 +972,46 @@ impl Terminal {
             // (bottom == 0), which cursor_scroll_region_up can't handle
             // (cursor_scroll_above special-cases it). Port of upstream
             // index()'s no_scrollback gate (77190bd02, change 1).
-            if self.scrolling_region.top == 0
-                && self.scrolling_region.left == 0
-                && self.scrolling_region.right == self.cols - 1
-                && (!self.screen().no_scrollback || self.scrolling_region.bottom == 0)
-            {
-                if self.screen().kitty_images.placements.is_empty() {
-                    self.screen_mut().cursor_scroll_above();
-                } else {
+            if region.top == 0 && full_width && (!screen.no_scrollback || region.bottom == 0) {
+                if has_images {
                     self.index_scroll_with_images(ScrollOp::WindowShift);
+                } else {
+                    screen.cursor_scroll_above();
                 }
-                apply_semantic(self);
-                return;
-            }
-
-            // Slow path for left/right scrolling region margins.
-            if self.scrolling_region.left != 0 || self.scrolling_region.right != self.cols - 1 {
+            } else if !full_width {
+                // Slow path for left/right scrolling region margins.
                 self.scroll_up(1);
-                apply_semantic(self);
-                return;
-            }
-
-            // Otherwise (a full-width region that is either top != 0 or on a
-            // no-scrollback screen) use the fast in-place region scroll. It
-            // discards the region's top row (no scrollback), shifts the rest up,
-            // and fills the cursor row with the blank — handling both a zero
-            // blank and an SGR-bg blank. Port of upstream's cursorScrollRegionUp
-            // routing (77190bd02), which replaced the erase_row_bounded +
-            // Point->Pin resolution + cursor re-resolution + manual_style_update
-            // the old path paid.
-            if self.screen().kitty_images.placements.is_empty() {
-                let limit = (bottom - self.scrolling_region.top) as usize;
-                self.screen_mut().cursor_scroll_region_up(limit);
-            } else {
+            } else if has_images {
                 self.index_scroll_with_images(ScrollOp::InPlace);
+            } else {
+                // Otherwise (a full-width region that is either top != 0 or on a
+                // no-scrollback screen) use the fast in-place region scroll. It
+                // discards the region's top row (no scrollback), shifts the rest
+                // up, and fills the cursor row with the blank — handling both a
+                // zero blank and an SGR-bg blank. Port of upstream's
+                // cursorScrollRegionUp routing (77190bd02), which replaced the
+                // erase_row_bounded + Point->Pin resolution + cursor
+                // re-resolution + manual_style_update the old path paid.
+                screen.cursor_scroll_region_up(usize::from(region.bottom - region.top));
             }
-            apply_semantic(self);
-            return;
+        } else if y < region.bottom {
+            // Inside the region, not bottom: move down one (max to region bottom).
+            screen.cursor_down(1);
         }
 
-        // Inside the region, not bottom: move down one (max to region bottom).
-        if y < bottom {
-            self.screen_mut().cursor_down(1);
+        // Semantic-content propagation after any scroll.
+        let cursor = &mut self.screens.active_mut().cursor;
+        if cursor.semantic_content != crate::page::SemanticContent::Output {
+            if cursor.semantic_content_clear_eol {
+                cursor.semantic_content = crate::page::SemanticContent::Output;
+                cursor.semantic_content_clear_eol = false;
+            } else {
+                // SAFETY: cursor row live.
+                unsafe {
+                    (*cursor.page_row).set_semantic_prompt(RowSemanticPrompt::PromptContinuation);
+                }
+            }
         }
-        apply_semantic(self);
     }
 
     /// The scroll in `index` when there are image placements to adjust, kept out

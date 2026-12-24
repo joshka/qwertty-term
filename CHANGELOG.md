@@ -26,6 +26,21 @@ additive.
   `None` is unlimited. Replace `max_scrollback: n` with
   `max_scrollback_bytes: Some(n)`. This applies to `terminal::Options` and
   `screen::Options`, and the default limit stays the same.
+- **Breaking:** matching libghostty 1.1.0 changed these APIs
+  ([#339](https://github.com/joshka/qwertty-term/pull/339)):
+  - `qwertty-term-input`: `mouse_encode::Size` has a `padding` field, without
+    which mouse reports were off by the window padding. Set it to the pixels
+    between the window edges and the grid, or to `Padding::default()` if there
+    are none.
+  - `qwertty-term-vt`: `kitty::image::Limits::ALL` is gone. Use
+    `Limits::all_with_temp_dir(std::env::temp_dir())`. In a `Limits` literal,
+    replace `temporary_file: true` with `temporary_directory: Some(path)`, and
+    `false` with `None`.
+  - `qwertty-term-vt`: `formatter::Content::Range { tl, br }` is now
+    `Content::Selection(selection)`. Turn each point into a pin with
+    `screen.pages.pin(point)`, and pass `Selection::init(tl, br, false)`.
+  - `qwertty-term-vt`: title reports (`CSI 21 t`) are off by default. Call
+    `TerminalHandler::set_title_reporting(true)` to answer them.
 
 ## [0.4.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.3.0...qwertty-term-v0.4.0) - 2026-07-15
 
