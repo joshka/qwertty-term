@@ -1,5 +1,4 @@
 alloc::tests::empty_output_is_an_empty_buffer
-effect::tests::callbacks_survive_explicit_relocation
 effect::tests::clipboard_read_empty_reply_contents
 effect::tests::clipboard_read_primary_location
 effect::tests::clipboard_write_decodes_base64
@@ -10,13 +9,7 @@ effect::tests::osc5522_clipboard_read_errors
 effect::tests::osc5522_clipboard_read_remembers_password_grants
 effect::tests::osc5522_clipboard_read_targets_only
 effect::tests::program_status_clears_every_record_on_full_reset
-effect::tests::program_status_delivers_every_field
-effect::tests::program_status_drops_invalid_reports
 effect::tests::program_status_is_not_cleared_by_reset
-effect::tests::program_status_leaves_unsent_values_empty
-effect::tests::program_status_progress_and_kind_follow_state
-effect::tests::program_status_query_is_answered_only_with_a_callback
-effect::tests::unknown_sequences_are_reported
 fmt::tests::current_selection_formats_only_selected_text_and_keeps_its_snapshot
 fmt::tests::empty_output_needs_no_buffer
 fmt::tests::format_buf_reports_the_required_size
@@ -69,12 +62,5 @@ src/osc.rs - osc::keys::super::Parser<'alloc>::set_unknown_max_bytes
 src/paste.rs - paste
 src/search.rs - search
 src/snapshot.rs - snapshot::IncrementalDecoder<'alloc,'r>::next
-terminal::tests::default_cursor_reset_uses_configured_style_and_blink
 terminal::tests::glyph_protocol_enabled_setting_updates
 terminal::tests::memory_usage_reports_each_screen
-terminal::tests::mouse_shape_follows_osc_22
-terminal::tests::terminfo_name_answers_xtgettcap
-terminal::tests::xt_checksum_extension_changes_calculation
-terminal::tests::xt_checksum_extension_unwritten_and_full_codepoints
-terminal::tests::xt_checksum_report_requires_opt_in
-terminal::tests::xt_checksum_xtchecksum_ignored_while_disabled

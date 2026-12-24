@@ -6,23 +6,23 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
 
 ## Finished
 
-- Betamax draws frames with this crate. Its whole test suite passes except
-  `color_scheme_query_reports_the_theme_brightness`, which needs the next `stream` change.
+- Betamax draws frames with this crate, and its whole test suite passes. `proof` is comparing frames
+  on both engines.
+- The programs from the review of `119a0380` give the same output on this crate and on the real
+  library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
+  render state. The only differences are options that are still missing and cells made of random bits.
 - 147 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, grid
   references, selections, key and mouse encoding, reports, styles, cells and `sys` hooks. The rest
   return `Error::Unsupported`.
 - `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 105 pass. The others are in `conformance-pending.txt`, and that
+  real library passes all 188. Here 122 pass. The others are in `conformance-pending.txt`, and that
   list only shrinks.
 
 ## Next
 
 1. Formatter, paste, SGR and OSC parsers, continuation, snapshot, and selection gestures.
 2. Search, once `output` lands it.
-3. Program status, the terminal name, checksum reports and limits on unknown sequences, once
-   `stream` lands them. Clipboard, drag and compression come last, as the plan says.
-4. Four copied tests fail because the engine turns OSC text that is not UTF-8 into U+FFFD.
-   `protocols` knows.
+3. Clipboard, drag and compression come last, as the plan says.
 
 ## Changes Betamax needs
 
@@ -37,6 +37,8 @@ the same source passes Betamax's tests on the real 1.1.0 library. They are in lo
   all, so it is always registered and has an `enabled` flag.
 - `Terminal<'static, 'static>` has one lifetime: `Terminal<'_>`.
 - `terminal.cursor_style()` is now `cursor_visual_style()`.
+
+- The minimum Rust version goes from 1.93 to 1.96, which libghostty-rs at `2ebb50de` needs.
 
 After that, switching engines is one line:
 `libghostty-vt = { package = "qwertty-term-vt-compat", ... }`, without the `[patch.crates-io]` entry.
@@ -74,3 +76,6 @@ Nothing outside this effort.
 - **UTF-8 mouse reports for a cell at 0xD7DF to 0xDFDE are dropped.** Those values are not
   codepoints. 1.1.0 treats them as unreachable, which stops the process or is undefined.
 - **Queues for embedders that poll are emptied after each write**, as nothing here reads them.
+- **Overscan rows are current here and can be stale in 1.1.0.** After the overscan request changes,
+  the C library can return rows from before the change. That is a bug, so ours differs on purpose.
+  Betamax does not use overscan.

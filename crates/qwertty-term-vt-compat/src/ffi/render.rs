@@ -170,7 +170,9 @@ pub unsafe extern "C" fn ghostty_render_state_get(
                 };
                 let range = s.row_data_range();
                 *it = Rows {
-                    state: s,
+                    // From the handle rather than from `s`: later calls borrow the state again,
+                    // which would end the validity of a pointer made from this borrow.
+                    state: &raw mut (*state.cast::<State>()).state,
                     start: range.start,
                     len: range.len(),
                     y: BEFORE,
@@ -405,10 +407,13 @@ pub unsafe extern "C" fn ghostty_render_state_row_get(
                 let Some(cells) = handle.and_then(|c| c.cast::<Cells>().as_mut()) else {
                     return Result::INVALID_VALUE;
                 };
+                let len = row.cells().len();
+                let rows: *const EngineRow = (*it.state).row_data.as_ptr();
                 *cells = Cells {
-                    row,
+                    // From the state rather than from `row`, for the same reason as `Rows::state`.
+                    row: rows.add(it.start + it.y),
                     palette: &raw const (*it.state).colors.palette,
-                    len: row.cells().len(),
+                    len,
                     x: BEFORE,
                 };
                 Result::SUCCESS

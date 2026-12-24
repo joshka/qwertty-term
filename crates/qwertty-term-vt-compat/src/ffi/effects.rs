@@ -6,7 +6,7 @@ use super::terminal::Wrapper;
 use super::*;
 use core::cell::Cell;
 use core::ffi::c_void;
-use qwertty_term_vt::osc::{self, ProgressState, PromptKind, Terminator};
+use qwertty_term_vt::osc::{self, ProgramState, ProgressState, PromptKind, Terminator};
 use qwertty_term_vt::stream::{
     Attributes, ColorScheme as EngineScheme, EffectKind, Effects, ResizeWindow, SemanticPrompt,
     SemanticPromptKind as EnginePromptKind, Size, TerminalHandler, UnknownSequence,
@@ -32,6 +32,7 @@ pub(super) struct Callbacks {
     render_hold: Cell<TerminalRenderHoldFn>,
     resize_window: Cell<TerminalResizeWindowFn>,
     unknown_sequence: Cell<TerminalUnknownSequenceFn>,
+    program_status: Cell<TerminalProgramStatusFn>,
 }
 
 #[derive(Clone, Copy)]
@@ -80,7 +81,8 @@ impl Callbacks {
                 O::RESIZE_WINDOW => store(&self.resize_window, value),
                 O::UNKNOWN_SEQUENCE => store(&self.unknown_sequence, value),
                 // These cannot be called yet, so there is nothing to clear.
-                O::CLIPBOARD_READ | O::CLIPBOARD_WRITE | O::PROGRAM_STATUS => {
+                O::PROGRAM_STATUS => store(&self.program_status, value),
+                O::CLIPBOARD_READ | O::CLIPBOARD_WRITE => {
                     return value.is_null();
                 }
                 _ => return false,
@@ -138,16 +140,20 @@ impl Bridge {
 impl Effects for Bridge {
     fn supports(&self, kind: EffectKind) -> bool {
         match kind {
-            // The engine only collects these when something handles them.
+            // The engine only collects these, or tells programs that they are supported, when
+            // something handles them.
             // SAFETY: As in `Bridge::call`.
             EffectKind::UnknownSequence => unsafe { &*self.0 }
                 .callbacks
                 .unknown_sequence
                 .get()
                 .is_some(),
+            // SAFETY: As in `Bridge::call`.
+            EffectKind::ProgramStatus => {
+                unsafe { &*self.0 }.callbacks.program_status.get().is_some()
+            }
             EffectKind::ClipboardRead
             | EffectKind::ClipboardWrite
-            | EffectKind::ProgramStatus
             | EffectKind::Drop
             | EffectKind::Drag => false,
             _ => true,
@@ -256,6 +262,43 @@ impl Effects for Bridge {
         self.call(
             ctx,
             |c| &c.progress_report,
+            |f, t, u| unsafe { f(t, u, &report) },
+        );
+    }
+
+    fn program_status(&mut self, ctx: &mut TerminalHandler, report: &osc::ProgramStatusReport) {
+        let (title, message) = (
+            report.title().unwrap_or_default(),
+            report.msg().unwrap_or_default(),
+        );
+        let text = |text: Option<&str>| String::from(text.unwrap_or_default().as_bytes());
+        let report = TerminalProgramStatus {
+            state: match report.state {
+                ProgramState::Idle => ProgramStatusState::IDLE,
+                ProgramState::Working => ProgramStatusState::WORKING,
+                ProgramState::Done => ProgramStatusState::DONE,
+                ProgramState::Blocked => ProgramStatusState::BLOCKED,
+                ProgramState::Error => ProgramStatusState::ERROR,
+                ProgramState::Clear => ProgramStatusState::CLEAR,
+            },
+            kind: match report.kind() {
+                None => ProgramStatusKind::NONE,
+                Some(osc::ProgramStatusKind::Permission) => ProgramStatusKind::PERMISSION,
+                Some(osc::ProgramStatusKind::Question) => ProgramStatusKind::QUESTION,
+                Some(osc::ProgramStatusKind::Auth) => ProgramStatusKind::AUTH,
+            },
+            // A percentage, so it always fits.
+            progress: report
+                .progress()
+                .map_or(-1, |p| i8::try_from(p).unwrap_or(i8::MAX)),
+            id: text(report.id()),
+            app: text(report.app()),
+            title: text(Some(&title)),
+            message: text(Some(&message)),
+        };
+        self.call(
+            ctx,
+            |c| &c.program_status,
             |f, t, u| unsafe { f(t, u, &report) },
         );
     }

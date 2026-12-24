@@ -212,7 +212,6 @@ pub unsafe extern "C" fn ghostty_terminal_resize(
     };
     // SAFETY: A resize needs exclusive access to the terminal.
     let handler = unsafe { w.handler() };
-    let held = handler.terminal.modes.get(EngineMode::SynchronizedOutput);
     let size = TerminalResize {
         cols,
         rows,
@@ -221,13 +220,10 @@ pub unsafe extern "C" fn ghostty_terminal_resize(
             height: cell_height_px,
         }),
     };
-    if handler.terminal.resize_with(size).is_err() {
-        return Result::INVALID_VALUE;
+    match handler.resize(size) {
+        Ok(()) => Result::SUCCESS,
+        Err(_) => Result::INVALID_VALUE,
     }
-    if held {
-        Bridge(w).render_hold(handler, false);
-    }
-    Result::SUCCESS
 }
 
 pub unsafe extern "C" fn ghostty_terminal_vt_write_until(
@@ -354,13 +350,38 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     if unsafe { w.callbacks.set(option, value) } {
         return Result::SUCCESS;
     }
+    if option == O::UNKNOWN_MAX_BYTES {
+        // SAFETY: This option points to a `usize`. Callbacks cannot set options, so no write is
+        // running and nothing else refers to the stream.
+        unsafe {
+            let max = setting::<usize>(value).unwrap_or(0);
+            (*w.stream.get()).set_unknown_limits(max, max);
+        }
+        return Result::SUCCESS;
+    }
     // SAFETY: Upheld by the caller.
     let handler = unsafe { w.handler() };
     // SAFETY: Used only for options that point to a bool.
     let flag = || unsafe { setting::<bool>(value) };
-    if option == O::TITLE_REPORT {
-        handler.set_title_reporting(flag().unwrap_or(false));
-        return Result::SUCCESS;
+    match option {
+        O::TITLE_REPORT => {
+            handler.set_title_reporting(flag().unwrap_or(false));
+            return Result::SUCCESS;
+        }
+        O::XT_CHECKSUM_REPORT => {
+            handler.set_xt_checksum_reporting(flag().unwrap_or(false));
+            return Result::SUCCESS;
+        }
+        O::TERMINFO_NAME => {
+            // SAFETY: This option points to a string, which is copied.
+            let name = unsafe { setting::<String>(value).map_or(&[][..], |s| s.to_bytes()) };
+            if name.len() > MAX_TERMINFO_NAME {
+                return Result::INVALID_VALUE;
+            }
+            handler.set_terminfo_name(name);
+            return Result::SUCCESS;
+        }
+        _ => {}
     }
     let t = &mut handler.terminal;
     // SAFETY: Each option documents the type its value points to. Strings are copied.
@@ -480,6 +501,9 @@ pub unsafe extern "C" fn ghostty_terminal_set(
     }
     Result::SUCCESS
 }
+
+/// The longest name for `XTGETTCAP` queries, as in the C library.
+const MAX_TERMINFO_NAME: usize = 128;
 
 /// The library's default is lower than the 320 MB the app uses.
 const DEFAULT_IMAGE_LIMIT: usize = 10 * 1000 * 1000;
