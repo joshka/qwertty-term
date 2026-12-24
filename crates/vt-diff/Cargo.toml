@@ -19,3 +19,6 @@ reference = []
 # Zig reference artifact (`cargo check --workspace` stays green).
 qwertty-term-input = { path = "../qwertty-term-input" }
 qwertty-term-vt = { path = "../qwertty-term-vt" }
+
+[dev-dependencies]
+base64 = "0.23"

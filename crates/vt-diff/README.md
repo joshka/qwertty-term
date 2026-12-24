@@ -87,6 +87,9 @@ The product name in the XTVERSION reply is left out, because it differs on purpo
 its own terminal. `tests/input_encoding.rs` compares the encoders themselves on 1.6 million random events.
 It has no baseline, because nothing differs.
 
+`tests/clipboard.rs` compares OSC 52, OSC 5522 and pasting, which need callbacks that answer. Both
+engines get the same scripts, fixed answers and fixed "random" bytes.
+
 `tests/write_until.rs` compares where `feed_until` stops, and why, with the C API's
 `ghostty_terminal_vt_write_until`. Every input is run four ways: whole and in small pieces, and with
 all boundaries or one.

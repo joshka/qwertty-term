@@ -19,6 +19,8 @@ pub const GHOSTTY_OUT_OF_MEMORY: c_int = -1;
 pub const GHOSTTY_INVALID_VALUE: c_int = -2;
 pub const GHOSTTY_OUT_OF_SPACE: c_int = -3;
 pub const GHOSTTY_NO_VALUE: c_int = -4;
+pub const GHOSTTY_IO_ERROR: c_int = -5;
+pub const GHOSTTY_REJECTED: c_int = -7;
 
 /// `GhosttyTerminalData` (terminal.h) — keys for `ghostty_terminal_get`.
 pub const GHOSTTY_TERMINAL_DATA_COLS: c_int = 1;
@@ -240,6 +242,96 @@ pub const GHOSTTY_FORMATTER_OPT_SELECTION: c_int = 4;
 pub const GHOSTTY_FORMATTER_OPT_EXTRAS: c_int = 5;
 pub const GHOSTTY_FORMATTER_EXTRAS_ALL: u32 = 0xfff;
 
+/// `GhosttyClipboardContent` (terminal.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyClipboardContent {
+    pub mime: GhosttyString,
+    pub data: GhosttyString,
+}
+
+/// `GhosttyClipboardWrite` (terminal.h).
+#[repr(C)]
+pub struct GhosttyClipboardWrite {
+    pub location: c_int,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: unsafe extern "C" fn(*const Self, *const GhosttyClipboardWriteReply),
+}
+
+/// `GhosttyClipboardWriteReply` (terminal.h).
+#[repr(C)]
+pub struct GhosttyClipboardWriteReply {
+    pub size: usize,
+    pub result: c_int,
+    pub remember: bool,
+}
+
+/// `GhosttyClipboardRead` (terminal.h).
+#[repr(C)]
+pub struct GhosttyClipboardRead {
+    pub location: c_int,
+    pub mimes: *const GhosttyString,
+    pub mimes_len: usize,
+    pub list: bool,
+    pub name: GhosttyString,
+    pub granted: bool,
+    pub can_remember: bool,
+    pub ctx: *const c_void,
+    pub reply: unsafe extern "C" fn(*const Self, *const GhosttyClipboardReadReply),
+}
+
+/// `GhosttyClipboardReadReply` (terminal.h).
+#[repr(C)]
+pub struct GhosttyClipboardReadReply {
+    pub size: usize,
+    pub result: c_int,
+    pub contents: *const GhosttyClipboardContent,
+    pub contents_len: usize,
+    pub available: *const GhosttyString,
+    pub available_len: usize,
+    pub remember: bool,
+}
+
+/// `GhosttyWriter` (io.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyWriter {
+    pub write: unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool,
+    pub userdata: *mut c_void,
+}
+
+/// `GhosttyMimeReader` (io.h).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GhosttyMimeReader {
+    pub read: unsafe extern "C" fn(*mut c_void, GhosttyString, GhosttyWriter) -> bool,
+    pub userdata: *mut c_void,
+}
+
+/// `GhosttyPaste` (paste.h).
+#[repr(C)]
+pub struct GhosttyPaste {
+    pub size: usize,
+    pub location: c_int,
+    /// 0 for a clipboard, 1 for text.
+    pub source: c_int,
+    pub mimes: *const GhosttyString,
+    pub mimes_len: usize,
+    pub reader: GhosttyMimeReader,
+    pub allow_unsafe: bool,
+}
+
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: c_int = 27;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ: c_int = 39;
+pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES: c_int = 40;
+/// Source of secure random bytes for the whole process.
+pub const GHOSTTY_SYS_OPT_RANDOM_SECURE: c_int = 4;
+
 /// Opaque `struct GhosttyTerminalImpl` behind `GhosttyTerminal`.
 #[repr(C)]
 pub struct GhosttyTerminalImpl {
@@ -394,6 +486,12 @@ unsafe extern "C" {
 
     /// Free a terminal. NULL is a no-op.
     pub fn ghostty_terminal_free(terminal: GhosttyTerminal);
+    pub fn ghostty_terminal_paste(
+        terminal: GhosttyTerminal,
+        paste: *const GhosttyPaste,
+        out_pasted: *mut bool,
+    ) -> c_int;
+    pub fn ghostty_sys_set(option: c_int, value: *const c_void) -> c_int;
 
     /// Set an option on the terminal (callbacks + userdata). `value` is
     /// passed directly for pointer-typed options (callbacks, userdata);

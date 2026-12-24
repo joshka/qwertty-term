@@ -233,6 +233,81 @@ MUTATIONS = {
         "delta(&mut data, flag, 4, 32)",
         "delta(&mut data, flag, if MUTATED { 2 } else { 4 }, 32)",
     ),
+    "osc-52-primary-as-standard": (
+        VT + "stream/clipboard.rs",
+        "b'p' => Location::Primary,",
+        "b'p' if !MUTATED => Location::Primary,",
+    ),
+    "clipboard-read-unanswered": (
+        VT + "stream/clipboard.rs",
+        "let (out, remember) = answer.unwrap_or_else(|| (refusal(S::Eperm), false));",
+        "let (out, remember) = answer.unwrap_or_else(|| (if MUTATED { Vec::new() } else { refusal(S::Eperm) }, false));",
+    ),
+    "clipboard-last-reply-wins": (
+        VT + "stream/clipboard.rs",
+        "answer.get_or_insert_with(|| match reply {",
+        "if MUTATED { answer = None; } answer.get_or_insert_with(|| match reply {",
+    ),
+    "clipboard-list-uses-password": (
+        VT + "stream/clipboard.rs",
+        "granted: !mimes.is_empty() && self",
+        "granted: (MUTATED || !mimes.is_empty()) && self",
+    ),
+    "clipboard-types-in-reply-order": (
+        VT + "stream/clipboard.rs",
+        "let mut out = Vec::new();\n                        ReadSuccess {",
+        "let mut served = served; if MUTATED { served.reverse(); } let mut out = Vec::new(); ReadSuccess {",
+    ),
+    "clipboard-write-size-off-by-one": (
+        VT + "kitty/clipboard/write.rs",
+        "if self.spool.len() > self.max_size {",
+        "if self.spool.len() > self.max_size + usize::from(MUTATED) {",
+    ),
+    "clipboard-type-continues": (
+        VT + "kitty/clipboard/write.rs",
+        "(self.entries[i].start, self.entries[i].end) = (start, start);",
+        "if !MUTATED { (self.entries[i].start, self.entries[i].end) = (start, start); }",
+    ),
+    "clipboard-65-types": (
+        VT + "kitty/clipboard/write.rs",
+        "self.entries.len() < MAX_MIMES",
+        "self.entries.len() < MAX_MIMES + usize::from(MUTATED)",
+    ),
+    "clipboard-65-aliases": (
+        VT + "kitty/clipboard/write.rs",
+        "self.aliases.len() < MAX_ALIASES",
+        "self.aliases.len() < MAX_ALIASES + usize::from(MUTATED)",
+    ),
+    "clipboard-id-from-last-packet": (
+        VT + "stream/clipboard.rs",
+        "self.finish_write(&write.meta.id, status, terminator);",
+        "self.finish_write(if MUTATED { &meta.id } else { &write.meta.id }, status, terminator);",
+    ),
+    "clipboard-33-passwords": (
+        VT + "kitty/clipboard/grants.rs",
+        "self.0.len() >= MAX_ENTRIES",
+        "self.0.len() >= MAX_ENTRIES + usize::from(MUTATED)",
+    ),
+    "clipboard-password-reused": (
+        VT + "kitty/clipboard/grants.rs",
+        "if entry.one_time {",
+        "if entry.one_time && !MUTATED {",
+    ),
+    "clipboard-password-biased": (
+        VT + "kitty/clipboard/grants.rs",
+        ".filter(|&byte| byte < limit)",
+        ".filter(|&byte| MUTATED || byte < limit)",
+    ),
+    "paste-ignores-unsafe": (
+        VT + "stream/clipboard.rs",
+        "if !request.allow_unsafe && !",
+        "if !MUTATED && !request.allow_unsafe && !",
+    ),
+    "paste-event-selection-as-clipboard": (
+        VT + "stream/clipboard.rs",
+        "primary: location != Location::Standard,",
+        "primary: location == Location::Primary || (location == Location::Selection && !MUTATED),",
+    ),
 }
 
 TEST = ["cargo", "test", "-p", "vt-diff", "--release", "--features", "reference"]

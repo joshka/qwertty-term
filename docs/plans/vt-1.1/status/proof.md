@@ -56,7 +56,7 @@ own, so that is compared only after each write.
 
 A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
 fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again,
-with 28 more for the parser, formatter, images, scrolled views, options and glyphs.
+with 43 more for the parser, formatter, images, scrolled views, options, glyphs and clipboards.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
@@ -96,6 +96,11 @@ Nor does the glyph protocol, in 5,000 generated cases with every kind of reply a
 8 cases in `corpus/glyphs_1_1/`. The C API does not give out registered outlines, so only replies,
 redraws and which codepoints are registered are compared. The engine's own tests cover the outlines.
 
+OSC 52, OSC 5522 and pasting match too, with callbacks that answer. `tests/clipboard.rs` compares
+every request, reply and paste in 69 written scripts and 20,000 generated ones, about 296,000
+requests. `scripts/vt_diff_mutations.py` breaks the clipboard code in 15 ways, and the test notices
+each.
+
 ## Speed
 
 Measured with no compiler running, on the version for `main` (`691ec227`), `main` before it
@@ -129,16 +134,15 @@ the computer, both failed on `main` too.
 
 ## Next
 
-1. Clipboard and paste, once `protocols` lands them. The comparison is written, and finds nothing.
-2. Restoring a snapshot into a running terminal, with output, a resize and replaced images between
+1. Restoring a snapshot into a running terminal, with output, a resize and replaced images between
    the steps, and unfinished input.
-3. Page compression.
-4. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
+2. Page compression.
+3. Drag and drop (OSC 72), once it lands. The 1.1.0 C API has no drop or drag callbacks, so only the
    disabled case can be compared through it, and `replies_1_1/osc_no_callback` does. The rest needs
    a small Zig program that sets the handler's effects.
-5. The random comparison of search, selection gestures and the SGR and OSC parsers, which is not in
+4. The random comparison of search, selection gestures and the SGR and OSC parsers, which is not in
    the repository yet. The counts are in `api.md`.
-6. Replies that need a callback: color scheme and custom device attributes.
+5. Replies that need a callback: color scheme and custom device attributes.
 
 ## Decisions to justify
 
