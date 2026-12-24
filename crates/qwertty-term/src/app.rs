@@ -8837,6 +8837,12 @@ define_class!(
             self.run_mouse_smoke();
         }
 
+        /// Press the button with this title in the open alert (smoke only).
+        #[unsafe(method(ghosttySmokePressAlertButton:))]
+        fn smoke_press_alert_button(&self, title: &NSString) {
+            press_alert_button(self.mtm(), title);
+        }
+
         /// Clipboard smoke: paste-protection + selection-clear, exit 0/1.
         #[unsafe(method(ghosttyClipboardSmoke:))]
         fn clipboard_smoke(&self, _timer: &AnyObject) {
@@ -11635,6 +11641,25 @@ impl AppDelegate {
         std::process::exit(0);
     }
 
+    /// Press the button titled `title` in the next alert, soon after it opens.
+    fn press_in_next_alert(&self, title: &str) {
+        let title = NSString::from_str(title);
+        // SAFETY: a constant string that AppKit always provides.
+        let mode = unsafe { objc2_app_kit::NSModalPanelRunLoopMode };
+        let modes = objc2_foundation::NSArray::from_slice(&[mode]);
+        // SAFETY: this class implements the selector, which takes an NSString. The run loop retains
+        // the target and the argument.
+        unsafe {
+            let _: () = msg_send![
+                self,
+                performSelector: sel!(ghosttySmokePressAlertButton:),
+                withObject: &*title,
+                afterDelay: 0.3f64,
+                inModes: &*modes,
+            ];
+        }
+    }
+
     /// Schedule the clipboard smoke: let the child settle, then run.
     fn schedule_clipboard_smoke(&self) {
         self.schedule_selector(0.7, sel!(ghosttyClipboardSmoke:));
@@ -11728,9 +11753,26 @@ impl AppDelegate {
         if controller.recorded_clipboard().len() != 1 {
             fail("clipboard-write = \"deny\" did not stop an OSC 52 copy".into());
         }
+        // With "ask", the alert's buttons decide.
+        controller.apply_config(&crate::config::Config {
+            clipboard_write: Some("ask".into()),
+            ..Default::default()
+        });
+        for (button, expected) in [("Deny", 1), ("Allow", 2)] {
+            self.press_in_next_alert(button);
+            controller.feed_surface_output(tab, surface, b"\x1b]52;c;aGVsbG8=\x07");
+            Self::spin(1.0);
+            let copies = controller.recorded_clipboard().len();
+            if copies != expected {
+                fail(format!(
+                    "after {button} in the clipboard alert there were {copies} copies, \
+                     expected {expected}"
+                ));
+            }
+        }
 
         println!(
-            "OK: clipboard smoke — OSC 52 copied its text until clipboard-write denied it, \
+            "OK: clipboard smoke — OSC 52 copied its text as clipboard-write allows, \
              paste-protection classified a multiline paste unsafe \
              (declined paste never reached the pty; confirmed one did), and typing \
              cleared the selection."
@@ -12775,6 +12817,29 @@ fn confirmclose_fail(msg: String) -> ! {
 fn resize_fail(msg: String) -> ! {
     eprintln!("FAIL: resize smoke — {msg}");
     std::process::exit(1);
+}
+
+/// Press the button titled `title` in the app's open alert (smoke only).
+fn press_alert_button(mtm: MainThreadMarker, title: &NSString) {
+    fn find(
+        view: &objc2_app_kit::NSView,
+        title: &NSString,
+    ) -> Option<Retained<objc2_app_kit::NSButton>> {
+        view.subviews().iter().find_map(|v| {
+            let nested = find(&v, title);
+            let button = v.downcast::<objc2_app_kit::NSButton>().ok();
+            nested.or(button.filter(|b| &*b.title() == title))
+        })
+    }
+    let button = NSApplication::sharedApplication(mtm)
+        .modalWindow()
+        .and_then(|window| window.contentView())
+        .and_then(|view| find(&view, title));
+    match button {
+        // SAFETY: a button accepts any sender.
+        Some(button) => unsafe { button.performClick(None) },
+        None => clipboard_fail(format!("no {title} button in an open alert")),
+    }
 }
 
 /// Print an image smoke failure and exit non-zero.
