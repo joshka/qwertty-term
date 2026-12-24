@@ -16,7 +16,6 @@ Done:
 10. OSC 52 copy from the panes of a `tmux -CC` session.
 11. `link-osc8`, upstream's setting to turn OSC 8 links off.
 12. Kitty images and animations in the Linux GTK app, checked under Xvfb.
-
 13. Kitty clipboard (OSC 5522) and OSC 52 reads, behind a prompt (`clipboard-read`, default `ask`),
     and paste events (mode 5522). `program_clipboard.rs` decides, and its tests need no window. The
     alert itself has no automatic test.
@@ -26,13 +25,6 @@ Done:
 
 Next: whether programs in `tmux -CC` panes may read the clipboard and use OSC 5522 is Josh's
 decision. For now they can only copy with OSC 52.
-
-Open, for Josh to decide: three config mistakes that go unnoticed, so programs can still write to
-the clipboard without asking although the user meant `deny`. All are older than this work.
-
-- `--clipboard-write deny`, with a space instead of `=`, is dropped.
-- A `config-file` value of the wrong type is ignored.
-- A config path that is a broken symlink counts as no config.
 
 ## Decisions to justify
 

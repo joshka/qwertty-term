@@ -1529,6 +1529,7 @@ fn load_file_into(merged: &mut toml::Table, root: &Path) -> bool {
         let (includes, problems) = take_includes(&mut table);
         for problem in problems {
             eprintln!("{}: {problem}", path.display());
+            is_complete = false;
         }
         for spec in includes {
             let (rel, opt) = parse_include_spec(&spec);
@@ -1603,7 +1604,8 @@ fn parse_cli_override(arg: &str) -> Result<(&str, toml::Value), String> {
 ///
 /// Each override is **validated** by itself: one that can't be deserialized is
 /// warned about and dropped, so one bad flag can never discard the whole file
-/// config, and a bad file doesn't discard good flags. Scalars last-win
+/// config. A value of the wrong type in a file still discards everything but the
+/// clipboard settings, from files and flags alike (see [`merge_files`]). Scalars last-win
 /// (CLI beats files); repeatable keys ([`CLI_ARRAY_KEYS`]) append. Values are
 /// coerced by trying the raw text as a TOML literal (numbers/bools/quoted
 /// strings) and falling back to a bare string, so `--font-size=16` becomes an
@@ -2521,6 +2523,8 @@ mod tests {
             "font-size = \"big\"",
             "config-file = \"missing.toml\"",
             "config-file = \"?broken.toml\"",
+            "config-file = 5",
+            "config-file = [\"?missing.toml\", 5]",
         ] {
             load("broken.toml", "clipboard-write = deny");
             let config = load_from(&load("config.toml", bad));
@@ -2552,12 +2556,29 @@ mod tests {
             }
         }
 
+        // A `deny` on the command line survives an error in a file.
+        let options = [
+            "--clipboard-read=deny",
+            "--clipboard-write=deny",
+            "--clipboard-write-limit-bytes=8",
+        ];
+        let config = merge_files(
+            &[load("config.toml", "font-size = \"big\"")],
+            &options.map(String::from),
+        );
+        assert!(config.is_incomplete);
+        assert_eq!(access(&config), (Access::Deny, Access::Deny));
+        assert_eq!(config.clipboard_write_limit_bytes(), Some(8));
+
         // The same goes for a bad option on the command line, but not for one of another kind.
         let with_option = |option: &str| merge_files(&[], &[option.to_string()]);
-        assert_eq!(
-            with_option("--clipboard-write=false").clipboard_write(),
-            Access::Ask
-        );
+        for bad in [
+            "--clipboard-write=false",
+            "--clipboard-write",
+            "-clipboard-write=deny",
+        ] {
+            assert_eq!(with_option(bad).clipboard_write(), Access::Ask, "{bad}");
+        }
         for good in ["--clipboard-write=allow", "--font-size=big"] {
             let config = with_option(good);
             assert!(!config.is_incomplete, "{good}");
@@ -2603,6 +2624,14 @@ mod tests {
         symlink(dir.join("real.toml"), dir.join("good.toml")).unwrap();
         symlink(dir.join("gone.toml"), dir.join("broken.toml")).unwrap();
         symlink(dir.join("gone"), dir.join("folder")).unwrap();
+        for include in ["broken.toml", "?broken.toml", "?folder/config.toml"] {
+            let contents = format!("config-file = \"{include}\"");
+            fs::write(dir.join("config.toml"), contents).unwrap();
+            assert!(
+                load_from(&dir.join("config.toml")).is_incomplete,
+                "{include}"
+            );
+        }
         for (name, expected) in [
             ("real.toml", true),
             ("good.toml", true),
