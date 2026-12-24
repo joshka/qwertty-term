@@ -5,7 +5,8 @@
 - `osc/` matches 1.1.0: 8 MiB limit on long commands, `CAN`/`SUB` cancel, unknown sequences,
   digits-only integers, OSC 99 (notifications), OSC 7501 (program status), OSC 3008 renamed to
   `HierarchicalContext` and unescaped, terminators on OSC 52.
-- `apc/`: unknown sequences are captured when `unknown_max_bytes` is set.
+- `apc/`: unknown sequences are captured when `unknown_max_bytes` is set. Kitty graphics bytes go
+  straight to the parser, so keys are bounded and payloads over 1 MiB work.
 - Links, working directories, notifications and OSC 133 values are kept as raw bytes, as upstream.
 - OSC 5522 without clipboard callbacks: a read gets `EPERM` and a write gets `ENOSYS`.
 

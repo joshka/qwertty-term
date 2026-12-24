@@ -2144,7 +2144,7 @@ pub struct TerminalHandler {
     /// The APC sub-protocol handler (kitty graphics / glyph). Port of
     /// `stream_terminal.Handler.apc_handler`. The stream's `apc_start`/
     /// `apc_put`/`apc_end` events drive it; on `end` a completed
-    /// [`apc::Command::KittyRaw`] is parsed by [`kitty::CommandParser`] and
+    /// [`apc::Command::Kitty`] is
     /// executed against the terminal ([`kitty::execute`]), with any response
     /// pushed onto `output`. Glyph commands are a documented seam.
     apc_handler: apc::Handler,
@@ -3488,22 +3488,13 @@ impl Handler for TerminalHandler {
     }
     fn apc_end(&mut self) {
         // Port of `stream_terminal.Handler.apcEnd`. Finalize the APC handler;
-        // a completed kitty-graphics command is parsed and executed against the
-        // terminal, and any response is written back out the reply queue. Glyph
+        // a completed kitty-graphics command is executed against the terminal, and any response is written back out the reply queue. Glyph
         // commands remain a documented seam (`TODO(chunk:font-glyph-protocol)`).
         let Some(cmd) = self.apc_handler.end() else {
             return;
         };
         match cmd {
-            apc::Command::KittyRaw(raw) => {
-                // The seam hands us the raw APC payload bytes (everything after
-                // the identifying `G`). Parse them with the kitty command
-                // grammar, then execute. A parse failure is silently dropped
-                // (matches upstream, where a malformed kitty command yields no
-                // response).
-                let Ok(kitty_cmd) = kitty::CommandParser::parse_string(&raw) else {
-                    return;
-                };
+            apc::Command::Kitty(kitty_cmd) => {
                 if let Some(resp) = kitty::execute(&mut self.terminal, &kitty_cmd) {
                     // Encode the response as a complete APC sequence and write
                     // it. `Response::encode` returns the empty string when there

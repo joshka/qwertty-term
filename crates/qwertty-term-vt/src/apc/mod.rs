@@ -9,32 +9,17 @@
 //! [`crate::parser::Action::ApcPut`] byte, and [`Handler::end`] on
 //! [`crate::parser::Action::ApcEnd`].
 //!
-//! # CRITICAL SEAM
-//!
-//! Ghostty identifies two APC sub-protocols by their leading bytes (`apc.zig:54-98`):
-//!
-//! | Trigger | Protocol | Owner |
-//! |---|---|---|
-//! | `G` as the very first byte | Kitty graphics (`kitty/graphics_*.zig`, ~6.3k lines) | sibling chunk, `crates/qwertty-term-vt/src/kitty/` — `TODO(chunk:kitty-gfx)` |
-//! | `25a1;` prefix | Glyph protocol (`apc/glyph/*.zig`, ~2.18k lines, depends on the unported font subsystem) | unassigned — `TODO(chunk:font-glyph-protocol)` |
-//!
-//! Neither sub-protocol's real command types are ported here. This module ports the
-//! **identify state machine faithfully** (the `G` fast path, the 4-byte identify
-//! buffer, the `;`-terminated prefix match, per-protocol enable/disable, and
-//! `max_bytes` enforcement/error-to-ignore policy) but stands in a **raw byte buffer**
-//! for each recognized sub-protocol's payload instead of invoking a real parser. See
-//! [`Command::KittyRaw`] and [`Command::GlyphRaw`]. A sibling/future chunk swaps the
-//! buffer-push in [`Handler::feed`] for a call into its real incremental parser, and
-//! the raw-bytes-return in [`Handler::end`] for a call to its `complete`; no other
-//! part of this module changes.
+//! Kitty graphics commands go to [`kitty::CommandParser`] as they arrive. The glyph
+//! protocol (`25a1;`) is recognized, but its parser is not ported, so its bytes are
+//! only collected: `TODO(chunk:font-glyph-protocol)`.
+
+use crate::kitty;
 
 /// A completed APC command (mirrors ghostty's `Command` union, `apc.zig:213-231`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
-    /// Kitty graphics protocol. `TODO(chunk:kitty-gfx)`: replace with the real
-    /// parsed `kitty_gfx.Command`; today this is the raw payload bytes fed after
-    /// the identifying `G`.
-    KittyRaw(Vec<u8>),
+    /// Kitty graphics protocol.
+    Kitty(kitty::Command),
 
     /// Glyph protocol. `TODO(chunk:font-glyph-protocol)`: replace with the real
     /// parsed `glyph.Request`; today this is the raw payload bytes fed after the
@@ -182,20 +167,8 @@ enum State {
         buf: [u8; IDENTIFY_BUF_LEN],
     },
 
-    /// Kitty graphics protocol. Seam: raw byte buffer standing in for
-    /// `kitty_gfx.CommandParser`. `TODO(chunk:kitty-gfx)`. `in_data` tracks
-    /// whether we've crossed into the payload-data section (after the control
-    /// key=value list's terminating `;`) -- the real parser's `max_bytes` only
-    /// bounds that section (`graphics_command.zig:103-145`: `control_key`/
-    /// `control_value` states are unbounded, only the `.data` state checks
-    /// `self.data.items.len >= self.max_bytes`), which the "kitty max bytes
-    /// exceeded" test relies on.
-    Kitty {
-        data: Vec<u8>,
-        max_bytes: usize,
-        in_data: bool,
-        data_len: usize,
-    },
+    /// Kitty graphics protocol.
+    Kitty(Box<kitty::CommandParser>),
 
     /// Glyph protocol. Seam: raw byte buffer standing in for `glyph.CommandParser`.
     /// `TODO(chunk:font-glyph-protocol)`.
@@ -300,12 +273,9 @@ impl Handler {
                 // (apc.zig:58-70).
                 if *len == 0 && byte == b'G' {
                     self.state = if self.enabled.get(Protocol::Kitty) {
-                        State::Kitty {
-                            data: Vec::new(),
-                            max_bytes: self.max_bytes.get(Protocol::Kitty),
-                            in_data: false,
-                            data_len: 0,
-                        }
+                        State::Kitty(Box::new(kitty::CommandParser::new(
+                            self.max_bytes.get(Protocol::Kitty),
+                        )))
                     } else {
                         State::Ignore
                     };
@@ -345,31 +315,10 @@ impl Handler {
                 }
             }
 
-            State::Kitty {
-                data,
-                max_bytes,
-                in_data,
-                data_len,
-            } => {
-                // TODO(chunk:kitty-gfx): forward to the real kitty graphics
-                // incremental parser instead of buffering raw bytes. Until then,
-                // mirror its section boundary: control key=value pairs (before
-                // the first top-level `;`) are unbounded; only the payload-data
-                // section afterward is subject to `max_bytes`
-                // (graphics_command.zig:103-145).
-                if !*in_data {
-                    data.push(byte);
-                    if byte == b';' {
-                        *in_data = true;
-                    }
-                    return;
-                }
-                if *data_len >= *max_bytes {
+            State::Kitty(parser) => {
+                if parser.feed(byte).is_err() {
                     self.state = State::Ignore;
-                    return;
                 }
-                data.push(byte);
-                *data_len += 1;
             }
 
             State::Glyph { data, max_bytes } => {
@@ -418,41 +367,8 @@ impl Handler {
 
             State::Unknown { unknown, max_bytes } => unknown.append(rest, *max_bytes),
 
-            State::Kitty {
-                data,
-                max_bytes,
-                in_data,
-                data_len,
-            } => {
-                let mut rest = rest;
-                // The control section (key=value pairs) before the first
-                // top-level `;` is unbounded. Append up to and including that
-                // `;` if it is in this run; otherwise append the whole run and
-                // stay in the control section.
-                if !*in_data {
-                    match rest.iter().position(|&b| b == b';') {
-                        Some(j) => {
-                            data.extend_from_slice(&rest[..=j]);
-                            *in_data = true;
-                            rest = &rest[j + 1..];
-                        }
-                        None => {
-                            data.extend_from_slice(rest);
-                            return;
-                        }
-                    }
-                }
-                // Payload (data) section: subject to `max_bytes`. Per-byte
-                // `feed` sets Ignore on the first byte for which
-                // `data_len >= max_bytes`, dropping that byte and the rest of
-                // the run; the bulk form appends exactly the headroom.
-                let remaining_cap = max_bytes.saturating_sub(*data_len);
-                if rest.len() <= remaining_cap {
-                    data.extend_from_slice(rest);
-                    *data_len += rest.len();
-                } else {
-                    data.extend_from_slice(&rest[..remaining_cap]);
-                    *data_len = *max_bytes;
+            State::Kitty(parser) => {
+                if parser.feed_slice(rest).is_err() {
                     self.state = State::Ignore;
                 }
             }
@@ -481,7 +397,7 @@ impl Handler {
                 None
             }
             State::Ignore | State::Identify { .. } => None,
-            State::Kitty { data, .. } => Some(Command::KittyRaw(data)),
+            State::Kitty(mut parser) => parser.complete().ok().map(Command::Kitty),
             State::Glyph { data, .. } => Some(Command::GlyphRaw(data)),
             State::Unknown { unknown, .. } => Some(Command::Unknown(unknown)),
         }
@@ -503,70 +419,55 @@ mod tests {
         assert!(h.end().is_none());
     }
 
-    /// Port of `apc.zig:243-253`, "garbage Kitty command". Ghostty skips this test
-    /// when `kitty_graphics` is compiled out; that build option is unconditionally
-    /// true on real targets, so the seam's raw-buffer stand-in exercises the same
-    /// identify behavior.
-    #[test]
-    fn garbage_kitty_command() {
+    fn feed_each(input: &[u8]) -> Handler {
         let mut h = Handler::new();
         h.start();
-        for byte in b"Gabcdef1234" {
+        for byte in input {
             h.feed(*byte);
         }
-        // The seam always succeeds in identifying + buffering "G..." (no parse
-        // validation happens until the real kitty parser lands), so `end` yields
-        // the raw payload rather than `None`. This is a deliberate divergence from
-        // ghostty's fully-parsed behavior, documented at the TODO(chunk:kitty-gfx)
-        // seam.
-        let cmd = h.end();
-        assert_eq!(cmd, Some(Command::KittyRaw(b"abcdef1234".to_vec())));
+        h
     }
 
-    /// Port of `apc.zig:255-265`, "Kitty command with overflow u32". Seam note as
-    /// above: overflow validation belongs to the real kitty parser
-    /// (`TODO(chunk:kitty-gfx)`), so this only exercises that the seam buffers the
-    /// bytes without erroring.
+    // Zig: apc.zig "garbage Kitty command", "Kitty command with overflow u32"
+    // and "Kitty command with overflow i32".
     #[test]
-    fn kitty_command_with_overflow_u32() {
-        let mut h = Handler::new();
-        h.start();
-        for byte in b"Ga=p,i=10000000000" {
-            h.feed(*byte);
+    fn invalid_kitty_commands() {
+        for input in [
+            &b"Gabcdef1234"[..],
+            b"Ga=p,i=10000000000",
+            b"Ga=p,i=1,z=-9999999999",
+        ] {
+            assert_eq!(feed_each(input).end(), None, "{input:?}");
         }
-        let cmd = h.end();
-        assert_eq!(cmd, Some(Command::KittyRaw(b"a=p,i=10000000000".to_vec())));
     }
 
-    /// Port of `apc.zig:267-277`, "Kitty command with overflow i32". Seam note as
-    /// above.
+    // Zig: apc.zig "kitty feed error deinits parser".
     #[test]
-    fn kitty_command_with_overflow_i32() {
-        let mut h = Handler::new();
-        h.start();
-        for byte in b"Ga=p,i=1,z=-9999999999" {
-            h.feed(*byte);
-        }
-        let cmd = h.end();
-        assert_eq!(
-            cmd,
-            Some(Command::KittyRaw(b"a=p,i=1,z=-9999999999".to_vec()))
-        );
-    }
-
-    /// Port of `apc.zig:279-293`, "kitty feed error deinits parser". The real test
-    /// exercises the kitty parser's own integer-overflow error path
-    /// (`TODO(chunk:kitty-gfx)`, not present in the seam). Ported instead against
-    /// the identify-time analog available today: overflowing the identify buffer
-    /// falls back to `.ignore`, matching ghostty's error->ignore policy.
-    #[test]
-    fn feed_error_falls_back_to_ignore() {
-        let mut h = Handler::new();
-        h.start();
-        for byte in b"abcde;payload" {
-            h.feed(*byte);
-        }
+    fn kitty_feed_error_falls_back_to_ignore() {
+        let mut h = feed_each(b"Ga=p,i=10000000000,");
         assert!(matches!(h.state, State::Ignore));
+        assert_eq!(h.end(), None);
+    }
+
+    // Zig has no test for these. Keys are not kept past 11 bytes, and the
+    // payload limit is the handler's, not a smaller one.
+    #[test]
+    fn kitty_long_key_and_payload() {
+        let long_key = [b"G", "k".repeat(4 << 20).as_bytes()].concat();
+        let mut h = feed_each(&long_key);
+        assert!(matches!(h.state, State::Kitty(_)));
+        h.feed_slice(b"=1;");
+        assert!(matches!(h.end(), Some(Command::Kitty(_))));
+
+        let payload = "AAAA".repeat((3 << 20) / 4);
+        let mut h = Handler::new();
+        h.start();
+        h.feed_slice(b"Gi=1,s=1,v=1;");
+        h.feed_slice(payload.as_bytes());
+        let Some(Command::Kitty(cmd)) = h.end() else {
+            panic!("the command was dropped");
+        };
+        assert_eq!(cmd.data.len(), payload.len() / 4 * 3);
     }
 
     /// Port of `apc.zig:295-312`, "kitty max bytes exceeded".
@@ -590,18 +491,11 @@ mod tests {
         assert!(matches!(h.state, State::Ignore));
     }
 
-    /// Port of `apc.zig:314-328`, "valid Kitty command". Ported against the seam's
-    /// `KittyRaw` payload (`TODO(chunk:kitty-gfx)`) rather than a parsed command.
+    // Zig: apc.zig "valid Kitty command".
     #[test]
     fn valid_kitty_command() {
-        let mut h = Handler::new();
-        h.start();
         let input = b"Gf=24,s=10,v=20,hello=world";
-        for byte in input {
-            h.feed(*byte);
-        }
-        let cmd = h.end();
-        assert!(matches!(cmd, Some(Command::KittyRaw(_))));
+        assert!(matches!(feed_each(input).end(), Some(Command::Kitty(_))));
     }
 
     /// Port of `apc.zig:330-338`, "identify with unrecognized command".
@@ -746,10 +640,10 @@ mod tests {
         h.feed_slice(b"G");
         h.feed_slice(b"f=24,s=10,");
         h.feed_slice(b"v=20;aGVsbG8=");
-        assert_eq!(
-            h.end(),
-            Some(Command::KittyRaw(b"f=24,s=10,v=20;aGVsbG8=".to_vec()))
-        );
+        let Some(Command::Kitty(cmd)) = h.end() else {
+            panic!("expected a Kitty command");
+        };
+        assert_eq!(cmd.data, b"hello");
     }
 
     // Zig: apc.zig "feedSlice unknown APC command is ignored".

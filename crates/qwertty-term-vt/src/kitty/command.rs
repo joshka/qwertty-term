@@ -11,6 +11,7 @@ use base64::Engine as _;
 /// All control keys are ASCII letters. A presence mask keeps an omitted
 /// key distinct from a zero value without allocating or hashing per command.
 /// Signed values (z/H/V) are stored by their two's complement bit pattern.
+#[derive(Debug)]
 struct Kv {
     values: [u32; 52],
     present: u64,
@@ -88,6 +89,7 @@ enum State {
 
 /// Command parser: a byte-at-a-time state machine over the kitty graphics control payload.
 /// Port of `graphics_command.Parser`.
+#[derive(Debug)]
 pub struct Parser {
     kv: Kv,
     /// Scratch for the key/value currently being accumulated. Max u32 is 10 digits plus a
