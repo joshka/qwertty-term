@@ -12,26 +12,10 @@ publish = false
 [lib]
 # The import path this crate stands in for.
 name = "libghostty_vt"
-# libghostty-rs's own tests need functions that are still missing here. Run them with
-# scripts/vt_compat_conformance.py, which knows which ones cannot pass yet.
-test = false
-doctest = false
 
 [[test]]
 name = "extra"
 required-features = ["extra"]
-
-[[test]]
-name = "png_decoder_panic"
-test = false
-
-[[test]]
-name = "search_lifetimes"
-test = false
-
-[[test]]
-name = "sys_random"
-test = false
 
 [features]
 default = ["kitty-graphics"]

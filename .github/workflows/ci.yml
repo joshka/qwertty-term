@@ -59,6 +59,7 @@ jobs:
         run: >
           cargo clippy
           -p qwertty-term-vt
+          -p qwertty-term-vt-compat
           -p vt-diff
           -p qwertty-term-input
           -p qwertty-term-sprite
@@ -89,6 +90,10 @@ jobs:
           -p qwertty-term-sprite
           -p qwertty-term-termio
           -p qwertty-term-ffi
+
+      # Also runs the tests of libghostty-rs, whose API this crate has.
+      - name: compat crate tests (all optional parts)
+        run: cargo test -p qwertty-term-vt-compat --features extra,log,png,tracing
 
       # The betamax headless-render artifact (ADR 003): render a terminal frame
       # on Linux with no GPU, no window, no CoreText — `Engine<Software>` over

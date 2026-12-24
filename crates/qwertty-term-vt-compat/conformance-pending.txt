@@ -1,6 +1,0 @@
-# Tests of libghostty-rs that fail here, each under the reason. `scripts/vt_compat_conformance.py`
-# checks this list. Its `--update` puts new failures at the top, without a reason.
-
-# By design: objects do not come from the caller's allocator. See "Custom allocators" in
-# docs/plans/vt-1.1/status/api.md.
-render::tests::image_iterator_allocation_failure_is_reported

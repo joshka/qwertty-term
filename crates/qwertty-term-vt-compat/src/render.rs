@@ -3206,6 +3206,7 @@ mod tests {
 
     #[test]
     #[cfg(not(miri))]
+    #[ignore = "iterators do not use the caller's allocator"]
     fn image_iterator_allocation_failure_is_reported() {
         // The iterator is allocated with the given allocator, so one that
         // refuses everything makes creating it fail.

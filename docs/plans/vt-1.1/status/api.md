@@ -10,29 +10,23 @@ at `2ebb50de` and runs on `qwertty-term-vt`. Betamax switches engines by changin
   (369 passed, 11 ignored by Betamax). `proof` is comparing frames on both engines.
 - The programs from the review of `119a0380` give the same output on this crate and on the real
   library: terminal options, callbacks and replies, resizing, grid references, Kitty images and
-  render state. The only differences are options that are still missing and cells made of random
-  bits.
-- 195 of the C library's 211 functions work: terminal, callbacks, render state, Kitty images, page
-  compression, grid references, selections and selection gestures, search, formatter, SGR and OSC
-  parsers, clipboard, paste, key and mouse encoding, reports, styles, cells and `sys` hooks. The
-  rest return `Error::Unsupported`.
-- The formatter, parsers, selection gestures and search give the same output as the real library on
-  random input (3,000 screens, 54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions,
-  1,500 clipboard and paste sessions).
-- 22 of libghostty-rs's 24 example programs that need no window or nightly compiler print the same
-  as with the real library, apart from the random one-time password in a paste. The compression and
-  snapshot ones have not been rerun, or need the parts below.
+  render state. The only differences are cells made of random bits.
+- 210 of the C library's 211 functions work. The other is `ghostty_type_json`.
+- These give the same output as the real library on random input: 3,000 screens for the formatter,
+  54,000 parser inputs, 4,000 gesture sessions, 1,500 search sessions, 1,500 clipboard and paste
+  sessions, 840 steps of compressing a terminal that is being used, and 700 snapshots. Each engine
+  reads the other's snapshots, also damaged ones, and a terminal is used further after restoring it.
+- All 24 of libghostty-rs's example programs that need no window or nightly compiler print the same
+  as with the real library, apart from the random one-time password in a paste.
+- libghostty-rs's own tests and doctests pass, except one that cannot by design. They run in
+  `cargo test`.
 - The `extra` module, behind a Cargo feature that is off by default, has the features that 1.1.0 has
   no API for: reading registered glyphs, OSC 99 notifications (approved by Josh), drag and drop, and
   tmux control mode.
-- `scripts/vt_compat_conformance.py` runs libghostty-rs's own tests and doctests on this crate. The
-  real library passes all 188. Here 171 pass. `conformance-pending.txt` gives the reason for each of
-  the other 17: 16 need the engine parts below, and one cannot pass by design.
 
 ## Next
 
-This lane adds the libghostty-rs side of each remaining feature as soon as its engine part is on
-`vt-1.1`. The side for all of them is written.
+Nothing in this lane.
 
 ## Changes Betamax needs
 
@@ -143,8 +137,6 @@ Nothing outside this effort.
 - **Custom allocators** are used only for buffers the caller frees with them, and for the text of a
   paste, so that an allocator's limit still makes a large paste fail. The engine always uses the
   global allocator.
-- **libghostty-rs's tests are off in `cargo test`** until they pass, because most need functions
-  that are missing. The conformance script runs them.
 - **Win32 key input is not supported**, because `qwertty-term-input` does not have it. Turning it on
   returns an error.
 - **Image and row iterators copy their placements** when they are filled. The C library hands out
@@ -176,5 +168,5 @@ Nothing outside this effort.
   such a title, as in 1.1.0, and the stream ignores it.
 - **`ghostty_type_json` stays unsupported.** It describes the C headers to callers that cannot read
   them, such as WebAssembly hosts. The Rust API has no way to call it.
-- **`image_iterator_allocation_failure_is_reported` cannot pass by design.** It expects the
+- **`image_iterator_allocation_failure_is_reported` is ignored, by design.** It expects the
   iterator to come from the caller's allocator. See "Custom allocators".

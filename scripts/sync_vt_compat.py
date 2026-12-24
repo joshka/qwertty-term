@@ -40,6 +40,13 @@ PATCHES = [
         "    pub fn mimes(&self) -> impl ExactSizeIterator",
         "    #[must_use]\n    pub fn mimes(&self) -> impl ExactSizeIterator",
     ),
+    # Iterators do not come from the caller's allocator here.
+    (
+        "src/render.rs",
+        "    fn image_iterator_allocation_failure_is_reported() {",
+        "    #[ignore = \"iterators do not use the caller's allocator\"]\n"
+        "    fn image_iterator_allocation_failure_is_reported() {",
+    ),
     # The selection builders keep a pointer to a slice that they do not borrow, so safe code can
     # free it before `finish`. Keep a copy instead.
     *(
