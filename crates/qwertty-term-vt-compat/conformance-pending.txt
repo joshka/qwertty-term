@@ -4,7 +4,6 @@ effect::tests::clipboard_read_empty_reply_contents
 effect::tests::clipboard_read_primary_location
 effect::tests::clipboard_write_decodes_base64
 effect::tests::clipboard_write_max_bytes_bounds_kitty_writes
-effect::tests::desktop_notifications_are_not_assumed_to_be_utf8
 effect::tests::osc52_clipboard_read
 effect::tests::osc5522_clipboard_read
 effect::tests::osc5522_clipboard_read_errors
@@ -17,8 +16,6 @@ effect::tests::program_status_is_not_cleared_by_reset
 effect::tests::program_status_leaves_unsent_values_empty
 effect::tests::program_status_progress_and_kind_follow_state
 effect::tests::program_status_query_is_answered_only_with_a_callback
-effect::tests::pwd_changed_callback_returns_correct_pwd
-effect::tests::semantic_prompt_command_is_raw_bytes
 effect::tests::unknown_sequences_are_reported
 fmt::tests::current_selection_formats_only_selected_text_and_keeps_its_snapshot
 fmt::tests::empty_output_needs_no_buffer

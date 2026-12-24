@@ -2063,7 +2063,7 @@ fn soft_wrap_with_semantic_prompt() {
     let mut t = term(3, 80);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     // Should not make anything dirty on its own.
     assert!(!t.is_dirty(Point::screen(0, 0)));
@@ -7692,7 +7692,7 @@ fn semantic_prompt_basic() {
     // Prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
     assert_eq!(t.screen().cursor.y, 0);
@@ -7714,7 +7714,7 @@ fn semantic_prompt_basic() {
     // Start input but end it on EOL.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInputTerminateEol,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.carriage_return();
     t.linefeed();
@@ -7749,7 +7749,7 @@ fn semantic_prompt_continuations() {
     // Prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
     assert_eq!(t.screen().cursor.y, 0);
@@ -7776,7 +7776,7 @@ fn semantic_prompt_continuations() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: "k=c".to_string(),
+        options_unvalidated: b"k=c".to_vec(),
     });
 
     // Write some output.
@@ -7817,7 +7817,7 @@ fn index_in_prompt_mode_marks_new_row_as_prompt_continuation() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("hello");
 
@@ -7859,12 +7859,12 @@ fn index_in_input_mode_does_not_mark_new_row_as_prompt() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("echo \\");
 
@@ -7899,17 +7899,17 @@ fn index_in_output_mode_does_not_mark_new_row_as_prompt() {
     // Complete prompt cycle: prompt -> input -> output.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("ls");
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     t.carriage_return();
@@ -7936,7 +7936,7 @@ fn osc133c_at_x0_on_prompt_row_clears_prompt_mark() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ echo \\");
 
@@ -7959,7 +7959,7 @@ fn osc133c_at_x0_on_prompt_row_clears_prompt_mark() {
     assert_eq!(t.screen().cursor.x, 0);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     {
@@ -7981,7 +7981,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("$ ");
 
@@ -7989,7 +7989,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: "k=c".to_string(),
+        options_unvalidated: b"k=c".to_vec(),
     });
     t.print_string("> ");
 
@@ -8006,7 +8006,7 @@ fn osc133c_at_x_gt_0_on_prompt_row_does_not_clear_prompt_mark() {
     assert!(t.screen().cursor.x > 0);
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
 
     {
@@ -8030,7 +8030,7 @@ fn multiple_newlines_in_prompt_mode_marks_all_rows() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     t.print_string("line1");
 
@@ -8078,7 +8078,7 @@ fn osc133a_click_events_1_sets_click_to_click_events() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=1".to_string(),
+        options_unvalidated: b"click_events=1".to_vec(),
     });
 
     assert_eq!(
@@ -8099,7 +8099,7 @@ fn osc133a_click_events_2_sets_click_to_click_events_relative() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=2".to_string(),
+        options_unvalidated: b"click_events=2".to_vec(),
     });
 
     assert_eq!(
@@ -8118,7 +8118,7 @@ fn osc133a_click_events_0_does_not_set_click_events() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=0".to_string(),
+        options_unvalidated: b"click_events=0".to_vec(),
     });
 
     assert_eq!(t.screen().semantic_prompt.click, SemanticClick::None);
@@ -8134,7 +8134,7 @@ fn osc133a_cl_option_sets_click_to_cl_value() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "cl=m".to_string(),
+        options_unvalidated: b"cl=m".to_vec(),
     });
 
     assert_eq!(
@@ -8153,7 +8153,7 @@ fn osc133a_cl_line_sets_click_to_line() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "cl=line".to_string(),
+        options_unvalidated: b"cl=line".to_vec(),
     });
 
     assert_eq!(
@@ -8172,7 +8172,7 @@ fn osc133a_click_events_1_takes_priority_over_cl() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=1;cl=m".to_string(),
+        options_unvalidated: b"click_events=1;cl=m".to_vec(),
     });
 
     assert_eq!(
@@ -8191,7 +8191,7 @@ fn osc133a_click_events_0_falls_back_to_cl() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "click_events=0;cl=v".to_string(),
+        options_unvalidated: b"click_events=0;cl=v".to_vec(),
     });
 
     assert_eq!(
@@ -8210,7 +8210,7 @@ fn osc133a_no_click_options_leaves_click_as_none() {
 
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::FreshLineNewPrompt,
-        options_unvalidated: "aid=123".to_string(),
+        options_unvalidated: b"aid=123".to_vec(),
     });
 
     assert_eq!(t.screen().semantic_prompt.click, SemanticClick::None);
@@ -8226,7 +8226,7 @@ fn cursor_is_at_prompt() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
     t.print_string("$ ");
@@ -8234,7 +8234,7 @@ fn cursor_is_at_prompt() {
     // Input is also a prompt.
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndPromptStartInput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
     t.print_string("ls");
@@ -8243,7 +8243,7 @@ fn cursor_is_at_prompt() {
     // not at x=0, so the Fish heuristic doesn't trigger).
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::EndInputStartOutput,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     // Still a prompt because this line has a prompt.
     assert!(t.cursor_is_at_prompt());
@@ -8254,7 +8254,7 @@ fn cursor_is_at_prompt() {
     t.linefeed();
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
 }
@@ -8269,7 +8269,7 @@ fn cursor_is_at_prompt_alternate_screen() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(t.cursor_is_at_prompt());
 
@@ -8278,7 +8278,7 @@ fn cursor_is_at_prompt_alternate_screen() {
     assert!(!t.cursor_is_at_prompt());
     t.semantic_prompt(&SemanticPrompt {
         action: SemanticPromptAction::PromptStart,
-        options_unvalidated: String::new(),
+        options_unvalidated: Vec::new(),
     });
     assert!(!t.cursor_is_at_prompt());
 }

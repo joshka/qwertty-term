@@ -599,7 +599,7 @@ pub trait Handler {
 
     // ---- OSC-driven -----------------------------------------------------
     fn window_title(&mut self, title: &str) {}
-    fn report_pwd(&mut self, url: &str) {}
+    fn report_pwd(&mut self, url: &[u8]) {}
     fn semantic_prompt(&mut self, cmd: &osc::SemanticPrompt) {}
     /// OSC 8 hyperlink start (`ESC ] 8 ; params ; uri ST`). `uri` is the link
     /// target; `id` is the optional `id=` param that lets multiple
@@ -630,7 +630,7 @@ pub trait Handler {
     /// the parsed `title`/`body` up to the apprt surface, which rate-limits and
     /// delivers the OS notification (gated by `desktop-notifications`); this
     /// trait method is the same seam. `title` is empty for the OSC 9 form.
-    fn show_desktop_notification(&mut self, title: &str, body: &str) {}
+    fn show_desktop_notification(&mut self, title: &[u8], body: &[u8]) {}
     /// OSC 9;4 ConEmu progress report (`ESC ] 9 ; 4 ; state ; progress ST`).
     /// Upstream surfaces this to the apprt, which renders an in-surface progress
     /// bar (gated by `progress-style`); this trait method is the same seam.
@@ -2640,13 +2640,14 @@ impl Handler for TerminalHandler {
             self.with_effects(|fx, ctx| fx.bell(ctx));
         }
     }
-    fn show_desktop_notification(&mut self, title: &str, body: &str) {
+    fn show_desktop_notification(&mut self, title: &[u8], body: &[u8]) {
         if self.effects.is_none() {
-            self.pending_notification = Some((title.to_owned(), body.to_owned()));
+            self.pending_notification = Some((
+                String::from_utf8_lossy(title).into_owned(),
+                String::from_utf8_lossy(body).into_owned(),
+            ));
         } else if self.supports(EffectKind::DesktopNotification) {
-            self.with_effects(|fx, ctx| {
-                fx.desktop_notification(ctx, title.as_bytes(), body.as_bytes())
-            });
+            self.with_effects(|fx, ctx| fx.desktop_notification(ctx, title, body));
         }
     }
     fn program_status(&mut self, status: &osc::ProgramStatus) {
@@ -2919,9 +2920,8 @@ impl Handler for TerminalHandler {
             self.with_effects(|fx, ctx| fx.title_changed(ctx));
         }
     }
-    fn report_pwd(&mut self, url: &str) {
-        self.terminal
-            .set_pwd(&url.as_bytes()[..url.len().min(4096)]);
+    fn report_pwd(&mut self, url: &[u8]) {
+        self.terminal.set_pwd(&url[..url.len().min(4096)]);
         if self.supports(EffectKind::PwdChanged) {
             self.with_effects(|fx, ctx| fx.pwd_changed(ctx));
         }

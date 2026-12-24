@@ -53,24 +53,13 @@ pub fn read_key_value<'a>(metadata: &'a str, sep: char, key: &str) -> Option<&'a
 /// `context_signal.zig` `Field.read` (`context_signal.zig:137-195`) and
 /// `semantic_prompt.zig` `Option.read` (`semantic_prompt.zig:147-232`).
 pub fn read_semicolon_field<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
-    let mut remaining = raw;
-    loop {
-        if remaining.is_empty() {
-            return None;
-        }
-        let len = remaining.find(';').unwrap_or(remaining.len());
-        let full = &remaining[..len];
-        if let Some(eq) = full.find('=')
-            && &full[..eq] == key
-        {
-            return Some(&full[eq + 1..]);
-        }
-        if len < remaining.len() {
-            remaining = &remaining[len + 1..];
-        } else {
-            return None;
-        }
-    }
+    std::str::from_utf8(read_semicolon_bytes(raw.as_bytes(), key)?).ok()
+}
+
+/// Like [`read_semicolon_field`], for values that need not be UTF-8.
+pub fn read_semicolon_bytes<'a>(raw: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    raw.split(|b| *b == b';')
+        .find_map(|field| field.strip_prefix(key.as_bytes())?.strip_prefix(b"="))
 }
 
 #[cfg(test)]

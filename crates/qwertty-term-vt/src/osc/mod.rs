@@ -142,7 +142,7 @@ pub enum Command {
         terminator: Terminator,
     },
     /// OSC 7: report the current working directory.
-    ReportPwd { value: String },
+    ReportPwd { value: Vec<u8> },
     /// OSC 22: set the mouse cursor shape.
     MouseShape { value: String },
     /// OSC 4,5,10-19,104,105,110-119: color get/set/reset operations.
@@ -153,7 +153,7 @@ pub enum Command {
     /// OSC 21: kitty color protocol.
     KittyColorProtocol(KittyColorProtocol),
     /// OSC 9 / OSC 777: desktop notification.
-    ShowDesktopNotification { title: String, body: String },
+    ShowDesktopNotification { title: Vec<u8>, body: Vec<u8> },
     /// OSC 8: start a hyperlink.
     HyperlinkStart { id: Option<Vec<u8>>, uri: Vec<u8> },
     /// OSC 8: end a hyperlink.

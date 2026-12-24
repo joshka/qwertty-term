@@ -103,8 +103,10 @@ impl Key {
 }
 
 /// Parse OSC 1337. Port of `iterm2.zig` `parse`.
-pub fn parse(rest: &str) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8]) -> Option<Command> {
+    let raw = rest.strip_prefix(b";")?;
+    let text = String::from_utf8_lossy(raw);
+    let data = text.as_ref();
     let (key_str, value) = match data.find('=') {
         Some(idx) => (&data[..idx], Some(&data[idx + 1..])),
         None => (data, None),
@@ -136,8 +138,11 @@ pub fn parse(rest: &str) -> Option<Command> {
             if value.is_empty() {
                 return None;
             }
+            // Keys are ASCII, so this is the same `=`. The value is kept as
+            // sent.
+            let raw_value = &raw[key_str.len() + 1..];
             Some(Command::ReportPwd {
-                value: value.to_string(),
+                value: raw_value.to_vec(),
             })
         }
         _ => None,
@@ -284,7 +289,7 @@ mod tests {
         assert_eq!(
             run("1337;CurrentDir=abc123"),
             Some(Command::ReportPwd {
-                value: "abc123".to_string()
+                value: b"abc123".to_vec()
             })
         );
     }

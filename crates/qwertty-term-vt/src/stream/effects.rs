@@ -202,7 +202,7 @@ impl TerminalHandler {
             A::EndCommand => {
                 event.kind = SemanticPromptKind::CommandEnd;
                 event.exit_code = cmd.exit_code();
-                event.err = cmd.err().unwrap_or_default().as_bytes();
+                event.err = cmd.err().unwrap_or_default();
             }
         }
         self.with_effects(|fx, ctx| fx.semantic_prompt(ctx, &event));
@@ -393,7 +393,7 @@ mod tests {
         let title = format!("{}é", "x".repeat(1023));
         let url = format!("{}é", "x".repeat(4095));
         s.handler.window_title(&title);
-        s.handler.report_pwd(&url);
+        s.handler.report_pwd(url.as_bytes());
         s.feed(b"\x1b]2;\x07");
         assert_eq!(
             events.try_iter().collect::<Vec<_>>(),

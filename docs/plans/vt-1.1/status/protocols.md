@@ -6,7 +6,7 @@
   digits-only integers, OSC 99 (notifications), OSC 7501 (program status), OSC 3008 renamed to
   `HierarchicalContext` and unescaped, terminators on OSC 52.
 - `apc/`: unknown sequences are captured when `unknown_max_bytes` is set.
-- OSC 8 keeps the id and URI as raw bytes.
+- Links, working directories, notifications and OSC 133 values are kept as raw bytes, as upstream.
 - OSC 5522 without clipboard callbacks: a read gets `EPERM` and a write gets `ENOSYS`.
 
 Everything in this lane that can change Betamax's output or replies is done. The corpus cases are
@@ -34,3 +34,7 @@ leaves the glyph protocol off, as it is by default.
   allocation failure, so there is nothing to test.
 - The app also refuses OSC 5522 now. Before, it sent no reply. This lasts until it has clipboard
   callbacks; `kitty_clipboard` in `stream.rs` is the only caller to change.
+- The app still gets notifications as text (`take_notification`), with invalid UTF-8 replaced,
+  because it only displays them. Callbacks get the raw bytes.
+- ConEmu strings (OSC 9;2 and similar), OSC 3008 and OSC 22 still replace invalid UTF-8. Nothing
+  reads the first two, and mouse shape names are ASCII.
