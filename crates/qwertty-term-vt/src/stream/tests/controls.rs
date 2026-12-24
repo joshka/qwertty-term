@@ -38,7 +38,7 @@ impl Handler for Capture {
         self.titles.push(title.to_owned());
     }
 
-    fn clipboard(&mut self, kind: u8, data: &str) {
+    fn clipboard(&mut self, kind: u8, data: &str, _: osc::Terminator) {
         self.clipboard.push((kind, data.to_owned()));
     }
 

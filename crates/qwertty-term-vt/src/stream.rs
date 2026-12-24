@@ -47,6 +47,8 @@ use crate::utf8_decoder::Utf8Decoder;
 mod effects;
 pub use effects::*;
 
+mod clipboard;
+
 mod checksum;
 pub use checksum::ChecksumRequest;
 
@@ -640,7 +642,7 @@ pub trait Handler {
     /// hands this raw, undecoded data up to the apprt surface and lets *that*
     /// layer decode base64 / perform the actual clipboard I/O; this trait
     /// method is the same seam.
-    fn clipboard(&mut self, kind: u8, data: &str) {}
+    fn clipboard(&mut self, kind: u8, data: &str, terminator: osc::Terminator) {}
     /// OSC 5522, the kitty clipboard protocol.
     fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {}
     /// OSC 9 / OSC 777 desktop notification (`ESC ] 9 ; body ST` iTerm2-style,
@@ -2082,7 +2084,11 @@ impl<H: Handler> Stream<H> {
                 terminator,
             } => self.handler.color_operation(&requests, terminator),
             C::KittyColorProtocol(k) => self.handler.kitty_color(&k),
-            C::ClipboardContents { kind, data, .. } => self.handler.clipboard(kind, &data),
+            C::ClipboardContents {
+                kind,
+                data,
+                terminator,
+            } => self.handler.clipboard(kind, &data, terminator),
             C::KittyClipboardProtocol(cmd) => self.handler.kitty_clipboard(&cmd),
             C::HyperlinkStart { id, uri } => self.handler.start_hyperlink(&uri, id.as_deref()),
             C::HyperlinkEnd => self.handler.end_hyperlink(),
@@ -2157,21 +2163,11 @@ pub struct TerminalHandler {
     /// consumer can reject a partial result even after later input succeeds.
     pub semantic_failure: bool,
     write_pty_enabled: bool,
-    /// The most recent OSC 52 clipboard *write* request, if one hasn't been
-    /// drained yet. Port of the spike/architecture-doc's
-    /// `Terminal::take_clipboard()` side-effect queue, now sitting on
-    /// `TerminalHandler` alongside the reply queue. Only write requests are
-    /// queued here (`data != "?"`); a read request (`data == "?"`) has no
-    /// terminal-state effect to surface — upstream's `clipboardContents`
-    /// turns it into a distinct `clipboard_read` apprt message instead of a
-    /// `clipboard_write`, and this crate doesn't model the read-reply path
-    /// (embedder-specific; a future chunk can add a `take_clipboard_read()`
-    /// analogue if a frontend needs to answer OSC 52 queries).
-    ///
-    /// Matches upstream's policy of handing the apprt *raw* (still
-    /// base64-encoded) bytes — decoding is a host/embedder decision (e.g.
-    /// `Surface.clipboardWrite` in Zig), not a terminal-core one.
+    /// The most recent OSC 52 write that hasn't been drained, as the selector
+    /// and the undecoded data. Only used without [`Effects`].
     pending_clipboard: Option<(u8, String)>,
+    /// Clipboard passwords and the OSC 5522 write in progress.
+    clipboard: clipboard::Session,
     /// Set when a BEL (`0x07`) has been received since the last
     /// [`TerminalHandler::take_bell`] drain. A latched flag (not a count):
     /// the apprt only needs to know a bell happened this frame to fire its
@@ -2311,6 +2307,7 @@ impl TerminalHandler {
             semantic_failure: false,
             write_pty_enabled: true,
             pending_clipboard: None,
+            clipboard: clipboard::Session::default(),
             effects: None,
             pending_bell: false,
             pending_notification: None,
@@ -2964,6 +2961,7 @@ impl Handler for TerminalHandler {
         if held {
             self.render_hold(false);
         }
+        self.clipboard.forget_grants();
         self.progress_report(osc::ProgressReport {
             state: osc::ProgressState::Remove,
             progress: None,
@@ -3177,23 +3175,11 @@ impl Handler for TerminalHandler {
             self.terminal.mouse_shape = shape;
         }
     }
-    fn clipboard(&mut self, kind: u8, data: &str) {
-        // Port of `stream_terminal.Handler.clipboardContents`: a lone `?`
-        // is a *read* request (upstream dispatches a `clipboard_read`
-        // apprt message and returns, writing nothing) — no terminal-state
-        // effect to queue here. Anything else (including empty, i.e.
-        // "clear") is a write request the embedder should drain and act on.
-        if data == "?" {
-            return;
-        }
-        if self.effects.is_none() {
-            self.pending_clipboard = Some((kind, data.to_string()));
-        }
+    fn clipboard(&mut self, kind: u8, data: &str, terminator: osc::Terminator) {
+        self.osc_52(kind, data, terminator);
     }
     fn kitty_clipboard(&mut self, cmd: &osc::KittyClipboardProtocol) {
-        if let Some(reply) = kitty::clipboard::refuse(cmd) {
-            self.write_pty(reply.as_bytes());
-        }
+        self.osc_5522(cmd);
     }
 
     // ---- reports: build the reply bytes and push onto `output` ----------

@@ -3,6 +3,7 @@
 //! a single feed contains multiple complete frames.
 
 use super::{ColorScheme, TerminalHandler};
+use crate::clipboard::{ClipboardRead, ClipboardWrite, ReadReply, WriteReply};
 use crate::osc;
 
 /// Effects whose presence may change the terminal's reply or behavior.
@@ -133,6 +134,24 @@ pub trait Effects {
     fn semantic_prompt(&mut self, ctx: &mut TerminalHandler, event: &SemanticPrompt<'_>) {}
     fn reset(&mut self, ctx: &mut TerminalHandler) {}
     fn resize_window(&mut self, ctx: &mut TerminalHandler, request: ResizeWindow) {}
+    /// Replace the clipboard. `None` means the write was denied.
+    fn clipboard_write(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        write: &ClipboardWrite<'_>,
+    ) -> Option<WriteReply> {
+        None
+    }
+    /// Read the clipboard and pass the answer to `reply`, which copies what it
+    /// needs. Only the first answer counts, and it is sent to the program after
+    /// this returns. No answer means the read was denied.
+    fn clipboard_read(
+        &mut self,
+        ctx: &mut TerminalHandler,
+        read: &ClipboardRead<'_>,
+        reply: &mut dyn FnMut(ReadReply<'_>),
+    ) {
+    }
     fn xtversion(&mut self, ctx: &mut TerminalHandler, out: &mut Vec<u8>) {}
     /// A hold starts before the next byte is processed. It ends on mode
     /// reset, a full reset, or resize. Repeated sets and resets are silent.

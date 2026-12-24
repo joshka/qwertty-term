@@ -10,6 +10,7 @@
 pub mod apc;
 pub(crate) mod base64_stream;
 pub mod charsets;
+pub mod clipboard;
 pub mod color;
 pub mod compress;
 pub mod csi;
@@ -25,7 +26,9 @@ pub mod page;
 pub mod pagelist;
 pub(crate) mod parse_int;
 pub mod parser;
+pub mod paste;
 pub mod point;
+pub mod random;
 #[doc(hidden)]
 pub mod raw_pin;
 pub mod render;
