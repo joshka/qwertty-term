@@ -12,7 +12,7 @@
 //! page). This is what makes cross-page dedup work during `clone_from`.
 
 use super::bitmap::BitmapAllocator;
-use super::hash::hash_bytes;
+use super::hash::Wyhash;
 use super::offset_map::OffsetHashMap;
 use super::ref_set::{RefCountedSet, SetContext};
 use super::size::{HyperlinkCountInt, Offset, OffsetInt, OffsetSlice};
@@ -77,6 +77,12 @@ impl Default for PageEntry {
     }
 }
 
+/// The bytes, then their length. Port of `PageEntry.hashBytes`.
+fn hash_slice(hasher: &mut Wyhash, bytes: &[u8]) {
+    hasher.update(bytes);
+    hasher.update(&(bytes.len() as u64).to_le_bytes());
+}
+
 impl PageEntry {
     /// Hash the entry, chasing string offsets against `base`. Port of
     /// `PageEntry.hash`.
@@ -86,16 +92,23 @@ impl PageEntry {
     /// `base` must be the page base whose string allocator holds this entry's
     /// strings.
     pub unsafe fn hash(&self, base: *const u8) -> u64 {
-        // Fold the id tag + id payload + uri bytes through the byte hasher.
-        // Exact value is internal; must be stable within one implementation.
+        // The value has to match Zig's, because it decides when the set is full.
+        let mut hasher = Wyhash::new(0);
         // SAFETY: string offsets valid against base per caller contract.
         unsafe {
-            let h = match self.id {
-                EntryId::Implicit(v) => hash_bytes(0x01, &v.to_le_bytes()),
-                EntryId::Explicit(slice) => hash_bytes(0x02, slice.slice(base)),
-            };
-            hash_bytes(h, self.uri.slice(base))
+            match self.id {
+                EntryId::Implicit(v) => {
+                    hasher.update(&[1]);
+                    hasher.update(&v.to_le_bytes());
+                }
+                EntryId::Explicit(slice) => {
+                    hasher.update(&[0]);
+                    hash_slice(&mut hasher, slice.slice(base));
+                }
+            }
+            hash_slice(&mut hasher, self.uri.slice(base));
         }
+        hasher.finish()
     }
 
     /// Compare two entries; `self` lives against `self_base`, `other` against
@@ -248,7 +261,7 @@ pub type HyperlinkSet = RefCountedSet<PageEntry, Id, HyperlinkContext>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::size::OffsetBuf;
+    use crate::page::size::{Offset, OffsetBuf};
 
     #[test]
     fn duplicate_rolls_back_uri_when_id_does_not_fit() {
@@ -279,6 +292,32 @@ mod tests {
             assert!(copy.eql(base, &empty_id, src.as_ptr()));
             assert_eq!(copy.hash(base), empty_id.hash(src.as_ptr()));
             copy.free(base, &mut alloc);
+        }
+    }
+
+    /// Not upstream. The set is full sooner or later depending on which hashes collide. The page
+    /// then grows and every row is redrawn, so another hash redraws at other times than 1.1.0.
+    #[test]
+    fn hash_is_the_same_as_in_zig() {
+        let text = b"idhttps://example.com/a/fairly/long/path?with=a&query=string";
+        let slice = |start, len| OffsetSlice {
+            offset: Offset::new(start),
+            len,
+        };
+        let uri = slice(2, text.len() - 2);
+        let implicit = PageEntry {
+            id: EntryId::Implicit(7),
+            uri,
+        };
+        let explicit = PageEntry {
+            id: EntryId::Explicit(slice(0, 2)),
+            uri,
+        };
+        // From a program that calls Zig 0.17.1's `std.hash` as `PageEntry.hash` does.
+        // SAFETY: the slices are within `text`.
+        unsafe {
+            assert_eq!(implicit.hash(text.as_ptr()), 0x255f_d61d_9234_68ab);
+            assert_eq!(explicit.hash(text.as_ptr()), 0x404d_0207_0d66_577f);
         }
     }
 }
