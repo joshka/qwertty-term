@@ -712,7 +712,10 @@ mod tests {
             "image 1 evicted from live set"
         );
 
-        // Delete all.
+        // Uppercase A only frees images whose visible placements it removed.
+        stream.feed(b"\x1b_Ga=d,d=A\x1b\\");
+        assert_eq!(sorted(&stream.handler.terminal), vec![2]);
+        stream.feed(b"\x1b_Ga=p,i=2,c=1,r=1,C=1\x1b\\");
         stream.feed(b"\x1b_Ga=d,d=A\x1b\\");
         assert!(
             sorted(&stream.handler.terminal).is_empty(),
