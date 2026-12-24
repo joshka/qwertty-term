@@ -1,8 +1,9 @@
 # Feature coverage — qwertty-term vs Ghostty
 
-Module-by-module feature matrix, built from Ghostty's own feature catalog at commit
-`2da015cd6` (its ~230 `Config.zig` options, `Binding.zig` keybind actions, and terminal
-modes) cross-referenced against what qwertty-term has shipped. Curated, not
+Module-by-module feature matrix, built from Ghostty's own feature catalog (its ~230
+`Config.zig` options, `Binding.zig` keybind actions, and terminal modes) cross-referenced
+against what qwertty-term has shipped. The VT engine section is measured against the tag
+`vt-1.1.0`, and the others against the older commit `2da015cd6`. Curated, not
 per-sequence-exhaustive — each section can be deepened to individual-sequence granularity
 by a dedicated audit thread.
 
@@ -11,9 +12,10 @@ deliberately not planned (deviation / non-goal).
 
 **Read the percentages honestly — three caveats that make them smaller than they look:**
 
-1. **The denominator is a 2026-07-06 pin, not today's Ghostty.** Upstream has landed **156
-   commits** since `2da015cd6`. Coverage here means "vs the pin"; the live gap is larger.
-   Drift is tracked separately in `docs/upstream/drift.md` (T8) — read both before planning.
+1. **Outside the engine, the denominator is a 2026-07-06 pin, not today's Ghostty.** The engine
+   matches `vt-1.1.0` (2026-12-10). The app, renderer, fonts and config were last audited against
+   `2da015cd6`, and upstream has changed all of them since, so their live gap is larger than shown.
+   `docs/upstream/drift.md` has the counts — read both before planning.
 2. **A single number per section averages two platforms that have diverged.** macOS (Metal +
    CoreText + AppKit) and Linux (OpenGL + FreeType + GTK) are now materially different
    completeness stories. Sections where that matters carry split figures. **Unless a line says
@@ -25,24 +27,25 @@ deliberately not planned (deviation / non-goal).
    distinction is easy to miss when planning "what's left".
 
 Last audited **2026-07-16** (per-section adversarial audit against the code; corrections
-below). Sections are otherwise updated by each thread at closeout, so freshness varies —
+below). The engine section, and what the 1.1 work changed elsewhere, were checked again on
+**2026-12-24**. Sections are otherwise updated by each thread at closeout, so freshness varies —
 a section not listed in that audit may lag its code.
 
 ## At a glance
 
-| Area                | macOS | Linux | Notes                                                  |
-| ------------------- | ----- | ----- | ------------------------------------------------------ |
-| VT engine           | ~85%  | ~85%  | Platform-free; the strongest area, differential-proven |
-| Fonts & shaping     | ~70%  | ~55%  | Linux: no emoji/color, glyph constraints no-op         |
-| Rendering           | ~70%  | ~50%  | Linux: no kitty images; `display-p3` would mis-render  |
-| Input encoders      | ~78%  | ~78%  | Platform-free                                          |
-| Keybind system      | ~85%  | ~10%  | GTK doesn't use the `Set` yet — bespoke table          |
-| Config surface      | ~35%  | ~0%   | 73 keys wired; **the GTK app reads none of them**      |
-| App chrome / window | ~50%  | ~25%  | Linux has tabs + headerbar; no splits, no IME          |
-| Embeddability       | ~90%  | ~90%  | A qwertty-term goal beyond Ghostty; 8 crates at 0.4.0  |
+| Area                | macOS | Linux | Notes                                                 |
+| ------------------- | ----- | ----- | ----------------------------------------------------- |
+| VT engine           | ~99%  | ~99%  | Platform-free; compared with libghostty-vt 1.1.0      |
+| Fonts & shaping     | ~70%  | ~55%  | Linux: no emoji/color, glyph constraints no-op        |
+| Rendering           | ~70%  | ~55%  | Linux: `display-p3` would mis-render                  |
+| Input encoders      | ~78%  | ~78%  | Platform-free                                         |
+| Keybind system      | ~85%  | ~10%  | GTK doesn't use the `Set` yet — bespoke table         |
+| Config surface      | ~35%  | ~0%   | 75 keys wired; **the GTK app reads none of them**     |
+| App chrome / window | ~50%  | ~25%  | Linux has tabs + headerbar; no splits, no IME         |
+| Embeddability       | ~90%  | ~90%  | A qwertty-term goal beyond Ghostty; 8 crates at 0.4.0 |
 
-**The honest one-liner:** the engine is close to done and platform-free; the *app* is much
-further along on macOS than Linux; and config is the thinnest layer everywhere — most ported
+**The honest one-liner:** the engine matches libghostty-vt 1.1.0 and is platform-free; the *app* is
+much further along on macOS than Linux; and config is the thinnest layer everywhere — most ported
 behavior is reachable only at its default.
 
 **Biggest gaps, in the order they hurt:**
@@ -55,14 +58,18 @@ behavior is reachable only at its default.
 3. **Linux app chrome**: no splits (the *model* is portable and done — only a GTK view is
    missing), no IME/compose, no HiDPI scale.
 4. **Kitty images** work on Metal and OpenGL — not Software.
-5. **Config breadth** (~200 keys upstream, 73 wired) — and each new key needs wiring twice
+5. **Config breadth** (~200 keys upstream, 75 wired) — and each new key needs wiring twice
    now that a second apprt exists.
 
 **Cheap wins hiding in here:** `splits.rs`, `tabs.rs`, `quickterm.rs`, `selection.rs`,
 `paste.rs`, `gesture.rs`, `context_menu.rs`, and `session.rs` are all **un-gated,
 platform-free model code** the GTK app can consume today — Linux needs view layers, not ports.
 
-## Terminal / VT engine (`src/terminal`, ~85% — certified, differential-proven)
+## Terminal / VT engine (`src/terminal`, ~99% of `vt-1.1.0`, differential-proven)
+
+What is compared with libghostty-vt 1.1.0, and the few known differences, are in
+`docs/plans/vt-1.1/status/proof.md`. Several features are for embedders to switch on, and the app
+does not use them yet. Those lines say so.
 
 - [x] Parser: CSI/OSC/DCS/APC/ESC state machine, UTF-8 decode, param overflow policy
 - [x] Screen/grid: pages, scrollback, wide chars, graphemes, styles (ref-counted)
@@ -71,37 +78,47 @@ platform-free model code** the GTK app can consume today — Linux needs view la
 - [x] SGR: bold/faint/italic/underline(+styles)/blink/inverse/invisible/strike, 16/256/truecolor
 - [x] Modes: DECCKM, DECAWM autowrap, origin, insert, reverse, alt-screen 1047/1049
 - [x] Mouse modes 1000/1002/1003/1005/1006/1015/1016, focus 1004, bracketed paste 2004
-      (41-entry mode table — matches upstream `modes.zig`'s 41 exactly)
+      (44-entry mode table — matches upstream `modes.zig`'s 44 exactly)
 - [x] Synchronized output 2026, DECSCUSR cursor shapes
 - [x] Charsets (G0–G3, DEC special graphics), DECALN
-- [x] Kitty graphics protocol (transmit/place/delete; exec path)
+- [x] Kitty graphics protocol (transmit/place/delete; exec path), animation, relative placements,
+      and images from files, temporary files and shared memory (off until the embedder allows them)
 - [x] Kitty keyboard protocol (progressive enhancement flags)
 - [x] Kitty unicode placeholders (U=1)
 - [x] OSC 0/1/2 title, 4/104 palette, 7 cwd, 8 hyperlink, 10/11/12 fg/bg/cursor, 52 clipboard
 - [x] OSC 133 shell-integration marks, 22 pointer shape
 - [x] DCS: DECRQSS (SGR/DECSCUSR/DECSTBM/DECSLRM), XTGETTCAP (full terminfo cap set)
-- [x] Scrollback engine + viewport pins; Unicode grapheme break + width (UAX #29/#11, exact)
+- [x] Scrollback engine + viewport pins; Unicode 18 grapheme break + width (UAX #29/#11, exact)
+- [x] Scrollback limits in bytes and in lines, changeable while running
+- [x] Compression of idle scrollback pages (`Terminal::compress`; the app does not call it yet)
 - [x] Selection model + literal-substring search (no regex, matches upstream)
 - [x] Snapshot/formatter (owned styled grid + reply queue) — the embeddability seam
+- [x] Render state (`render`): what to draw, with row identity, dirty rows and image placements
+- [x] Binary snapshot format (`snapshot_format`): save a terminal, and restore it at once or record
+      by record into one that is running (the app does not use it yet)
 - [x] XTWINOPS size/title reports (14/16/18/21 t, extra-param-guarded); title stack
       push/pop (22/23 t) validated as upstream's apprt-level no-op seam
-- [x] XTGETTCAP full terminfo capability set (268 caps + TN/Co/RGB) / DECRQSS at parity
+- [x] XTGETTCAP full terminfo capability set (270 caps + TN/Co/RGB) / DECRQSS at parity
 - [x] OSC 9 / 9;4 (ConEmu progress) / 777 desktop notifications, iTerm2 OSC, kitty
       text-sizing / DnD / clipboard protocols, OSC 133 context signals — ~2.3k lines of
       shipped OSC parsers (`src/osc/parsers/`) that this matrix previously left uncredited
 - [x] XTVERSION (`CSI > q`), XTSHIFTESCAPE, DECSCA, DECRQM; x11 color names; tabstops;
       hyperlink pages; pagelist reflow
 - [x] **APC glyph protocol** (opt in with `Stream::set_glyph_protocol`). The engine decodes
-      simple TrueType outlines, maintains session registrations and signals redraws.
-- [~] tmux control mode — engine parsers + DCS wiring done (slices 1–4); the native Viewer
-      **core landed** (slice 5a: `qwertty-term-vt/src/tmux/viewer.rs` — session→windows→panes
-      tree, per-pane `Terminal`, `%output` routing, + `tmux_session.rs`/`tmux_reconcile.rs`).
-      Remaining: the AppKit half (slice 5b, app-tails)
+      simple TrueType outlines, maintains session registrations and signals redraws. The app does
+      not draw them yet.
+- [x] Clipboard for embedders: OSC 52 and OSC 5522 with grants and paste events, through callbacks
+- [x] Drag and drop (OSC 72), and OSC 99 notifications and OSC 7501, through callbacks. The app does
+      not use them yet.
+- [x] tmux control mode: the parsers and the viewer (`tmux/viewer.rs`), compared with a real tmux in
+      `tests/tmux_attach.rs`. In the macOS app, windows are native tabs and panes are splits, with
+      input, images and OSC 52 copy (ADR 006). The app does not follow another client that selects a
+      window; neither does upstream's. The GTK app has no tmux support
 - [x] OSC 21 kitty color protocol (set/reset/query, 8-bit `rgb:` replies) — the query
       side is our forward-port of upstream `14c829883` (postdates the pin)
 - [x] VT config toggles — wired end-to-end (TOML config key → `ControllerState` →
       engine setter, applied at surface build + live on reload): `title-report`
-      (`set_title_reporting`, app default false overrides the engine's lib-parity true),
+      (`set_title_reporting`, off by default in the engine and the app),
       `enquiry-response` (`set_enquiry_response`), `osc-color-report-format`
       (`set_osc_color_report_format`), `image-storage-limit`
       (`Engine::set_kitty_graphics_size_limit`, which delegates), `scrollback-limit`
@@ -194,11 +211,12 @@ elsewhere):
 - [x] Kitty image *rendering* (R6 COMPLETE — RGBA transmit→texture→placement quads incl.
       unicode placeholders, scrollback tracking + viewport clip/cull, delete/eviction +
       storage-limit texture reclaim, live-app rendering (kitty data through `SnapshotWindow`),
-      and z-order buckets (below-bg / below-text / above-text); offscreen readback +
+      and z-order buckets (below-bg / below-text / above-text), animation; offscreen readback +
       dirty-equality-proven. Follow-up perf note in #19: `Image.data`→`Arc` for copy-free)
 - [x] Link detection + hover underline + cmd-click open (R7 COMPLETE, T2): OSC8 hyperlinks
       **and** regex-detected URLs underline on hover; cmd(super)+click opens via `open`
-      (#181/#184/#189 OSC8, #194/#210 regex, #220 click). `link-osc8` turns OSC8 links off,
+      (#181/#184/#189 OSC8, #194/#210 regex, #220 click), after checking the target
+      (`crates/qwertty-term/src/links.rs`). `link-osc8` turns OSC8 links off,
       also on reload. Deferred: `link-url` config key
       (T3 wiring) + `link-previews` (hover-preview popups) — separate features, not started
 - [x] **OpenGL backend (GL 4.3 core, Linux)** — `impl GpuBackend for OpenGL`
@@ -208,7 +226,7 @@ elsewhere):
       (`tests/opengl_headless.rs`). Requires **desktop GL 4.3 core** — the shaders are
       `#version 430 core` and bind SSBOs — matching upstream's own floor (`OpenGL.zig:36-38`);
       no GLES path, no fallback
-- [x] Kitty images on **OpenGL**, checked in the GTK app by its text smoke
+- [x] Kitty images and animation on **OpenGL**, checked in the GTK app by its text smoke
 - [ ] Kitty images on **Software**
 - [ ] `Backend` enum doc (`backend.rs:1-19`) still claims the crate "doesn't yet pick or link
       against any GPU API" with a `TODO(chunk:R2+ GPU backend)` — false since Metal/OpenGL
@@ -456,7 +474,7 @@ The old `~5%` conflated two things: the TOML-instead-of-Ghostty-format decision 
 non-goal — 100% is not the target) and the breadth of keys wired (which has grown ~7× since).
 **The GTK/Linux app reads none of this** — every key below is macOS-only in practice.
 
-- [x] TOML config — **73 Ghostty-named keys** wired (`config.rs`, 2422 lines): theme,
+- [x] TOML config — **75 Ghostty-named keys** wired (`config.rs`, 2422 lines): theme,
       font + 17 `adjust-*`, palette/colors, 4 `quick-terminal-*`, clipboard/selection,
       bell/notify/progress, 9 `window-*`, macOS chrome, `scrollback-limit`, keybinds
 - [x] `theme` resolution via Ghostty theme files
@@ -477,7 +495,7 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
       overrides (highest precedence; captured in a `OnceLock` so they replay on reload;
       invalid overrides dropped, never fatal)
 - [ ] `config-default-files`
-- [~] Full option surface (~200 keys) — **73 wired**; the rest map to features listed
+- [~] Full option surface (~200 keys) — **75 wired**; the rest map to features listed
       elsewhere here. Note each new key now needs wiring twice (AppKit + GTK)
 
 ## Notifications, bell, progress
@@ -535,14 +553,15 @@ GL 4.5). Build floor is GTK 4.6 / libadwaita 1.0 (Debian bookworm = 4.8 / 1.2).
       renders terminal frames with no GPU / no CoreText (see Embeddability)
 - [ ] **Config — nothing is wired.** Font family/size are hardcoded (`Face::load_embedded`),
       no theme is applied (selection uses inverse video as a stand-in), and keybinds use a
-      bespoke table rather than the `Set`. All 73 config keys are macOS-only in practice.
+      bespoke table rather than the `Set`. All 75 config keys are macOS-only in practice.
       This is the largest gap between this document and a Linux user's experience
 - [ ] Splits — the model (`splits.rs`) is portable and done; only a `gtk::Paned` view is missing
 - [ ] IME / compose (`TODO(ime)`: needs `GtkIMMulticontext`), HiDPI scale (`TODO(scale)`:
       widget px == device px), live encode modes (`TODO(modes)`: DECCKM/kitty flags aren't
       threaded, so arrows misbehave in vim), preferences UI (`TODO(prefs)`)
-- [ ] Emoji / color glyphs (blocked in the font layer — see Fonts), kitty images (blocked in
-      the GL backend — see Rendering), dirty-tracked redraw (a 60Hz tick redraws unconditionally)
+- [x] Kitty images and animation
+- [ ] Emoji / color glyphs (blocked in the font layer — see Fonts), dirty-tracked redraw (a 60Hz tick
+      redraws unconditionally)
 - [ ] `gtk-*` config keys (~10), `linux-cgroup*`, Wayland/X11-specific glue, notifications/portals
 - [~] **fontconfig discovery** wired (ADR 003 P2): styled-family members + codepoint fallback
       resolve from installed system fonts via fontconfig (dlopen), enabled on Linux through the

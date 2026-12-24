@@ -110,7 +110,7 @@ runs leaves out the startup. Setting `REF` runs 1.1.0 instead of ours.
 
 ## Next
 
-Nothing before the last pull request. The proof lane does the final timing on a quiet machine.
+Nothing. The final counts are in `proof.md`, and "Speed work left for later" above lists ideas.
 
 The 1.1 tests without a port are the ones that make Zig's allocator fail, the ones that pass a value
 the terminal owns back to its own setter (Rust does not allow that call), and `promptClickMove`.

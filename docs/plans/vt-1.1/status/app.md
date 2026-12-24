@@ -9,15 +9,15 @@ Done:
 3. Kitty images are drawn. The app never set the cell size, so it drew none before.
 4. Kitty animations play.
 5. PNG images, and images from files, temporary files and shared memory.
-6. Images in the panes of a `tmux -CC` session (on the `vt-1.1` branch).
+6. Images in the panes of a `tmux -CC` session.
 7. The bash title leaves out control characters from the directory before bash 5.2.
 8. New tabs, splits and restored sessions keep the directory that zsh, bash and elvish report.
 9. OSC 52 copy, with upstream's `clipboard-write` setting. Reads stay refused.
-10. OSC 52 copy from the panes of a `tmux -CC` session (on the `vt-1.1` branch).
-11. `link-osc8`, upstream's setting to turn OSC 8 links off (on the `vt-1.1` branch).
-12. Kitty images and animations in the Linux GTK app, checked under Xvfb (on the `vt-1.1` branch).
+10. OSC 52 copy from the panes of a `tmux -CC` session.
+11. `link-osc8`, upstream's setting to turn OSC 8 links off.
+12. Kitty images and animations in the Linux GTK app, checked under Xvfb.
 
-Next: nothing assigned.
+Next: nothing.
 
 ## Decisions to justify
 

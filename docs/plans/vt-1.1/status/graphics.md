@@ -6,8 +6,8 @@ The engine now handles chunked uploads, media limits, eviction, pending payloads
 placements, animation and captured image geometry.
 Screen reset and the first alternate screen inherit the image limits, including the temporary
 directory. A zero limit discards pending uploads. Output uses `kitty::render::resolve_captured`
-and the API adapter exposes `animation_tick`. The native app still needs to tick before
-rendering and schedule the returned delay.
+and the API adapter exposes `animation_tick`. The native app ticks before
+rendering, and so does the GTK app (`app.md`).
 
 ## Glyph protocol
 

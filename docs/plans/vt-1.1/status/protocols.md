@@ -25,8 +25,8 @@ Everything in this lane that can change Betamax's output or replies is done. The
 
 ## Next
 
-Nothing. The api lane adds the libghostty-rs side of the clipboard, and proof adds it to the
-comparison. Drag and drop moved to stream, the glyph protocol to graphics, and tmux to output.
+Nothing. Drag and drop is in `stream.md`, the glyph protocol in `graphics.md` and tmux in
+`output.md`.
 
 ## Decisions to justify
 

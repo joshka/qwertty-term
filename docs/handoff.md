@@ -6,6 +6,24 @@
 > handoff content was retired 2026-07-06 along with the spike's move to
 > `crates/spike` scaffolding; see git history if needed.
 
+## State (2026-12-24)
+
+**The engine matches libghostty-vt 1.1.0** (tag `vt-1.1.0`, `58deb5fb9`), and Betamax's output is the
+same on both. [#347](https://github.com/joshka/qwertty-term/pull/347) (the rest of libghostty 1.1.0)
+brought the last of that work to `main`. The plan and one status file per lane are in
+`docs/plans/vt-1.1/`. `status/proof.md` has what was compared, the differences that remain, and the
+speed against 1.1.0.
+
+- **Published:** still 0.4.0. [#273](https://github.com/joshka/qwertty-term/pull/273) (release 0.5.0)
+  is open, and merging it publishes. `qwertty-term-vt-compat` is not published.
+- **Upstream since the tag:** 47 commits, 13 of them in the engine, not looked at
+  (`docs/upstream/drift.md`).
+- **Not done in the app:** compressing idle scrollback, drag and drop from the engine, OSC 99,
+  drawing registered glyphs, and saving with the new snapshot format. The engine has them all.
+- **Largest gaps:** the GTK app reads no config, and Linux draws no emoji.
+
+Everything below is older, and kept as a record.
+
 ## State + orchestration model (2026-07-14)
 
 **Orchestration is on-demand, not a standing thread.** The fleet self-runs (Autonomy
@@ -16,7 +34,7 @@ does a burst (spawn the next queued thread / integrate anything not self-merged 
 decision to Josh), and ends. Don't run a long-lived orchestrator — it's the expensive
 long-context anti-pattern; recycle instead.
 
-**Current state (2026-07-15):** **0.4.0 published** on crates.io (all 8 crates; release is
+**State on 2026-07-15:** **0.4.0 published** on crates.io (all 8 crates; release is
 self-serve — merge the `chore: release vX` PR to publish, Josh-gated). **0.5.0 release PR
 (#273) is queued.** feature-coverage ≈ 117 `[x]` / 19 `[~]` / 31 `[ ]`; ~0 open issues.
 VT-engine tail recertified closed (port-status snapshot); **tmux control mode ratified**
@@ -187,11 +205,10 @@ formatter differential vs ghostty_formatter_* is clean; trunk ~993 lib tests.
   `crates/spike` (old prototype, kept as Phase-2 debug frontend), `xtask`
   (`gen-unicode` codegen). Remaining Phase 0 items (fuzz targets, criterion skeleton)
   ride along with the Parser.zig chunk.
-- **Reference library**: build at the pin commit with
-  `cd ~/local/ghostty && git checkout 77190bd02 && mise exec zig@0.15.2 -- zig build
-  -Demit-lib-vt=true -Doptimize=ReleaseFast`; then `cargo test -p vt-diff --features reference`.
-  Ghostty commit pinned/ported against: `77190bd02` (bumped from `2da015cd6` on 2026-07-15 for
-  the scroll-region optimizations — see AGENTS.md and `docs/analysis/scroll-region-opt.md`).
+- **Reference library**: build at the pin, the tag `vt-1.1.0`, with
+  `cd ~/local/ghostty-vt-1.1.0 && mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true
+  -Doptimize=ReleaseFast`; then `cargo test -p vt-diff --features reference`. Earlier pins were
+  `77190bd02` (from 2026-07-15, see `docs/analysis/scroll-region-opt.md`) and `2da015cd6`.
 - **Unicode done at exact parity** (0 mismatches over all codepoints vs ghostty's
   generated table); regenerate tables with `cargo xtask gen-unicode`.
 - **Analysis docs so far**: `docs/analysis/libghostty-vt-c-api.md`, `docs/analysis/unicode.md`.

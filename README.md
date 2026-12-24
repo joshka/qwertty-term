@@ -4,7 +4,7 @@
 
 A full Rust rewrite of [Ghostty](https://ghostty.org) — terminal emulator engine, font
 stack, Metal renderer, and native macOS app — ported subsystem-by-subsystem from the Zig
-source (pinned at `2da015cd6`) with differential testing against the original as the
+source with differential testing against the original as the
 correctness oracle.
 
 Status: **daily-drivable on macOS.** Native AppKit app with tabs, splits (zoom, dimming,

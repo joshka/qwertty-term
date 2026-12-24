@@ -1,5 +1,8 @@
 # Match libghostty-vt 1.1.0
 
+**Finished on 2026-12-24.** The result is on `main`, and `status/proof.md` has the evidence. The rest
+of this file is the plan as it was used.
+
 The goal is that [Betamax](https://github.com/joshka/betamax) produces the same output on
 qwertty-term as it does on libghostty-vt 1.1.0. The published Rust bindings do not have a 1.1
 release yet ([libghostty-rs#135](https://github.com/Uzaaft/libghostty-rs/issues/135)), so this
@@ -55,8 +58,7 @@ Order of work:
 
 1. Everything Betamax sees, until its output matches through `api`.
 2. The snapshot format, as far as `proof` needs it to compare hidden state.
-3. The rest of libghostty 1.1.0, so that Betamax can use all of it. This is under way; see
-   "Remaining features".
+3. The rest of libghostty 1.1.0, so that Betamax can use all of it. See "Remaining features".
 
 ### Remaining features
 
