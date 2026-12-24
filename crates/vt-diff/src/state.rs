@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use crate::case::Difference;
+use crate::case::{Case, Difference, Step};
 
 macro_rules! aspects {
     ($($(#[$doc:meta])* $variant:ident = $name:literal, $lane:literal;)*) => {
@@ -53,7 +53,7 @@ aspects! {
     Screens = "screens", "core";
     /// Every terminal mode the reference knows.
     Modes = "modes", "stream";
-    /// Kitty keyboard flags, mouse shape and mouse tracking.
+    /// Kitty keyboard flags, mouse shape and tracking, and what some keys and clicks send.
     Input = "input", "stream";
     /// Palette, foreground, background and cursor colors.
     Colors = "colors", "stream";
@@ -61,6 +61,8 @@ aspects! {
     Metadata = "metadata", "protocols";
     /// Bytes written back to the program.
     Reply = "reply", "stream";
+    /// Callbacks, in order: bells, resets, held frames, and changes of title and directory.
+    Events = "events", "stream";
     /// Kitty images and placements.
     Images = "images", "graphics";
     /// What there is to draw, as the render state has it.
@@ -427,10 +429,22 @@ pub(crate) fn images_text(images: Vec<ImageText>, placements: Vec<PlacementText>
     images.concat() + &placements.concat()
 }
 
-/// Image IDs to look for. The C API can only look an image up by ID, so images without a
-/// placement are compared for the IDs that tests use and those that the engine assigns.
-pub(crate) fn image_ids() -> impl Iterator<Item = u32> {
-    (0..=64).chain(0x7fff_fff0..=0x8000_0010)
+/// Image IDs to look for. The C API can only look an image up by ID, so images without a placement
+/// are compared for the IDs that the engine assigns and every number that `case` gives as one.
+pub(crate) fn image_ids(case: &Case) -> Vec<u32> {
+    let mut input = Vec::new();
+    for step in &case.steps {
+        if let Step::Feed(bytes) = step {
+            input.extend_from_slice(bytes);
+        }
+    }
+    let mut ids: Vec<u32> = (0..=64).chain(0x7fff_fff0..=0x8000_0010).collect();
+    for (at, _) in input.windows(2).enumerate().filter(|(_, w)| w == b"i=") {
+        let digits = input[at + 2..].iter().take_while(|b| b.is_ascii_digit());
+        let digits: String = digits.map(|b| char::from(*b)).collect();
+        ids.extend(digits.parse::<u32>());
+    }
+    ids
 }
 
 /// Print replies, one sequence per line. The XTVERSION reply names the product, which differs on

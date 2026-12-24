@@ -7,12 +7,13 @@
 //! the Zig library, so the two can be diffed byte-for-byte.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, RenderState};
 use qwertty_term_vt::snapshot_format::State as Snapshot;
-use qwertty_term_vt::stream::{Stream, TerminalHandler};
+use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
 use crate::case::{Case, Engine, Step};
@@ -28,6 +29,62 @@ use crate::state::{
 /// tests (the counterpart to [`crate::ReferenceTerminal`]).
 pub struct RustTerminal {
     stream: Stream<TerminalHandler>,
+    /// What the callbacks were told, when [`Engine::run`] installs them.
+    heard: Arc<Mutex<Heard>>,
+    image_ids: Vec<u32>,
+}
+
+#[derive(Default)]
+struct Heard {
+    replies: Vec<u8>,
+    events: String,
+}
+
+/// Callbacks that take notes. Matches those that `ReferenceTerminal` installs.
+struct Listener(Arc<Mutex<Heard>>);
+
+impl Listener {
+    fn note(&self, event: &str) {
+        let mut heard = self.0.lock().expect("no panic while noting");
+        heard.events.push_str(event);
+        heard.events.push('\n');
+    }
+}
+
+impl Effects for Listener {
+    fn supports(&self, kind: EffectKind) -> bool {
+        // As the libghostty-rs compatible crate answers. The rest reply with their defaults.
+        !matches!(
+            kind,
+            EffectKind::UnknownSequence
+                | EffectKind::ProgramStatus
+                | EffectKind::ClipboardRead
+                | EffectKind::ClipboardWrite
+                | EffectKind::Drop
+                | EffectKind::Drag
+        )
+    }
+    fn write_pty(&mut self, _: &mut TerminalHandler, bytes: &[u8]) {
+        let mut heard = self.0.lock().expect("no panic while noting");
+        heard.replies.extend_from_slice(bytes);
+    }
+    fn bell(&mut self, _: &mut TerminalHandler) {
+        self.note("bell");
+    }
+    fn title_changed(&mut self, ctx: &mut TerminalHandler) {
+        let title = ctx.terminal.get_title().unwrap_or_default();
+        self.note(&format!("title {}", crate::encode_escaped_stream(title)));
+    }
+    fn pwd_changed(&mut self, ctx: &mut TerminalHandler) {
+        let pwd = ctx.terminal.get_pwd().unwrap_or_default();
+        self.note(&format!("pwd {}", crate::encode_escaped_stream(pwd)));
+    }
+    fn reset(&mut self, _: &mut TerminalHandler) {
+        self.note("reset");
+    }
+    fn render_hold(&mut self, _: &mut TerminalHandler, held: bool) {
+        self.note(&format!("hold {held}"));
+    }
 }
 
 impl RustTerminal {
@@ -59,6 +116,8 @@ impl RustTerminal {
         handler.set_title_reporting(true);
         Self {
             stream: Stream::new(handler),
+            heard: Arc::default(),
+            image_ids: Vec::new(),
         }
     }
 
@@ -163,7 +222,10 @@ impl Oracle for RustTerminal {
 impl Engine for RustTerminal {
     fn run(case: &Case) -> State {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
-        terminal.set_pixels();
+        terminal.image_ids = image_ids(case);
+        let listener = Listener(terminal.heard.clone());
+        terminal.stream.handler.set_effects(Box::new(listener));
+        terminal.resize_with_cells(case.cols, case.rows);
         let mut render = RustRender::default();
         render.update(&mut terminal);
         for step in &case.steps {
@@ -196,13 +258,6 @@ impl RustTerminal {
                 cell_size_px: Some(CellSize { width, height }),
             })
             .expect("the grid size is valid");
-    }
-
-    /// Set the pixel size that [`CELL_SIZE`] gives the current grid.
-    fn set_pixels(&mut self) {
-        let terminal = &mut self.stream.handler.terminal;
-        terminal.width_px = u32::from(terminal.cols) * CELL_SIZE.0;
-        terminal.height_px = u32::from(terminal.rows) * CELL_SIZE.1;
     }
 
     /// Capture every aspect of the terminal's state.
@@ -271,10 +326,11 @@ impl RustTerminal {
         state.set(
             Aspect::Input,
             format!(
-                "kitty {} mouse {} shape {}",
+                "kitty {} mouse {} shape {}{}",
                 screen.kitty_keyboard.current().int(),
                 self.term_state().mouse_tracking,
-                t.mouse_shape as u32
+                t.mouse_shape as u32,
+                crate::input::rust_text(t)
             ),
         );
         let rgb = |c: qwertty_term_vt::color::Rgb| (c.r, c.g, c.b);
@@ -297,7 +353,9 @@ impl RustTerminal {
                 crate::encode_escaped_stream(t.get_pwd().unwrap_or_default())
             ),
         );
-        state.set(Aspect::Reply, reply_text(self.output()));
+        let heard = self.heard.lock().expect("no panic while noting");
+        state.set(Aspect::Reply, reply_text(&heard.replies));
+        state.set(Aspect::Events, heard.events.as_str());
         state.set(Aspect::Images, self.images_text());
         let formatted = |opts: &Options| self.format_bytes(opts);
         state.set(
@@ -324,7 +382,10 @@ impl RustTerminal {
         let pages = &t.screen().pages;
         let storage = &t.screen().kitty_images;
         let geometry = TerminalGeometry::new(t.cols, t.rows, t.width_px, t.height_px);
-        let images = image_ids()
+        let images = self
+            .image_ids
+            .iter()
+            .copied()
             .chain(storage.placements.keys().map(|key| key.image_id))
             .collect::<BTreeSet<_>>()
             .into_iter()

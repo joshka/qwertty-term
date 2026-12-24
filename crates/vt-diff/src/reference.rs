@@ -21,38 +21,100 @@ use crate::state::{
 /// enforced by the raw pointer field).
 ///
 /// Wires `GHOSTTY_TERMINAL_OPT_WRITE_PTY` so reply bytes (DECRQM, DSR/DA,
-/// kitty-keyboard query, DECRQSS, ...) are captured in `reply_buf` instead of
-/// being silently dropped (the library's documented default with no
-/// callback registered). `reply_buf` is heap-allocated and never moved after
-/// construction, so the raw pointer handed to the C callback as userdata
-/// stays valid for the terminal's lifetime.
+/// kitty-keyboard query, DECRQSS, ...) are captured instead of
+/// being silently dropped (the library's documented default with no callback registered).
 pub struct ReferenceTerminal {
     handle: ffi::GhosttyTerminal,
-    // The `Box` is load-bearing, not redundant: the C callback's userdata is
-    // a raw pointer to the `Vec<u8>` handle itself (not its buffer), so the
-    // handle needs a stable heap address that survives `ReferenceTerminal`
-    // being moved (e.g. returned by value from `with_scrollback`). A bare
-    // `Vec<u8>` field would move with the struct, invalidating the pointer
-    // registered in `install_write_pty`.
-    #[allow(clippy::box_collection)]
-    reply_buf: Box<Vec<u8>>,
+    /// Boxed because the callbacks hold a pointer to it, which must survive moving the terminal.
+    heard: Box<Heard>,
+    image_ids: Vec<u32>,
 }
 
-/// `GhosttyTerminalWritePtyFn`: appends the reply bytes to the `Vec<u8>`
-/// pointed to by `userdata`. `data` is only valid for the call's duration,
-/// so it is copied immediately.
-unsafe extern "C" fn write_pty_trampoline(
-    _terminal: ffi::GhosttyTerminal,
-    userdata: *mut c_void,
-    data: *const u8,
-    len: usize,
-) {
-    // SAFETY: userdata is the `&mut Vec<u8>` behind `ReferenceTerminal::reply_buf`,
-    // set up in `with_scrollback` and valid until the terminal is freed;
-    // `data`/`len` describe a slice valid for this call.
-    unsafe {
-        let buf = &mut *(userdata as *mut Vec<u8>);
-        buf.extend_from_slice(std::slice::from_raw_parts(data, len));
+/// What the callbacks were told.
+#[derive(Default)]
+struct Heard {
+    replies: Vec<u8>,
+    events: String,
+}
+
+/// The callbacks. `userdata` is the `Heard` of a live terminal, as `install_callbacks` sets up, and
+/// nothing else borrows it while the terminal is written to.
+mod callbacks {
+    use super::*;
+
+    /// # Safety
+    ///
+    /// `userdata` is as described on the module.
+    unsafe fn note(userdata: *mut c_void, event: &str) {
+        // SAFETY: upheld by the caller.
+        let heard = unsafe { &mut *userdata.cast::<Heard>() };
+        heard.events.push_str(event);
+        heard.events.push('\n');
+    }
+
+    pub unsafe extern "C" fn write_pty(
+        _: ffi::GhosttyTerminal,
+        userdata: *mut c_void,
+        data: *const u8,
+        len: usize,
+    ) {
+        // SAFETY: see the module; `data` has `len` bytes during this call.
+        unsafe {
+            let heard = &mut *userdata.cast::<Heard>();
+            heard
+                .replies
+                .extend_from_slice(std::slice::from_raw_parts(data, len));
+        }
+    }
+
+    pub unsafe extern "C" fn bell(_: ffi::GhosttyTerminal, userdata: *mut c_void) {
+        // SAFETY: see the module.
+        unsafe { note(userdata, "bell") }
+    }
+
+    pub unsafe extern "C" fn reset(_: ffi::GhosttyTerminal, userdata: *mut c_void) {
+        // SAFETY: see the module.
+        unsafe { note(userdata, "reset") }
+    }
+
+    pub unsafe extern "C" fn render_hold(
+        _: ffi::GhosttyTerminal,
+        userdata: *mut c_void,
+        held: bool,
+    ) {
+        // SAFETY: see the module.
+        unsafe { note(userdata, &format!("hold {held}")) }
+    }
+
+    pub unsafe extern "C" fn title(terminal: ffi::GhosttyTerminal, userdata: *mut c_void) {
+        let title = escaped(terminal, ffi::GHOSTTY_TERMINAL_DATA_TITLE);
+        // SAFETY: see the module.
+        unsafe { note(userdata, &format!("title {title}")) }
+    }
+
+    pub unsafe extern "C" fn pwd(terminal: ffi::GhosttyTerminal, userdata: *mut c_void) {
+        let pwd = escaped(terminal, ffi::GHOSTTY_TERMINAL_DATA_PWD);
+        // SAFETY: see the module.
+        unsafe { note(userdata, &format!("pwd {pwd}")) }
+    }
+}
+
+/// Read a string from a live terminal.
+fn escaped(terminal: ffi::GhosttyTerminal, key: std::ffi::c_int) -> String {
+    let empty = ffi::GhosttyString {
+        ptr: std::ptr::null(),
+        len: 0,
+    };
+    // SAFETY: callers pass a live terminal and a key whose type is a string.
+    match read(empty, |out| unsafe {
+        ffi::ghostty_terminal_get(terminal, key, out)
+    }) {
+        Some(s) if s.len > 0 => {
+            // SAFETY: the string is valid until the terminal changes; it is copied here.
+            let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
+            crate::encode_escaped_stream(bytes)
+        }
+        _ => String::new(),
     }
 }
 
@@ -137,51 +199,58 @@ impl ReferenceTerminal {
         );
         let mut terminal = Self {
             handle,
-            reply_buf: Box::new(Vec::new()),
+            heard: Box::default(),
+            image_ids: Vec::new(),
         };
-        terminal.install_write_pty();
+        terminal.install_callbacks();
         terminal
     }
 
-    /// Register `write_pty_trampoline` with `reply_buf`'s address as
-    /// userdata. Must run after `reply_buf` is in its final heap location
-    /// (i.e. after the `Box` is created) and before any `feed`.
-    fn install_write_pty(&mut self) {
-        let userdata: *mut c_void = (&mut *self.reply_buf as *mut Vec<u8>) as *mut c_void;
-        // SAFETY: handle is valid; the trampoline matches
-        // `GhosttyTerminalWritePtyFn`'s signature; userdata points at the
-        // boxed `Vec<u8>` which outlives the terminal (freed in `Drop`
-        // after `ghostty_terminal_free`, which is the last use of the
-        // handle).
-        let result = unsafe {
-            ffi::ghostty_terminal_set(
-                self.handle,
+    fn install_callbacks(&mut self) {
+        let userdata: *mut c_void = (&raw mut *self.heard).cast();
+        for (option, value) in [
+            (ffi::GHOSTTY_TERMINAL_OPT_USERDATA, userdata.cast_const()),
+            (
                 ffi::GHOSTTY_TERMINAL_OPT_WRITE_PTY,
-                write_pty_trampoline as *const () as *const c_void,
-            )
-        };
-        assert_eq!(
-            result,
-            ffi::GHOSTTY_SUCCESS,
-            "ghostty_terminal_set(WRITE_PTY) failed: {result}"
-        );
-        // The userdata option is separate from the callback option; set it
-        // too so the trampoline receives the right pointer.
-        let result = unsafe {
-            ffi::ghostty_terminal_set(self.handle, ffi::GHOSTTY_TERMINAL_OPT_USERDATA, userdata)
-        };
-        assert_eq!(
-            result,
-            ffi::GHOSTTY_SUCCESS,
-            "ghostty_terminal_set(USERDATA) failed: {result}"
-        );
+                callbacks::write_pty as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_TERMINAL_OPT_BELL,
+                callbacks::bell as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_TERMINAL_OPT_TITLE_CHANGED,
+                callbacks::title as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_TERMINAL_OPT_PWD_CHANGED,
+                callbacks::pwd as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_TERMINAL_OPT_RENDER_HOLD,
+                callbacks::render_hold as *const c_void,
+            ),
+            (
+                ffi::GHOSTTY_TERMINAL_OPT_RESET,
+                callbacks::reset as *const c_void,
+            ),
+        ] {
+            // SAFETY: the handle is live, each function has the type its option names, and the
+            // boxed userdata outlives the terminal (`Drop` frees the terminal first).
+            let result = unsafe { ffi::ghostty_terminal_set(self.handle, option, value) };
+            assert_eq!(
+                result,
+                ffi::GHOSTTY_SUCCESS,
+                "terminal option {option} failed"
+            );
+        }
     }
 
     /// Accumulated reply bytes (DSR/DA/CPR/DECRQM/DECRQSS/kitty-keyboard
     /// query/...), in order, since construction. The Rust mirror of
     /// [`RustTerminal::output`](crate::RustTerminal::output).
     pub fn output(&self) -> &[u8] {
-        &self.reply_buf
+        &self.heard.replies
     }
 
     /// Resize the grid with a cell size of 1x1 pixels.
@@ -402,6 +471,7 @@ impl Drop for ReferenceTerminal {
 impl Engine for ReferenceTerminal {
     fn run(case: &Case) -> State {
         let mut terminal = Self::with_scrollback(case.cols, case.rows, case.scrollback);
+        terminal.image_ids = image_ids(case);
         terminal.resize_with_cells(case.cols, case.rows, CELL_SIZE);
         let mut render = ReferenceRender::new();
         render.update(&terminal);
@@ -441,21 +511,6 @@ impl ReferenceTerminal {
         read(initial, |out| unsafe {
             ffi::ghostty_terminal_get(self.handle, key, out)
         })
-    }
-
-    fn get_escaped(&self, key: std::ffi::c_int) -> String {
-        let empty = ffi::GhosttyString {
-            ptr: std::ptr::null(),
-            len: 0,
-        };
-        match self.get(key, empty) {
-            Some(s) if s.len > 0 => {
-                // SAFETY: the string is valid until the terminal changes; it is copied here.
-                let bytes = unsafe { std::slice::from_raw_parts(s.ptr, s.len) };
-                crate::encode_escaped_stream(bytes)
-            }
-            _ => String::new(),
-        }
     }
 
     /// The value of a mode, or `None` if the reference does not know it.
@@ -546,11 +601,12 @@ impl ReferenceTerminal {
         state.set(
             Aspect::Input,
             format!(
-                "kitty {} mouse {} shape {}",
+                "kitty {} mouse {} shape {}{}",
                 self.get(ffi::GHOSTTY_TERMINAL_DATA_KITTY_KEYBOARD_FLAGS, 0u8)
                     .expect("keyboard flags"),
                 scalar.mouse_tracking,
-                self.get_enum(ffi::GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE)
+                self.get_enum(ffi::GHOSTTY_TERMINAL_DATA_MOUSE_SHAPE),
+                self.input_text()
             ),
         );
         let rgb = |c: ffi::GhosttyColorRgb| (c.r, c.g, c.b);
@@ -574,11 +630,12 @@ impl ReferenceTerminal {
             Aspect::Metadata,
             format!(
                 "title {}\npwd {}",
-                self.get_escaped(ffi::GHOSTTY_TERMINAL_DATA_TITLE),
-                self.get_escaped(ffi::GHOSTTY_TERMINAL_DATA_PWD)
+                escaped(self.handle, ffi::GHOSTTY_TERMINAL_DATA_TITLE),
+                escaped(self.handle, ffi::GHOSTTY_TERMINAL_DATA_PWD)
             ),
         );
         state.set(Aspect::Reply, reply_text(self.output()));
+        state.set(Aspect::Events, self.heard.events.as_str());
         state.set(Aspect::Images, self.images_text());
         let formatted = |emit| self.format_with_emit(emit);
         state.set(
@@ -641,6 +698,14 @@ impl ReferenceTerminal {
         );
     }
 
+    fn input_text(&self) -> String {
+        let mut keys = crate::encoders::KeyEncoder::default();
+        keys.set_from_terminal(self.handle.cast());
+        let mut mouse = crate::encoders::MouseEncoder::default();
+        mouse.set_from_terminal(self.handle.cast(), &crate::input::view());
+        crate::input::text(|event| keys.encode(event), |event| mouse.encode(event))
+    }
+
     fn images_text(&self) -> String {
         let Some(graphics) = self.get(
             ffi::GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS,
@@ -662,7 +727,7 @@ impl ReferenceTerminal {
             );
             assert_eq!(result, ffi::GHOSTTY_SUCCESS);
         }
-        let mut ids: BTreeSet<u32> = image_ids().collect();
+        let mut ids: BTreeSet<u32> = self.image_ids.iter().copied().collect();
         let mut placements = Vec::new();
         // SAFETY: the iterator is live.
         while unsafe { ffi::ghostty_kitty_graphics_placement_next(iterator) } {

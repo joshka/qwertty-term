@@ -6,8 +6,6 @@
 #![cfg(feature = "reference")]
 
 use std::collections::BTreeMap;
-use std::ffi::{c_int, c_void};
-use std::ptr;
 
 use qwertty_term_input::key::{self, KeyEvent};
 use qwertty_term_input::key_encode::{self, KittyFlags};
@@ -15,86 +13,7 @@ use qwertty_term_input::key_mods::{Mods, OptionAsAlt};
 use qwertty_term_input::mouse::{self, Button};
 use qwertty_term_input::mouse_encode::{self, MouseEvent, MouseFormat, Padding, Pos, Size};
 use qwertty_term_input::paste;
-// Links the reference library, which the build script attaches to this crate.
-use vt_diff as _;
-
-type Handle = *mut c_void;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Text {
-    ptr: *const u8,
-    len: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Position {
-    x: f32,
-    y: f32,
-}
-
-#[repr(C)]
-struct MouseSize {
-    size: usize,
-    screen_width: u32,
-    screen_height: u32,
-    cell_width: u32,
-    cell_height: u32,
-    padding_top: u32,
-    padding_bottom: u32,
-    padding_right: u32,
-    padding_left: u32,
-}
-
-// Declared in ghostty/vt/{key,mouse}/{event,encoder}.h, paste.h.
-unsafe extern "C" {
-    fn ghostty_key_event_new(allocator: *const c_void, event: *mut Handle) -> c_int;
-    fn ghostty_key_event_free(event: Handle);
-    fn ghostty_key_event_set_action(event: Handle, action: c_int) -> c_int;
-    fn ghostty_key_event_set_key(event: Handle, key: c_int) -> c_int;
-    fn ghostty_key_event_set_mods(event: Handle, mods: u16) -> c_int;
-    fn ghostty_key_event_set_consumed_mods(event: Handle, mods: u16) -> c_int;
-    fn ghostty_key_event_set_composing(event: Handle, composing: bool) -> c_int;
-    fn ghostty_key_event_set_utf8(event: Handle, text: Text) -> c_int;
-    fn ghostty_key_event_set_unshifted_codepoint(event: Handle, codepoint: u32) -> c_int;
-    fn ghostty_key_encoder_new(allocator: *const c_void, encoder: *mut Handle) -> c_int;
-    fn ghostty_key_encoder_free(encoder: Handle);
-    fn ghostty_key_encoder_set(encoder: Handle, option: c_int, value: *const c_void) -> c_int;
-    fn ghostty_key_encoder_encode(
-        encoder: Handle,
-        event: Handle,
-        out: *mut u8,
-        out_len: usize,
-        written: *mut usize,
-    ) -> c_int;
-    fn ghostty_mouse_event_new(allocator: *const c_void, event: *mut Handle) -> c_int;
-    fn ghostty_mouse_event_free(event: Handle);
-    fn ghostty_mouse_event_set_action(event: Handle, action: c_int) -> c_int;
-    fn ghostty_mouse_event_set_button(event: Handle, button: c_int) -> c_int;
-    fn ghostty_mouse_event_clear_button(event: Handle) -> c_int;
-    fn ghostty_mouse_event_set_mods(event: Handle, mods: u16) -> c_int;
-    fn ghostty_mouse_event_set_position(event: Handle, position: Position) -> c_int;
-    fn ghostty_mouse_encoder_new(allocator: *const c_void, encoder: *mut Handle) -> c_int;
-    fn ghostty_mouse_encoder_free(encoder: Handle);
-    fn ghostty_mouse_encoder_set(encoder: Handle, option: c_int, value: *const c_void) -> c_int;
-    fn ghostty_mouse_encoder_encode(
-        encoder: Handle,
-        event: Handle,
-        out: *mut u8,
-        out_len: usize,
-        written: *mut usize,
-    ) -> c_int;
-    fn ghostty_paste_is_safe(data: *const u8, len: usize) -> bool;
-    fn ghostty_paste_encode(
-        data: *mut u8,
-        len: usize,
-        bracketed: bool,
-        out: *mut u8,
-        out_len: usize,
-        written: *mut usize,
-    ) -> c_int;
-}
+use vt_diff::encoders::{self, KeyEncoder, MouseEncoder};
 
 /// xorshift64*, so that every run has the same cases.
 struct Random(u64);
@@ -114,17 +33,6 @@ impl Random {
     fn pick<T: Copy>(&mut self, from: &[T]) -> T {
         from[self.below(from.len())]
     }
-}
-
-fn ok(result: c_int) {
-    assert_eq!(result, 0, "libghostty-vt refused an argument");
-}
-
-fn new(create: unsafe extern "C" fn(*const c_void, *mut Handle) -> c_int) -> Handle {
-    let mut handle = ptr::null_mut();
-    // SAFETY: a null allocator means the default one, and `handle` outlives the call.
-    ok(unsafe { create(ptr::null(), &mut handle) });
-    handle
 }
 
 /// Counts differences by kind and keeps the shortest few descriptions of each.
@@ -205,7 +113,22 @@ fn random_key(random: &mut Random) -> (KeyEvent, key_encode::Options) {
         }
         3 => random
             .pick(&[
-                "é", "ф", "A", "!", "å", "日本", "\r", "\x7f", "\x1b", "\x03", "\t", " ",
+                "é",
+                "ф",
+                "A",
+                "!",
+                "å",
+                "日本",
+                "\r",
+                "\x7f",
+                "\x1b",
+                "\x03",
+                "\t",
+                " ",
+                "🦀",
+                "a🦀",
+                "𝒳",
+                "👩‍👩‍👧‍👦",
             ])
             .to_string(),
         4 => char::from(random.below(128) as u8).to_string(),
@@ -229,7 +152,7 @@ fn random_key(random: &mut Random) -> (KeyEvent, key_encode::Options) {
         utf8: text,
         unshifted_codepoint: match random.below(6) {
             0 => 0,
-            1 => random.pick(&['ф', 'é', '`', '=', 'z', '1']) as u32,
+            1 => random.pick(&['ф', 'é', '`', '=', 'z', '1', '𝒳']) as u32,
             _ => plain,
         },
     };
@@ -255,71 +178,6 @@ fn random_key(random: &mut Random) -> (KeyEvent, key_encode::Options) {
     (event, options)
 }
 
-fn reference_key(
-    encoder: Handle,
-    handle: Handle,
-    event: &KeyEvent,
-    options: &key_encode::Options,
-) -> Vec<u8> {
-    let index = key::ALL
-        .iter()
-        .position(|k| *k == event.key)
-        .expect("a listed key");
-    let flag = |option: c_int, value: &bool| {
-        // SAFETY: these options read one bool.
-        ok(unsafe { ghostty_key_encoder_set(encoder, option, ptr::from_ref(value).cast()) });
-    };
-    flag(1, &options.cursor_key_application);
-    flag(2, &options.keypad_key_application);
-    flag(3, &options.ignore_keypad_with_numlock);
-    flag(4, &options.alt_esc_prefix);
-    flag(5, &options.modify_other_keys_state_2);
-    flag(8, &options.backarrow_key_mode);
-    let kitty: u8 = options.kitty_flags.to_bits();
-    let alt = options.macos_option_as_alt as c_int;
-    let mut out = [0; 256];
-    let mut written = 0;
-    // SAFETY: the handles are live, option 6 reads a u8 and 7 a C enum, the text outlives the
-    // encode call, and `out` is as long as stated.
-    unsafe {
-        ok(ghostty_key_encoder_set(
-            encoder,
-            6,
-            ptr::from_ref(&kitty).cast(),
-        ));
-        ok(ghostty_key_encoder_set(
-            encoder,
-            7,
-            ptr::from_ref(&alt).cast(),
-        ));
-        ok(ghostty_key_event_set_action(handle, event.action as c_int));
-        ok(ghostty_key_event_set_key(handle, index as c_int));
-        ok(ghostty_key_event_set_mods(handle, event.mods.int()));
-        ok(ghostty_key_event_set_consumed_mods(
-            handle,
-            event.consumed_mods.int(),
-        ));
-        ok(ghostty_key_event_set_composing(handle, event.composing));
-        let text = Text {
-            ptr: event.utf8.as_ptr(),
-            len: event.utf8.len(),
-        };
-        ok(ghostty_key_event_set_utf8(handle, text));
-        ok(ghostty_key_event_set_unshifted_codepoint(
-            handle,
-            event.unshifted_codepoint,
-        ));
-        ok(ghostty_key_encoder_encode(
-            encoder,
-            handle,
-            out.as_mut_ptr(),
-            out.len(),
-            &mut written,
-        ));
-    }
-    out[..written].to_vec()
-}
-
 #[test]
 fn keys_encode_the_same() {
     assert_eq!(
@@ -328,13 +186,15 @@ fn keys_encode_the_same() {
         "the key list no longer matches GhosttyKey"
     );
     const CASES: usize = 1_000_000;
-    let encoder = new(ghostty_key_encoder_new);
-    let handle = new(ghostty_key_event_new);
+    let mut encoder = KeyEncoder::default();
     let mut random = Random(0x1_1_0);
     let mut report = Report::default();
     for _ in 0..CASES {
         let (event, options) = random_key(&mut random);
-        let theirs = reference_key(encoder, handle, &event, &options);
+        let theirs = {
+            encoder.set(&options);
+            encoder.encode(&event)
+        };
         let ours = key_encode::encode(&event, &options);
         let kind = match (
             options.kitty_flags.to_bits(),
@@ -356,11 +216,6 @@ fn keys_encode_the_same() {
                 if event.composing { " composing" } else { "" },
             )
         });
-    }
-    // SAFETY: both were created above and are not used again.
-    unsafe {
-        ghostty_key_event_free(handle);
-        ghostty_key_encoder_free(encoder);
     }
     report.finish(CASES);
 }
@@ -384,11 +239,10 @@ const BUTTONS: [Button; 12] = [
 #[test]
 fn mouse_events_encode_the_same() {
     const CASES: usize = 100_000;
-    let handle = new(ghostty_mouse_event_new);
     let mut random = Random(0x1_1_1);
     let mut report = Report::default();
     for _ in 0..CASES {
-        let encoder = new(ghostty_mouse_encoder_new);
+        let mut encoder = MouseEncoder::default();
         let cell = (1 + random.below(20) as u32, 1 + random.below(40) as u32);
         let grid = random.pick(&[(1, 1), (80, 24), (300, 100), (3000, 10)]);
         let mut padding = [0; 4];
@@ -429,47 +283,7 @@ fn mouse_events_encode_the_same() {
             },
             any_button_pressed: random.one_in(2),
         };
-        let size = MouseSize {
-            size: size_of::<MouseSize>(),
-            screen_width: screen.0,
-            screen_height: screen.1,
-            cell_width: cell.0,
-            cell_height: cell.1,
-            padding_top: top,
-            padding_bottom: bottom,
-            padding_right: right,
-            padding_left: left,
-        };
-        let (event_mode, format) = (options.event as c_int, options.format as c_int);
-        // SAFETY: each option reads the type passed here.
-        unsafe {
-            ok(ghostty_mouse_encoder_set(
-                encoder,
-                1,
-                ptr::from_ref(&event_mode).cast(),
-            ));
-            ok(ghostty_mouse_encoder_set(
-                encoder,
-                2,
-                ptr::from_ref(&format).cast(),
-            ));
-            ok(ghostty_mouse_encoder_set(
-                encoder,
-                3,
-                ptr::from_ref(&size).cast(),
-            ));
-            let any = options.any_button_pressed;
-            ok(ghostty_mouse_encoder_set(
-                encoder,
-                4,
-                ptr::from_ref(&any).cast(),
-            ));
-            ok(ghostty_mouse_encoder_set(
-                encoder,
-                5,
-                ptr::from_ref(&true).cast(),
-            ));
-        }
+        encoder.set(&options);
         let mut last_cell = None;
         for _ in 0..4 {
             let along = |random: &mut Random, length: u32| match random.below(8) {
@@ -491,42 +305,13 @@ fn mouse_events_encode_the_same() {
                     y: along(&mut random, screen.1),
                 },
             };
-            let mut out = [0; 64];
-            let mut written = 0;
-            // SAFETY: the handles are live and `out` is as long as stated.
-            unsafe {
-                ok(ghostty_mouse_event_set_action(
-                    handle,
-                    event.action as c_int,
-                ));
-                ok(match event.button {
-                    Some(button) => ghostty_mouse_event_set_button(handle, button as c_int),
-                    None => ghostty_mouse_event_clear_button(handle),
-                });
-                ok(ghostty_mouse_event_set_mods(handle, event.mods.int()));
-                let position = Position {
-                    x: event.pos.x,
-                    y: event.pos.y,
-                };
-                ok(ghostty_mouse_event_set_position(handle, position));
-                ok(ghostty_mouse_encoder_encode(
-                    encoder,
-                    handle,
-                    out.as_mut_ptr(),
-                    out.len(),
-                    &mut written,
-                ));
-            }
+            let theirs = encoder.encode(&event);
             let ours = mouse_encode::encode(event, &options, &mut last_cell);
-            report.check("mouse", &ours, &out[..written], || {
+            report.check("mouse", &ours, &theirs, || {
                 format!("{event:?}\n    {options:?} last={last_cell:?}")
             });
         }
-        // SAFETY: created above and not used again.
-        unsafe { ghostty_mouse_encoder_free(encoder) };
     }
-    // SAFETY: created above and not used again.
-    unsafe { ghostty_mouse_event_free(handle) };
     report.finish(CASES);
 }
 
@@ -558,31 +343,34 @@ fn pastes_encode_the_same() {
     let mut report = Report::default();
     for _ in 0..CASES {
         let mut text = String::new();
-        for _ in 0..random.below(6) {
+        // Mostly short, and sometimes past the sizes at which an encoder might use a buffer.
+        let pieces_wanted = match random.below(8) {
+            0 => random.below(64),
+            1 if random.one_in(20) => random.below(6000),
+            _ => random.below(6),
+        };
+        for _ in 0..pieces_wanted {
             text += random.pick(&pieces);
         }
         let bracketed = random.one_in(2);
-        let mut input = text.clone().into_bytes();
-        let mut out = [0; 256];
-        let mut written = 0;
-        // SAFETY: the reference may change `input` in place, and both buffers are as long as
-        // stated.
-        let safe = unsafe {
-            let safe = ghostty_paste_is_safe(input.as_ptr(), input.len());
-            ok(ghostty_paste_encode(
-                input.as_mut_ptr(),
-                input.len(),
-                bracketed,
-                out.as_mut_ptr(),
-                out.len(),
-                &mut written,
-            ));
-            safe
-        };
+        let theirs = encoders::encode_paste(text.as_bytes(), bracketed);
+        let safe = encoders::paste_is_safe(text.as_bytes());
         let (prefix, body, suffix) = paste::encode(&text, paste::Options { bracketed });
         let ours = prefix + &body + &suffix;
         let describe = || format!("{text:?} bracketed={bracketed}");
-        report.check("paste", ours.as_bytes(), &out[..written], describe);
+        report.check("paste", ours.as_bytes(), &theirs, describe);
+        // The other entry point takes bytes, which need not be UTF-8.
+        let mut bytes = text.clone().into_bytes();
+        if let Some(byte) = bytes.first_mut() {
+            *byte = random.pick(&[0xff, 0x80, 0xc3, b'a']);
+        }
+        let mut ours = Vec::new();
+        paste::encode_writer(&mut ours, &bytes, paste::Options { bracketed })
+            .expect("writing to memory");
+        let theirs = encoders::encode_paste(&bytes, bracketed);
+        report.check("paste of bytes", &ours, &theirs, || {
+            format!("{} bracketed={bracketed}", bytes.escape_ascii())
+        });
         let verdict = |safe: bool| if safe { "safe" } else { "unsafe" };
         let ours = verdict(paste::is_safe(text.as_bytes()));
         report.check(

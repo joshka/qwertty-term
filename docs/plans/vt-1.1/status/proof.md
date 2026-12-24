@@ -2,7 +2,7 @@
 
 ## Finished
 
-- `crates/vt-diff` compares 21 areas of state with libghostty-vt 1.1.0. Known differences are in
+- `crates/vt-diff` compares 22 areas of state with libghostty-vt 1.1.0. Known differences are in
   `baseline/`, and only a new one fails. Its README has the commands.
 - `scripts/land-vt-1.1.sh` runs that comparison before pushing.
 - `scripts/betamax-ab/` records Betamax's calls to its terminal once and replays them on two engines.
@@ -38,7 +38,7 @@ do not exist here yet.
 
 ## Betamax on this engine
 
-Engine commit `844450e0`, through the `api` crate, against libghostty-vt 1.1.0:
+Engine commit `f2460d2b`, through the `api` crate, against libghostty-vt 1.1.0:
 
 | Sessions                                   | Identical  |
 | ------------------------------------------ | ---------- |
@@ -48,22 +48,30 @@ Engine commit `844450e0`, through the `api` crate, against libghostty-vt 1.1.0:
 
 Betamax's own tests were run at `4bf3161b`: 369 pass and none fail on either engine.
 
+Before each frame, Betamax asks whether a synchronized update or an animation is running. The replay
+now compares those 7,600 answers as well. The 57 tapes never ask for a held frame at a point of their
+own, so that is compared only after each write.
+
 ## Review of the comparison tools
 
-A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. Until those
-12 are run again, a count of 0 below means only that nothing visible to the suite differs.
-
-Fixed so far:
+A review broke the engine in 12 ways, one at a time, and the reference suite missed 10. After the
+fixes below it catches all 12, and it passes with none. `scripts/vt_diff_mutations.py` runs them again
+in about two minutes.
 
 - Baselines name each case and what it produced, so a fix cannot hide a regression.
 - A panic in a split write fails.
-- Titles, directories, links and formatter output are compared as bytes. This exposed no new
-  difference, because `protocols` and `output` had already fixed the ones the review found.
-- Title reports are on in both engines.
-- The fuzzer inputs are pinned.
+- Titles, directories, links and formatter output are compared as bytes.
+- Title reports are on in both engines, and the fuzzer inputs are pinned.
+- Each engine encodes sample keys and clicks with the options its own terminal asks for.
+- The Rust side resizes with a cell size, as the reference does.
+- Images are looked up by every ID in the input, placed or not.
+- Bells, resets, held frames, and title and directory changes are compared in order.
+- Key tests include characters beyond U+FFFF. Pastes reach thousands of characters and include bytes
+  that are not UTF-8.
+- A failed Betamax recording fails, and never leaves an older one to compare.
 
-Still open: encoder options taken from terminal state, images without a placement, bells and title
-events, characters beyond U+FFFF, pastes over 32 bytes, and three gaps in the Betamax script.
+None of this found a new difference. The review's one real mismatch, a lossy directory in OSC 7, was
+already fixed by `protocols`.
 
 ## Differences now
 
@@ -77,11 +85,10 @@ Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`)
 
 ## Next
 
-1. The open review items, then the 12 breakages again.
-2. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
-3. Snapshots through `State::decode` and `State::capture`, `feed_until` stop positions, and a
+1. Formatter extras, untrimmed, unwrapped and selected output, for `output`.
+2. Snapshots through `State::decode` and `State::capture`, `feed_until` stop positions, and a
    placement whose pin became garbage.
-4. Speed, once other lanes have stopped building.
+3. Speed, once other lanes have stopped building.
 
 ## Decisions to justify
 
@@ -94,3 +101,5 @@ Of 34,122 cases, 1,576 differ in `dirty` (`output`) and 22 in `row-ids` (`core`)
 - 1.1.0 does not mark a row dirty when a combining character arrives in a later write than its
   base, so its render state keeps showing the base alone. This engine does the same. The bug is
   upstream's, and fixing it here would make Betamax's output differ.
+- `vt-diff` now drives the Rust engine through its callbacks, as the `api` crate does, and no longer
+  through the queues that the app drains. The engine's own tests still cover the queues.

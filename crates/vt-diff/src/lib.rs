@@ -8,7 +8,10 @@
 //! The reference side requires the `reference` cargo feature and the
 //! Zig-built static library; see the crate README.
 
+#[cfg(feature = "reference")]
+pub mod encoders;
 mod esc;
+mod input;
 pub use esc::{decode_escaped_stream, encode_escaped_stream};
 
 mod case;

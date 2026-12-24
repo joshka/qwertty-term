@@ -72,8 +72,14 @@ turned on in both engines; they are off by default.
 
 The product name in the XTVERSION reply is left out, because it differs on purpose.
 
-`tests/input_encoding.rs` compares key, mouse and paste encoding on 1.6 million random events. It has
-no baseline, because nothing differs.
+`input` includes what a few keys and clicks are encoded as, with the options each engine takes from its
+own terminal. `tests/input_encoding.rs` compares the encoders themselves on 1.6 million random events.
+It has no baseline, because nothing differs.
+
+## Check the checks
+
+`scripts/vt_diff_mutations.py` breaks the engine in 12 ways, one at a time, and fails if the suite does
+not notice. Run it after changing what is compared. Add a mutation for anything a review finds missing.
 
 ## Add a case
 

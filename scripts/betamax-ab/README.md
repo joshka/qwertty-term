@@ -6,7 +6,8 @@ as on libghostty-vt 1.1.0.
 Running a tape twice gives different output even on one engine, because the shell and the clock
 differ. So a tape runs once, on libghostty, and every call Betamax makes to the terminal is
 recorded with its exact bytes. Both engines then replay that recording. Each step's result is
-compared: frame pixels, text, cells, state, title changes, replies, mouse bytes and errors.
+compared: frame pixels, text, cells, state, title changes, replies, mouse bytes, errors, and the
+answers that decide when Betamax captures a frame.
 
 ```sh
 A=~/local/betamax/work/qwertty-ab        # Betamax on libghostty-vt 1.1.0

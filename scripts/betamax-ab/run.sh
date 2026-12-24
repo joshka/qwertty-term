@@ -34,12 +34,15 @@ skip='quick-start|btop|ratatui-diff'
 record_one() {
     local name
     name=$(echo "${1%.tape}" | sed 's|^examples/||; s|/|-|g')
+    # Never leave an old recording to be compared as if it were this one.
+    rm -f "$logs/$name".{log,a,b}
     if timeout 120 "$tool" record "$1" "$logs/$name.part" >"$logs/$name.out" 2>&1; then
         mv "$logs/$name.part" "$logs/$name.log"
         rm "$logs/$name.out"
     else
         rm -f "$logs/$name.part"
         echo "not recorded: $1: $(head -c 400 "$logs/$name.out" | tr '\n' ' ')"
+        return 1
     fi
 }
 
@@ -94,6 +97,7 @@ record)
     if [[ $# -gt 0 ]]; then
         printf '%s\n' "$@"
     else
+        find "$logs" -name '*.log' -delete
         find examples -name '*.tape' -not -path '*/fixtures/*' | grep -Ev "$skip" | sort
     fi | xargs -P "$jobs" -I{} bash -c 'record_one "$1"' _ {}
     ;;

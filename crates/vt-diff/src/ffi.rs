@@ -45,6 +45,12 @@ pub const GHOSTTY_TERMINAL_OPT_USERDATA: c_int = 1;
 /// pty (DECRQM/DSR/DA/kitty-keyboard-query/etc.). Round-2 addition: wires up
 /// the reply channel the harness previously left unregistered.
 pub const GHOSTTY_TERMINAL_OPT_WRITE_PTY: c_int = 2;
+/// More callbacks, each called with the terminal and the user data.
+pub const GHOSTTY_TERMINAL_OPT_BELL: c_int = 3;
+pub const GHOSTTY_TERMINAL_OPT_TITLE_CHANGED: c_int = 6;
+pub const GHOSTTY_TERMINAL_OPT_PWD_CHANGED: c_int = 26;
+pub const GHOSTTY_TERMINAL_OPT_RENDER_HOLD: c_int = 42;
+pub const GHOSTTY_TERMINAL_OPT_RESET: c_int = 44;
 /// Scrollback byte budget (`size_t *`).
 pub const GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES: c_int = 28;
 

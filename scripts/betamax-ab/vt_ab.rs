@@ -252,6 +252,10 @@ fn apply(open: &mut Option<GhosttySession>, call: &Value) -> Fallible<Option<Str
         "reply" => Ok(Some(
             session.take_pending_pty_reply().escape_ascii().to_string(),
         )),
+        "sync" => Ok(Some(session.synchronized_update_active().to_string())),
+        "held" => Ok(Some(session.held_frame_ready().to_string())),
+        "animating" => Ok(Some(session.animating().to_string())),
+        "has-titles" => Ok(Some(session.supports_title_capture().to_string())),
         "end-sync" => {
             session.end_synchronized_update();
             Ok(None)
@@ -403,6 +407,7 @@ impl FrameCapture for Recorder {
         let recording = Recording {
             session: GhosttyFrameCapture.open(request)?,
             log: self.log.clone(),
+            asked: RefCell::default(),
         };
         recording.note(&open);
         Ok(recording)
@@ -413,10 +418,25 @@ impl FrameCapture for Recorder {
 struct Recording {
     session: GhosttySession,
     log: Log,
+    asked: RefCell<Vec<&'static str>>,
 }
 
 impl Recording {
+    /// Log a question that decides when Betamax captures a frame. It asks these while it waits, so
+    /// asking the same ones again before anything else happens is logged once.
+    fn note_query(&self, query: &'static str) {
+        if !self.asked.borrow().contains(&query) {
+            self.write(&json!([query]));
+            self.asked.borrow_mut().push(query);
+        }
+    }
+
     fn note(&self, call: &Value) {
+        self.asked.borrow_mut().clear();
+        self.write(call);
+    }
+
+    fn write(&self, call: &Value) {
         writeln!(self.log.borrow_mut(), "{call}").expect("the log is writable");
     }
 }
@@ -433,6 +453,7 @@ impl TerminalSession for Recording {
     }
 
     fn supports_title_capture(&self) -> bool {
+        self.note_query("has-titles");
         self.session.supports_title_capture()
     }
 
@@ -501,14 +522,17 @@ impl TerminalSession for Recording {
     }
 
     fn synchronized_update_active(&self) -> bool {
+        self.note_query("sync");
         self.session.synchronized_update_active()
     }
 
     fn animating(&self) -> bool {
+        self.note_query("animating");
         self.session.animating()
     }
 
     fn held_frame_ready(&self) -> bool {
+        self.note_query("held");
         self.session.held_frame_ready()
     }
 
