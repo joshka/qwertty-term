@@ -41,6 +41,7 @@ lives in `docs/analysis/` (commit-stamped) and decisions in `docs/adr/`.
 ```bash
 # Build / run the app — macOS 13+ (Metal); the crate/binary is `qwertty-term`
 cargo run -p qwertty-term --release
+cargo build -p qwertty-term --profile dist  # what to ship: fat LTO, slow to build, in target/dist
 cargo run -p frame-capture -- --help        # headless VT-bytes → PNG (the embeddability demo)
 
 # Test
