@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 
 use qwertty_term_termio::exec::{Command, Config, Notifier, inherited_env};
 use qwertty_term_termio::hub::{HubHandler, Termio, Writer};
-use qwertty_term_termio::shell_integration::{self, EnvMap, Shell, ShellIntegrationFeatures};
+use qwertty_term_termio::shell_integration::{self, EnvMap, ShellIntegrationFeatures};
 use qwertty_term_termio::size::{CellSize, GridSize, ScreenSize, Size};
 
 use crate::engine::Engine;
@@ -121,11 +121,8 @@ impl TabIo {
         // on by default) the DECSCUSR bar-cursor-at-prompt all come from the
         // vendored scripts in `qwertty-term-termio/resources/shell-integration/`,
         // auto-sourced by mutating the child's env/command the same way
-        // `Exec.Subprocess.init`'s `shell:` block does upstream. Forced to
-        // zsh (the plan's default-enabled target) rather than upstream's
-        // basename-`detect`, since this app always launches `$SHELL` as a
-        // `Command::Direct` argv (no shell-parsed command line to sniff) and
-        // zsh is macOS's default login shell.
+        // `Exec.Subprocess.init`'s `shell:` block does upstream. The shell is
+        // told by the name of its program, as with upstream's `detect`.
         let (env, env_os) = inherited_env();
         let mut si_env = EnvMap::from_pairs(env);
         shell_integration::setup_features(&mut si_env, ShellIntegrationFeatures::default(), true);
@@ -134,13 +131,13 @@ impl TabIo {
                 &shell_integration::resources_dir(),
                 &cmd,
                 &mut si_env,
-                Some(Shell::Zsh),
+                None,
             ) {
                 Some(integration) => integration.command,
                 None => {
-                    // Resources missing or the zsh dir isn't there (e.g. a
-                    // dev checkout run from an unexpected cwd): fall back to
-                    // the unmodified command. QWERTTY_TERM_SHELL_FEATURES is still
+                    // Not a shell we have a script for (Apple's own bash can't
+                    // load ours), or the scripts are missing: fall back to the
+                    // unmodified command. QWERTTY_TERM_SHELL_FEATURES is still
                     // set above for anyone who sources the integration
                     // manually.
                     cmd
