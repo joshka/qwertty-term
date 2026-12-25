@@ -37,7 +37,7 @@ freetype = ["dep:freetype-rs"]
 fontconfig = ["dep:fontconfig", "freetype"]
 
 [dependencies]
-ttf-parser = "0.25"
+ttf-parser.workspace = true
 # FreeType face loading + glyph rasterization for the non-CoreText path (Linux;
 # ADR 003 P2). Optional + feature-gated (see `[features]`). `freetype-rs` wraps
 # the C FreeType library; we use its bundled build so no system FreeType is
@@ -59,12 +59,12 @@ rustybuzz = "0.20"
 # of upstream's `uucode.get(.is_emoji_presentation, cp)`
 # (CodepointResolver.zig:152-157). `char::emoji_status()` returns an
 # `EmojiStatus`; the `EmojiPresentation*` variants are the UCD property.
-unicode-properties = { version = "0.1", default-features = false, features = [
+unicode-properties = { workspace = true, features = [
     "emoji",
 ] }
 # Procedural sprite-glyph rasterizer (box drawing, block elements, etc.). The
 # reduced resolver dispatches sprite codepoints to this crate.
-qwertty-term-sprite = { version = "0.4.0", path = "../qwertty-term-sprite" }
+qwertty-term-sprite.workspace = true
 
 # CoreText/CoreGraphics face loading + rasterization (macOS only). We use the
 # objc2 framework-binding family (objc2 0.6, objc2-* 0.3) rather than the older
@@ -72,8 +72,8 @@ qwertty-term-sprite = { version = "0.4.0", path = "../qwertty-term-sprite" }
 # (the renderer chunk pins objc2-metal/objc2-quartz-core per the plan) and
 # because these are the actively maintained, framework-complete bindings.
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-core-foundation = { version = "0.3", default-features = false, features = [
+objc2.workspace = true
+objc2-core-foundation = { workspace = true, features = [
     "std",
     "CFBase",
     "CFData",
@@ -89,7 +89,7 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "CFCharacterSet",
     "CFNumber",
 ] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = [
+objc2-core-graphics = { workspace = true, features = [
     "std",
     "CGColorSpace",
     "CGContext",
@@ -113,4 +113,4 @@ objc2-core-text = { version = "0.3", default-features = false, features = [
 [dev-dependencies]
 # The integration test asserts sprite codepoints route to qwertty-term-sprite; it
 # calls `qwertty_term_sprite::has_codepoint` directly from the test crate.
-qwertty-term-sprite = { version = "0.4.0", path = "../qwertty-term-sprite" }
+qwertty-term-sprite.workspace = true

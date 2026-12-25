@@ -12,13 +12,13 @@ name = "qwertty-term-spike"
 path = "src/main.rs"
 
 [dependencies]
-qwertty-term-vt = { path = "../qwertty-term-vt" }
-qwertty-term-input = { path = "../qwertty-term-input" }
-base64 = "0.23"
+qwertty-term-vt.workspace = true
+qwertty-term-input.workspace = true
+base64.workspace = true
 crossterm = "0.29.0"
 eframe = "0.38.1"
 portable-pty = "0.9.0"
-serde = { version = "1", features = ["derive"] }
-toml = "1.1"
-ttf-parser = "0.25.1"
-unicode-width = "0.2.2"
+serde = { workspace = true, features = ["derive"] }
+toml.workspace = true
+ttf-parser.workspace = true
+unicode-width.workspace = true

@@ -23,7 +23,7 @@ path = "src/bin/bench.rs"
 # which is exactly the xev.Async wakeup semantics we need. `mio` would also
 # work but its Waker + Registry API is heavier and its timer story is nil;
 # `polling` is smaller and its notify() maps 1:1 to xev.Async.notify().
-polling = "3"
+polling.workspace = true
 
 # (b) tokio impl: current-thread runtime only. We deliberately avoid the
 # multi-thread scheduler — the termio writer is a single logical thread.

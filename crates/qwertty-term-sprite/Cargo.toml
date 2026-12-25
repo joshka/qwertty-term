@@ -13,4 +13,4 @@ name = "qwertty_term_sprite"
 tiny-skia = "0.12"
 
 [dev-dependencies]
-png = "0.18"
+png.workspace = true

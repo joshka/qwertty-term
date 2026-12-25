@@ -18,14 +18,14 @@ targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
 name = "qwertty_term_renderer"
 
 [dependencies]
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
+qwertty-term-vt.workspace = true
 # Regex URL detection for R7 clickable links (`src/link.rs`). Platform-agnostic
 # (pure Rust), already in the workspace lock transitively.
 regex = "1"
 # Sprite dispatch (cursors / decorations / box-drawing) is platform-agnostic
 # (pure Rust), so the cell engine can use it on every target — including the
 # headless Linux software-render path (ADR 003).
-qwertty-term-sprite = { version = "0.4.0", path = "../qwertty-term-sprite" }
+qwertty-term-sprite.workspace = true
 
 # Metal backend (chunk R1). All versions already present in the workspace
 # lockfile (transitively via eframe/winit), so these add no new lock entries.
@@ -34,14 +34,14 @@ qwertty-term-sprite = { version = "0.4.0", path = "../qwertty-term-sprite" }
 # `newTextureWithDescriptor:iosurface:plane:` binding — zero conversion glue —
 # and it shares the objc2 memory-management model (`CFRetained`).
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.4"
+objc2.workspace = true
 # `objc2-io-surface` feature enables `newTextureWithDescriptor:iosurface:plane:`
 # (IOSurface-backed render targets, Target.zig); it's opt-in, not in the
 # default feature set. objc2-metal's default feature set already includes the
 # render-pipeline/pass/encoder/library types (Frame/RenderPass/Pipeline, R2)
 # and `block2` (the `addCompletedHandler:` completion block).
 objc2-metal = { version = "0.3.2", features = ["objc2-io-surface"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-foundation = { workspace = true, features = [
     "std",
     "NSRange",
     # NSNull: returned from the IOSurfaceLayer `actionForKey:` override to
@@ -52,11 +52,11 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSString",
 ] }
 objc2-io-surface = "0.3.2"
-objc2-core-foundation = "0.3.2"
-objc2-core-graphics = "0.3.2"
+objc2-core-foundation = { workspace = true, default-features = true }
+objc2-core-graphics = { workspace = true, default-features = true }
 # CALayer (presentation target) + CATransaction (disable implicit animations),
 # plus the `kCAGravityTopLeft` contents-gravity constant, for IOSurfaceLayer.
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+objc2-quartz-core = { workspace = true, features = [
     "std",
     "objc2-core-foundation",
     "CALayer",
@@ -65,7 +65,7 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 # block2: the completion handler passed to `addCompletedHandler:` (Frame.zig)
 # and the surface-assignment closure dispatched to the main thread
 # (IOSurfaceLayer.zig).
-block2 = "0.6.2"
+block2.workspace = true
 # dispatch2: `DispatchQueue::main().exec_async(...)` for main-thread `contents`
 # assignment (IOSurfaceLayer.setSurface).
 dispatch2 = { version = "0.3.1", default-features = false, features = [
@@ -74,14 +74,14 @@ dispatch2 = { version = "0.3.1", default-features = false, features = [
 ] }
 # The font substrate the cell engine (R4) drives: shaping + glyph→atlas render
 # cache (`Grid`). On macOS the default (CoreText) face backend is used.
-qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font" }
+qwertty-term-font.workspace = true
 
 # On non-macOS targets the cell engine renders headless over the Software
 # backend (ADR 003 P1), so it needs the FreeType face backend — enable the
 # font crate's `freetype` feature by default there. This is what makes
 # `Engine<Software>` build and render on Linux CI with no CoreText / no GPU.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font", features = [
+qwertty-term-font = { workspace = true, features = [
     "freetype",
 ] }
 
@@ -94,7 +94,7 @@ qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font", features
 # runner has it). The headless render/betamax path uses the embedded font and
 # never triggers discovery, so it stays libfontconfig-free.
 [target.'cfg(target_os = "linux")'.dependencies]
-qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font", features = [
+qwertty-term-font = { workspace = true, features = [
     "fontconfig",
 ] }
 # The OpenGL GpuBackend (ADR 005 P4, slice 1). Linux-only so the macOS/default
@@ -104,12 +104,12 @@ qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font", features
 # are already in the workspace lock transitively (via eframe/winit), so these
 # add no new lock entries; the compile needs no libEGL (dlopen), only running an
 # actual GL render path does.
-glow = "0.18"
+glow.workspace = true
 khronos-egl = { version = "6", features = ["dynamic"] }
 
 [dev-dependencies]
 # The acceptance test (R4) drives a real qwertty-term-vt Terminal through a Stream to
 # produce the snapshot the engine renders.
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
+qwertty-term-vt.workspace = true
 # Base64-encodes kitty graphics APC payloads for the image-rendering test (R6).
-base64 = "0.23"
+base64.workspace = true

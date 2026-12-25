@@ -14,9 +14,9 @@ path = "src/main.rs"
 [dependencies]
 # The three public crates the embeddability story is made of. Everything the
 # example does goes through their public APIs — no renderer internals.
-qwertty-term-vt = { path = "../../crates/qwertty-term-vt" }
-qwertty-term-font = { path = "../../crates/qwertty-term-font" }
-qwertty-term-renderer = { path = "../../crates/qwertty-term-renderer" }
+qwertty-term-vt.workspace = true
+qwertty-term-font.workspace = true
+qwertty-term-renderer.workspace = true
 # Real PNG encoder (example-only; library crates stay free of it). 0.18 is
 # already in the workspace lockfile transitively, so this adds no lock entries.
-png = "0.18"
+png.workspace = true

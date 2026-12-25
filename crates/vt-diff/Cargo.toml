@@ -17,14 +17,14 @@ reference = []
 [dependencies]
 # The pure-Rust port. Always available so the Rust oracle can run without the
 # Zig reference artifact (`cargo check --workspace` stays green).
-qwertty-term-input = { path = "../qwertty-term-input" }
-qwertty-term-vt = { path = "../qwertty-term-vt" }
+qwertty-term-input.workspace = true
+qwertty-term-vt.workspace = true
 
 [dev-dependencies]
-base64 = "0.23"
+base64.workspace = true
 # The C API, for comparing its functions with the C library.
 libghostty_vt = { package = "qwertty-term-vt-compat", path = "../qwertty-term-vt-compat" }
-libc = "0.2"
+libc.workspace = true
 
 [[example]]
 name = "engine_bench"

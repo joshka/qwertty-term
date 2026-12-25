@@ -45,7 +45,7 @@ path = "src/main.rs"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = { package = "gtk4", version = "0.9", features = ["v4_6"] }
 adw = { package = "libadwaita", version = "0.7" }
-glow = "0.18"
+glow.workspace = true
 epoxy = "0.1"
 libloading = "0.9"
 # The platform-free half of the macOS app: the terminal `Engine` wrapper (vt
@@ -55,25 +55,25 @@ libloading = "0.9"
 # and depend only on the vt/input crates, so they compile + run on Linux; the
 # GTK host wires GTK events to this shared logic rather than reinventing it.
 # `[target.linux]` keeps macOS builds from pulling it (they use it directly).
-qwertty-term = { version = "0.4.0", path = "../qwertty-term" }
+qwertty-term.workspace = true
 # The platform-free core: the vt terminal, the font grid, and the renderer
 # engine + its Linux OpenGL backend. `cargo check -p qwertty-term` is clean on
-# Linux, so these modules reuse cleanly here. Path+version so this crate stays
-# in lockstep with the workspace release (release-plz bumps all three together).
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
-qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font" }
-qwertty-term-renderer = { version = "0.4.0", path = "../qwertty-term-renderer" }
+# Linux, so these modules reuse cleanly here. Their versions are in the root
+# `Cargo.toml`, so this crate stays in step with the workspace release.
+qwertty-term-vt.workspace = true
+qwertty-term-font.workspace = true
+qwertty-term-renderer.workspace = true
 # The platform-free key-input model: GDK key events are translated into
 # `KeyEvent`s and encoded to pty bytes via `key_encode::encode` (the same
 # encoder the macOS app uses). Reused verbatim — no new logic added there.
-qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
+qwertty-term-input.workspace = true
 # The POSIX pty/subprocess for the interactive shell (SURFACE INIT). The
 # headless text smoke drives the vt Terminal directly, so this is only exercised
 # by an interactive launch (`run`), not by validation.
-qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
+qwertty-term-termio.workspace = true
 
 # For the tests of the modules that need no GTK, which run everywhere.
 [target.'cfg(all(unix, not(target_os = "linux")))'.dev-dependencies]
-qwertty-term = { version = "0.4.0", path = "../qwertty-term" }
-qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
-qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
+qwertty-term.workspace = true
+qwertty-term-input.workspace = true
+qwertty-term-termio.workspace = true
