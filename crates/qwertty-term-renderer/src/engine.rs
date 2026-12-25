@@ -959,13 +959,13 @@ impl<B: GpuBackend> Engine<B> {
             // upstream where the codepoint range gates the constraint). A PUA
             // icon shapes as a single-cell run so this is well-defined.
             let cp_here = row.get(cx).map(|c| c.ch as u32).unwrap_or(0);
-            // An emoji may cover the cells that upstream's `constraintWidth` gives
-            // it: two if it is wide or has a blank after it.
+            // How many cells an emoji, icon or symbol may cover: two if it is wide or
+            // has a blank after it (upstream `constraintWidth`).
             let ch_at = |i: Option<usize>| {
                 i.and_then(|i| row.get(i))
                     .map_or(0, |c| if c.ch == '\0' { 0 } else { c.ch as u32 })
             };
-            let emoji_width = cells::constraint_width(
+            let constraint_width = cells::constraint_width(
                 if row.get(cx).is_some_and(|c| c.is_wide()) {
                     2
                 } else {
@@ -980,7 +980,7 @@ impl<B: GpuBackend> Engine<B> {
                 index,
                 sc.glyph_index,
                 cp_here,
-                u32::from(emoji_width),
+                u32::from(constraint_width),
             ) {
                 Ok(g) => g,
                 Err(_) => continue,
