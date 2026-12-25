@@ -244,7 +244,8 @@ elsewhere):
 
 ## Colors & theming
 
-- [x] `theme` (Ghostty theme-file format loaded), 256-color palette + dynamic palette
+- [x] `theme` (Ghostty theme-file format loaded; a name, or a path that can start with `~/`),
+      256-color palette + dynamic palette
 - [x] `background`/`foreground`/`cursor-color` config overrides (seed startup Colors,
       live on reload; program OSC 10/11/12 still win); imports
 - [x] `selection-background`/`-foreground` (theme + config override, per-channel);
@@ -254,6 +255,8 @@ elsewhere):
 - [~] `bold-color`, `cursor-opacity`, `faint-opacity` (some wired, some not)
 - [x] Light and dark reports (`CSI ? 996 n`, mode 2031): follow `window-theme`, then the
       system. Not in the GTK app, and not in `tmux -CC` panes, where tmux answers
+- [x] `set_window_theme` (`config`/`system`/`light`/`dark`) overrides `window-theme` until the app
+      quits
 - [x] `window-theme` (`auto`/`system`/`light`/`dark`): maps to each window's
       `NSAppearance` (`auto` picks light/dark by terminal-background luminance,
       matching upstream `NSAppearance+Extension.swift`); live on reload; `ghostty`
@@ -315,6 +318,7 @@ elsewhere):
 ## Tabs
 
 - [x] Native NSWindow tabs, `new_tab`/`close_tab`/`goto_tab` (Cmd+1–9)
+- [x] `move_tab_to_new_window`, `window-close-tab-focus` (`right`/`left`)
 - [ ] `move_tab` — `Action::MoveTab` parses (`binding/action.rs:847`) but nothing dispatches
       it in the app crate. Was listed inside an `[x]` line
 - [~] `tab-inherit-working-directory` (OSC 7 pwd) — behavior works (`tabs.rs:109`) but is

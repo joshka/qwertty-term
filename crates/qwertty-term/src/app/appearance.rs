@@ -6,6 +6,7 @@
 //! setting here too.
 
 use objc2_foundation::{NSKeyValueObservingOptions, NSObjectNSKeyValueObserverRegistration};
+use qwertty_term_input::binding::action::WindowTheme as SessionTheme;
 use qwertty_term_vt::stream::ColorScheme;
 
 use super::windows::background_is_light;
@@ -27,6 +28,16 @@ pub(super) fn color_scheme(
     }
 }
 
+/// The `window-theme` to use instead of the configured one, if any.
+fn session_theme(theme: SessionTheme) -> Option<WindowTheme> {
+    match theme {
+        SessionTheme::Config => None,
+        SessionTheme::System => Some(WindowTheme::System),
+        SessionTheme::Light => Some(WindowTheme::Light),
+        SessionTheme::Dark => Some(WindowTheme::Dark),
+    }
+}
+
 /// The system's scheme.
 fn system_color_scheme(app: &NSApplication) -> ColorScheme {
     // As upstream's `isDark`: high contrast appearances have "Dark" in their name too.
@@ -39,6 +50,22 @@ fn system_color_scheme(app: &NSApplication) -> ColorScheme {
 }
 
 impl ControllerState {
+    /// The theme that counts: the one chosen with `set_window_theme`, or the configured one.
+    pub(super) fn window_theme(&self) -> WindowTheme {
+        self.session_window_theme.unwrap_or(self.window_theme)
+    }
+
+    /// Give every window the theme that counts.
+    pub(super) fn apply_window_theme_to_all(&self) {
+        let theme = self.window_theme();
+        for tab in self.tabs.values() {
+            let bg = tab
+                .focused_surface()
+                .map_or((0x18, 0x18, 0x18), |s| s.default_bg);
+            apply_window_theme(&tab.window, theme, bg);
+        }
+    }
+
     /// The scheme that programs are told about.
     pub(super) fn color_scheme(&self) -> ColorScheme {
         let background = self
@@ -46,16 +73,29 @@ impl ControllerState {
             .background
             .get()
             .map_or((0x18, 0x18, 0x18), |c| (c.r, c.g, c.b));
-        color_scheme(self.window_theme, background, self.system_color_scheme)
+        color_scheme(self.window_theme(), background, self.system_color_scheme)
     }
 }
 
 impl Controller {
     /// Note the system's scheme, and tell the programs that follow it if theirs has changed.
     pub(super) fn update_system_color_scheme(&self, app: &NSApplication) {
+        let system = system_color_scheme(app);
+        self.change_color_scheme(|state| state.system_color_scheme = system);
+    }
+
+    /// Do `set_window_theme`. It lasts until the app quits, and the config isn't changed.
+    pub(super) fn set_window_theme(&self, theme: SessionTheme) {
+        self.change_color_scheme(|state| state.session_window_theme = session_theme(theme));
+        self.0.borrow().apply_window_theme_to_all();
+    }
+
+    /// Change something that the scheme depends on, and tell the programs that follow it if that
+    /// makes a difference.
+    fn change_color_scheme(&self, change: impl FnOnce(&mut ControllerState)) {
         let mut state = self.0.borrow_mut();
         let before = state.color_scheme();
-        state.system_color_scheme = system_color_scheme(app);
+        change(&mut state);
         let scheme = state.color_scheme();
         if scheme == before {
             return;
