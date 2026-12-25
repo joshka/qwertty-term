@@ -24,6 +24,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::{env, fs, path::PathBuf};
 
+use qwertty_term_input::key_mods::OptionAsAlt;
 use serde::Deserialize;
 
 use crate::osc52::Access;
@@ -183,6 +184,11 @@ pub struct Config {
     /// `Config.zig:2432`). Parsed by [`Config::right_click_action`].
     #[serde(rename = "right-click-action")]
     pub right_click_action: Option<String>,
+    /// Whether Option acts as Alt: `true`, `false`, `"left"` or `"right"`. Unset, the keyboard
+    /// layout decides (upstream `macos-option-as-alt`, `Config.zig:3559`). Parsed by
+    /// [`Config::macos_option_as_alt`].
+    #[serde(rename = "macos-option-as-alt")]
+    pub macos_option_as_alt: Option<BoolOrName>,
     /// Hide the mouse cursor while typing, revealing it on the next mouse move
     /// (upstream `mouse-hide-while-typing`, `Config.zig:921`, default false).
     #[serde(rename = "mouse-hide-while-typing")]
@@ -499,6 +505,7 @@ impl Default for Config {
             quick_terminal_autohide: true,
             bell_features: None,
             right_click_action: None,
+            macos_option_as_alt: None,
             mouse_hide_while_typing: false,
             focus_follows_mouse: false,
             middle_click_action: None,
@@ -863,6 +870,27 @@ impl Config {
             .unwrap_or_default()
     }
 
+    /// The parsed `macos-option-as-alt`. `None` if it isn't set, or is misspelled.
+    pub fn macos_option_as_alt(&self) -> Option<OptionAsAlt> {
+        match self.macos_option_as_alt.as_ref()? {
+            BoolOrName::Bool(false) => Some(OptionAsAlt::False),
+            BoolOrName::Bool(true) => Some(OptionAsAlt::True),
+            BoolOrName::Name(name) => match name.trim() {
+                "false" => Some(OptionAsAlt::False),
+                "true" => Some(OptionAsAlt::True),
+                "left" => Some(OptionAsAlt::Left),
+                "right" => Some(OptionAsAlt::Right),
+                other => {
+                    eprintln!(
+                        "qwertty-term: macos-option-as-alt is {other:?}, but should be true, \
+                         false, \"left\" or \"right\""
+                    );
+                    None
+                }
+            },
+        }
+    }
+
     /// The parsed `right-click-action` (defaults to `context-menu`).
     pub fn right_click_action(&self) -> crate::context_menu::RightClickAction {
         self.right_click_action
@@ -981,6 +1009,14 @@ fn limit_or(setting: Option<&ByteLimit>, default: Option<usize>) -> Option<usize
 pub enum ByteLimit {
     Bytes(u64),
     Named(String),
+}
+
+/// `true`, `false`, or the name of another choice.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum BoolOrName {
+    Bool(bool),
+    Name(String),
 }
 
 /// The `[mouse-scroll-multiplier]` config table. Field defaults match
@@ -1340,6 +1376,12 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # system / audio / attention / title / border, each optionally "no-"-prefixed
 # to disable (or "true"/"false" for all/none). Default: attention + title.
 # bell-features = "system, attention, title"
+
+# Whether Option acts as Alt, so that Option+B sends Alt+B to programs: true,
+# false, "left" or "right" (only that Option key). With false, Option types
+# characters such as ∫. Unset, it is true for the keyboard layouts U.S. and
+# U.S. International, and false for all others.
+# macos-option-as-alt = false
 
 # What a right-click does: context-menu (default), paste, copy, copy-or-paste,
 # or ignore. And whether to hide the mouse cursor while typing (shown again on
@@ -2358,6 +2400,24 @@ mod tests {
             parse("").unwrap().window_save_state(),
             WindowSaveState::Default
         );
+    }
+
+    #[test]
+    fn parses_macos_option_as_alt() {
+        for (value, expected) in [
+            ("true", Some(OptionAsAlt::True)),
+            ("false", Some(OptionAsAlt::False)),
+            ("\"false\"", Some(OptionAsAlt::False)),
+            ("\"left\"", Some(OptionAsAlt::Left)),
+            ("\"right\"", Some(OptionAsAlt::Right)),
+            ("\"both\"", None),
+        ] {
+            let config = parse(&format!("macos-option-as-alt = {value}")).unwrap();
+            assert_eq!(config.macos_option_as_alt(), expected, "{value}");
+        }
+        assert_eq!(parse("").unwrap().macos_option_as_alt(), None);
+        let config = merge_files(&[], &["--macos-option-as-alt=left".to_string()]);
+        assert_eq!(config.macos_option_as_alt(), Some(OptionAsAlt::Left));
     }
 
     #[test]

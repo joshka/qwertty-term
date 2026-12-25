@@ -26,6 +26,16 @@ fn open_config() {
     }
 }
 
+impl ControllerState {
+    /// The input settings for `raw`. The keyboard layout can change at any time, so this asks for
+    /// it again, but only for keys with Option, because nothing else needs it.
+    fn input_config(&self, raw: &RawKeyEvent) -> InputConfig {
+        InputConfig::new(self.option_as_alt, || {
+            raw.option.then(crate::view::keyboard_layout_id).flatten()
+        })
+    }
+}
+
 impl Controller {
     /// Execute a built-in tab-navigation action against the active window's
     /// native tab group. Returns whether it did anything (a live tab existed).
@@ -548,6 +558,12 @@ impl Controller {
         true
     }
 
+    /// Whether the Option key held in `raw` acts as Alt.
+    pub fn option_is_alt(&self, raw: &RawKeyEvent) -> bool {
+        raw.option
+            && crate::input::translate::option_is_alt(raw, &self.0.borrow().input_config(raw))
+    }
+
     /// Encode a raw key event and write it to `surface`'s PTY (within `tab`).
     /// Input isolation: only the focused pane's view is first responder, so this
     /// only ever fires for the pane the user is looking at.
@@ -561,7 +577,7 @@ impl Controller {
         {
             t.clear_bell();
         }
-        let cfg = state.input_config;
+        let cfg = state.input_config(raw);
         let clear_on_typing = state.selection_clear_on_typing;
         let vt_kam_allowed = state.vt_kam_allowed;
         // Encode against the target surface. For a display-only tmux pane the
@@ -1295,6 +1311,96 @@ pub(super) mod tests {
         before_main
     };
 
+    /// Option as Alt, with each value of the setting, and changes of it while the app runs.
+    fn check_option(controller: &Controller, view: &TerminalView) {
+        use crate::config::BoolOrName;
+        const LEFT: NSEventModifierFlags = NSEventModifierFlags(0x0008_0020);
+        const RIGHT: NSEventModifierFlags = NSEventModifierFlags(0x0008_0040);
+        const SHIFT: NSEventModifierFlags = NSEventModifierFlags::Shift;
+        const CTRL: NSEventModifierFlags = NSEventModifierFlags::Control;
+        const B: u16 = 0x0B;
+
+        // What B types on the current layout.
+        let typed = |flags| {
+            let b = event(NSEventType::KeyDown, flags, "", B);
+            b.charactersByApplyingModifiers(flags).unwrap().to_string()
+        };
+        let plain = typed(NSEventModifierFlags::empty());
+        let special = typed(LEFT);
+        assert_ne!(plain, special);
+        let press = |flags, keycode| {
+            let characters = event(NSEventType::KeyDown, flags, "", keycode)
+                .charactersByApplyingModifiers(flags)
+                .unwrap()
+                .to_string();
+            view.keyDown(&event(NSEventType::KeyDown, flags, &characters, keycode));
+            sent().into_iter().map(|(_, text)| text).collect::<String>()
+        };
+        let feed = |bytes: &[u8]| {
+            controller.feed_surface_output(view.tab(), view.surface(), bytes);
+        };
+        let configure = |value: Option<BoolOrName>| {
+            controller.apply_config(&crate::config::Config {
+                keybind: vec!["ctrl+x=text:hi".into(), "alt+n=text:shortcut".into()],
+                macos_option_as_alt: value,
+                ..Default::default()
+            });
+        };
+        let name = |name: &str| Some(BoolOrName::Name(name.into()));
+        feed(b"\x1bc");
+
+        for (value, left, right) in [
+            (Some(BoolOrName::Bool(false)), false, false),
+            (Some(BoolOrName::Bool(true)), true, true),
+            (name("left"), true, false),
+            (name("right"), false, true),
+        ] {
+            configure(value.clone());
+            for (flags, is_alt) in [(LEFT, left), (RIGHT, right)] {
+                let context = format!("{value:?} {flags:?}");
+                let (legacy, kitty) = if is_alt {
+                    let key = plain.chars().next().map_or(0, u32::from);
+                    (format!("\x1b{plain}"), format!("\x1b[{key};3u"))
+                } else {
+                    (special.clone(), special.clone())
+                };
+                assert_eq!(press(flags, B), legacy, "{context}");
+                feed(b"\x1b[>1u");
+                assert_eq!(press(flags, B), kitty, "{context}");
+                feed(b"\x1b[<u");
+                // These have no text of their own, so Option is always Alt.
+                assert_eq!(press(flags | CTRL, B), "\x1b\x02", "{context}");
+                assert_eq!(press(flags, 0x33), "\x1b\x7f", "{context}");
+                // A shortcut comes first.
+                assert_eq!(press(flags, 0x2D), "shortcut", "{context}");
+            }
+        }
+
+        // Shift still counts. Option+E, an accent on many layouts, is an ordinary key.
+        configure(Some(BoolOrName::Bool(true)));
+        assert_eq!(press(LEFT | SHIFT, B), format!("\x1b{}", typed(SHIFT)));
+        // The input method ignores this key, and the encoder needs its character. Undo in Emacs.
+        let minus = 0x1B;
+        assert_eq!(press(CTRL | SHIFT, minus), "\x1f");
+        assert_eq!(press(LEFT | CTRL | SHIFT, minus), "\x1b\x1f");
+        let e = press(LEFT, 0x0E);
+        assert!(e.starts_with('\x1b') && e.len() > 1, "{e:?}");
+
+        // Without the setting, the keyboard layout decides.
+        configure(None);
+        let layout = crate::view::keyboard_layout_id();
+        let is_us = matches!(
+            layout.as_deref(),
+            Some("com.apple.keylayout.US" | "com.apple.keylayout.USInternational")
+        );
+        let expected = if is_us {
+            format!("\x1b{plain}")
+        } else {
+            special
+        };
+        assert_eq!(press(LEFT, B), expected, "{layout:?}");
+    }
+
     /// Real mouse events, to the reports that a program gets.
     fn check_mouse(controller: &Controller, tab: TabId, view: &TerminalView) {
         use NSEventType as T;
@@ -1537,6 +1643,8 @@ pub(super) mod tests {
             second.keyDown(&event(DOWN, NONE, "a", 0x00));
             assert!(!bell(None));
             sent();
+
+            check_option(&controller, &second);
 
             // A pane without the focus ignores what reaches it.
             controller.feed_surface_output(tab, SurfaceId(0), b"\x1b[>11u");

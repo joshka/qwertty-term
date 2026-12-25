@@ -23,7 +23,7 @@ deliberately not planned (deviation / non-goal).
    feature may be absent, partial, or (for emoji) not working at all.
 3. **`[x]` means the behavior works, not that it is configurable.** Several features are ported
    and hardcoded to upstream's default with no config key (`tab-inherit-working-directory`,
-   `macos-option-as-alt`, `shell-integration-features`). Those are `[~]` and say so — but the
+   `shell-integration-features`). Those are `[~]` and say so — but the
    distinction is easy to miss when planning "what's left".
 
 Last audited **2026-07-16** (per-section adversarial audit against the code; corrections
@@ -563,11 +563,11 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
       key in the form they ask for (Kitty keyboard protocol, `modifyOtherKeys`, application keypad).
       Keys with Command are never sent
 - [x] Retina, key-window activation
-- [~] `macos-option-as-alt` — the encoder logic is real (`key_mods.rs:194`), but there is **no
-      config key**; `translate.rs:75` hardcodes `OptionAsAlt::False`, so users can't set it
+- [x] `macos-option-as-alt` (true/false/left/right). Unset, Option is Alt on the layouts U.S. and
+      U.S. International. Follows layout changes and config reloads
 - Scope note: this section's `~45%` is against upstream's *app layer* (window/tabs/splits/
   menu/IME), which is defensible by its own checkbox census. It is **not** 45% of macOS
-  *options*: upstream has 20 `macos-*` config keys and we wire 2 (10%)
+  *options*: upstream has 20 `macos-*` config keys and we wire 3 (15%)
 - [~] `macos-titlebar-style` (tabbed layout works; style variants partial)
 - [ ] `macos-secure-input` (+ indication/auto), `macos-custom-icon`/`-icon*`
 - [ ] `macos-menu-bar`, `macos-applescript`, `macos-shortcuts`, `macos-dock-drop-behavior`

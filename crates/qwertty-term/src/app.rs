@@ -570,7 +570,8 @@ const DIVIDER_THICKNESS_PT: f64 = 4.0;
 pub struct ControllerState {
     registry: TabRegistry,
     tabs: HashMap<TabId, Tab>,
-    input_config: InputConfig,
+    /// `macos-option-as-alt`. Unset, the keyboard layout decides at each key.
+    option_as_alt: Option<qwertty_term_input::key_mods::OptionAsAlt>,
     font_family: Option<String>,
     default_font_size: f32,
     /// The user's `adjust-*` font-metric nudges, applied to every surface's font
@@ -967,7 +968,7 @@ impl Controller {
         Controller(Rc::new(RefCell::new(ControllerState {
             registry: TabRegistry::new(),
             tabs: HashMap::new(),
-            input_config: InputConfig::default(),
+            option_as_alt: config.macos_option_as_alt(),
             font_family: config.font_family.clone(),
             default_font_size,
             metric_modifiers: config.metric_modifiers(),
@@ -1683,6 +1684,7 @@ impl Controller {
         let mut state = self.0.borrow_mut();
         state.keybinds = crate::keybind::build_set(&config.keybind);
         state.copy_on_select = config.copy_on_select;
+        state.option_as_alt = config.macos_option_as_alt();
         state.link_osc8 = config.link_osc8;
         state.program_clipboard.reload(config);
         state.paste_protection = config.paste_protection();
