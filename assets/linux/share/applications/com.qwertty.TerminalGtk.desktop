@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=qwertty-term
+GenericName=Terminal
+Comment=Terminal emulator
+Exec=qwertty-term-gtk
+Icon=com.qwertty.TerminalGtk
+Terminal=false
+Categories=System;TerminalEmulator;GTK;
+Keywords=terminal;tty;shell;console;
+StartupNotify=true
+StartupWMClass=com.qwertty.TerminalGtk

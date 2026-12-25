@@ -1906,8 +1906,14 @@ fn build_primary_menu() -> gio::Menu {
 /// Carries the app name + a short blurb. Mirrors upstream `actionAbout`
 /// (`class/window.zig:1832`).
 fn show_about(parent: &adw::ApplicationWindow) {
-    let about = gtk::AboutDialog::builder()
-        .program_name("qwertty-term")
+    // Embedded, because the icon theme has ours only once it is installed. Made by
+    // assets/icon/generate.py.
+    let icon = glib::Bytes::from_static(include_bytes!("../res/icon.png"));
+    let mut about = gtk::AboutDialog::builder().program_name("qwertty-term");
+    if let Ok(icon) = gdk::Texture::from_bytes(&icon) {
+        about = about.logo(&icon);
+    }
+    let about = about
         .comments("A terminal emulator — a full-Rust port of Ghostty (GTK4 host).")
         .website("https://github.com/joshka/qwertty-term")
         .website_label("Project home")
@@ -2216,6 +2222,8 @@ fn build_tabbed_window(app: &adw::Application) {
 /// process exit code.
 pub fn run() -> std::process::ExitCode {
     let app = adw::Application::builder().application_id(APP_ID).build();
+    // For X11. On Wayland the desktop finds the icon through the desktop file of the same name.
+    app.connect_startup(|_| gtk::Window::set_default_icon_name(APP_ID));
     app.connect_activate(build_tabbed_window);
     // Empty arg list: our own flags (e.g. `--smoke`) are handled before this and
     // must not be parsed by GTK.
