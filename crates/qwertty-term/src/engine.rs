@@ -985,6 +985,11 @@ impl Engine {
         terminal_mouse_event(self.terminal())
     }
 
+    /// Whether the program gets mouse events.
+    pub fn mouse_reporting(&self) -> bool {
+        self.mouse_event() != MouseEvent::None
+    }
+
     /// The terminal's requested mouse report format. Precedence matches upstream:
     /// SGR-pixels, SGR, urxvt, UTF-8, else X10.
     pub fn mouse_format(&self) -> MouseFormat {

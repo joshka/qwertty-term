@@ -34,6 +34,7 @@ use objc2_quartz_core::{CALayer, kCAGravityBottomLeft};
 use crate::app::Controller;
 use crate::input::events::{PressedKeys, key_down_events, modifier_is_up};
 use crate::input::keymap::key_from_macos_keycode;
+use crate::input::mouse::button_from_appkit;
 use crate::input::preedit::Preedit;
 use crate::input::surrogates::Surrogates;
 use crate::input::translate::{RawKeyEvent, text_of_characters};
@@ -142,7 +143,13 @@ define_class!(
         /// `flagsChanged:`, a press or release of a modifier key.
         #[unsafe(method(flagsChanged:))]
         fn flags_changed(&self, event: &NSEvent) {
-            if !self.is_first_responder() || self.ivars().preedit.borrow().is_composing() {
+            if !self.is_first_responder() {
+                return;
+            }
+            let (tab, surface) = (self.ivars().tab, self.ivars().surface);
+            let mods = mods_from_flags(event.modifierFlags());
+            self.with_controller(|c| c.hover_links(tab, surface, mods));
+            if self.ivars().preedit.borrow().is_composing() {
                 return;
             }
             let mut raw = raw_from_nsevent(event, KeyKind::Modifier);
@@ -222,30 +229,23 @@ define_class!(
             // subsequent keystrokes go to this pane.
             let (tab, surface) = (self.ivars().tab, self.ivars().surface);
             self.with_controller(|c| c.focus_surface_in_tab(tab, surface));
-            self.route_mouse(event, MouseKind::Down, Some(MouseBtn::Left));
+            self.route_mouse(event, MouseKind::Down);
         }
 
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
-            self.route_mouse(event, MouseKind::Up, Some(MouseBtn::Left));
+            self.route_mouse(event, MouseKind::Up);
         }
 
-        /// Middle-click (and other extra buttons). Button 2 is the middle
-        /// button: when the program is capturing the mouse, report it;
-        /// otherwise run `middle-click-action` (primary-paste). Other extra
-        /// buttons only matter for mouse reporting.
+        /// The middle button and the buttons on the side of a mouse. If the program doesn't get
+        /// the mouse, the middle button runs `middle-click-action`.
         #[unsafe(method(otherMouseDown:))]
         fn other_mouse_down(&self, event: &NSEvent) {
             let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-            let reporting = self
-                .with_controller(|c| c.surface_reporting_active(tab, surface))
-                .unwrap_or(false);
+            let reporting = self.is_for_program(event);
             if reporting {
-                self.route_mouse(event, MouseKind::Down, Some(MouseBtn::Middle));
-                return;
-            }
-            // Middle button only (buttonNumber 2); ignore 4th/5th buttons here.
-            if event.buttonNumber() == 2 {
+                self.route_mouse(event, MouseKind::Down);
+            } else if event.buttonNumber() == 2 {
                 self.with_controller(|c| {
                     c.focus_surface_in_tab(tab, surface);
                     c.middle_click(tab, surface);
@@ -255,25 +255,41 @@ define_class!(
 
         #[unsafe(method(otherMouseUp:))]
         fn other_mouse_up(&self, event: &NSEvent) {
-            let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-            let reporting = self
-                .with_controller(|c| c.surface_reporting_active(tab, surface))
-                .unwrap_or(false);
-            if reporting {
-                self.route_mouse(event, MouseKind::Up, Some(MouseBtn::Middle));
-            }
+            self.route_mouse(event, MouseKind::Up);
         }
 
-        /// The mouse entered this pane's view. With `focus-follows-mouse`, focus
-        /// this pane (in the key window only — the tracking area is
-        /// `activeInKeyWindow`). A no-op if it's already focused.
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.route_mouse(event, MouseKind::Move);
+        }
+
+        #[unsafe(method(rightMouseDragged:))]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            self.route_mouse(event, MouseKind::Drag);
+        }
+
+        #[unsafe(method(otherMouseDragged:))]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            self.route_mouse(event, MouseKind::Drag);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            let (tab, surface) = (self.ivars().tab, self.ivars().surface);
+            self.with_controller(|c| c.mouse_left(tab, surface));
+        }
+
+        /// The mouse entered this pane's view. With `focus-follows-mouse`, focus this pane, but only
+        /// in the key window. A no-op if it's already focused.
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.route_mouse(event, MouseKind::Move);
             let (tab, surface) = (self.ivars().tab, self.ivars().surface);
             let follows = self
                 .with_controller(|c| c.focus_follows_mouse())
                 .unwrap_or(false);
-            if follows {
+            let is_key = self.window().is_some_and(|window| window.isKeyWindow());
+            if follows && is_key {
                 self.with_controller(|c| c.focus_surface_in_tab(tab, surface));
             }
         }
@@ -284,11 +300,9 @@ define_class!(
             // When the program is capturing the mouse, a right-click belongs to
             // it — report it and skip any app-side action (AppKit already got a
             // nil from `menuForEvent:` so no menu shows).
-            let reporting = self
-                .with_controller(|c| c.surface_reporting_active(tab, surface))
-                .unwrap_or(false);
+            let reporting = self.is_for_program(event);
             if reporting {
-                self.route_mouse(event, MouseKind::Down, Some(MouseBtn::Right));
+                self.route_mouse(event, MouseKind::Down);
                 return;
             }
             // Focus this pane, then run the direct right-click action
@@ -307,15 +321,13 @@ define_class!(
         /// normal right-mouse path runs. Building a non-nil menu makes AppKit
         /// display it and suppress `rightMouseDown:`.
         #[unsafe(method_id(menuForEvent:))]
-        fn menu_for_event(&self, _event: &NSEvent) -> Option<Retained<NSMenu>> {
+        fn menu_for_event(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
             use crate::context_menu::RightClickAction;
             let (tab, surface) = (self.ivars().tab, self.ivars().surface);
             let action = self
                 .with_controller(|c| c.right_click_action())
                 .unwrap_or_default();
-            let reporting = self
-                .with_controller(|c| c.surface_reporting_active(tab, surface))
-                .unwrap_or(false);
+            let reporting = self.is_for_program(event);
             // Single tail expression (the method_id macro rewrites the return,
             // so avoid early `return None`).
             if action == RightClickAction::ContextMenu && !reporting {
@@ -344,12 +356,12 @@ define_class!(
 
         #[unsafe(method(rightMouseUp:))]
         fn right_mouse_up(&self, event: &NSEvent) {
-            self.route_mouse(event, MouseKind::Up, Some(MouseBtn::Right));
+            self.route_mouse(event, MouseKind::Up);
         }
 
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
-            self.route_mouse(event, MouseKind::Drag, Some(MouseBtn::Left));
+            self.route_mouse(event, MouseKind::Drag);
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -501,12 +513,12 @@ impl TerminalView {
         let calayer: &CALayer = this.ivars().layer.as_layer();
         this.setLayer(Some(calayer));
 
-        // Tracking area for `focus-follows-mouse` (delivers `mouseEntered:`).
-        // `InVisibleRect` auto-tracks the view's bounds, so no
-        // `updateTrackingAreas` bookkeeping; `ActiveInKeyWindow` limits it to the
-        // focused window.
+        // Tells the view where the mouse is, also in a window that isn't the key window, as
+        // upstream does. `InVisibleRect` follows the view's bounds, so no `updateTrackingAreas`
+        // bookkeeping.
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveInKeyWindow
+            | NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::ActiveAlways
             | NSTrackingAreaOptions::InVisibleRect;
         let tracking = unsafe {
             NSTrackingArea::initWithRect_options_owner_userInfo(
@@ -717,11 +729,21 @@ impl TerminalView {
         responder.is_some_and(|responder| std::ptr::eq(&**responder, &****self))
     }
 
+    /// Whether a click goes to the program, and not to the app.
+    fn is_for_program(&self, event: &NSEvent) -> bool {
+        let (tab, surface) = (self.ivars().tab, self.ivars().surface);
+        let mods = mods_from_flags(event.modifierFlags());
+        self.with_controller(|c| c.surface_reporting_active(tab, surface, mods))
+            .unwrap_or(false)
+    }
+
     /// Convert a mouse `NSEvent` to top-left device-pixel coordinates and route
     /// it through the controller (which drops it unless the program enabled
     /// mouse reporting). The view is flipped, so `locationInWindow` converted to
     /// view space already has a top-left origin; scale to device pixels.
-    fn route_mouse(&self, event: &NSEvent, kind: MouseKind, button: Option<MouseBtn>) {
+    fn route_mouse(&self, event: &NSEvent, kind: MouseKind) {
+        use qwertty_term_input::mouse::Action;
+
         let win_pt = event.locationInWindow();
         let view_pt = self.convertPoint_fromView(win_pt, None);
         let scale = self.window().map(|w| w.backingScaleFactor()).unwrap_or(2.0);
@@ -729,16 +751,15 @@ impl TerminalView {
         let y = (view_pt.y * scale) as f32;
 
         let mods = mods_from_flags(event.modifierFlags());
-        let (action, pressed) = match kind {
-            MouseKind::Down => (qwertty_term_input::mouse::Action::Press, Some(true)),
-            MouseKind::Up => (qwertty_term_input::mouse::Action::Release, Some(false)),
-            MouseKind::Drag => (qwertty_term_input::mouse::Action::Motion, None),
+        let button = button_from_appkit(event.buttonNumber());
+        let (action, button) = match kind {
+            MouseKind::Down => (Action::Press, Some(button)),
+            MouseKind::Up => (Action::Release, Some(button)),
+            MouseKind::Drag => (Action::Motion, Some(button)),
+            MouseKind::Move => (Action::Motion, None),
         };
-        let btn = button.map(MouseBtn::to_input);
         let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-        self.with_controller(|c| {
-            c.mouse_to_surface(tab, surface, action, btn, mods, x, y, pressed)
-        });
+        self.with_controller(|c| c.mouse_to_surface(tab, surface, action, button, mods, x, y));
     }
 
     /// Run `f` with the controller, if the back-pointer is set.
@@ -875,29 +896,8 @@ enum MouseKind {
     Down,
     Up,
     Drag,
-}
-
-/// The buttons the view reports, mapped onto `qwertty_term_input`'s button set.
-/// Wheel up/down are handled separately by the wheel-scroll ladder
-/// (`scroll_wheel` → `Controller::wheel_to_surface`), which re-uses the
-/// xterm button-4/5 encoding internally, so this covers only the pressable
-/// buttons.
-#[derive(Clone, Copy)]
-enum MouseBtn {
-    Left,
-    Right,
-    Middle,
-}
-
-impl MouseBtn {
-    fn to_input(self) -> qwertty_term_input::mouse::Button {
-        use qwertty_term_input::mouse::Button;
-        match self {
-            MouseBtn::Left => Button::Left,
-            MouseBtn::Right => Button::Right,
-            MouseBtn::Middle => Button::Middle,
-        }
-    }
+    /// A movement without a button.
+    Move,
 }
 
 /// Build `qwertty_term_input` [`Mods`](qwertty_term_input::key_mods::Mods) from

@@ -13,6 +13,63 @@ use qwertty_term_input::key_mods::Mods;
 use qwertty_term_input::mouse::{Action, Button};
 use qwertty_term_input::mouse_encode::{self, Event, MouseEvent, MouseFormat, Options, Pos, Size};
 
+/// The button with this number in AppKit. The third and fourth buttons are back and forward on most
+/// mice (upstream `Ghostty.Input.swift:480`).
+pub fn button_from_appkit(number: isize) -> Button {
+    match number {
+        0 => Button::Left,
+        1 => Button::Right,
+        2 => Button::Middle,
+        3 => Button::Eight,
+        4 => Button::Nine,
+        5 => Button::Six,
+        6 => Button::Seven,
+        7 => Button::Four,
+        8 => Button::Five,
+        9 => Button::Ten,
+        10 => Button::Eleven,
+        _ => Button::Unknown,
+    }
+}
+
+/// The mouse buttons that are down.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeldButtons(u16);
+
+impl HeldButtons {
+    /// Follow a mouse event. A movement without a button means that none is down, whatever
+    /// happened to its release: an alert, for example, can swallow it.
+    pub fn update(&mut self, action: Action, button: Option<Button>) {
+        match (action, button) {
+            (Action::Press, Some(button)) => self.0 |= Self::bit(button),
+            (Action::Release, Some(button)) => self.0 &= !Self::bit(button),
+            (Action::Motion, None) => self.0 = 0,
+            _ => {}
+        }
+    }
+
+    pub fn contains(self, button: Button) -> bool {
+        self.0 & Self::bit(button) != 0
+    }
+
+    pub fn any(self) -> bool {
+        self.0 != 0
+    }
+
+    /// The button that a movement is reported with (upstream `cursorPosCallback`).
+    pub fn first(self) -> Option<Button> {
+        use Button::*;
+        let buttons = [
+            Unknown, Left, Right, Middle, Four, Five, Six, Seven, Eight, Nine, Ten, Eleven,
+        ];
+        buttons.into_iter().find(|&button| self.contains(button))
+    }
+
+    fn bit(button: Button) -> u16 {
+        1 << button as u16
+    }
+}
+
 /// The geometry + live mouse modes needed to encode one event.
 #[derive(Debug, Clone, Copy)]
 pub struct MouseContext {
@@ -76,6 +133,19 @@ mod tests {
             cell_height: 16.0,
             any_button_pressed: true,
         }
+    }
+
+    #[test]
+    fn held_buttons_follow_the_mouse() {
+        let mut held = HeldButtons::default();
+        held.update(Action::Press, Some(Button::Middle));
+        held.update(Action::Press, Some(Button::Right));
+        held.update(Action::Motion, Some(Button::Right));
+        assert_eq!(held.first(), Some(Button::Right));
+        held.update(Action::Release, Some(Button::Right));
+        assert_eq!(held.first(), Some(Button::Middle));
+        held.update(Action::Motion, None);
+        assert!(!held.any());
     }
 
     #[test]
