@@ -473,6 +473,10 @@ pub fn resources_dir() -> String {
     {
         return dir.to_string_lossy().into_owned();
     }
+    // `cargo xtask package` sets this, to keep the path of the checkout out of the app.
+    if option_env!("QWERTTY_TERM_PACKAGE").is_some() {
+        return String::new();
+    }
     concat!(env!("CARGO_MANIFEST_DIR"), "/resources").to_string()
 }
 
