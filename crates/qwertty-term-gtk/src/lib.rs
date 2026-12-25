@@ -9,7 +9,7 @@
 //!
 //! An [`adw::Application`] opens an `adw::ApplicationWindow` whose child is a
 //! [`gtk::GLArea`]. The GLArea realizes a GL 4.3 core context (loaded through
-//! `epoxy` + `glow`), and its `render` callback draws the **real terminal**:
+//! `libepoxy` + `glow`), and its `render` callback draws the **real terminal**:
 //! it captures the live vt screen, rebuilds the frame through the font grid +
 //! `Engine<OpenGL>`, and presents it into the GLArea framebuffer via the
 //! on-screen present seam (`GpuBackend::present` +

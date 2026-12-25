@@ -35,7 +35,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::Once;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use adw::prelude::*;
@@ -297,34 +297,38 @@ fn pixel_matches(px: [u8; 4], color: [f32; 4]) -> bool {
     (0..3).all(|i| (px[i] as i32 - expect(color[i])).abs() <= TOL)
 }
 
-/// Load the GL function pointers through `libepoxy` exactly once. `epoxy`
-/// resolves GTK's own GL context, so this must be paired with
-/// `gl_area.make_current()` before any `glow` call. The standard `gtk4-rs`
-/// GLArea loader pattern.
-fn ensure_gl_loader() {
-    static START: Once = Once::new();
-    START.call_once(|| {
-        // Keep the library alive for the process lifetime by moving it into the
-        // loader closure (`epoxy` stores the closure in a static).
-        let lib = unsafe {
+/// Find a GL function in `libepoxy`, which GTK itself uses and which finds the driver's functions for
+/// the current GL context. Returns null for a function that `libepoxy` doesn't know.
+///
+/// (Not the `epoxy` crate: it depends on an `xml-rs` version that was withdrawn from crates.io, so
+/// nothing that uses it can be installed without a lockfile.)
+fn gl_proc_address(name: &str) -> *const c_void {
+    static EPOXY: OnceLock<libloading::Library> = OnceLock::new();
+    let lib = EPOXY.get_or_init(|| {
+        // SAFETY: GTK has already loaded this library, so this runs no new initializers.
+        unsafe {
             libloading::Library::new("libepoxy.so.0")
                 .or_else(|_| libloading::Library::new("libepoxy.so"))
         }
-        .expect("failed to load libepoxy (install libepoxy-dev / libepoxy0)");
-        epoxy::load_with(move |name| {
-            unsafe { lib.get::<*const c_void>(name.as_bytes()) }
-                .map(|sym| *sym)
-                .unwrap_or(std::ptr::null())
-        });
+        .expect("failed to load libepoxy (install libepoxy-dev / libepoxy0)")
     });
+    // `epoxy_glFoo` isn't a function but a variable that holds a pointer to one. At first that is a
+    // stub, which finds the driver's function when it is called and then calls it. The stub stays
+    // valid, so it doesn't matter that we may keep a pointer to it.
+    //
+    // SAFETY: every `epoxy_gl*` symbol is such a variable, and the library is never unloaded.
+    unsafe {
+        lib.get::<*const *const c_void>(format!("epoxy_{name}").as_bytes())
+            .map_or(std::ptr::null(), |variable| **variable)
+    }
 }
 
-/// Build a fresh `glow::Context` over GTK's current GL context (via `epoxy`).
-/// Cheap (a dispatch table); `ensure_gl_loader` must already have run.
+/// Build a fresh `glow::Context` over GTK's current GL context. Cheap (a dispatch table). Call
+/// `gl_area.make_current()` first.
 fn make_glow() -> glow::Context {
-    // SAFETY: the GLArea's context is current; `epoxy::get_proc_addr` returns
-    // valid entry points (or null, which glow treats as unsupported).
-    unsafe { glow::Context::from_loader_function(epoxy::get_proc_addr) }
+    // SAFETY: the GLArea's context is current; `gl_proc_address` returns valid entry points (or
+    // null, which glow treats as unsupported).
+    unsafe { glow::Context::from_loader_function(gl_proc_address) }
 }
 
 /// What we need and how to get unstuck, printed on any GL setup failure. The
@@ -1398,7 +1402,6 @@ fn build_surface_glarea(app: &adw::Application, shared: &Rc<Shared>, mode: Mode)
                 fail(msg);
                 return;
             }
-            ensure_gl_loader();
             let gl = make_glow();
 
             // Upstream's version gate (OpenGL.zig:141-148). GTK hands back the
