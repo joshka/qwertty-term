@@ -133,6 +133,10 @@ additive.
   is running, and closing it ends the program.
 - On Linux, every keyboard layout types its characters, keys follow the modes that
   a program sets, and the mouse wheel scrolls.
+- On Linux, new tabs start your own shell instead of `sh`, and load the shell
+  integration for bash, zsh, fish, Nushell and Elvish (Elvish needs a line in
+  `rc.elv`). In `qwertty-term-termio`, `PasswdEntry` has the new field
+  `shell`.
 - The bash script reports the right exit status of each command, and no longer
   runs its hooks twice when it is loaded twice. The Nushell script loads again.
 - `qwertty-term` (app): a program that uses synchronized output (mode 2026) no

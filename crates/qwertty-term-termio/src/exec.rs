@@ -64,6 +64,8 @@ pub struct PasswdEntry {
     pub name: Option<String>,
     /// The home directory, used for the `~/.hushlogin` check.
     pub home: Option<String>,
+    /// The login shell.
+    pub shell: Option<String>,
 }
 
 /// Errors from Exec operations. Collapses upstream's several inferred error
@@ -352,7 +354,15 @@ pub fn current_passwd() -> PasswdEntry {
                 .ok()
                 .map(str::to_string)
         };
-        PasswdEntry { name, home }
+        let shell = if (*pw).pw_shell.is_null() {
+            None
+        } else {
+            CStr::from_ptr((*pw).pw_shell)
+                .to_str()
+                .ok()
+                .map(str::to_string)
+        };
+        PasswdEntry { name, home, shell }
     }
     #[cfg(not(unix))]
     PasswdEntry::default()
@@ -1765,6 +1775,7 @@ mod tests {
             &PasswdEntry {
                 name: Some("testuser".to_string()),
                 home: None,
+                ..PasswdEntry::default()
             },
         );
         assert_eq!(result.len(), 8);
@@ -1788,6 +1799,7 @@ mod tests {
             &PasswdEntry {
                 name: Some("testuser".to_string()),
                 home: None,
+                ..PasswdEntry::default()
             },
         );
         assert_eq!(result.len(), 5);
@@ -1826,6 +1838,7 @@ mod tests {
             &PasswdEntry {
                 name: None,
                 home: None,
+                ..PasswdEntry::default()
             },
         );
         assert_eq!(result.len(), 3);

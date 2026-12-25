@@ -2449,6 +2449,11 @@ fn run_steps<F>(steps: impl Fn(WindowParts, Rc<Shared>) -> F + 'static) -> Strin
 where
     F: std::future::Future<Output = Result<(), String>> + 'static,
 {
+    // The same shell everywhere, without startup files. No other thread runs yet that reads these.
+    unsafe {
+        std::env::set_var("TERM_PROGRAM", "smoke");
+        std::env::set_var("SHELL", "/bin/sh");
+    }
     let app = adw::Application::builder().application_id(APP_ID).build();
     let problem = Rc::new(RefCell::new("the steps did not finish".to_string()));
     {
