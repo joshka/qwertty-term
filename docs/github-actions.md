@@ -23,9 +23,11 @@ The lockfile doesn't cover:
 ## How CI gates merges
 
 `.github/workflows/ci.yml` ends with one job named `required`. It depends on every other job in that
-workflow, and it fails if any of them failed, was cancelled, or was skipped. When you add a job, add
-it to `required`'s `needs:`. The check blocks merging only if the repository's branch rules require
-it.
+workflow, and it fails if any of them didn't succeed. When you add a job, add it to `required`'s
+`needs:`. The check blocks merging only if the repository's branch rules require it.
+
+GitHub sometimes has no macOS runner to give. `required` then passes with a warning. Run the steps
+of the macOS job on a Mac before you merge.
 
 The `lockfile` job runs `gh actions-lock --verify`. It fails when the lockfile doesn't match the
 workflows, or when a locked commit no longer checks out upstream.
