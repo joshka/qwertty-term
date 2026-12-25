@@ -70,6 +70,8 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("clipboard-read", Kind::Str),
     ("clipboard-write", Kind::Str),
     ("clipboard-write-limit-bytes", Kind::Limit),
+    ("scrollback-limit-bytes", Kind::Limit),
+    ("scrollback-limit-lines", Kind::Limit),
     ("clipboard-paste-protection", Kind::Bool),
     ("clipboard-paste-bracketed-safe", Kind::Bool),
     ("clipboard-trim-trailing-spaces", Kind::Bool),
@@ -206,7 +208,11 @@ pub fn convert(contents: &str) -> String {
         scalar_line.insert(key.to_string(), line);
     };
 
-    for (key, value) in parse_ghostty_config(contents) {
+    for (mut key, value) in parse_ghostty_config(contents) {
+        // Ghostty renamed this one, and the last of both names counts.
+        if key == "scrollback-limit" {
+            key = "scrollback-limit-bytes".to_string();
+        }
         match key.as_str() {
             // Repeatable keybind → a single TOML array (trigger/action grammar is
             // byte-identical between the two tools; only TOML quoting changes).
@@ -236,16 +242,6 @@ pub fn convert(contents: &str) -> String {
                 _ => comments.push(format!("# unsupported value: {key} = {value}")),
             },
 
-            // Ghostty has renamed `scrollback-limit`, and still accepts the old name.
-            "scrollback-limit" | "scrollback-limit-bytes" => match value.parse::<usize>() {
-                Ok(bytes) => {
-                    set_scalar("scrollback-limit", format!("scrollback-limit = {bytes}"));
-                }
-                Err(_) => comments.push(format!(
-                    "# unsupported value (not a number of bytes): {key} = {value}"
-                )),
-            },
-
             "selection-word-chars" => match unescape(&value) {
                 Some(chars) => set_scalar(&key, format!("{key} = {}", toml_string(&chars))),
                 None => comments.push(format!("# unsupported value: {key} = {value}")),
@@ -262,14 +258,16 @@ pub fn convert(contents: &str) -> String {
                 Kind::Limit if value == "unlimited" => {
                     set_scalar(other, format!("{other} = \"unlimited\""));
                 }
+                Kind::Limit if value.parse::<u64>().is_ok() => {
+                    set_scalar(other, format!("{other} = {value}"));
+                }
+                Kind::Num if value.parse::<f64>().is_ok() => {
+                    set_scalar(other, format!("{other} = {value}"));
+                }
                 Kind::Num | Kind::Limit => {
-                    if value.parse::<f64>().is_ok() {
-                        set_scalar(other, format!("{other} = {value}"));
-                    } else {
-                        comments.push(format!(
-                            "# unsupported value (not a number): {other} = {value}"
-                        ));
-                    }
+                    comments.push(format!(
+                        "# unsupported value (not a number): {other} = {value}"
+                    ));
                 }
             },
 
@@ -409,14 +407,25 @@ keybind = shift+enter=text:\\x1b\\r
     }
 
     #[test]
-    fn scrollback_limit_has_two_names() {
-        for key in ["scrollback-limit", "scrollback-limit-bytes"] {
-            let config = crate::config::parse(&convert(&format!("{key} = 1234\n"))).unwrap();
-            assert_eq!(config.scrollback_limit, 1234);
-        }
-        let toml = convert("scrollback-limit-bytes = unlimited\n");
+    fn scrollback_limits_are_imported() {
+        let limits = |contents: &str| {
+            let config = crate::config::parse(&convert(contents)).unwrap();
+            let limits = config.scrollback_limits();
+            (limits.bytes, limits.lines)
+        };
+        // Both names of the first one, and the last line counts.
+        assert_eq!(limits("scrollback-limit = 1234\n"), (Some(1234), None));
+        assert_eq!(
+            limits("scrollback-limit-bytes = 1\nscrollback-limit = 2\n"),
+            (Some(2), None)
+        );
+        assert_eq!(
+            limits("scrollback-limit-bytes = unlimited\nscrollback-limit-lines = 567\n"),
+            (None, Some(567))
+        );
+        let toml = convert("scrollback-limit-bytes = 1.5\n");
         assert!(
-            toml.contains("): scrollback-limit-bytes = unlimited"),
+            toml.contains("(not a number): scrollback-limit-bytes = 1.5"),
             "{toml}"
         );
     }

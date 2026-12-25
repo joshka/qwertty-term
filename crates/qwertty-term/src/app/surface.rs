@@ -764,7 +764,7 @@ impl Controller {
                     color_scheme: s.color_scheme(),
                     image_storage_limit: s.image_storage_limit,
                     clipboard: s.program_clipboard.engine_settings(),
-                    scrollback_limit: s.scrollback_limit,
+                    scrollback_limits: s.scrollback_limits,
                 },
             )
         };
@@ -786,7 +786,7 @@ impl Controller {
         // (if it ever runs `tmux -CC`); the original is moved into the engine.
         let tmux_colors = startup_colors.clone();
         let mut engine_inner =
-            Engine::with_options(cols, rows, startup_colors, vt_toggles.scrollback_limit);
+            Engine::with_options(cols, rows, startup_colors, vt_toggles.scrollback_limits);
         vt_toggles.apply(&mut engine_inner);
         engine_inner.set_cell_size(cw, ch);
         let engine = Arc::new(Mutex::new(engine_inner));

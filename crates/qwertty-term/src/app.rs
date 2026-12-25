@@ -748,9 +748,9 @@ pub struct ControllerState {
     /// disables image protocols). Applied to every surface's terminal on
     /// build + reload.
     image_storage_limit: usize,
-    /// The per-surface scrollback byte limit (`scrollback-limit`). Applied at
+    /// How much scrollback a surface keeps (`scrollback-limit-*`). Applied at
     /// surface construction; a reload only affects new surfaces (upstream).
-    scrollback_limit: usize,
+    scrollback_limits: crate::config::ScrollbackLimits,
     /// Whether KAM (ANSI mode 2) may suppress keyboard input (`vt-kam-allowed`,
     /// default false). When true and the program has enabled KAM, keyboard
     /// input to the pty is dropped (upstream `Surface.zig:2699`).
@@ -786,7 +786,7 @@ struct VtToggles {
     image_storage_limit: usize,
     /// What programs may ask of the clipboard, and the most bytes in one write.
     clipboard: (ClipboardAccess, Option<usize>),
-    scrollback_limit: usize,
+    scrollback_limits: crate::config::ScrollbackLimits,
 }
 
 impl VtToggles {
@@ -1034,7 +1034,7 @@ impl Controller {
             enquiry_response: config.enquiry_response_bytes().to_vec(),
             osc_color_report_format: config.osc_color_report_format(),
             image_storage_limit: config.image_storage_limit as usize,
-            scrollback_limit: config.scrollback_limit,
+            scrollback_limits: config.scrollback_limits(),
             vt_kam_allowed: config.vt_kam_allowed,
             tmux_tabs: HashMap::new(),
             tmux_hidden_controls: std::collections::HashSet::new(),
@@ -1705,7 +1705,7 @@ impl Controller {
         state.enquiry_response = config.enquiry_response_bytes().to_vec();
         state.osc_color_report_format = config.osc_color_report_format();
         state.image_storage_limit = config.image_storage_limit as usize;
-        state.scrollback_limit = config.scrollback_limit;
+        state.scrollback_limits = config.scrollback_limits();
         state.vt_kam_allowed = config.vt_kam_allowed;
         let vt_toggles = VtToggles {
             title_report: state.title_report,
@@ -1714,7 +1714,7 @@ impl Controller {
             color_scheme: state.color_scheme(),
             image_storage_limit: state.image_storage_limit,
             clipboard: state.program_clipboard.engine_settings(),
-            scrollback_limit: state.scrollback_limit,
+            scrollback_limits: state.scrollback_limits,
         };
         // `window-theme` re-applies live to every existing window (appearance is
         // freely settable at runtime).
