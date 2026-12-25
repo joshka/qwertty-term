@@ -46,6 +46,8 @@ additive.
 
 ### Fixed
 
+- `qwertty-term` (app): quitting asks first if programs are running, as
+  `confirm-close-surface` says.
 - `qwertty-term` (app): pasted text is cleaned as Ghostty does it. Control characters become
   spaces, and without bracketed paste a newline is sent as Enter. Cmd-V in a
   `tmux -CC` pane now follows the bracketed paste mode of the program in it.
