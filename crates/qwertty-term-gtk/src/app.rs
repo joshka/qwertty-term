@@ -397,7 +397,7 @@ struct Shared {
     /// means the GLArea realized, built its surface, and rendered at least once
     /// — the per-tab render signal the tab-lifecycle proof reads.
     frames: std::cell::Cell<u64>,
-    /// The tab is closed. Its widget can outlive it.
+    /// The tab is closed.
     closed: std::cell::Cell<bool>,
     /// Whether the fallback banner was already fed (interactive, no pty).
     banner_fed: RefCell<bool>,
@@ -801,11 +801,15 @@ fn render_interactive(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) {
 /// direct keyval→bytes path only; the seam is [`crate::input`].
 fn attach_keyboard(gl_area: &gtk::GLArea, shared: Rc<Shared>, tabs: TabControl) {
     let controller = gtk::EventControllerKey::new();
-    let area = gl_area.clone();
+    // Weak, here and in the other handlers: the widget owns them, so it could never be freed.
+    let area = gl_area.downgrade();
     // The key that finished a shortcut, until it is released.
     let shortcut = Rc::new(std::cell::Cell::new(None));
     let (pressed, released) = (shortcut.clone(), shared.clone());
     controller.connect_key_pressed(move |ctrl, keyval, keycode, state| {
+        let Some(area) = area.upgrade() else {
+            return glib::Propagation::Proceed;
+        };
         // Tab-management chords take precedence over everything: new/close/next/
         // prev/goto-N. They map to `qwertty_term::tabkeys::TabAction` (the same
         // action enum the macOS app dispatches), so shortcuts match across
@@ -1075,8 +1079,11 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
     click.set_button(gdk::BUTTON_PRIMARY);
     {
         let shared = shared.clone();
-        let area = gl_area.clone();
+        let area = gl_area.downgrade();
         click.connect_pressed(move |_g, _n_press, x, y| {
+            let Some(area) = area.upgrade() else {
+                return;
+            };
             let bounds = {
                 let mut gref = shared.gesture.borrow_mut();
                 let sref = shared.surface.borrow();
@@ -1111,8 +1118,11 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
     drag.set_button(gdk::BUTTON_PRIMARY);
     {
         let shared = shared.clone();
-        let area = gl_area.clone();
+        let area = gl_area.downgrade();
         drag.connect_drag_update(move |g, off_x, off_y| {
+            let Some(area) = area.upgrade() else {
+                return;
+            };
             let Some((sx, sy)) = g.start_point() else {
                 return;
             };
@@ -1185,8 +1195,11 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
         wheel.connect_scroll_begin(move |_| begin.set(true));
         wheel.connect_scroll_end(move |_| end.set(false));
         let shared = shared.clone();
-        let area = gl_area.clone();
+        let area = gl_area.downgrade();
         wheel.connect_scroll(move |wheel, _, down| {
+            let Some(area) = area.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             let bytes = {
                 let mut surface = shared.surface.borrow_mut();
                 let Some(surface) = surface.as_mut() else {
@@ -1218,8 +1231,11 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
     middle.set_button(gdk::BUTTON_MIDDLE);
     {
         let shared = shared.clone();
-        let area = gl_area.clone();
+        let area = gl_area.downgrade();
         middle.connect_pressed(move |_g, _n, _x, _y| {
+            let Some(area) = area.upgrade() else {
+                return;
+            };
             paste_clipboard(&area, &shared, true);
         });
     }
@@ -1233,14 +1249,22 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
     let copy_action = gio::SimpleAction::new("copy", None);
     {
         let shared = shared.clone();
-        let area = gl_area.clone();
-        copy_action.connect_activate(move |_a, _p| copy_selection(&area, &shared));
+        let area = gl_area.downgrade();
+        copy_action.connect_activate(move |_a, _p| {
+            if let Some(area) = area.upgrade() {
+                copy_selection(&area, &shared);
+            }
+        });
     }
     let paste_action = gio::SimpleAction::new("paste", None);
     {
         let shared = shared.clone();
-        let area = gl_area.clone();
-        paste_action.connect_activate(move |_a, _p| paste_clipboard(&area, &shared, false));
+        let area = gl_area.downgrade();
+        paste_action.connect_activate(move |_a, _p| {
+            if let Some(area) = area.upgrade() {
+                paste_clipboard(&area, &shared, false);
+            }
+        });
     }
     actions.add_action(&copy_action);
     actions.add_action(&paste_action);
@@ -1248,6 +1272,11 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
 
     let popover = gtk::PopoverMenu::builder().has_arrow(false).build();
     popover.set_parent(gl_area);
+    {
+        // GTK leaves this to whoever set the parent.
+        let popover = popover.clone();
+        gl_area.connect_destroy(move |_| popover.unparent());
+    }
 
     let right = gtk::GestureClick::new();
     right.set_button(gdk::BUTTON_SECONDARY);
@@ -1394,6 +1423,20 @@ fn build_surface_glarea(app: &adw::Application, shared: &Rc<Shared>, mode: Mode)
             // is created lazily on the first `render` (below), once the GLArea
             // has a real size — matching upstream's lazy init on first resize
             // (surface.zig:3419) so the terminal gets correct dimensions.
+        });
+    }
+
+    // unrealize: free the surface of a closed tab while its GL context still exists, because that is
+    // what its textures and buffers are freed with. Mirrors
+    // renderSurfaceUnrealize (surface.zig:3504 at `44d45fd82`).
+    {
+        let shared = shared.clone();
+        gl_area.connect_unrealize(move |area| {
+            if shared.closed.get() {
+                area.make_current();
+                shared.surface.take();
+                shared.gl.take();
+            }
         });
     }
 
@@ -1546,13 +1589,16 @@ fn shared_of(area: &gtk::GLArea) -> Option<Rc<Shared>> {
 #[derive(Clone)]
 struct TabControl {
     app: adw::Application,
-    tab_view: adw::TabView,
+    tab_view: glib::WeakRef<adw::TabView>,
 }
 
 impl TabControl {
     /// Execute a tab chord against the tab group. `area`/`shared` are the
     /// surface the chord came from (its own pwd seeds an inherited new tab).
     fn perform(&self, area: &gtk::GLArea, shared: &Rc<Shared>, action: TabShortcut) {
+        let Some(tab_view) = self.tab_view.upgrade() else {
+            return;
+        };
         match action {
             TabShortcut::New => {
                 // Inherit the triggering (active) tab's pwd if it reported one.
@@ -1561,16 +1607,16 @@ impl TabControl {
                     .borrow()
                     .as_ref()
                     .and_then(|s| s.engine().pwd());
-                add_tab(&self.app, &self.tab_view, inherit_pwd(pwd.as_deref()));
+                add_tab(&self.app, &tab_view, inherit_pwd(pwd.as_deref()));
             }
             TabShortcut::Close => {
-                if let Some(page) = self.tab_view.selected_page() {
-                    self.tab_view.close_page(&page);
+                if let Some(page) = tab_view.selected_page() {
+                    tab_view.close_page(&page);
                 }
             }
             TabShortcut::Nav(nav) => {
                 let _ = area; // nav acts on the group, not the source surface
-                select_tab(&self.tab_view, nav);
+                select_tab(&tab_view, nav);
             }
         }
     }
@@ -1695,7 +1741,7 @@ fn add_tab(
 
     let tabs = TabControl {
         app: app.clone(),
-        tab_view: tab_view.clone(),
+        tab_view: tab_view.downgrade(),
     };
     // Wire keyboard (encode + clipboard + tab chords) and mouse/selection to
     // this surface, scoped to its own `Shared`.
@@ -1978,7 +2024,22 @@ fn connect_close(tab_view: &adw::TabView) {
             if yes && let Some(shared) = shared {
                 end_shell(&shared);
             }
+            let window = view.root().and_downcast::<gtk::Window>();
+            let focused = window.filter(|window| {
+                let focus = gtk::prelude::GtkWindowExt::focus(window);
+                focus.is_some_and(|focus| focus.is_ancestor(&tab.child()) || focus == tab.child())
+            });
+            if let Some(window) = focused.as_ref().filter(|_| yes) {
+                // GTK 4.8 with libadwaita 1.2 never frees a widget that has the focus when its tab
+                // closes.
+                gtk::prelude::GtkWindowExt::set_focus(window, None::<&gtk::Widget>);
+            }
             view.close_page_finish(&tab, yes);
+            if focused.is_some()
+                && let Some(area) = active_area(&view)
+            {
+                area.grab_focus();
+            }
         };
         if shared.as_ref().is_some_and(|shared| is_busy(shared)) {
             confirm(
@@ -2108,10 +2169,9 @@ fn build_window_parts(app: &adw::Application) -> WindowParts {
     // Refresh the window title immediately when the active tab changes…
     {
         let window_weak = window.downgrade();
-        let tv = tab_view.clone();
-        tab_view.connect_selected_page_notify(move |_| {
+        tab_view.connect_selected_page_notify(move |tab_view| {
             if let Some(win) = window_weak.upgrade() {
-                refresh_titles(&win, &tv);
+                refresh_titles(&win, tab_view);
             }
         });
     }
@@ -2614,6 +2674,82 @@ pub fn run_close_smoke() -> String {
         dialog.response(gtk::ResponseType::Accept);
         if !eventually(|| first.closed.get() && !window.is_visible()).await {
             return Err("the window did not close".into());
+        }
+        Ok(())
+    })
+}
+
+/// How many threads and ptys of tabs this process has.
+fn tab_resources() -> (usize, usize) {
+    let count = |dir: &str, matches: &dyn Fn(std::path::PathBuf) -> bool| {
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        entries.filter(|entry| matches(entry.path())).count()
+    };
+    let threads = count("/proc/self/task", &|task| {
+        // Linux keeps 15 characters of a thread's name.
+        std::fs::read_to_string(task.join("comm")).is_ok_and(|c| c.starts_with("qwertty-gtk-pty"))
+    });
+    let ptys = count("/proc/self/fd", &|fd| {
+        std::fs::read_link(fd).is_ok_and(|to| to.ends_with("ptmx"))
+    });
+    (threads, ptys)
+}
+
+/// Open and close tabs, and check that nothing of them stays: the widget, the page, the terminal
+/// with its GL objects, the threads and the pty. Returns what went wrong, or an empty string.
+pub fn run_closed_tabs_smoke() -> String {
+    run_steps(|parts, first| async move {
+        const TABS: usize = 5;
+        let WindowParts { window, tab_view } = parts;
+        let app = window.application().and_downcast().ok_or("no app")?;
+        if !eventually(|| first.frames.get() > 0).await {
+            return Err("the first tab did not draw".into());
+        }
+        let before = tab_resources();
+        let (mut pages, mut areas, mut states) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..TABS {
+            let shared = add_tab(&app, &tab_view, None);
+            if !eventually(|| shared.frames.get() > 0 && !is_busy(&shared)).await {
+                return Err("a tab did not start".into());
+            }
+            let page = tab_view.selected_page().ok_or("no page")?;
+            areas.push(page.child().downgrade());
+            pages.push(page.downgrade());
+            states.push(Rc::downgrade(&shared));
+        }
+        let open = tab_resources();
+        if open.0 < before.0 + TABS || open.1 < before.1 + TABS {
+            return Err(format!(
+                "counted {before:?} threads and ptys, then {open:?}"
+            ));
+        }
+        while tab_view.n_pages() > 1 {
+            tab_view.close_page(&tab_view.nth_page(1));
+        }
+        let alive = || {
+            (
+                pages.iter().filter(|page| page.upgrade().is_some()).count(),
+                areas.iter().filter(|area| area.upgrade().is_some()).count(),
+                states.iter().filter(|s| s.strong_count() > 0).count(),
+            )
+        };
+        if !eventually(|| alive() == (0, 0, 0) && tab_resources() == before).await {
+            let (left, now) = (alive(), tab_resources());
+            return Err(format!(
+                "{TABS} tabs closed, still alive: {left:?} pages, widgets and terminals; threads \
+                 and ptys were {before:?} and are {now:?}"
+            ));
+        }
+        // The tab that is still open can be typed in. It also draws, so freeing the others didn't touch its GL objects.
+        let focus = gtk::prelude::GtkWindowExt::focus(&window);
+        if focus != active_area(&tab_view).map(|area| area.upcast()) {
+            return Err(format!(
+                "the open tab lacks the focus, which is at {focus:?}"
+            ));
+        }
+        let frames = first.frames.get();
+        if !eventually(|| first.frames.get() > frames + 3).await {
+            return Err("the open tab stopped drawing".into());
         }
         Ok(())
     })

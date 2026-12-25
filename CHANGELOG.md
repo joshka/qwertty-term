@@ -142,6 +142,7 @@ additive.
   window is closed, minimized or hidden.
 - Icons and other symbols shrink to one cell if there is text right after them,
   as in Ghostty. They were drawn over the next character.
+- On Linux, the memory of a closed tab is freed.
 
 ### Changed
 

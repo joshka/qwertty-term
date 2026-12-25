@@ -43,6 +43,7 @@ mod surface;
 #[cfg(target_os = "linux")]
 pub use app::{
     CLEAR_COLOR, HeaderbarOutcome, ResizeSmokeOutcome, SmokeOutcome, TabLifecycleOutcome,
-    TextSmokeOutcome, run, run_close_smoke, run_headerbar_smoke, run_hidden_tab_smoke,
-    run_paste_smoke, run_resize_smoke, run_smoke, run_tab_lifecycle_smoke, run_text_smoke,
+    TextSmokeOutcome, run, run_close_smoke, run_closed_tabs_smoke, run_headerbar_smoke,
+    run_hidden_tab_smoke, run_paste_smoke, run_resize_smoke, run_smoke, run_tab_lifecycle_smoke,
+    run_text_smoke,
 };
