@@ -114,6 +114,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("window-theme", Kind::Str),
     ("macos-window-shadow", Kind::Bool),
     ("macos-window-buttons", Kind::Str),
+    ("macos-titlebar-style", Kind::Str),
     // Terminal
     ("title-report", Kind::Bool),
     ("enquiry-response", Kind::Str),

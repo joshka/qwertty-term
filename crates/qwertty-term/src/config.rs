@@ -394,6 +394,12 @@ pub struct Config {
     /// in `TerminalWindow.swift:129`). Parsed by [`Config::macos_window_buttons`].
     #[serde(rename = "macos-window-buttons")]
     pub macos_window_buttons: Option<String>,
+    /// Who draws the title bar and the tabs: `tabs` (default) puts flat tabs in the title bar,
+    /// and `native` leaves both to macOS. For new windows only. Upstream `macos-titlebar-style`
+    /// (`Config.zig`) also has `transparent`, its default, and `hidden`, which count as `tabs`
+    /// here (ADR 008). Parsed by [`Config::macos_titlebar_style`].
+    #[serde(rename = "macos-titlebar-style")]
+    pub macos_titlebar_style: Option<String>,
     /// The window appearance theme: `auto` (default; on macOS, light/dark by the
     /// terminal background luminosity), `system`, `light`, or `dark`. `ghostty`
     /// (config-colored titlebar) is a Linux-only upstream mode; on macOS it
@@ -556,6 +562,7 @@ impl Default for Config {
             // macOS windows cast a shadow by default (upstream `Config.zig:3335`).
             macos_window_shadow: true,
             macos_window_buttons: None,
+            macos_titlebar_style: None,
             window_theme: None,
             // Title reporting off by default — the reply is a security risk
             // (upstream `title-report` false, `Config.zig:2389`).
@@ -977,6 +984,14 @@ impl Config {
             .unwrap_or_default()
     }
 
+    /// The parsed `macos-titlebar-style` (default `Tabs`).
+    pub fn macos_titlebar_style(&self) -> MacTitlebarStyle {
+        self.macos_titlebar_style
+            .as_deref()
+            .map(MacTitlebarStyle::parse)
+            .unwrap_or_default()
+    }
+
     /// The parsed `window-theme` (default `Auto`).
     pub fn window_theme(&self) -> WindowTheme {
         self.window_theme
@@ -1197,6 +1212,26 @@ impl MacWindowButtons {
         match s.trim().to_ascii_lowercase().as_str() {
             "hidden" => Self::Hidden,
             _ => Self::Visible,
+        }
+    }
+}
+
+/// Who draws the title bar and the tabs (`macos-titlebar-style`, ADR 008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MacTitlebarStyle {
+    /// This app: flat tabs in the title bar. The default.
+    #[default]
+    Tabs,
+    /// macOS: a title bar, and a tab bar below it.
+    Native,
+}
+
+impl MacTitlebarStyle {
+    /// Parse the config value. The styles of upstream that this app doesn't have count as `tabs`.
+    pub fn parse(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "native" => Self::Native,
+            _ => Self::Tabs,
         }
     }
 }
@@ -2133,6 +2168,24 @@ mod tests {
         assert!(config.quit_after_last_window_closed);
         assert_eq!(config.initial_window_cells(), Some((120, 40)));
         assert_eq!(config.initial_window_position(), Some((100, 50)));
+    }
+
+    #[test]
+    fn titlebar_style_is_tabs_unless_native() {
+        let style = |toml: &str| {
+            let config: Config = toml::from_str(toml).unwrap();
+            config.macos_titlebar_style()
+        };
+        assert_eq!(style(""), MacTitlebarStyle::Tabs);
+        assert_eq!(
+            style("macos-titlebar-style = \"native\""),
+            MacTitlebarStyle::Native
+        );
+        // Upstream's default, as an imported config has it.
+        assert_eq!(
+            style("macos-titlebar-style = \"transparent\""),
+            MacTitlebarStyle::Tabs
+        );
     }
 
     #[test]

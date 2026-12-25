@@ -478,8 +478,11 @@ impl Controller {
             crate::config::WindowShowTabBar::Always => NSWindowTabbingMode::Preferred,
             crate::config::WindowShowTabBar::Never => NSWindowTabbingMode::Disallowed,
         };
-        let window = make_window(mtm, &container, tabbing_mode);
+        let titlebar_style = self.0.borrow().macos_titlebar_style;
+        let window = make_window(mtm, &container, tabbing_mode, titlebar_style);
         set_window_background(&window, default_bg);
+        let strip = (titlebar_style == crate::config::MacTitlebarStyle::Tabs)
+            .then(|| TabStrip::install(&window, &container, self.clone(), id, default_bg));
         let window_delegate = WindowDelegate::new(mtm, self.clone(), id);
         window.setDelegate(Some(ProtocolObject::from_ref(&*window_delegate)));
 
@@ -499,6 +502,7 @@ impl Controller {
             surfaces,
             window: window.clone(),
             container: container.clone(),
+            strip,
             dividers: Vec::new(),
             _window_delegate: window_delegate,
             next_surface,
@@ -534,10 +538,11 @@ impl Controller {
                 .get(&control.control_tab)
                 .map(|t| t.window.clone());
             if let Some(pw) = parent_window {
-                add_tab(&pw, &window);
+                add_tab(&pw, &window, NSWindowOrderingMode::Above);
             }
         }
 
+        self.refresh_tab_strips();
         show_window(&window);
         Some(id)
     }

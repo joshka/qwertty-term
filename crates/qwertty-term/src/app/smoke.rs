@@ -4474,7 +4474,7 @@ impl AppDelegate {
     /// (the smoke drives assertions synchronously between focus switches, but the
     /// pty round-trip + render happen on the run loop). Runs the default run loop
     /// in short slices.
-    fn spin(secs: f64) {
+    pub(super) fn spin(secs: f64) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(secs);
         while std::time::Instant::now() < deadline {
             let rl = objc2_foundation::NSRunLoop::currentRunLoop();

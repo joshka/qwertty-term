@@ -65,6 +65,10 @@
 //!   tab label) tracks its own title live, updates on change, and falls back
 //!   to the name of the app when a title is cleared, then
 //!   exit 0/1.
+//! - `QWERTTY_TERM_SMOKE_TABSTRIP=1` — run the tab strip smoke: click, drag, tear off
+//!   and close tabs in the title bar, and check that macOS doesn't show its own.
+//!   With `fullscreen` instead of `1` and `QWERTTY_TERM_BACKGROUND=0`, full screen and the
+//!   tab overview too;
 //! - `QWERTTY_TERM_SMOKE_QUICKTERM=1` — run the quick-terminal smoke: toggle the
 //!   dropdown in (assert it becomes visible, its window frame lands at the
 //!   configured screen edge, and its shell echoes typed input), toggle it out

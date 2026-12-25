@@ -337,7 +337,9 @@ elsewhere):
       it in the app crate. Was listed inside an `[x]` line
 - [~] `tab-inherit-working-directory` (OSC 7 pwd) — behavior works (`tabs.rs:109`) but is
       **hardcoded on**; upstream's key is a settable bool, so `false` is a no-op here
-- [x] Tab bar visible only at 2+ tabs; Ctrl+Tab cycling
+- [x] Flat tab strip in the title bar on macOS (ADR 008): click, middle click, drag to reorder, to
+      another window or out of the window, close button, context menu, bell dot, progress line,
+      scrolling and a list for many tabs (tab strip smoke). Ctrl+Tab cycling
 - [x] Live tab titles from OSC 0/2 (per-tab window/tab-label sync, the app's
       name without one — title smoke)
 - [ ] `set_tab_title` keybind action (needs the Binding.zig system — T3)
@@ -577,7 +579,8 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
 - Scope note: this section's `~45%` is against upstream's *app layer* (window/tabs/splits/
   menu/IME), which is defensible by its own checkbox census. It is **not** 45% of macOS
   *options*: upstream has 20 `macos-*` config keys and we wire 3 (15%)
-- [~] `macos-titlebar-style` (tabbed layout works; style variants partial)
+- [~] `macos-titlebar-style`: `tabs` (the default here, drawn by the app, ADR 008) and `native`.
+      `transparent` and `hidden` count as `tabs`
 - [ ] `macos-secure-input` (+ indication/auto), `macos-custom-icon`/`-icon*`
 - [ ] `macos-menu-bar`, `macos-applescript`, `macos-shortcuts`, `macos-dock-drop-behavior`
 - [x] `macos-window-buttons` (`visible`/`hidden`): `hidden` hides the close/
