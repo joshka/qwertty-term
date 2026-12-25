@@ -430,6 +430,11 @@ pub struct Config {
     /// pages are dropped, so somewhat more are kept. Whichever limit is reached first counts.
     #[serde(rename = "scrollback-limit-lines")]
     pub scrollback_limit_lines: Option<ByteLimit>,
+    /// Compress the scrollback of panes that nothing happens in (upstream
+    /// `scrollback-compression`, `Config.zig:1436`). The limits count uncompressed bytes either
+    /// way. After a reload with `false`, what is compressed stays so until it's read.
+    #[serde(rename = "scrollback-compression")]
+    pub scrollback_compression: bool,
     /// Allow the "KAM" mode (ANSI mode 2, `disable_keyboard`) to suppress
     /// keyboard input at the running program's request. Default **false**
     /// (upstream `vt-kam-allowed`, `Config.zig:2927`; the gate lives in
@@ -554,6 +559,7 @@ impl Default for Config {
             scrollback_limit_bytes: None,
             scrollback_limit: None,
             scrollback_limit_lines: None,
+            scrollback_compression: true,
             // KAM keyboard-disable is off by default (upstream `Config.zig:2927`).
             vt_kam_allowed: false,
             vt_window_resize_allowed: false,
@@ -1400,6 +1406,8 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # of image data (Kitty graphics) per screen (default 320MB; 0 disables images).
 # scrollback-limit-bytes and scrollback-limit-lines limit the scrollback of each new
 # pane (default 10MB and "unlimited"; the first one reached counts).
+# scrollback-compression compresses it while nothing happens in the pane, to use
+# less memory (default true).
 # vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard input at the program's
 # request (default false). vt-window-resize-allowed lets programs resize the window
 # (default false).
@@ -1409,6 +1417,7 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # image-storage-limit = 320000000
 # scrollback-limit-bytes = 10000000
 # scrollback-limit-lines = "unlimited"
+# scrollback-compression = true
 # vt-kam-allowed = false
 # vt-window-resize-allowed = false
 "##;
@@ -2048,6 +2057,13 @@ mod tests {
             let limits = parse(toml).unwrap().scrollback_limits();
             assert_eq!(limits, ScrollbackLimits { bytes, lines }, "{toml:?}");
         }
+    }
+
+    #[test]
+    fn scrollback_compression_is_on_by_default() {
+        assert!(parse("").unwrap().scrollback_compression);
+        let config = parse("scrollback-compression = false\n").unwrap();
+        assert!(!config.scrollback_compression);
     }
 
     #[test]
