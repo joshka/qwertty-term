@@ -2212,6 +2212,7 @@ pub struct TerminalHandler {
     /// consumer can reject a partial result even after later input succeeds.
     pub semantic_failure: bool,
     write_pty_enabled: bool,
+    synchronized_output_starts: u64,
     /// The most recent OSC 52 write that hasn't been drained, as the selector
     /// and the undecoded data. Only used without [`Effects`].
     pending_clipboard: Option<(u8, String)>,
@@ -2355,6 +2356,7 @@ impl TerminalHandler {
             output: Vec::new(),
             semantic_failure: false,
             write_pty_enabled: true,
+            synchronized_output_starts: 0,
             pending_clipboard: None,
             clipboard: clipboard::Session::default(),
             effects: None,
@@ -2503,6 +2505,12 @@ impl TerminalHandler {
     /// Suppress replies for a read-only terminal.
     pub fn set_write_pty_enabled(&mut self, enabled: bool) {
         self.write_pty_enabled = enabled;
+    }
+
+    /// How many times the program has turned on synchronized output (mode 2026).
+    /// A host that polls the mode can tell a new update from a stuck one.
+    pub fn synchronized_output_starts(&self) -> u64 {
+        self.synchronized_output_starts
     }
 
     fn write_pty(&mut self, bytes: &[u8]) {
@@ -2933,6 +2941,9 @@ impl Handler for TerminalHandler {
 
     fn set_mode(&mut self, mode: Mode, enabled: bool) {
         if mode == Mode::SynchronizedOutput {
+            if enabled {
+                self.synchronized_output_starts += 1;
+            }
             if self.terminal.modes.get(mode) != enabled {
                 self.terminal.modes.set(mode, enabled);
                 self.render_hold(enabled);

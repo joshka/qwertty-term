@@ -75,6 +75,7 @@ use crate::termio::{IoEvent, TabIo};
 use crate::view::TerminalView;
 use qwertty_term_renderer::engine::{Engine as RenderEngine, FrameOptions};
 use qwertty_term_renderer::snapshot::FullSnapshot;
+use qwertty_term_renderer::sync_output;
 use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, ReadReply, ReadRequest, WriteReply, WriteRequest,
 };

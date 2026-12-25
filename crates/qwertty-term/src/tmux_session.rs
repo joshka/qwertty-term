@@ -199,6 +199,17 @@ impl TmuxSession {
             .is_some_and(|t| t.modes.get(qwertty_term_vt::modes::Mode::BracketedPaste))
     }
 
+    /// Whether the program in a pane has synchronized output on, and how many
+    /// times it has turned it on.
+    pub fn synchronized_output(&self, surface: SurfaceId) -> Option<(bool, u64)> {
+        let pane = self
+            .viewer
+            .pane(self.reconciler.pane_of_surface(surface)?)?;
+        let modes = &pane.terminal().modes;
+        let active = modes.get(qwertty_term_vt::modes::Mode::SynchronizedOutput);
+        Some((active, pane.synchronized_output_starts()))
+    }
+
     /// Mutable access to the pane `Terminal` a native [`SurfaceId`] renders, so
     /// the app can drive mouse selection on a display pane (ADR 006 slice 5d).
     /// `None` if the surface id isn't bound to a live pane.

@@ -590,6 +590,11 @@ impl Pane {
         self.stream.terminal()
     }
 
+    /// See [`TerminalHandler::synchronized_output_starts`].
+    pub fn synchronized_output_starts(&self) -> u64 {
+        self.stream.handler.synchronized_output_starts()
+    }
+
     /// Mutable access to the pane terminal (for driving mouse selection on a
     /// display pane — ADR 006 slice 5d).
     pub fn terminal_mut(&mut self) -> &mut Terminal {

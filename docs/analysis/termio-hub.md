@@ -13,12 +13,12 @@ and rewires `crates/qwertty-term` onto it. This is M2 chunk E from
 
 Zig references (all line numbers against `2da015cd6`):
 
-| file                             | LoC | Rust module                            |
-| -------------------------------- | --- | -------------------------------------- |
+| file                             | LoC | Rust module                                 |
+| -------------------------------- | --- | ------------------------------------------- |
 | `src/termio/Termio.zig`          | 761 | `qwertty-term-termio/src/hub.rs` (`Termio`) |
 | `src/termio/Thread.zig`          | 531 | `qwertty-term-termio/src/hub.rs` (`Thread`) |
-| `src/termio/Options.zig`         | 41  | folded into `Termio::spawn` args       |
-| `src/Surface.zig` (io lifecycle) | ref | `qwertty-term/src/app.rs` `Tab` (ref)   |
+| `src/termio/Options.zig`         | 41  | folded into `Termio::spawn` args            |
+| `src/Surface.zig` (io lifecycle) | ref | `qwertty-term/src/app.rs` `Tab` (ref)       |
 
 ## 1. What `Termio.zig` is (the hub's role)
 
@@ -224,6 +224,12 @@ and, on expiry, force-clears the mode (`Thread.zig` sync-reset). In the hub the
 2026 on the terminal, then pokes the renderer wakeup so the next frame renders
 the now-unblocked state. The app test drives a stuck `\x1b[?2026h` with no
 clear and asserts a render is released within ~1s.
+
+Update, 2026-12-24: nothing sends `StartSynchronizedOutput`, so this timer never
+runs in the apps. The macOS app checks the time when it draws instead
+(`qwertty-term-renderer/src/sync_output.rs`), which also covers tmux panes: they
+have no hub. The GTK app can use the same module, but doesn't stop drawing in
+this mode yet.
 
 ## 5. Test plan (chunk E)
 
