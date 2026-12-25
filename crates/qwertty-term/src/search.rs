@@ -1,52 +1,194 @@
-//! Per-pane scrollback-search state: the needle, the resolved match ranges, and
-//! the current-match cursor. Pure data + navigation math, AppKit-free so it
-//! unit-tests without a window.
+//! Searching a pane's scrollback.
 //!
-//! The engine ([`crate::engine::Engine::search_all`]) resolves matches to
-//! absolute-screen [`ScreenRange`]s in reading order (top→bottom); this struct
-//! stores that list and tracks which one is "current" for navigation and the
-//! distinct current-match highlight tint. The overlay
-//! ([`crate::search_overlay`]) shows the needle + the "N/M" counter derived
-//! from here; the render path ([`crate::app`]) tints every match, drawing the
-//! current one in a distinct color.
+//! [`PaneSearch`] is the search itself. It lives in the [`Engine`](crate::engine::Engine), next to
+//! the terminal that it reads, and runs in steps that each have a time limit, so that a search of a
+//! long scrollback doesn't block the main thread. It follows the terminal while output arrives.
 //!
-//! Coordinate/scroll conversion (which absolute row a match lives on → a
-//! scrollback offset) lives in [`crate::app`] where the surface's grid size and
-//! `scrollback_offset` machinery are; this module only owns the match set and
-//! the index arithmetic.
+//! [`SearchState`] is what the search bar shows: the needle, how many matches there are and which
+//! one is the current one. It has no AppKit in it, so it can be tested without a window.
+
+use std::time::{Duration, Instant};
+
+use qwertty_term_vt::highlight::{Flattened, Untracked};
+use qwertty_term_vt::pagelist::PageList;
+use qwertty_term_vt::point::Tag;
+use qwertty_term_vt::search::terminal::{Results, SelectScroll, Status};
+use qwertty_term_vt::search::{ScreenSearch, Select, TerminalSearch};
+use qwertty_term_vt::terminal::Terminal;
 
 use crate::selection::ScreenRange;
 
-/// A pane's live search. `active` distinguishes "bar open, empty needle" (no
-/// matches yet, still capturing focus) from "no search".
+/// How long one step of a search may take. A step can go over it by the time that one page takes,
+/// which is well below a millisecond.
+pub const STEP: Duration = Duration::from_millis(4);
+
+/// How far a search is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// How many matches there are so far.
+    pub count: usize,
+    /// The current match, counting from the top.
+    pub current: Option<usize>,
+    /// Whether there is more to search.
+    pub running: bool,
+}
+
+/// A search of one terminal. Matches count from the top, although it finds the newest ones first.
+pub struct PaneSearch {
+    search: TerminalSearch,
+    /// The revision of the terminal that the search last read.
+    revision: Option<u64>,
+}
+
+impl PaneSearch {
+    pub fn new(needle: &[u8]) -> PaneSearch {
+        PaneSearch {
+            search: TerminalSearch::new(needle),
+            revision: None,
+        }
+    }
+
+    /// Take in what changed in the terminal, so that all matches name text that still exists.
+    fn update(&mut self, terminal: &mut Terminal, revision: u64) {
+        if self.revision != Some(revision) {
+            self.search.feed(terminal, true);
+            // Feeding a complete search drops the matches whose text is gone.
+            if self.search.status() != Status::Complete {
+                self.search.refresh(terminal, Results::Matches);
+            }
+            self.revision = Some(revision);
+        }
+    }
+
+    /// Search on for up to `limit`. Returns how far it is.
+    pub fn step(&mut self, terminal: &mut Terminal, revision: u64, limit: Duration) -> Progress {
+        let start = Instant::now();
+        self.update(terminal, revision);
+        loop {
+            match self.search.status() {
+                Status::Complete => break,
+                Status::Running => {
+                    self.search.tick();
+                }
+                Status::FeedRequired => self.search.feed(terminal, false),
+            }
+            if start.elapsed() >= limit {
+                break;
+            }
+        }
+        self.progress()
+    }
+
+    pub fn progress(&self) -> Progress {
+        let Some(screen) = self.search.active_screen_search() else {
+            return Progress::default();
+        };
+        let count = screen.matches_len();
+        Progress {
+            count,
+            current: screen.selected_index().map(|newest| count - 1 - newest),
+            running: self.search.status() != Status::Complete,
+        }
+    }
+
+    /// Go to the next match below the current one, or above it. Wraps around at the ends, and
+    /// starts at the top or the bottom. Returns where it is.
+    pub fn select(
+        &mut self,
+        terminal: &mut Terminal,
+        revision: u64,
+        forward: bool,
+    ) -> Option<ScreenRange> {
+        self.update(terminal, revision);
+        // The search counts from the newest match, so its next one is the one above.
+        let to = if forward { Select::Prev } else { Select::Next };
+        if !self.search.select(terminal, to, SelectScroll::Never) {
+            return None;
+        }
+        let selected = self.search.active_screen_search()?.selected_match()?;
+        range(terminal.screen().pages(), selected)
+    }
+
+    /// The matches in `rows` rows from the absolute row `top`, and which one of them is the current
+    /// one.
+    ///
+    /// There can be hundreds of thousands of matches, so this doesn't go through all of them.
+    pub fn visible(
+        &mut self,
+        terminal: &mut Terminal,
+        revision: u64,
+        top: usize,
+        rows: usize,
+    ) -> (Vec<ScreenRange>, Option<usize>) {
+        self.update(terminal, revision);
+        let Some(screen) = self.search.active_screen_search() else {
+            return (Vec::new(), None);
+        };
+        let pages = terminal.screen().pages();
+        let count = screen.matches_len();
+        let at = |index: usize| range_at(pages, screen, count - 1 - index);
+
+        // The first match that ends in or below the rows.
+        let (mut low, mut high) = (0, count);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if at(middle).is_some_and(|m| m.bottom_right.1 < top) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let matches: Vec<_> = (low..count)
+            .map_while(at)
+            .take_while(|m| m.top_left.1 < top + rows)
+            .collect();
+        let current = self.progress().current;
+        let current = current
+            .and_then(|index| index.checked_sub(low))
+            .filter(|index| *index < matches.len());
+        (matches, current)
+    }
+}
+
+/// Where the match is that has `index`, counting from the newest.
+fn range_at(pages: &PageList, screen: &ScreenSearch, index: usize) -> Option<ScreenRange> {
+    range(pages, screen.match_at(index)?)
+}
+
+fn range(pages: &PageList, found: &Flattened) -> Option<ScreenRange> {
+    let Untracked { start, end } = found.untracked();
+    let place = |pin| {
+        let at = pages.point_from_pin(Tag::Screen, pin)?.coord();
+        Some((at.x as usize, at.y as usize))
+    };
+    Some(ScreenRange {
+        top_left: place(start)?,
+        bottom_right: place(end)?,
+        rectangle: false,
+    })
+}
+
+/// What a pane's search bar shows.
 #[derive(Debug, Clone, Default)]
 pub struct SearchState {
-    /// Whether the search bar is open on this pane.
+    /// Whether the search bar is open.
     active: bool,
-    /// The current needle (what the user has typed).
+    /// What the user has typed.
     needle: String,
-    /// Every match over the whole scrollback, in reading order (top→bottom), in
-    /// absolute screen coordinates. Rebuilt whenever the needle changes.
-    matches: Vec<ScreenRange>,
-    /// Index into `matches` of the "current" match (the one navigation centers
-    /// and that gets the distinct highlight). `None` when there are no matches.
-    current: Option<usize>,
+    progress: Progress,
+    /// Whether to go to the first match once the search knows it.
+    go_to_first: bool,
 }
 
 impl SearchState {
-    /// Open the search bar (idempotent). Does not clear an existing needle/match
-    /// set, so re-opening restores the prior query (matching a user re-pressing
-    /// Cmd+F).
+    /// Open the search bar. Opening it again keeps the search.
     pub fn open(&mut self) {
         self.active = true;
     }
 
-    /// Close the search bar and drop all match state.
+    /// Close the search bar and forget the search.
     pub fn close(&mut self) {
-        self.active = false;
-        self.needle.clear();
-        self.matches.clear();
-        self.current = None;
+        *self = SearchState::default();
     }
 
     /// Whether the search bar is open.
@@ -54,85 +196,54 @@ impl SearchState {
         self.active
     }
 
-    /// The current needle text.
+    /// Whether there is anything to search for.
+    pub fn is_searching(&self) -> bool {
+        self.active && !self.needle.is_empty()
+    }
+
+    /// What the user has typed.
     pub fn needle(&self) -> &str {
         &self.needle
     }
 
-    /// Replace the match set for a new needle. `matches` must be in reading
-    /// order. Resets the current match to the first one (if any) — the natural
-    /// "jump to the first hit as you type" behavior.
-    pub fn set_results(&mut self, needle: String, matches: Vec<ScreenRange>) {
-        self.needle = needle;
-        self.current = if matches.is_empty() { None } else { Some(0) };
-        self.matches = matches;
+    /// Start over with another needle.
+    pub fn start(&mut self, needle: &str) {
+        self.needle = needle.to_string();
+        self.progress = Progress::default();
+        self.go_to_first = !needle.is_empty();
     }
 
-    /// All match ranges (for the highlight pass).
-    pub fn matches(&self) -> &[ScreenRange] {
-        &self.matches
+    /// Take over how far the search is. Returns whether to go to the first match now. The first
+    /// match is found last, so that has to wait for the end of the search.
+    pub fn set_progress(&mut self, progress: Progress) -> bool {
+        self.progress = progress;
+        if progress.current.is_some() {
+            // The user was faster.
+            self.go_to_first = false;
+        }
+        !progress.running && std::mem::take(&mut self.go_to_first) && progress.count > 0
     }
 
-    /// The current match's range, if any.
-    pub fn current_match(&self) -> Option<ScreenRange> {
-        self.current.map(|i| self.matches[i])
-    }
-
-    /// The current match's index (0-based), if any.
+    /// Which match is the current one, counting from the top.
     pub fn current_index(&self) -> Option<usize> {
-        self.current
+        self.progress.current
     }
 
-    /// The total number of matches.
+    /// How many matches there are.
     pub fn count(&self) -> usize {
-        self.matches.len()
+        self.progress.count
     }
 
-    /// The "N/M" counter label for the overlay: `"3/17"`, or `"0/0"` when there
-    /// are no matches, or an empty string when the needle is empty (nothing to
-    /// count yet).
+    /// The counter in the search bar: `3/17`, or `-/17` if none of them is the current one. Empty
+    /// without a needle.
     pub fn counter_label(&self) -> String {
-        if self.needle.is_empty() {
-            return String::new();
+        let Progress { count, current, .. } = self.progress;
+        match current {
+            _ if self.needle.is_empty() => String::new(),
+            Some(index) => format!("{}/{count}", index + 1),
+            None if count == 0 && !self.progress.running => "0/0".to_string(),
+            None => format!("-/{count}"),
         }
-        match self.current {
-            Some(i) => format!("{}/{}", i + 1, self.matches.len()),
-            None => "0/0".to_string(),
-        }
-    }
-
-    /// Advance to the next match (wrapping), returning the new current match's
-    /// range to scroll to, or `None` if there are no matches.
-    ///
-    /// Named `next`/`previous` for the navigation domain, not the `Iterator`
-    /// contract (this mutates a cursor and never terminates — it wraps).
-    #[allow(clippy::should_implement_trait)]
-    pub fn next(&mut self) -> Option<ScreenRange> {
-        let n = self.matches.len();
-        if n == 0 {
-            return None;
-        }
-        let i = match self.current {
-            Some(i) => (i + 1) % n,
-            None => 0,
-        };
-        self.current = Some(i);
-        Some(self.matches[i])
-    }
-
-    /// Step to the previous match (wrapping), returning the new current match's
-    /// range to scroll to, or `None` if there are no matches.
-    pub fn previous(&mut self) -> Option<ScreenRange> {
-        let n = self.matches.len();
-        if n == 0 {
-            return None;
-        }
-        let i = match self.current {
-            Some(i) => (i + n - 1) % n,
-            None => n - 1,
-        };
-        self.current = Some(i);
-        Some(self.matches[i])
     }
 }
 
@@ -140,64 +251,61 @@ impl SearchState {
 mod tests {
     use super::*;
 
-    fn range(row: usize) -> ScreenRange {
-        ScreenRange {
-            top_left: (0, row),
-            bottom_right: (3, row),
-            rectangle: false,
+    fn progress(count: usize, current: Option<usize>, running: bool) -> Progress {
+        Progress {
+            count,
+            current,
+            running,
         }
     }
 
     #[test]
-    fn open_close_lifecycle() {
-        let mut s = SearchState::default();
-        assert!(!s.is_active());
-        s.open();
-        assert!(s.is_active());
-        s.set_results("foo".into(), vec![range(1)]);
-        s.close();
-        assert!(!s.is_active());
-        assert_eq!(s.needle(), "");
-        assert_eq!(s.count(), 0);
-        assert!(s.current_match().is_none());
+    fn closing_forgets_the_search() {
+        let mut state = SearchState::default();
+        assert!(!state.is_active());
+        state.open();
+        assert!(state.is_active() && !state.is_searching());
+        state.start("foo");
+        assert!(state.is_searching());
+        state.set_progress(progress(1, Some(0), false));
+        state.close();
+        assert!(!state.is_active());
+        assert_eq!((state.needle(), state.count()), ("", 0));
+        assert_eq!(state.current_index(), None);
     }
 
     #[test]
-    fn set_results_selects_first_match() {
-        let mut s = SearchState::default();
-        s.set_results("x".into(), vec![range(2), range(5), range(9)]);
-        assert_eq!(s.current_index(), Some(0));
-        assert_eq!(s.current_match(), Some(range(2)));
-        assert_eq!(s.counter_label(), "1/3");
+    fn the_counter_shows_how_far_the_search_is() {
+        let mut state = SearchState::default();
+        assert_eq!(state.counter_label(), "");
+        state.start("x");
+        for (progress, label) in [
+            (progress(0, None, true), "-/0"),
+            (progress(7, None, true), "-/7"),
+            (progress(9, Some(2), false), "3/9"),
+            (progress(9, None, false), "-/9"),
+            (progress(0, None, false), "0/0"),
+        ] {
+            state.set_progress(progress);
+            assert_eq!(state.counter_label(), label);
+        }
     }
 
     #[test]
-    fn counter_label_shapes() {
-        let mut s = SearchState::default();
-        assert_eq!(s.counter_label(), ""); // empty needle
-        s.set_results("x".into(), vec![]);
-        assert_eq!(s.counter_label(), "0/0"); // needle, no matches
-        s.set_results("x".into(), vec![range(1), range(2)]);
-        assert_eq!(s.counter_label(), "1/2");
-    }
+    fn goes_to_the_first_match_once_and_at_the_end() {
+        let mut state = SearchState::default();
+        state.start("x");
+        assert!(!state.set_progress(progress(3, None, true)));
+        assert!(state.set_progress(progress(5, None, false)));
+        // More output is no reason to go back to it.
+        assert!(!state.set_progress(progress(6, None, false)));
 
-    #[test]
-    fn next_and_previous_wrap() {
-        let mut s = SearchState::default();
-        s.set_results("x".into(), vec![range(1), range(2), range(3)]);
-        assert_eq!(s.current_index(), Some(0));
-        assert_eq!(s.next(), Some(range(2)));
-        assert_eq!(s.next(), Some(range(3)));
-        assert_eq!(s.next(), Some(range(1))); // wrap forward
-        assert_eq!(s.previous(), Some(range(3))); // wrap backward
-    }
-
-    #[test]
-    fn navigation_with_no_matches_is_none() {
-        let mut s = SearchState::default();
-        s.set_results("x".into(), vec![]);
-        assert!(s.next().is_none());
-        assert!(s.previous().is_none());
-        assert!(s.current_match().is_none());
+        // Nor is a search in which the user already went to a match, or one without any.
+        state.start("x");
+        assert!(!state.set_progress(progress(3, Some(1), true)));
+        assert!(!state.set_progress(progress(5, Some(3), false)));
+        state.start("x");
+        assert!(!state.set_progress(progress(0, None, false)));
+        assert!(!state.set_progress(progress(1, None, false)));
     }
 }

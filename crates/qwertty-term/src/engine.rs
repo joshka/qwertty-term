@@ -34,9 +34,11 @@ use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler
 use qwertty_term_vt::terminal::{
     CellSize, Colors, Options, ScrollViewport, Terminal, TerminalResize,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::redraw::Revision;
+use crate::search::{PaneSearch, Progress};
+use crate::selection::ScreenRange;
 
 /// The terminal engine, backed by `qwertty-term-vt`.
 pub struct Engine {
@@ -49,6 +51,8 @@ pub struct Engine {
     revision: u64,
     /// The revision whose scrollback is compressed as far as it can be.
     compressed_revision: Option<u64>,
+    /// The search of the search bar.
+    search: Option<PaneSearch>,
     /// When the clock for Kitty animations started.
     animation_clock: Instant,
     /// The last OSC 7 value seen, so [`Engine::write`] can tell when it changes.
@@ -128,6 +132,7 @@ impl Engine {
             color_scheme: None,
             revision: 0,
             compressed_revision: None,
+            search: None,
             animation_clock: Instant::now(),
             reported_pwd: Vec::new(),
             local_pwd: None,
@@ -860,75 +865,38 @@ impl Engine {
 
     // -- search ----------------------------------------------------------
 
-    /// Run a literal case-insensitive-ASCII substring search over the *entire*
-    /// scrollback (history + active area) for `needle`, returning every match as
-    /// an ordered-top-to-bottom [`ScreenRange`] in absolute screen coordinates
-    /// (the same space [`Engine::screen_range`] and the tint pass consume).
-    ///
-    /// This drives `qwertty-term-vt`'s [`PageListSearch`] under the exact lock
-    /// discipline the rest of `Engine` uses (the caller holds the engine mutex):
-    /// [`PageListSearch::from_end`] starts at the bottom node and searches in
-    /// reverse toward the top of history, so `next()` yields matches most-recent
-    /// first; we collect them and reverse so the returned vector is in reading
-    /// order (top of scrollback → bottom of the active area). Empty needle → no
-    /// matches.
-    ///
-    /// Upstream runs this incrementally on a dedicated thread; for slice 1 the
-    /// app calls it synchronously on the main thread (measured — see the
-    /// `search_timing` bench test). The `feed`/`next` structure here is the same
-    /// one a future thread would drive.
-    pub fn search_all(&mut self, needle: &[u8]) -> Vec<crate::selection::ScreenRange> {
-        if needle.is_empty() {
-            return Vec::new();
-        }
-
-        let mut ranges: Vec<crate::selection::ScreenRange> = Vec::new();
-        {
-            let screen = self.terminal_mut().screen_mut();
-            let mut search = screen.search_from_end(needle);
-            let pages = screen.pages();
-            loop {
-                // Drain every match currently loaded in the window.
-                while let Some(flat) = search.next() {
-                    let untracked = flat.untracked();
-                    if let Some(range) =
-                        Self::flattened_to_range(pages, untracked.start, untracked.end)
-                    {
-                        ranges.push(range);
-                    }
-                }
-                // Load more history; stop when the whole list has been searched.
-                if !search.feed(pages) {
-                    break;
-                }
-            }
-        }
-
-        // `PageListSearch` yields most-recent-first; reading order is top→bottom.
-        ranges.reverse();
-        ranges
+    /// Search the scrollback and the screen for `needle`, ignoring ASCII case. This replaces the
+    /// last search, and an empty needle ends it. [`Engine::search_step`] does the work.
+    pub fn search_start(&mut self, needle: &[u8]) {
+        // None of the search methods count as a change, because the text stays the same.
+        self.search = (!needle.is_empty()).then(|| PaneSearch::new(needle));
     }
 
-    /// Resolve a match's start/end [`Pin`] pair to an absolute-screen
-    /// [`ScreenRange`]. A search match is never a rectangle. Shared shape with
-    /// [`Engine::screen_range`], but the pins come straight from the searcher
-    /// (already ordered start≤end), so no `Selection` reordering is needed.
-    fn flattened_to_range(
-        pages: &qwertty_term_vt::pagelist::PageList,
-        start: Pin,
-        end: Pin,
-    ) -> Option<crate::selection::ScreenRange> {
-        let tl = pages
-            .point_from_pin(qwertty_term_vt::point::Tag::Screen, start)?
-            .coord();
-        let br = pages
-            .point_from_pin(qwertty_term_vt::point::Tag::Screen, end)?
-            .coord();
-        Some(crate::selection::ScreenRange {
-            top_left: (tl.x as usize, tl.y as usize),
-            bottom_right: (br.x as usize, br.y as usize),
-            rectangle: false,
-        })
+    /// Search on for up to `limit`, and look at what changed since the last step. This costs next
+    /// to nothing if there is nothing to do.
+    pub fn search_step(&mut self, limit: Duration) -> Progress {
+        let terminal = &mut self.stream.handler.terminal;
+        match &mut self.search {
+            Some(search) => search.step(terminal, self.revision, limit),
+            None => Progress::default(),
+        }
+    }
+
+    /// Go to the next match below the current one, or above it. See [`PaneSearch::select`].
+    pub fn search_select(&mut self, forward: bool) -> Option<ScreenRange> {
+        let terminal = &mut self.stream.handler.terminal;
+        let search = self.search.as_mut()?;
+        search.select(terminal, self.revision, forward)
+    }
+
+    /// The matches in a part of the screen, and which one of them is the current one. See
+    /// [`PaneSearch::visible`].
+    pub fn search_visible(&mut self, top: usize, rows: usize) -> (Vec<ScreenRange>, Option<usize>) {
+        let terminal = &mut self.stream.handler.terminal;
+        match &mut self.search {
+            Some(search) => search.visible(terminal, self.revision, top, rows),
+            None => (Vec::new(), None),
+        }
     }
 
     /// The working directory that the shell last reported for this machine (OSC 7), if any. Used to
@@ -1078,16 +1046,26 @@ mod tests {
         assert!(engine.screen_dump().contains("hello"));
     }
 
-    #[test]
-    fn compressing_the_scrollback_does_not_count_as_a_change() {
+    /// An 80x24 terminal that got this many lines, with 10 MB of scrollback.
+    fn history(lines: usize) -> Engine {
+        limited_history(lines, 10_000_000)
+    }
+
+    fn limited_history(lines: usize, bytes: usize) -> Engine {
         let limits = ScrollbackLimits {
-            bytes: Some(10_000_000),
+            bytes: Some(bytes),
             lines: None,
         };
         let mut engine = Engine::with_options(80, 24, Colors::default(), limits);
-        for i in 0..5000 {
+        for i in 0..lines {
             engine.write(format!("line {i}\r\n").as_bytes());
         }
+        engine
+    }
+
+    #[test]
+    fn compressing_the_scrollback_does_not_count_as_a_change() {
+        let mut engine = history(5000);
         engine.snapshot_window_tracking(0);
         let resident = |engine: &Engine| {
             let pages = engine.terminal().screen().pages();
@@ -1451,46 +1429,134 @@ mod tests {
         assert!(engine.selection_string().is_none());
     }
 
+    /// Every match of a finished search, from the top.
+    fn search_all(engine: &mut Engine, needle: &str) -> Vec<ScreenRange> {
+        engine.search_start(needle.as_bytes());
+        while engine.search_step(Duration::ZERO).running {}
+        engine.search_visible(0, usize::MAX).0
+    }
+
     #[test]
-    fn search_all_finds_every_match_in_reading_order() {
+    fn a_search_finds_every_match_from_the_top() {
         let mut engine = Engine::new(20, 5);
-        // Three lines, two contain the needle "fox".
-        engine.write(b"the quick fox\r\nlazy dog\r\nfox again\r\n");
-        let matches = engine.search_all(b"fox");
-        assert_eq!(matches.len(), 2, "two 'fox' occurrences");
-        // Reading order: the first row's match comes before the later row's.
-        assert!(matches[0].top_left.1 < matches[1].top_left.1);
-        // First match is on row 0 at column 10 ("the quick fox").
-        assert_eq!(matches[0].top_left, (10, 0));
+        engine.write(b"the quick fox\r\nlazy dog\r\nFOX again\r\n");
+        let places = |found: Vec<ScreenRange>| -> Vec<_> {
+            found.iter().map(|m| (m.top_left, m.bottom_right)).collect()
+        };
+        let found = search_all(&mut engine, "fox");
+        assert_eq!(places(found), [((10, 0), (12, 0)), ((0, 2), (2, 2))]);
+        assert!(search_all(&mut engine, "").is_empty());
+        assert!(search_all(&mut engine, "cat").is_empty());
     }
 
     #[test]
-    fn search_all_is_case_insensitive_ascii() {
-        let mut engine = Engine::new(20, 3);
-        engine.write(b"Hello WORLD\r\n");
-        assert_eq!(engine.search_all(b"world").len(), 1);
-        assert_eq!(engine.search_all(b"HELLO").len(), 1);
-    }
-
-    #[test]
-    fn search_all_empty_needle_is_no_matches() {
-        let mut engine = Engine::new(20, 3);
-        engine.write(b"anything\r\n");
-        assert!(engine.search_all(b"").is_empty());
-    }
-
-    #[test]
-    fn search_all_reaches_into_scrollback() {
-        // A tiny viewport with many rows pushes early matches into history; the
-        // whole-list search must still find them.
-        let mut engine = Engine::new(20, 3);
-        engine.write(b"MARKER-top\r\n");
-        for _ in 0..50 {
-            engine.write(b"filler\r\n");
+    fn a_search_runs_in_steps_and_reaches_the_top() {
+        let mut engine = history(2000);
+        let revision = engine.frame_revision();
+        engine.search_start(b"line");
+        let mut last = engine.search_step(Duration::ZERO);
+        let mut steps = 1;
+        while last.running {
+            let next = engine.search_step(Duration::ZERO);
+            assert!(next.count >= last.count);
+            (last, steps) = (next, steps + 1);
         }
-        engine.write(b"MARKER-bot\r\n");
-        assert_eq!(engine.search_all(b"MARKER-top").len(), 1);
-        assert_eq!(engine.search_all(b"MARKER-bot").len(), 1);
+        assert!(steps > 5, "{steps} steps");
+        assert_eq!((last.count, last.current), (2000, None));
+        // Another needle starts over.
+        engine.search_start(b"line 1234");
+        assert!(engine.search_step(Duration::ZERO).running);
+        assert_eq!(search_all(&mut engine, "line 1234").len(), 1);
+        assert_eq!(
+            engine.frame_revision(),
+            revision,
+            "searching changes nothing"
+        );
+    }
+
+    #[test]
+    fn going_through_matches_counts_from_the_top_and_wraps() {
+        let mut engine = history(1000);
+        assert_eq!(search_all(&mut engine, "line 99").len(), 11);
+        let mut go = |forward| {
+            let row = engine.search_select(forward).unwrap().top_left.1;
+            (row, engine.search_step(Duration::ZERO).current.unwrap())
+        };
+        assert_eq!(go(true), (99, 0));
+        assert_eq!(go(true), (990, 1));
+        assert_eq!(go(false), (99, 0));
+        assert_eq!(go(false), (999, 10));
+        assert_eq!(go(true), (99, 0));
+    }
+
+    #[test]
+    fn only_visible_matches_are_returned() {
+        let mut engine = history(1000);
+        search_all(&mut engine, "line");
+        engine.search_select(true);
+        engine.search_select(true);
+        let rows = |(found, current): (Vec<ScreenRange>, _)| {
+            let rows: Vec<_> = found.iter().map(|m| m.top_left.1).collect();
+            (rows, current)
+        };
+        assert_eq!(rows(engine.search_visible(0, 3)), (vec![0, 1, 2], Some(1)));
+        assert_eq!(rows(engine.search_visible(1, 2)), (vec![1, 2], Some(0)));
+        assert_eq!(rows(engine.search_visible(500, 2)), (vec![500, 501], None));
+        assert_eq!(rows(engine.search_visible(5000, 2)), (vec![], None));
+
+        // A match that wraps counts for both of its rows.
+        let mut engine = Engine::new(10, 5);
+        engine.write(b"xxxxxxxneedle");
+        search_all(&mut engine, "needle");
+        for top in 0..2 {
+            assert_eq!(rows(engine.search_visible(top, 1)).0, [0]);
+        }
+    }
+
+    /// The results stay right while output arrives, also when it removes the oldest lines.
+    #[test]
+    fn a_search_follows_the_output() {
+        let mut engine = limited_history(1000, 1_000_000);
+        engine.search_start(b"line");
+        engine.search_step(Duration::ZERO);
+        for i in 1000..6000 {
+            engine.write(format!("line {i}\r\n").as_bytes());
+            if i % 50 == 0 {
+                engine.search_step(Duration::from_micros(200));
+            }
+        }
+        while engine.search_step(Duration::ZERO).running {}
+        let rows = engine.scrollback_len() + 24;
+        let text = engine.scrollback_string();
+        assert!(!text.contains("line 1\n"), "nothing was removed");
+        let (found, _) = engine.search_visible(0, rows);
+        let expected: Vec<_> = text.lines().enumerate().map(|(row, _)| row).collect();
+        let found: Vec<_> = found.iter().map(|m| m.top_left.1).collect();
+        assert_eq!(found.len(), text.matches("line").count());
+        assert_eq!(found, expected[..found.len()]);
+
+        // The current match stays on its text.
+        engine.search_select(false);
+        let before = engine.search_step(Duration::ZERO).current.unwrap();
+        engine.write(b"line\r\nline\r\n");
+        let after = engine.search_step(Duration::from_secs(1));
+        assert_eq!(after.current, Some(before));
+        assert_eq!(after.count, before + 3);
+    }
+
+    #[test]
+    fn a_search_leaves_the_scrollback_compressed() {
+        let mut engine = history(5000);
+        while engine.compress_scrollback() {}
+        let resident = |engine: &Engine| {
+            let pages = engine.terminal().screen().pages();
+            pages.memory_usage().resident_bytes
+        };
+        let before = resident(&engine);
+        assert_eq!(search_all(&mut engine, "line").len(), 5000);
+        assert_eq!(engine.search_select(true).unwrap().top_left.1, 0);
+        assert_eq!(engine.search_visible(100, 1).0.len(), 1);
+        assert_eq!(resident(&engine), before);
     }
 
     #[test]
@@ -1512,45 +1578,6 @@ mod tests {
         assert!(full.contains("MARKER-bot"), "scrollback missing bottom");
         // The viewport dump only has the last few rows, not the scrolled-off top.
         assert!(!engine.screen_dump().contains("MARKER-top"));
-    }
-
-    /// Timing probe for the synchronous-vs-thread decision (slice 1). Fills a
-    /// full 10k-line scrollback with realistic text (a scattering of matches),
-    /// with a scrollback budget large enough that all 10k lines are retained,
-    /// then times one whole-list `search_all` on this thread. Not a hard bound
-    /// (CI machines vary); it prints the measured time so the threading decision
-    /// is evidence-backed. Run with `--nocapture` to see it.
-    #[test]
-    fn search_timing_10k_scrollback() {
-        use std::time::Instant;
-        // Build a Terminal directly with a large scrollback budget so the whole
-        // 10k-line history is kept (the default 10_000-byte budget would prune
-        // most of it, understating the search cost).
-        let terminal = Terminal::new(Options {
-            cols: 120,
-            rows: 40,
-            max_scrollback_bytes: Some(64 * 1024 * 1024),
-            colors: Colors::default(),
-            ..Options::default()
-        });
-        let mut engine = Engine::from_terminal(terminal);
-        for i in 0..10_000u32 {
-            if i % 37 == 0 {
-                engine.write(b"the needle is here in this line of output\r\n");
-            } else {
-                engine.write(b"lorem ipsum dolor sit amet consectetur adipiscing elit sed do\r\n");
-            }
-        }
-        let start = Instant::now();
-        let matches = engine.search_all(b"needle");
-        let elapsed = start.elapsed();
-        eprintln!(
-            "search_timing: {} matches over 10k lines in {:?} ({:.3} ms)",
-            matches.len(),
-            elapsed,
-            elapsed.as_secs_f64() * 1000.0
-        );
-        assert!(matches.len() >= 270, "expected ~271 needle lines");
     }
 
     // ---- selection-gesture accessors (absolute-screen space) ------------

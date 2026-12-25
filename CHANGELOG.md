@@ -162,6 +162,8 @@ additive.
 - Icons and other symbols shrink to one cell if there is text right after them,
   as in Ghostty. They were drawn over the next character.
 - On Linux, the memory of a closed tab is freed.
+- `qwertty-term` (app): searching a long scrollback no longer stops the app while you type,
+  also if there are very many matches. The matches and the counter follow new output.
 
 ### Changed
 
@@ -181,6 +183,8 @@ additive.
 - **`qwertty-term` (app): a new pane keeps 50 MB of scrollback instead of 10 MB,** as in
   Ghostty. That is about five times as many lines. Idle panes compress it. Use
   `scrollback-limit-bytes = 10000000` to go back.
+- **Breaking:** `Engine::search_all` in `qwertty-term` is gone. Use `search_start`,
+  `search_step`, `search_select` and `search_visible`.
 - Text in a fallback font, such as Chinese, Japanese or Hindi, is resized to match
   the main font, and on macOS all text is centered in its cell, as in Ghostty.
 - **Breaking:** dependencies that appear in public signatures moved to new

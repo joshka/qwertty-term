@@ -67,7 +67,7 @@ use crate::input::translate::{InputConfig, RawKeyEvent};
 use crate::menu::{MenuAction, TopMenu};
 use crate::program_clipboard::{Answer, ClipboardUse, Panes, ProgramClipboard, PromptId};
 use crate::redraw::{self, Overlay, Redraw, Revision};
-use crate::selection::{SelectionColors, tint_selection};
+use crate::selection::{ScreenRange, SelectionColors, tint_selection};
 use crate::splitkeys::SplitAction;
 use crate::splits::{Direction, Sequential, SplitTree, SurfaceId};
 use crate::tabkeys::TabAction;

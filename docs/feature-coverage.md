@@ -93,7 +93,9 @@ does not use them yet. Those lines say so.
 - [x] Scrollback limits in bytes and in lines, changeable while running
 - [x] Compression of idle scrollback pages (`Terminal::compress`). The macOS app
       calls it for panes that haven't changed for 250 ms, if `scrollback-compression` is on
-- [x] Selection model + literal-substring search (no regex, matches upstream)
+- [x] Selection model + literal-substring search (no regex, matches upstream). The macOS app
+      searches in steps of at most 4 ms per tick instead of on a thread as upstream, and follows
+      new output
 - [x] Snapshot/formatter (owned styled grid + reply queue) — the embeddability seam
 - [x] Render state (`render`): what to draw, with row identity, dirty rows and image placements
 - [x] Binary snapshot format (`saved_state`): save a terminal, and restore it at once or record
