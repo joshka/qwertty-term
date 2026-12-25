@@ -2650,3 +2650,23 @@ fn detached_history_respects_byte_limit_and_live_viewport() {
     assert_eq!(list.get_top_left(Tag::Viewport).node, pinned.node);
     assert_eq!(list.viewport_row_offset(), n + 3);
 }
+
+#[test]
+fn a_resize_without_memory_is_refused() {
+    let list = PageList::init(80, 24, None);
+    let plenty = usize::MAX;
+    assert!(list.has_memory_within(200, 24, plenty, |_| true));
+    assert!(!list.has_memory_within(200, 24, plenty, |_| false));
+    // One page can't hold the links and graphemes of a row.
+    assert!(!list.has_memory_within(200, 24, 1, |_| true));
+
+    let wanted = |cols| {
+        let mut bytes = 0;
+        list.has_memory_within(cols, 24, plenty, |len| {
+            bytes = len;
+            true
+        });
+        bytes
+    };
+    assert!(wanted(800) > wanted(80) + 8 * list.page_size);
+}

@@ -354,12 +354,15 @@ pub struct TerminalResize {
 pub enum ResizeError {
     /// A dimension was zero.
     InvalidValue,
+    /// There isn't enough memory for the text at the new size.
+    OutOfMemory,
 }
 
 impl std::fmt::Display for ResizeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ResizeError::InvalidValue => f.write_str("terminal dimensions must not be zero"),
+            ResizeError::OutOfMemory => f.write_str("not enough memory for the text at this size"),
         }
     }
 }
@@ -2504,12 +2507,23 @@ impl Terminal {
     ///
     /// # Errors
     ///
-    /// Returns [`ResizeError::InvalidValue`], and changes nothing, if either
-    /// dimension is zero.
+    /// Returns [`ResizeError::InvalidValue`] if either dimension is zero, and
+    /// [`ResizeError::OutOfMemory`] if the memory for the new size isn't there. In both
+    /// cases nothing changes.
+    ///
+    /// Memory is checked before the resize. If something else uses it up during the
+    /// resize, this panics.
     pub fn resize_with(&mut self, opts: TerminalResize) -> Result<(), ResizeError> {
         let TerminalResize { cols, rows, .. } = opts;
         if cols == 0 || rows == 0 {
             return Err(ResizeError::InvalidValue);
+        }
+        if (self.cols, self.rows) != (cols, rows) {
+            let screens = [ScreenKey::Primary, ScreenKey::Alternate];
+            let mut screens = screens.iter().filter_map(|&key| self.screens.get(key));
+            if !screens.all(|screen| screen.pages.has_memory_to_resize(cols, rows)) {
+                return Err(ResizeError::OutOfMemory);
+            }
         }
         if let Some(cell) = opts.cell_size_px {
             self.width_px = u32::from(cols).saturating_mul(cell.width);

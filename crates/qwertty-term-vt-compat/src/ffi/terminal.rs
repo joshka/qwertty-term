@@ -28,7 +28,7 @@ use qwertty_term_vt::stream::{
     Boundaries, Effects as _, EndReason, Introducer, Stream, StringKind, TerminalHandler,
 };
 use qwertty_term_vt::terminal::{
-    CellSize, MouseShape as EngineMouseShape, MouseShiftCapture, Options, ScreenKey,
+    CellSize, MouseShape as EngineMouseShape, MouseShiftCapture, Options, ResizeError, ScreenKey,
     Terminal as EngineTerminal, TerminalResize,
 };
 use std::collections::HashSet;
@@ -323,7 +323,8 @@ pub unsafe extern "C" fn ghostty_terminal_resize(
     };
     match handler.resize(size) {
         Ok(()) => Result::SUCCESS,
-        Err(_) => Result::INVALID_VALUE,
+        Err(ResizeError::InvalidValue) => Result::INVALID_VALUE,
+        Err(ResizeError::OutOfMemory) => Result::OUT_OF_MEMORY,
     }
 }
 

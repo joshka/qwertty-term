@@ -1059,7 +1059,10 @@ impl Page {
         // SAFETY: total_size is a nonzero multiple of PAGE_SIZE_MIN.
         let backing =
             unsafe { alloc_zeroed(AllocLayout::from_size_align(len, PAGE_SIZE_MIN).unwrap()) };
-        assert!(!backing.is_null(), "page backing allocation failed");
+        assert!(
+            !backing.is_null(),
+            "out of memory: cannot allocate {len} bytes for terminal text"
+        );
         // SAFETY: backing is `total_size` zeroed, page-aligned bytes we own.
         unsafe { Page::init_buf(backing, len, l, true) }
     }

@@ -68,6 +68,56 @@ pub(crate) enum BlankExtent {
 }
 
 impl PageList {
+    /// Whether there is enough memory for a resize, which cannot stop halfway. Upstream's returns
+    /// an error at that point, and can leave pages of different widths.
+    pub(crate) fn has_memory_to_resize(&self, cols: CellCountInt, rows: CellCountInt) -> bool {
+        use crate::page::size::MAX_PAGE_SIZE;
+        // Copying links and graphemes in another order can take twice as much, and capacities
+        // double when they grow. The rest is a margin for the cells.
+        self.has_memory_within(
+            cols,
+            rows,
+            MAX_PAGE_SIZE / 8,
+            crate::compress::mem::is_available,
+        )
+    }
+
+    pub(super) fn has_memory_within(
+        &self,
+        cols: CellCountInt,
+        rows: CellCountInt,
+        max_row_data: usize,
+        is_available: impl FnOnce(usize) -> bool,
+    ) -> bool {
+        // A row must fit in one page. It can join wrapped rows, each from another page.
+        let joined = usize::from(cols / self.cols.max(1)) + 2;
+        let mut recent = std::collections::VecDeque::with_capacity(joined.min(64));
+        let (mut row_data, mut largest) = (0usize, 0usize);
+        let mut node = self.pages.first;
+        while !node.is_null() {
+            // SAFETY: the list owns its nodes. This reads no cells, which may be compressed.
+            let page = unsafe { &(*node).data };
+            let data = page.capacity.string_bytes as usize + page.capacity.grapheme_bytes as usize;
+            if recent.len() == joined {
+                row_data -= recent.pop_front().unwrap_or(0);
+            }
+            recent.push_back(data);
+            row_data += data;
+            if row_data > max_row_data {
+                return false;
+            }
+            largest = largest.max(page.byte_len());
+            node = unsafe { (*node).next };
+        }
+
+        // Wider rows take more memory even if they are mostly blank, up to the scrollback limit.
+        let wider = usize::from(cols.saturating_sub(self.cols));
+        let growth = (self.page_size / usize::from(self.cols.max(1))).saturating_mul(wider);
+        let growth = growth.min(self.max_size().saturating_sub(self.page_size));
+        let active = min_max_size(cols, rows);
+        is_available(growth.saturating_add(active).saturating_add(2 * largest))
+    }
+
     /// Resize the page list. Port of `resize`.
     pub fn resize(&mut self, opts: Resize) {
         self.resize_with_options(opts, true, None);
