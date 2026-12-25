@@ -63,7 +63,7 @@
 //! - `QWERTTY_TERM_SMOKE_TITLE=1` — run the tab-title smoke: feed OSC 2 titles
 //!   into two tabs' engines and assert each tab's window title (= its native
 //!   tab label) tracks its own title live, updates on change, and falls back
-//!   to the ghost emoji after the 500ms grace when a title is cleared, then
+//!   to the name of the app when a title is cleared, then
 //!   exit 0/1.
 //! - `QWERTTY_TERM_SMOKE_QUICKTERM=1` — run the quick-terminal smoke: toggle the
 //!   dropdown in (assert it becomes visible, its window frame lands at the

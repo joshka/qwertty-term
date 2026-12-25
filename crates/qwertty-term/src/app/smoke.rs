@@ -3245,9 +3245,8 @@ impl AppDelegate {
     /// 2. open tab B, feed `TITLE-BETA` → B reads `TITLE-BETA`, A still
     ///    `TITLE-ALPHA` (per-tab isolation);
     /// 3. change A's title again → A updates (set-on-change didn't wedge);
-    /// 4. clear B's title (`OSC 2 ; BEL`) and wait out the 500ms grace → B
-    ///    falls back to the ghost emoji (upstream
-    ///    `SurfaceView_AppKit.swift:286-291`), A untouched.
+    /// 4. clear B's title (`OSC 2 ; BEL`) → B falls back to the name of the app, A
+    ///    untouched.
     ///
     /// Exits 0/1.
     pub(super) fn run_title_smoke(&self) {
@@ -3304,13 +3303,12 @@ impl AppDelegate {
             ));
         }
 
-        // 4. Clearing the title falls back to the ghost emoji once the 500ms
-        //    grace (from tab creation, long since elapsed for B) applies.
+        // 4. Clearing the title falls back to the name of the app.
         controller.feed_surface_output(tab_b, surface_b, b"\x1b]2;\x07");
         Self::spin(0.65);
-        if title_of(tab_b) != "\u{1F47B}" {
+        if title_of(tab_b) != "qwertty-term" {
             fail(format!(
-                "cleared title should fall back to the ghost emoji (got {:?})",
+                "cleared title should fall back to the app name (got {:?})",
                 title_of(tab_b)
             ));
         }
@@ -3324,8 +3322,8 @@ impl AppDelegate {
         println!(
             "OK: title smoke — OSC 2 set each tab's window/tab title live \
              (TITLE-ALPHA / TITLE-BETA, per-tab isolated), a title change \
-             propagated, and a cleared title fell back to the ghost emoji \
-             after the 500ms grace without disturbing the other tab."
+             propagated, and a cleared title fell back to the app name \
+             without disturbing the other tab."
         );
         std::process::exit(0);
     }

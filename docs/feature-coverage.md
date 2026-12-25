@@ -338,8 +338,8 @@ elsewhere):
 - [~] `tab-inherit-working-directory` (OSC 7 pwd) — behavior works (`tabs.rs:109`) but is
       **hardcoded on**; upstream's key is a settable bool, so `false` is a no-op here
 - [x] Tab bar visible only at 2+ tabs; Ctrl+Tab cycling
-- [x] Live tab titles from OSC 0/2 (per-tab window/tab-label sync, ghost-emoji
-      fallback after the 500ms grace — title smoke)
+- [x] Live tab titles from OSC 0/2 (per-tab window/tab-label sync, the app's
+      name without one — title smoke)
 - [ ] `set_tab_title` keybind action (needs the Binding.zig system — T3)
 - [x] `window-show-tab-bar` policy (`auto`/`always`/`never`): mapped onto
       `NSWindowTabbingMode` (`.automatic`/`.preferred`/`.disallowed`) — upstream is
