@@ -10,8 +10,7 @@
 //! See `docs/analysis/font-discovery.md` §6 (the ported chain) and §5
 //! (presentation flow).
 //!
-//! Deferred (documented): step 2 codepoint overrides (no config-map surface),
-//! and fallback size-adjustment (`ic_width` rescale).
+//! Deferred (documented): step 2 codepoint overrides (no config-map surface).
 
 use crate::collection::{Collection, FontIndex, Style};
 #[cfg(any(
@@ -265,7 +264,11 @@ impl CodepointResolver {
             let Ok(face) = candidate.load(self.size_px) else {
                 continue;
             };
-            return Some(self.collection.add_fallback(style, face));
+            // Upstream resizes every discovered face (`CodepointResolver.zig:276`).
+            let Ok(index) = self.collection.add_text_fallback(style, face) else {
+                continue;
+            };
+            return Some(index);
         }
         None
     }

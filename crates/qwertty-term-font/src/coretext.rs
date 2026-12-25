@@ -333,6 +333,16 @@ impl Face {
         ))
     }
 
+    /// This face at another size, with its other properties.
+    pub fn resized(mut self, size_px: f64) -> Result<Face, Error> {
+        // SAFETY: font is valid; null matrix = identity; no descriptor overrides.
+        self.font = unsafe {
+            self.font
+                .copy_with_attributes(size_px as CGFloat, std::ptr::null(), None)
+        };
+        Ok(self)
+    }
+
     /// Return a **synthetic italic** copy of this face: the same CTFont with the
     /// [`ITALIC_SKEW`] transform matrix baked in, keeping the same pixel size.
     ///
@@ -764,7 +774,7 @@ impl Face {
         // baseline-relative, positions), constrain, then read back the scaled
         // size and cell-relative origin.
         let (width, height, x, y, scale_w, scale_h) = match constraint {
-            Some((c, metrics, constraint_width)) if c.does_anything() => {
+            Some((c, metrics, constraint_width)) => {
                 let cell_baseline = f64::from(metrics.cell_baseline);
                 let constrained = c.constrain(
                     GlyphSize {
@@ -815,8 +825,8 @@ impl Face {
                     height / rect.size.height,
                 )
             }
-            // No (or no-op) constraint: natural size, identity scale.
-            _ => (
+            // No cell to fit into: natural size and position.
+            None => (
                 rect.size.width,
                 rect.size.height,
                 rect.origin.x,

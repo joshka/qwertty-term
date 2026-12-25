@@ -129,6 +129,8 @@ additive.
   name.
 - `qwertty-term` (app): a pane is drawn only when something in it has changed, and
   hidden tabs, windows and panes free the GPU memory of their frames.
+- Text in a fallback font, such as Chinese, Japanese or Hindi, is resized to match
+  the main font, and on macOS all text is centered in its cell, as in Ghostty.
 - **Breaking:** dependencies that appear in public signatures moved to new
   major versions:
   - `qwertty-term-renderer`: `OpenGL::from_glow` and

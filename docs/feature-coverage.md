@@ -158,6 +158,8 @@ Linux is materially behind — emoji don't render and glyph constraints are a no
 - [x] Procedural sprites: box drawing, blocks, braille, powerline, legacy computing
 - [x] `font-size`, embedded default fonts (JetBrains Mono + symbols, vendored)
 - [x] CoreText face + fallback discovery, byte-backed named faces
+- [x] Fallback fonts are resized to match the main font, by the width of an ideograph or else the
+      height of an x (Ghostty's `ic_width`), and glyphs are centered in the rounded cell width
 - [ ] `font-feature` (OpenType features passthrough) — **the shaper does not support it**:
       `shaper.rs:198` calls `rustybuzz::shape(&self.face, &[], buf)` with features hardcoded
       empty. rustybuzz can do it; nothing is plumbed. (Was `[~] shaper supports, config

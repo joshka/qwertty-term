@@ -17,7 +17,7 @@
 use freetype::face::LoadFlag;
 use freetype::{Library, RenderMode};
 
-use crate::constraint::Constraint;
+use crate::constraint::{Constraint, Size};
 use crate::metrics::{FaceMetrics, Metrics};
 use crate::presentation::{Presentation, PresentationMode};
 use crate::raster::{Bitmap, PixelFormat};
@@ -253,6 +253,13 @@ impl Face {
             Self::load_from_bytes_indexed(&self.bytes, size_px, self.face_index)?
                 .with_load_flags(self.load_flags),
         )
+    }
+
+    /// This face at another size, with its other properties.
+    pub fn resized(self, size_px: f64) -> Result<Face, Error> {
+        let mut face = self.try_clone(size_px)?;
+        face.synthetic = self.synthetic;
+        Ok(face)
     }
 
     /// The pixel size this face was loaded at.
@@ -496,9 +503,18 @@ impl Face {
     pub fn rasterize_constrained(
         &self,
         glyph_id: u32,
-        _constraint: Option<(Constraint, &Metrics, u32)>,
+        constraint: Option<(Constraint, &Metrics, u32)>,
     ) -> Result<Bitmap, Error> {
-        self.rasterize(glyph_id)
+        let mut bitmap = self.rasterize(glyph_id)?;
+        if let Some((c, metrics, _)) = constraint
+            && c.size != Size::Stretch
+        {
+            // Center in the pixel-rounded cell, by whole pixels, because less would
+            // undo the hinting (`face/freetype.zig:496-512`).
+            let dx = (f64::from(metrics.cell_width) - metrics.face_width) / 2.0;
+            bitmap.bearing_x += dx.max(0.0).round() as i32;
+        }
+        Ok(bitmap)
     }
 }
 

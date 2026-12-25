@@ -21,6 +21,7 @@ use std::collections::HashMap;
 
 use crate::atlas::{Atlas, Format, Region};
 use crate::collection::{FontIndex, Style};
+use crate::constraint::Constraint;
 use crate::metrics::Metrics;
 use crate::presentation::{Presentation, PresentationMode};
 use crate::raster::PixelFormat;
@@ -435,22 +436,22 @@ impl Grid {
         // Choose the constraint (upstream `renderer/generic.zig:3189` +
         // `SharedGrid.renderGlyph`): a Nerd Fonts PUA icon codepoint gets its
         // table constraint; otherwise a color (emoji) glyph gets the fixed
-        // emoji `.cover` constraint and text glyphs get none. `constraint_width`
+        // emoji `.cover` constraint and text glyphs are only centered. `constraint_width`
         // is 2 (emoji and multi-cell icons may span two cells; the constraint's
         // own `max_constraint_width` clamps it back to 1 where required — the
         // table sets `max_constraint_width = 1` for single-cell icons).
         let is_color = face.has_color();
-        let constraint_arg: Option<(crate::constraint::Constraint, &Metrics, u32)> =
-            match constraint {
-                ConstraintKind::Nerd(cp) => crate::nerd_font_constraints::get_constraint(cp)
-                    .map(|c| (c, &self.metrics, EMOJI_CONSTRAINT_WIDTH)),
-                ConstraintKind::DefaultColorEmoji(width) if is_color => {
-                    Some((crate::constraint::Constraint::EMOJI, &self.metrics, width))
-                }
-                ConstraintKind::DefaultColorEmoji(_) => None,
-            };
+        let (constraint, width) = match constraint {
+            ConstraintKind::Nerd(cp) => (
+                crate::nerd_font_constraints::get_constraint(cp).unwrap_or(Constraint::NONE),
+                EMOJI_CONSTRAINT_WIDTH,
+            ),
+            ConstraintKind::DefaultColorEmoji(width) if is_color => (Constraint::EMOJI, width),
+            // This still centers the glyph in the cell.
+            ConstraintKind::DefaultColorEmoji(width) => (Constraint::NONE, width),
+        };
         let bmp = face
-            .rasterize_constrained(glyph_index, constraint_arg)
+            .rasterize_constrained(glyph_index, Some((constraint, &self.metrics, width)))
             .map_err(Error::Rasterize)?;
 
         // Route by pixel format: BGRA color glyphs → color atlas, alpha8 text
