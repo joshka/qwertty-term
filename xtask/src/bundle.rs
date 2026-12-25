@@ -1,5 +1,6 @@
-//! The macOS app bundle, `qwertty-term.app`: a build for the Mac it is made on. It isn't notarized,
-//! so macOS would refuse to open it after a download.
+//! The macOS app bundle, `qwertty-term.app`. `install` is for the Mac it is built on, and `package`
+//! makes the zip that people download. Neither is notarized, so after a download macOS only opens it
+//! once the user has allowed it.
 
 use std::{
     env, fs,
@@ -11,12 +12,18 @@ use crate::Result;
 
 const APP: &str = "qwertty-term.app";
 
+/// The self-signed certificate that signs releases. It has to stay the same: Homebrew and macOS only
+/// see a new version as the same app if the certificate matches, and otherwise ask the user again.
+const RELEASE_IDENTITY: &str = "qwertty-term release signing";
+
 struct Options {
     profile: String,
     /// The identity to sign with, as `codesign` takes it. `-` is an ad hoc signature.
     sign: String,
     /// Where to install the app.
     dir: PathBuf,
+    /// Whether the app is for other Macs, and so must not contain paths of this one.
+    package: bool,
 }
 
 impl Options {
@@ -25,6 +32,7 @@ impl Options {
             profile: "dist".into(),
             sign: "-".into(),
             dir: "/Applications".into(),
+            package: false,
         };
         while let Some(arg) = args.next() {
             let mut value = || args.next().ok_or(format!("{arg} needs a value"));
@@ -57,6 +65,25 @@ pub fn install(args: impl Iterator<Item = String>) -> Result<()> {
     println!("Installed {}", installed.display());
     println!("If qwertty-term is running, quit and reopen it to use this version.");
     Ok(())
+}
+
+/// Build the app, sign it with the release certificate and zip it, for a GitHub release.
+pub fn package(args: impl Iterator<Item = String>) -> Result<()> {
+    let release = ["--sign".to_owned(), RELEASE_IDENTITY.to_owned()];
+    let mut options = Options::parse(release.into_iter().chain(args), false)?;
+    options.package = true;
+    let app = build(&options)?;
+    let version = Workspace::read()?.version;
+    let arch = env::consts::ARCH;
+    let zip = app.with_file_name(format!("qwertty-term-{version}-{arch}-apple-darwin.zip"));
+    if zip.exists() {
+        fs::remove_file(&zip)?;
+    }
+    // Without the options, the zip has a `._` file for each file with extended attributes.
+    run(Command::new("ditto")
+        .args(["-c", "-k", "--keepParent", "--norsrc", "--noextattr"])
+        .args([&app, &zip]))?;
+    run(Command::new("shasum").args(["-a", "256"]).arg(&zip))
 }
 
 /// Put `app` at `installed`. An older version is moved and not written over, because it can be
@@ -92,10 +119,20 @@ fn build(options: &Options) -> Result<PathBuf> {
         return Err("the app bundle can only be built on macOS".into());
     }
     let workspace = Workspace::read()?;
-    run(cargo()
+    let mut build = cargo();
+    build
         .args(["build", "--package", "qwertty-term", "--profile"])
         .arg(&options.profile)
-        .current_dir(&workspace.root))?;
+        .current_dir(&workspace.root);
+    let home = env::var("HOME")?;
+    if options.package {
+        // Panic messages have the paths of the source files.
+        build
+            .arg("--locked")
+            .env("RUSTFLAGS", format!("--remap-path-prefix={home}=/home"))
+            .env("QWERTTY_TERM_PACKAGE", "1");
+    }
+    run(&mut build)?;
     // Cargo's name for the directory of its `dev` profile.
     let profile = match options.profile.as_str() {
         "dev" => "debug",
@@ -112,10 +149,11 @@ fn build(options: &Options) -> Result<PathBuf> {
     fs::create_dir_all(&macos)?;
     fs::create_dir_all(resources.join("qwertty-term"))?;
 
-    fs::copy(
-        workspace.target.join(profile).join("qwertty-term"),
-        macos.join("qwertty-term"),
-    )?;
+    let program = workspace.target.join(profile).join("qwertty-term");
+    if options.package && contains(&fs::read(&program)?, home.as_bytes()) {
+        return Err(format!("{} contains the path {home}", program.display()).into());
+    }
+    fs::copy(program, macos.join("qwertty-term"))?;
     fs::copy(
         workspace.root.join("assets/icon/qwertty-term.icns"),
         resources.join("qwertty-term.icns"),
@@ -135,6 +173,10 @@ fn build(options: &Options) -> Result<PathBuf> {
         .args(["--verify", "--strict"])
         .arg(&app))?;
     Ok(app)
+}
+
+fn contains(bytes: &[u8], text: &[u8]) -> bool {
+    bytes.windows(text.len()).any(|window| window == text)
 }
 
 struct Workspace {
