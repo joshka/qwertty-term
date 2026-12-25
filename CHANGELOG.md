@@ -60,6 +60,9 @@ additive.
   ([#344](https://github.com/joshka/qwertty-term/pull/344))
 - On Linux, pasted text is cleaned of control characters, and the app asks before
   it pastes text that could run a command.
+- On Linux, programs in hidden tabs get answers from the terminal, and can no
+  longer fill memory with output. Closing a tab or window asks first if a program
+  is running, and closing it ends the program.
 
 ### Changed
 

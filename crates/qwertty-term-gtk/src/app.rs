@@ -44,7 +44,8 @@ use gtk::glib::translate::IntoGlib;
 use gtk::{gdk, gio, glib};
 
 use crate::input::gdk_key_to_bytes;
-use crate::surface::{Pty, SurfaceState};
+use crate::pty::Pty;
+use crate::surface::SurfaceState;
 use qwertty_term::gesture::{DEFAULT_BEHAVIORS, Drag, Geometry, Press, SelectionGesture};
 use qwertty_term::tabkeys::TabAction;
 use qwertty_term::tabs::inherit_pwd;
@@ -396,6 +397,8 @@ struct Shared {
     /// means the GLArea realized, built its surface, and rendered at least once
     /// — the per-tab render signal the tab-lifecycle proof reads.
     frames: std::cell::Cell<u64>,
+    /// The tab is closed. Its widget can outlive it.
+    closed: std::cell::Cell<bool>,
     /// Whether the fallback banner was already fed (interactive, no pty).
     banner_fed: RefCell<bool>,
     /// The mouse selection-gesture state machine (reused from the app crate:
@@ -726,6 +729,34 @@ fn render_resize_smoke(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) 
     o.gl_error = gl_error;
 }
 
+/// Give the terminal what its program printed, and answer the program's queries. Hidden tabs need
+/// this too: their programs would otherwise wait for an answer, or for room for more output.
+fn serve_pty(shared: &Shared) {
+    let (mut surface, pty) = (shared.surface.borrow_mut(), shared.pty.borrow());
+    if let (Some(surface), Some(pty)) = (surface.as_mut(), pty.as_ref())
+        && surface.feed(&pty.drain())
+    {
+        pty.reply(&surface.take_pty_replies());
+    }
+}
+
+/// Whether closing this tab would end a running program.
+fn is_busy(shared: &Shared) -> bool {
+    let at_prompt = shared.surface.borrow().as_ref().and_then(|s| s.at_prompt());
+    let pty = shared.pty.borrow();
+    pty.as_ref().is_some_and(|pty| pty.is_busy(at_prompt))
+}
+
+/// End the shell of a tab that closes.
+fn end_shell(shared: &Shared) {
+    shared.closed.set(true);
+    shared.banner_fed.replace(true);
+    if let Some(pty) = shared.pty.take() {
+        // This waits for the shell to exit, which a shell can delay.
+        std::thread::spawn(move || drop(pty));
+    }
+}
+
 /// Render the live terminal (interactive): drain any pty output into the
 /// terminal, then present a frame. Falls back to a static banner if no pty.
 fn render_interactive(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) {
@@ -740,31 +771,15 @@ fn render_interactive(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) {
         return;
     }
 
-    // Drain the pty (if any) and feed the terminal. With no pty, feed a one-shot
-    // banner so the window still shows real glyphs.
-    let pty_bytes = shared.pty.borrow().as_ref().map(|p| p.drain());
-    let feed_banner = pty_bytes.is_none() && !*shared.banner_fed.borrow();
-    let mut replies = Vec::new();
-    {
-        let mut sref = shared.surface.borrow_mut();
-        let surface = sref.as_mut().expect("surface present");
-        if let Some(bytes) = pty_bytes {
-            surface.feed(&bytes);
-            // The terminal may queue replies (DA/DSR/CPR/…) in response; those
-            // go back to the pty so query-driven programs work.
-            replies = surface.take_pty_replies();
-        } else if feed_banner {
+    serve_pty(shared);
+    if let Some(surface) = shared.surface.borrow_mut().as_mut() {
+        // With no pty, feed a one-shot banner so the window still shows real glyphs.
+        if shared.pty.borrow().is_none() && !shared.banner_fed.replace(true) {
             surface.feed(
                 b"qwertty-term (gtk) \xe2\x80\x94 select with the mouse; Ctrl+Shift+C/V to copy/paste.\r\n",
             );
         }
         let _ = surface.render(dst);
-    }
-    if let Some(pty) = shared.pty.borrow().as_ref().filter(|_| !replies.is_empty()) {
-        pty.write(&replies);
-    }
-    if feed_banner {
-        *shared.banner_fed.borrow_mut() = true;
     }
     // Record that this surface presented an interactive frame (the per-tab
     // render signal the tab-lifecycle proof reads).
@@ -1591,15 +1606,19 @@ fn add_tab(
     attach_mouse(&gl_area, shared.clone());
 
     // Repaint this tab at ~60fps while it lives (no dirty-tracking wakeup yet).
-    // A weak ref lets the timer stop itself once the page is closed and the
-    // GLArea dropped, so closed tabs don't keep ticking.
+    // The timer stops once the tab is closed.
     let weak = gl_area.downgrade();
+    let ticking = shared.clone();
     glib::timeout_add_local(Duration::from_millis(16), move || match weak.upgrade() {
-        Some(area) => {
-            area.queue_render();
+        Some(area) if !ticking.closed.get() => {
+            // A hidden tab doesn't draw, so drawing can't be what reads the program's output.
+            serve_pty(&ticking);
+            if area.is_mapped() {
+                area.queue_render();
+            }
             glib::ControlFlow::Continue
         }
-        None => glib::ControlFlow::Break,
+        _ => glib::ControlFlow::Break,
     });
 
     let page = tab_view.append(&gl_area);
@@ -1847,6 +1866,39 @@ fn install_window_actions(
     app.set_accels_for_action("win.paste", &["<Ctrl><Shift>v"]);
 }
 
+/// The state of the terminal in a tab.
+fn page_shared(page: &adw::TabPage) -> Option<Rc<Shared>> {
+    shared_of(&page.child().downcast().ok()?)
+}
+
+/// Close a tab when asked to, after a question if it runs a program. Port of `tabViewClosePage`
+/// (`class/window.zig:1500`).
+fn connect_close(tab_view: &adw::TabView) {
+    tab_view.connect_close_page(|tab_view, page| {
+        let shared = page_shared(page);
+        let (view, tab) = (tab_view.clone(), page.clone());
+        let close = move |yes: bool, shared: Option<Rc<Shared>>| {
+            if yes && let Some(shared) = shared {
+                end_shell(&shared);
+            }
+            view.close_page_finish(&tab, yes);
+        };
+        if shared.as_ref().is_some_and(|shared| is_busy(shared)) {
+            confirm(
+                tab_view,
+                "Close Terminal?",
+                "The terminal still has a running process. If you close the terminal the process \
+                 will be killed.",
+                "Close",
+                move |yes| close(yes, shared),
+            );
+        } else {
+            close(true, shared);
+        }
+        glib::Propagation::Stop
+    });
+}
+
 /// Assemble the tabbed window's widgets: an `adw::HeaderBar` (start `+` button,
 /// end primary `MenuButton`) above an `AdwTabBar` above an `AdwTabView`, all in a
 /// vertical `gtk::Box` content. Installs the `win.` menu actions, wires close +
@@ -1898,13 +1950,7 @@ fn build_window_parts(app: &adw::Application) -> WindowParts {
     vbox.append(&tab_bar);
     vbox.append(&tab_view);
 
-    // Close a page deterministically when requested (no confirmation dialog in
-    // this MVP): finish the close immediately. Upstream `tabViewClosePage`
-    // (`class/window.zig:1500`) optionally shows a confirmation first.
-    tab_view.connect_close_page(move |tv, page| {
-        tv.close_page_finish(page, true);
-        glib::Propagation::Stop
-    });
+    connect_close(&tab_view);
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -1915,6 +1961,38 @@ fn build_window_parts(app: &adw::Application) -> WindowParts {
         .build();
 
     install_window_actions(&window, app, &tab_view);
+
+    // Closing the window closes all its tabs, so ask about any that runs a program.
+    {
+        let tab_view = tab_view.clone();
+        window.connect_close_request(move |window| {
+            let tabs = move |tab_view: &adw::TabView| -> Vec<_> {
+                (0..tab_view.n_pages())
+                    .filter_map(|i| page_shared(&tab_view.nth_page(i)))
+                    .collect()
+            };
+            let open = tabs(&tab_view);
+            if !open.iter().any(|shared| is_busy(shared)) {
+                open.iter().for_each(|shared| end_shell(shared));
+                return glib::Propagation::Proceed;
+            }
+            let (closing, tab_view) = (window.clone(), tab_view.clone());
+            confirm(
+                window,
+                "Close Window?",
+                "This window still has running processes. Closing it will terminate them.",
+                "Close",
+                move |yes| {
+                    if yes {
+                        // Nothing is busy after this.
+                        tabs(&tab_view).iter().for_each(|shared| end_shell(shared));
+                        closing.close();
+                    }
+                },
+            );
+            glib::Propagation::Stop
+        });
+    }
 
     // When the last tab closes, close the window (upstream `tabViewNPages`,
     // `class/window.zig:1662`). Weak ref so the closure doesn't pin the window.
@@ -2147,10 +2225,7 @@ pub fn run_tab_lifecycle_smoke() -> TabLifecycleOutcome {
             let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
             vbox.append(&tab_bar);
             vbox.append(&tab_view);
-            tab_view.connect_close_page(move |tv, page| {
-                tv.close_page_finish(page, true);
-                glib::Propagation::Stop
-            });
+            connect_close(&tab_view);
             let window = adw::ApplicationWindow::builder()
                 .application(app)
                 .default_width(800)
@@ -2340,6 +2415,108 @@ pub fn run_paste_smoke() -> String {
             if runs && !eventually(|| shows(&shared, "unsafe")).await {
                 return Err("an accepted paste did not arrive".into());
             }
+        }
+        Ok(())
+    })
+}
+
+/// A path for a file that a smoke's shell writes.
+fn smoke_file(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("qwertty-gtk-{}-{name}", std::process::id()))
+}
+
+/// Check that a program in a hidden tab gets answers to its queries, and can print more than we
+/// buffer. Returns what went wrong, or an empty string.
+pub fn run_hidden_tab_smoke() -> String {
+    run_steps(|parts, shared| async move {
+        let file = smoke_file("answer");
+        let app = parts.window.application().and_downcast().ok_or("no app")?;
+        // The first tab becomes hidden during the pause.
+        let script = format!(
+            "sleep 1; stty raw -echo; printf '\\033[5n'; dd bs=1 count=4 of='{0}' 2>/dev/null; \
+             stty sane; head -c 3000000 /dev/zero | tr '\\0' x; echo done >> '{0}'\n",
+            file.display()
+        );
+        if let Some(pty) = shared.pty.borrow().as_ref() {
+            pty.write(script.as_bytes());
+        }
+        let second = add_tab(&app, &parts.tab_view, None);
+        if !eventually(|| second.frames.get() > 0).await {
+            return Err("the second tab did not draw".into());
+        }
+        let frames = shared.frames.get();
+        let read = || std::fs::read(&file).unwrap_or_default();
+        let finished = eventually(|| read().ends_with(b"done\n")).await;
+        let answer = read();
+        let _ = std::fs::remove_file(&file);
+        if !finished || answer != b"\x1b[0ndone\n" {
+            return Err(format!("the hidden program got {answer:?}"));
+        }
+        if shared.frames.get() != frames {
+            return Err("the hidden tab was drawn, so this proves nothing".into());
+        }
+        Ok(())
+    })
+}
+
+/// Check that closing asks only while a program runs, and that the answer counts, for a tab and for
+/// the window. Returns what went wrong, or an empty string.
+pub fn run_close_smoke() -> String {
+    run_steps(|parts, first| async move {
+        let WindowParts { window, tab_view } = parts;
+        let app = window.application().and_downcast().ok_or("no app")?;
+        let run_program = |shared: &Shared| {
+            if let Some(pty) = shared.pty.borrow().as_ref() {
+                pty.write(b"sleep 100\n");
+            }
+        };
+
+        let second = add_tab(&app, &tab_view, None);
+        if !eventually(|| second.pty.borrow().is_some()).await {
+            return Err("the second tab did not start".into());
+        }
+        let page = tab_view.nth_page(1);
+        run_program(&second);
+        if !eventually(|| is_busy(&second)).await {
+            return Err("a running program does not count".into());
+        }
+        tab_view.close_page(&page);
+        let dialog = open_dialog().ok_or("closing a busy tab did not ask")?;
+        dialog.response(gtk::ResponseType::Cancel);
+        if tab_view.n_pages() != 2 || second.closed.get() {
+            return Err("cancel closed the tab".into());
+        }
+        tab_view.close_page(&page);
+        let dialog = open_dialog().ok_or("closing the tab again did not ask")?;
+        dialog.response(gtk::ResponseType::Accept);
+        if !eventually(|| tab_view.n_pages() == 1).await || !second.closed.get() {
+            return Err("the tab did not close".into());
+        }
+
+        let third = add_tab(&app, &tab_view, None);
+        if !eventually(|| third.pty.borrow().is_some() && !is_busy(&third)).await {
+            return Err("an idle shell counts as running".into());
+        }
+        tab_view.close_page(&tab_view.nth_page(1));
+        if open_dialog().is_some() || !eventually(|| tab_view.n_pages() == 1).await {
+            return Err("an idle tab did not close at once".into());
+        }
+
+        run_program(&first);
+        if !eventually(|| is_busy(&first)).await {
+            return Err("a running program does not count".into());
+        }
+        window.close();
+        let dialog = open_dialog().ok_or("closing the window did not ask")?;
+        dialog.response(gtk::ResponseType::Cancel);
+        if !window.is_visible() || first.closed.get() {
+            return Err("cancel closed the window".into());
+        }
+        window.close();
+        let dialog = open_dialog().ok_or("closing the window again did not ask")?;
+        dialog.response(gtk::ResponseType::Accept);
+        if !eventually(|| first.closed.get() && !window.is_visible()).await {
+            return Err("the window did not close".into());
         }
         Ok(())
     })

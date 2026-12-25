@@ -523,6 +523,12 @@ impl Subprocess {
         Some(pid.as_raw_nonzero().get() as u64)
     }
 
+    /// The pid of the child, or `None` before it starts and after it is stopped. It leads its own
+    /// process group, so it equals [`Self::foreground_pid`] while the shell itself is in front.
+    pub fn child_pid(&self) -> Option<u64> {
+        self.pid.map(|pid| pid as u64)
+    }
+
     /// The slave tty name, or `None`. Port of `getProcessInfo`. Cached at
     /// start.
     pub fn tty_name(&self) -> Option<&CStr> {
