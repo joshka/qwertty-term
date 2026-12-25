@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use qwertty_term_termio::exec::inherited_env;
+use qwertty_term_termio::exec::{current_passwd, inherited_env};
+use qwertty_term_termio::shell_integration::{self, EnvMap, ShellIntegrationFeatures};
 use qwertty_term_termio::size::{GridSize, ScreenSize};
 use qwertty_term_termio::{Command, Config, Subprocess};
 
@@ -57,6 +58,51 @@ impl Output {
     }
 }
 
+/// The shell to start. Port of the choice in `Config.finalize` (`Config.zig:4875-4950` at
+/// `44d45fd82`).
+fn user_shell() -> String {
+    // Port of `probableCliEnvironment` (`Config.zig:5418`).
+    let from_terminal = std::env::var_os("TERM_PROGRAM").is_some_and(|v| !v.is_empty())
+        || std::env::args_os().len() > 1;
+    let variable = std::env::var("SHELL").ok().filter(|_| from_terminal);
+    choose_shell(variable, current_passwd().shell)
+}
+
+/// `SHELL` comes first if we were started from a terminal. Started from the desktop, it is the shell
+/// from when the user logged in, so the account decides. Unlike upstream, this skips a shell that
+/// doesn't exist, because the tab would stay empty.
+fn choose_shell(variable: Option<String>, account: Option<String>) -> String {
+    let usable = |shell: &String| std::path::Path::new(shell).is_file();
+    let mut shells = [variable, account].into_iter().flatten();
+    shells.find(usable).unwrap_or_else(|| "sh".into())
+}
+
+/// How to start `shell`, with our script for it if there is one. Port of `Exec.zig:772-826` at
+/// `44d45fd82`.
+fn shell_config(shell: &str, env: Vec<(String, String)>) -> Config {
+    let mut env = EnvMap::from_pairs(env);
+    // Also for shells that load the script themselves.
+    shell_integration::setup_features(&mut env, ShellIntegrationFeatures::default(), true);
+    let command = Command::Direct(vec![shell.to_owned()]);
+    let resources = shell_integration::resources_dir();
+    let command = match shell_integration::setup(&resources, &command, &mut env, None) {
+        // Without `exec`, `sh` would stay between us and the shell, which would then look like a
+        // program running in the foreground (see `is_busy`).
+        Some(integration) => match integration.command {
+            Command::Shell(line) => {
+                Command::Direct(vec!["/bin/sh".into(), "-c".into(), format!("exec {line}")])
+            }
+            direct => direct,
+        },
+        None => command,
+    };
+    Config {
+        command: Some(command),
+        env: env.into_pairs(),
+        ..Config::default()
+    }
+}
+
 /// A shell on a pty.
 pub struct Pty {
     output: Arc<Output>,
@@ -69,7 +115,7 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Spawn the default shell on a pty of `cols`×`rows` (`w`×`h` px). `None` if that fails (the
+    /// Spawn the user's shell on a pty of `cols`×`rows` (`w`×`h` px). `None` if that fails (the
     /// caller falls back to a static banner so the window still shows real glyphs).
     ///
     /// `cwd` is the working directory the shell starts in (used by the tab
@@ -80,13 +126,9 @@ impl Pty {
         // The shell gets exactly this environment, so start from our own.
         let (env, env_os) = inherited_env();
         let config = Config {
-            // Without this, a wrapping `/bin/sh` runs the shell, and the shell itself would look
-            // like a program running in the foreground (see `is_busy`).
-            command: Some(Command::Direct(vec!["sh".into()])),
-            env,
             env_os,
             working_directory: cwd.map(str::to_owned),
-            ..Config::default()
+            ..shell_config(&user_shell(), env)
         };
         Self::start(config, cols, rows, w, h)
     }
@@ -166,8 +208,8 @@ impl Pty {
     /// marks say, or `None` if it sends none.
     ///
     /// Upstream asks whenever there are no marks (`needsConfirmQuit`, `Surface.zig:995` at
-    /// `44d45fd82`), because its shells normally send them. Ours on Linux don't yet, so this looks
-    /// at whether something other than the shell is in the foreground.
+    /// `44d45fd82`). That would be every time for a shell without a script, such as `sh`, so this
+    /// looks at whether something other than the shell is in the foreground.
     pub fn is_busy(&self, at_prompt: Option<bool>) -> bool {
         if self.output.lock().ended {
             return false;
@@ -280,12 +322,80 @@ mod tests {
         assert!(eventually(|| !pty.is_busy(Some(false))));
     }
 
+    #[test]
+    fn shell_choice() {
+        let (bin, none) = (|| Some("/bin/sh".to_string()), || None);
+        let missing = || Some("/no/such/shell".to_string());
+        let env = || Some("/usr/bin/env".to_string());
+        assert_eq!(choose_shell(env(), bin()), "/usr/bin/env");
+        assert_eq!(choose_shell(none(), bin()), "/bin/sh");
+        assert_eq!(choose_shell(missing(), bin()), "/bin/sh");
+        assert_eq!(choose_shell(Some(String::new()), Some(String::new())), "sh");
+        assert_eq!(choose_shell(none(), none()), "sh");
+    }
+
+    /// Every shell that is installed starts with our script and marks its prompt, and isn't busy
+    /// while it waits there. `QWERTTY_TERM_TEST_SHELLS` names the shells that must be installed.
+    #[test]
+    fn shells_mark_their_prompts() {
+        let required = std::env::var("QWERTTY_TERM_TEST_SHELLS").unwrap_or_default();
+        let home = std::env::temp_dir().join(format!("qwertty-shells-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        // An empty one, so that zsh doesn't start its setup for new users.
+        std::fs::write(home.join(".zshrc"), "").unwrap();
+        // Elvish finds our script, but only loads it if the user says so.
+        let elvish = home.join(".config/elvish");
+        std::fs::create_dir_all(&elvish).unwrap();
+        std::fs::write(elvish.join("rc.elv"), "use qwertty-term-integration\n").unwrap();
+        let home_text = home.to_str().unwrap();
+        for name in ["bash", "zsh", "fish", "nu", "elvish"] {
+            let path = std::env::var_os("PATH").unwrap();
+            let shell = std::env::split_paths(&path)
+                .map(|dir| dir.join(name))
+                // Our script can't load in Apple's bash.
+                .find(|p| p.is_file() && !(cfg!(target_os = "macos") && p.starts_with("/bin")));
+            let Some(shell) = shell else {
+                assert!(!required.contains(name), "{name} is not installed");
+                eprintln!("skipping: {name} is not installed");
+                continue;
+            };
+            let (mut env, _) = inherited_env();
+            env.retain(|(k, _)| !k.starts_with("XDG_") && !k.starts_with("QWERTTY_TERM_"));
+            env.retain(|(k, _)| k != "HOME" && k != "ZDOTDIR" && k != "HISTFILE");
+            env.push(("HOME".into(), home_text.into()));
+            let config = Config {
+                // On macOS, `login` sets its own.
+                env_override: vec![("HOME".into(), home_text.into())],
+                working_directory: Some(home_text.into()),
+                ..shell_config(shell.to_str().unwrap(), env)
+            };
+            let pty = Pty::start(config, 80, 24, 800, 480).unwrap();
+            let mut engine = qwertty_term::engine::Engine::new(80, 24);
+            let ready = eventually(|| {
+                engine.write(&pty.drain());
+                pty.reply(&engine.take_output());
+                engine.cursor_is_at_prompt()
+            });
+            assert!(
+                ready,
+                "{name}: no prompt marks in {:?}",
+                engine.plain_string()
+            );
+            if cfg!(target_os = "linux") {
+                // Also without the marks, as in the moment before the first one.
+                assert!(eventually(|| !pty.is_busy(None)), "{name} looks busy");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// Without marks, a shell that waits for a command isn't busy, and one that runs something is.
     /// On macOS, `login` stands between us and the shell.
     #[cfg(target_os = "linux")]
     #[test]
     fn busy_follows_the_foreground_program() {
-        let pty = Pty::spawn(80, 24, 800, 480, None).unwrap();
+        let config = shell_config("/bin/sh", inherited_env().0);
+        let pty = Pty::start(config, 80, 24, 800, 480).unwrap();
         pty.write(b"echo rea''dy\n");
         collect_until(&pty, "ready");
         assert!(eventually(|| !pty.is_busy(None)));

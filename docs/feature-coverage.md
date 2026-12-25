@@ -365,7 +365,8 @@ reusable, but the *placement* half won't transfer — it assumes AppKit's Y-up
 ## Process, launch & lifecycle
 
 - [x] Spawn `$SHELL`, inherit env/cwd; command override seam (**`QWERTTY_TERM_COMMAND`** —
-      the doc previously named `GHOSTTY_RS_COMMAND`, which no longer exists)
+      the doc previously named `GHOSTTY_RS_COMMAND`, which no longer exists). Started from the
+      desktop, the GTK app takes the account's shell instead, as upstream does
 - [x] Variables meant for the parent terminal's programs (`VTE_VERSION`, `OSC7577_TOKEN`) and
       files the app has open don't reach the shell (on macOS, `login` closes the files)
 - [x] cwd inheritance (OSC 7)
@@ -496,8 +497,9 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] Vendored bash/zsh/fish/elvish/Nushell scripts (renamed for qwertty-term, sha256 manifest).
       The bash script and `bash-preexec` 0.7.0 match upstream `44d45fd82`
 - [x] OSC 133 prompt marks, OSC 7 cwd, bar-cursor-at-prompt
-- [x] `shell-integration` auto-detect + injection for zsh, bash, fish, Nushell and Elvish; no setting
-      to choose a shell or turn it off
+- [x] `shell-integration` auto-detect + injection for zsh, bash, fish, Nushell and Elvish, on macOS
+      and Linux; no setting to choose a shell or turn it off. Elvish users load the script in
+      `rc.elv`, as upstream
 - [~] `shell-integration-features` granular toggles — parsed and emitted into
       `GHOSTTY_SHELL_FEATURES` (`shell_integration.rs:60-90,250`), but **not exposed as a
       config key**: `termio.rs:130` hardcodes upstream defaults, so the toggles are
