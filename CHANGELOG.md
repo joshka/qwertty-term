@@ -73,6 +73,8 @@ additive.
 - Links to local files are checked before they open, and a program can no longer
   set a directory on another host.
   ([#340](https://github.com/joshka/qwertty-term/pull/340))
+- `qwertty-term +import-ghostty-config` imports every setting that the app has,
+  and the new values of `copy-on-select`.
 - Scrollback keeps as many rows as libghostty 1.1.0 does.
   ([#344](https://github.com/joshka/qwertty-term/pull/344))
 - On Linux, pasted text is cleaned of control characters, and the app asks before
