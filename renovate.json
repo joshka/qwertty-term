@@ -1,0 +1,98 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    ":semanticCommitTypeAll(build)"
+  ],
+  "ignorePresets": [
+    "helpers:pinGitHubActionDigests"
+  ],
+  "constraints": {
+    "ghActionsLock": "v0.5.1"
+  },
+  "semanticCommits": "enabled",
+  "minimumReleaseAge": "7 days",
+  "internalChecksFilter": "strict",
+  "rebaseWhen": "conflicted",
+  "platformAutomerge": false,
+  "major": {
+    "dependencyDashboardApproval": true
+  },
+  "packageRules": [
+    {
+      "description": "Merge compatible Rust updates once every check passes. Actions wait for a person (docs/github-actions.md)",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "digest",
+        "lockFileMaintenance"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "One PR per ecosystem for compatible updates; CI is slow",
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "{{manager}} non-major",
+      "groupSlug": "{{manager}}-non-major"
+    },
+    {
+      "description": "Cargo.lock already fixes the versions, so Cargo.toml keeps its ranges",
+      "matchManagers": [
+        "cargo"
+      ],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
+      "description": "0.x to 0.y is a breaking change in Rust, so each gets its own PR and a person merges it",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchCurrentVersion": "/^0\\./",
+      "groupName": null,
+      "groupSlug": null,
+      "automerge": false
+    },
+    {
+      "description": "These share types, so their breaking updates only build together",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchPackageNames": [
+        "gtk4",
+        "libadwaita"
+      ],
+      "groupName": "gtk-rs",
+      "groupSlug": "gtk-rs"
+    },
+    {
+      "description": "These share types, so their breaking updates only build together",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor"
+      ],
+      "matchPackageNames": [
+        "objc2",
+        "objc2-*",
+        "block2",
+        "dispatch2"
+      ],
+      "groupName": "objc2",
+      "groupSlug": "objc2"
+    }
+  ]
+}
