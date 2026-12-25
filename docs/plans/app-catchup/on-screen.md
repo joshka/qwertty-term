@@ -36,5 +36,7 @@ A failed check shows an old picture, or a pane that stands still.
 8. **Right click on a tab.** With three tabs, right-click the first one while another is selected.
    Close Tabs to the Right comes after Close Other Tabs, and closes the second and third. On the
    last tab it is gray.
-9. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
+9. **Option in the Shell menu.** It shows Close and Close Window. While you hold Option it shows
+   Close Tab and Close All Windows instead.
+10. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
    the front. New Tab also works while the window is minimized.

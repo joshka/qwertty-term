@@ -59,8 +59,9 @@ additive.
   - `window-close-tab-focus = "left"` shows the tab on the left after you close one.
   - `theme` can be a path that starts with `~/`.
   - The menu bar has everything the app can do, with the shortcuts from your config.
-    Items that can't do anything at the moment are gray. Cmd-W is now called Close,
-    and Close Tab closes all panes of a tab.
+    Items that can't do anything at the moment are gray. Cmd-W is now called Close.
+    Hold Option to see Close Tab in its place, which closes all panes of a tab, and
+    Close All Windows in place of Close Window.
   - A right click on a pane also offers Select All, Find, Clear Screen and Reset
     Terminal, and one on a tab Close Tabs to the Right. The Dock menu has New Window
     and New Tab.

@@ -6,6 +6,7 @@ use objc2_app_kit::{
     NSAboutPanelOptionVersion, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSText,
 };
 use objc2_foundation::{NSDictionary, NSNotificationCenter};
+use qwertty_term_input::binding::action::CloseTabMode;
 use qwertty_term_input::binding::{Action, Set};
 
 use super::*;
@@ -313,6 +314,11 @@ impl MainMenu {
                     .filter(|shortcut| !shortcut.is_taken(set)),
             };
             show_shortcut(item, shortcut);
+            if let Command::Action(Action::CloseTab(CloseTabMode::This) | Action::CloseAllWindows) =
+                command
+            {
+                item.setAlternate(is_variant_of_item_above(item));
+            }
         });
     }
 
@@ -337,6 +343,26 @@ impl MainMenu {
             }
         }
     }
+}
+
+/// Whether the shortcut of `item` is that of the item above it with more modifiers. Only then can
+/// AppKit show it in place of that one while these are held. Otherwise both must show.
+fn is_variant_of_item_above(item: &NSMenuItem) -> bool {
+    // SAFETY: the menu is alive, as it has this item.
+    let Some(menu) = (unsafe { item.menu() }) else {
+        return false;
+    };
+    let Some(above) = menu.itemAtIndex(menu.indexOfItem(item) - 1) else {
+        return false;
+    };
+    let (flags, flags_above) = (
+        item.keyEquivalentModifierMask(),
+        above.keyEquivalentModifierMask(),
+    );
+    !item.keyEquivalent().is_empty()
+        && item.keyEquivalent() == above.keyEquivalent()
+        && flags != flags_above
+        && flags.contains(flags_above)
 }
 
 fn show_shortcut(item: &NSMenuItem, shortcut: Option<Shortcut>) {
@@ -528,7 +554,7 @@ impl Controller {
 pub(super) mod tests {
     use objc2_app_kit::NSEventType;
 
-    use super::super::input::tests::{event, mouse_event, sent};
+    use super::super::input::tests::{event, mouse_event, sent, two_panes};
     use super::*;
 
     /// The menu with the item `title`, and its place there.
@@ -693,11 +719,28 @@ pub(super) mod tests {
                 ]
             );
         }
-        let item = tab_menu.itemAtIndex(2).unwrap();
-        assert_eq!(item.tag(), tab.0 as isize);
-        assert!(!item.isEnabled());
+        let tab_item = tab_menu.itemAtIndex(2).unwrap();
+        assert_eq!(tab_item.tag(), tab.0 as isize);
+        assert!(!tab_item.isEnabled());
         tab_menu.update();
-        assert!(!item.isEnabled());
+        assert!(!tab_item.isEnabled());
+
+        // Close Tab shows in place of Close while Option is held, and Close All Windows in place of
+        // Close Window. The shortcut of such an item also works in the
+        // find bar, where no pane handles it.
+        assert!(item("Close Tab").isAlternate());
+        assert!(!item("Close").isAlternate());
+        assert!(item("Close All Windows").isAlternate());
+        assert!(!item("Close Window").isAlternate());
+        let (other, _) = two_panes(controller, mtm);
+        choose("Find…");
+        controller.set_close_confirm_hook(Some(true));
+        let command_option = COMMAND | NSEventModifierFlags::Option;
+        let close_tab = event(NSEventType::KeyDown, command_option, "w", 0x0D);
+        assert!(menu.performKeyEquivalent(&close_tab));
+        assert!(!controller.0.borrow().tabs.contains_key(&other));
+        assert_eq!(controller.active_tab(), Some(tab));
+        sent();
 
         // The shortcuts are those of the config, also after it is loaded again.
         assert_eq!(shortcut("New Window"), ("n".into(), COMMAND));
@@ -705,11 +748,21 @@ pub(super) mod tests {
         assert_eq!(shortcut("Previous Prompt"), ("\u{f700}".into(), COMMAND));
         assert_eq!(shortcut("Split Up"), (String::new(), NONE));
         controller.apply_config(&crate::config::Config {
-            keybind: vec!["cmd+n=unbind".into(), "cmd+shift+u=new_split:up".into()],
+            keybind: vec![
+                "cmd+n=unbind".into(),
+                "cmd+shift+u=new_split:up".into(),
+                "cmd+alt+w=unbind".into(),
+            ],
             ..Default::default()
         });
         assert_eq!(shortcut("New Window"), (String::new(), NONE));
         assert_eq!(shortcut("Split Up"), ("u".into(), COMMAND | SHIFT));
+        assert!(
+            !item("Close Tab").isAlternate(),
+            "it needs a place of its own"
+        );
+        controller.apply_config(&crate::config::Config::default());
+        assert!(item("Close Tab").isAlternate());
 
         // AppKit adds its own items to some menus, but not a second one for tabs or full screen.
         let mut selectors = Vec::new();
