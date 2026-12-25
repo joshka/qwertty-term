@@ -6,7 +6,7 @@ and Metal renderer.
 **This is experimental.** It works well enough for daily use, but expect bugs, missing features and
 breaking changes. If you want a finished terminal, use Ghostty.
 
-As of 2026-12-25, the app on `main` follows [Ghostty `44d45fd`][app] (2026-12-24), except for
+Version 0.5.0 (2026-12-25) follows [Ghostty `44d45fd`][app] (2026-12-24), except for
 [these changes][left]. Its engine matches [libghostty 1.1.0][engine] (2026-12-10).
 
 [left]: https://github.com/joshka/qwertty-term/blob/main/docs/upstream/drift.md#the-app-up-to-44d45fd82

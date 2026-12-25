@@ -13,7 +13,7 @@ pre-release until libghostty-rs releases the API it copies. This project adheres
 bump (`0.x.0`) may carry breaking changes and a patch bump (`0.x.y`) is
 additive.
 
-## [Unreleased]
+## [0.5.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.4.0...qwertty-term-v0.5.0) - 2026-12-25
 
 ### Added
 

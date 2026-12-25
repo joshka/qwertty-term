@@ -11,14 +11,12 @@ in Rust, [libghostty-rs](https://github.com/Uzaaft/libghostty-rs) wraps the orig
 
 ## Which Ghostty this matches
 
-As of 2026-12-25, on `main`:
+Version 0.5.0, as of 2026-12-25:
 
 | Part                          | Based on                                | How close                                                 |
 | ----------------------------- | --------------------------------------- | --------------------------------------------------------- |
 | Engine and key encoding       | [libghostty 1.1.0][engine] (2026-12-10) | Same output, except [these][differ]                       |
 | App, fonts, drawing and shell | [Ghostty `44d45fd`][app] (2026-12-24)   | Most fixes, [many features][coverage], [some left][drift] |
-
-The crates on crates.io are still 0.4.0, from July, and match an older Ghostty.
 
 "Same output" is tested: both engines get the same input, and their screens and replies must match.
 

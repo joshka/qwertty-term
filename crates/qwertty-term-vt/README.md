@@ -6,10 +6,10 @@ state, no async and no window.
 
 **This is experimental:** the API still changes between releases.
 
-As of 2026-12-25, `main` matches
+Version 0.5.0 (2026-12-25) matches
 [libghostty 1.1.0](https://github.com/ghostty-org/ghostty/commit/58deb5fb92503433c9da25047f9e7932b0ef1a2c)
 (2026-12-10), except for [these differences](#differences-from-libghostty). Tests give both engines
-the same input and compare their screens and replies. Version 0.4.0 matches an older Ghostty.
+the same input and compare their screens and replies.
 
 ## What it does
 
