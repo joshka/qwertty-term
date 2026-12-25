@@ -81,7 +81,7 @@ fn simple_search() {
     // Single page: nothing more to feed.
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 // Regression (upstream 5d8eb78b7): `feed` must reset the tracked pin's x/y to
@@ -127,9 +127,10 @@ fn feed_keeps_pin_within_shorter_page() {
     // shorter page and must remain valid (this panicked before the fix).
     let mut search = PageListSearch::init(b"x", &mut pages, second);
     assert!(search.feed(&pages));
-    assert_eq!(unsafe { (*search.pin).node }, shorter);
-    assert!(pages.pin_is_valid(unsafe { *search.pin }));
-    search.deinit(&mut pages);
+    let pin = pages.resolve(&search.pin).unwrap();
+    assert_eq!(pin.node, shorter);
+    assert!(pages.pin_is_valid(pin));
+    drop(search);
 }
 
 #[test]
@@ -162,7 +163,7 @@ fn feed_multiple_pages_with_matches() {
     // No more pages.
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 #[test]
@@ -187,7 +188,7 @@ fn feed_multiple_pages_no_matches() {
     assert!(search.next().is_none());
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 #[test]
@@ -219,7 +220,7 @@ fn feed_iteratively_through_multiple_matches() {
 
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn feed_with_match_spanning_page_boundary() {
     assert!(search.next().is_none());
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 #[test]
@@ -291,7 +292,7 @@ fn feed_with_match_spanning_page_boundary_with_newline() {
     assert!(search.next().is_none());
     assert!(!search.feed(&t.screen().pages));
 
-    search.deinit(&mut t.screen_mut().pages);
+    drop(search);
 }
 
 #[test]
@@ -331,7 +332,7 @@ fn feed_with_pruned_page() {
     // Feed should still do nothing.
     assert!(!search.feed(&p));
 
-    search.deinit(&mut p);
+    drop(search);
 }
 
 #[test]
@@ -369,7 +370,7 @@ fn compressed_history_match_spanning_page_boundary_remains_compressed() {
         .untracked();
     assert_eq!(hit.start.node, first);
     assert_eq!(hit.end.node, second);
-    search.deinit(pages);
+    drop(search);
     assert_eq!(pages.memory_usage(), stats);
 }
 
@@ -390,5 +391,5 @@ fn feed_discovers_prepended_pages_after_exhaustion() {
     );
     assert!(search.next().is_none());
     assert!(!search.feed(pages));
-    search.deinit(pages);
+    drop(search);
 }

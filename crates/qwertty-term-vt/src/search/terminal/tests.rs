@@ -143,9 +143,9 @@ fn no_matches_selects_nothing() {
     assert!(!search.select(t.t(), Select::Prev, SelectScroll::IfNeeded));
 }
 
-/// Not upstream: `deinit` releases every pin on both screens.
+/// Port of `deinit`: dropping the search releases every pin on both screens.
 #[test]
-fn deinit_releases_pins() {
+fn drop_releases_pins() {
     let mut t = Term::new(2);
     t.feed("Fizz\r\n\x1b[?1049hFizz");
     let count = |t: &mut Term| {
@@ -158,8 +158,26 @@ fn deinit_releases_pins() {
     t.run(&mut search);
     assert!(search.select(t.t(), Select::Next, SelectScroll::IfNeeded));
     assert_ne!(count(&mut t), before);
-    search.deinit(t.t());
+    drop(search);
     assert_eq!(count(&mut t), before);
+}
+
+/// Not upstream: `run` catches up with everything that changed.
+#[test]
+fn run_searches_everything() {
+    let mut t = Term::new(2);
+    let mut search = TerminalSearch::new(b"Fizz");
+    search.run(t.t());
+    let len = |search: &TerminalSearch| search.active_screen_search().unwrap().matches_len();
+    assert_eq!(len(&search), 0);
+    t.feed("Fizz\r\n");
+    while t.t().screen().pages.total_pages() < 4 {
+        t.feed("\r\n");
+    }
+    t.feed("Fizz");
+    search.run(t.t());
+    assert_eq!(search.status(), Status::Complete);
+    assert_eq!(len(&search), 2);
 }
 
 /// Not upstream, where this overflows with safety checks on: pruning can leave exactly one byte

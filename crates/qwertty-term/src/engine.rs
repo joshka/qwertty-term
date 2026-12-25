@@ -905,7 +905,6 @@ impl Engine {
                     break;
                 }
             }
-            search.deinit(pages);
         }
 
         // `PageListSearch` yields most-recent-first; reading order is top→bottom.

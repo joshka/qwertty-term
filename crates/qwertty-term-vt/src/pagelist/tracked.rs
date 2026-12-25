@@ -61,6 +61,14 @@ impl PageList {
         self.owns(tracked).then(|| unsafe { *tracked.pin })
     }
 
+    /// Move a tracked position. Does nothing if another list tracks it.
+    pub(crate) fn retarget(&self, tracked: &TrackedPin, to: Pin) {
+        if self.owns(tracked) {
+            // SAFETY: As in `resolve`. No reference to a tracked pin is kept between calls.
+            unsafe { *tracked.pin = to };
+        }
+    }
+
     fn owns(&self, tracked: &TrackedPin) -> bool {
         Arc::ptr_eq(&self.released, &tracked.released)
     }
