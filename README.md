@@ -22,6 +22,16 @@ The crates on crates.io are still 0.4.0, from July, and match an older Ghostty.
 
 "Same output" is tested: both engines get the same input, and their screens and replies must match.
 
+## Speed
+
+Measured on 2026-12-25 on an M2 Max ([details](docs/benchmarks/2026-12-25.md)):
+
+| Compared                                                   | Result                                             |
+| ---------------------------------------------------------- | -------------------------------------------------- |
+| App and Ghostty 1.4.0, reading output (vtebench, 12 tests) | 3% to 25% less time                                |
+| App and Ghostty 1.4.0, frames per second (DOOM-fire)       | About the same: 1,073 and 1,088                    |
+| Engine and libghostty 1.1.0, the same 12 inputs            | From 7% less time to 14% more, and 27% for Unicode |
+
 ## Try the app
 
 You need macOS 13 or later, Rust and the Xcode command line tools.

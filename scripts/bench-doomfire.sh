@@ -142,7 +142,7 @@ rm -f "$OUT_DIR"/{fps.txt,grid.txt,capture.raw,inner-grid.txt}
 # set so pre-rename bisect binaries pick it up too.
 CONFIG_DIR="$OUT_DIR/config"
 mkdir -p "$CONFIG_DIR"
-printf 'font-size = %s\n' "$FONT_SIZE" >"$CONFIG_DIR/config.toml"
+printf 'font-size = %s\nquit-after-last-window-closed = true\n' "$FONT_SIZE" >"$CONFIG_DIR/config.toml"
 
 if [[ "$TERMINAL" == "qwertty-term" && -z "$BINARY" ]]; then
     echo "==> building qwertty-term (release)"
@@ -174,6 +174,7 @@ chmod +x "$FIRE"
 RUNNER="$OUT_DIR/runner.sh"
 cat >"$RUNNER" <<EOF
 #!/bin/sh
+sleep 1
 stty size >"$OUT_DIR/grid.txt" 2>&1
 script -q "$OUT_DIR/capture.raw" /bin/sh "$FIRE" >/dev/null 2>&1
 exit 0
@@ -191,9 +192,10 @@ run_with_timeout() {
     "$@" &
     local pid=$!
     (
-        sleep "$secs"
-        kill "$pid" 2>/dev/null
-    ) &
+        sleep "$secs" &
+        trap 'kill $!' TERM
+        wait $! && kill "$pid"
+    ) >/dev/null 2>&1 &
     local watchdog=$!
     local status=0
     wait "$pid" || status=$?
@@ -234,7 +236,7 @@ for run in $(seq 1 "$RUNS"); do
         # steeply grid-dependent, so an unmatched grid invalidates the compare).
         run_with_timeout $((BUDGET_SECS + 15)) "$GHOSTTY_APP_BUNDLE" \
             --command="/bin/sh $RUNNER" \
-            --font-size="$FONT_SIZE" \
+            --config-default-files=false --font-size="$FONT_SIZE" \
             --window-width="$GHOSTTY_COLS" --window-height="$GHOSTTY_ROWS" \
             --quit-after-last-window-closed=true \
             --confirm-close-surface=false \

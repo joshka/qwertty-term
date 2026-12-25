@@ -24,3 +24,8 @@ qwertty-term-vt = { path = "../qwertty-term-vt" }
 base64 = "0.23"
 # The C API, for comparing its functions with the C library.
 libghostty_vt = { package = "qwertty-term-vt-compat", path = "../qwertty-term-vt-compat" }
+libc = "0.2"
+
+[[example]]
+name = "engine_bench"
+required-features = ["reference"]
