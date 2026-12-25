@@ -574,7 +574,7 @@ pub unsafe extern "C" fn ghostty_terminal_set(
                 return Result::INVALID_VALUE;
             };
             // The screen keeps the selection, so it must be the screen's own.
-            let pages = &t.screen().pages;
+            let pages = t.screen().pages();
             if !pages.pin_is_valid(sel.start()) || !pages.pin_is_valid(sel.end()) {
                 return Result::INVALID_VALUE;
             }
@@ -595,21 +595,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
         O::SCROLLBACK_MAX_BYTES | O::SCROLLBACK_MAX_LINES => {
             // SAFETY: These options point to a `usize`.
             let max = unsafe { setting::<usize>(value) };
-            let Some(primary) = t.screens.get_mut(ScreenKey::Primary) else {
-                return Result::INVALID_VALUE;
-            };
             if option == O::SCROLLBACK_MAX_LINES {
-                primary.pages.set_max_lines(max);
+                t.set_scrollback_max_lines(max);
             } else {
-                let max = max.or(Options::default().max_scrollback_bytes);
-                primary.pages.set_max_bytes(max);
-                primary.no_scrollback = max == Some(0);
-                if primary.no_scrollback {
-                    primary.erase_history(None);
-                }
+                t.set_scrollback_max_bytes(max.or(Options::default().max_scrollback_bytes));
             }
-            // Dropping history can drop image placements with it.
-            primary.kitty_images.mark_dirty();
         }
         O::RESIZE_PULL_SCROLLBACK => t.flags.resize_pull_scrollback = flag().unwrap_or(true),
         O::XT_CHECKSUM_EXTENSION => {
@@ -697,9 +687,9 @@ pub unsafe extern "C" fn ghostty_terminal_get(
         match data {
             D::COLS => put(out, t.cols()),
             D::ROWS => put(out, t.rows()),
-            D::CURSOR_X => put(out, t.screen().cursor.x),
-            D::CURSOR_Y => put(out, t.screen().cursor.y),
-            D::CURSOR_PENDING_WRAP => put(out, t.screen().cursor.pending_wrap),
+            D::CURSOR_X => put(out, t.screen().cursor().x),
+            D::CURSOR_Y => put(out, t.screen().cursor().y),
+            D::CURSOR_PENDING_WRAP => put(out, t.screen().cursor().pending_wrap),
             D::ACTIVE_SCREEN => put(
                 out,
                 match t.screens.active_key() {
@@ -710,7 +700,7 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             D::CURSOR_VISIBLE => put(out, t.modes.get(EngineMode::CursorVisible)),
             D::KITTY_KEYBOARD_FLAGS => put(out, t.screen().kitty_keyboard.current().int()),
             D::SCROLLBAR => {
-                let bar = t.screen_mut().pages.scrollbar();
+                let bar = t.screen_mut().scrollbar();
                 put(
                     out,
                     TerminalScrollbar {
@@ -720,7 +710,7 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                     },
                 )
             }
-            D::CURSOR_SGR_STYLE => put(out, basic::style_c(&t.screen().cursor.style)),
+            D::CURSOR_SGR_STYLE => put(out, basic::style_c(&t.screen().cursor().style)),
             D::MOUSE_TRACKING => put(
                 out,
                 [
@@ -740,8 +730,8 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             },
             D::TITLE => put(out, String::from(t.get_title().unwrap_or_default())),
             D::PWD => put(out, String::from(t.get_pwd().unwrap_or_default())),
-            D::TOTAL_ROWS => put(out, t.screen().pages.total_rows()),
-            D::SCROLLBACK_ROWS => put(out, t.screen().pages.total_rows() - usize::from(t.rows())),
+            D::TOTAL_ROWS => put(out, t.screen().pages().total_rows()),
+            D::SCROLLBACK_ROWS => put(out, t.screen().pages().total_rows() - usize::from(t.rows())),
             D::WIDTH_PX => put(out, t.width_px),
             D::HEIGHT_PX => put(out, t.height_px),
             D::COLOR_FOREGROUND => maybe(out, rgb(t.colors.foreground.get())),
@@ -775,8 +765,8 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             D::SCROLLBACK_MAX_BYTES | D::SCROLLBACK_MAX_LINES => {
                 let primary = t.screens.get(ScreenKey::Primary);
                 let max = primary.map(|s| match data {
-                    D::SCROLLBACK_MAX_BYTES => s.pages.explicit_max_size(),
-                    _ => s.pages.explicit_max_lines(),
+                    D::SCROLLBACK_MAX_BYTES => s.pages().explicit_max_size(),
+                    _ => s.pages().explicit_max_lines(),
                 });
                 maybe(out, max.filter(|max| *max != usize::MAX))
             }
@@ -815,7 +805,7 @@ fn memory_usage(t: &EngineTerminal) -> TerminalMemoryUsage {
     let screen = |key| {
         t.screens
             .get(key)
-            .map(|s| (s.pages.memory_usage(), s.kitty_images.total_bytes as u64))
+            .map(|s| (s.pages().memory_usage(), s.kitty_images.total_bytes as u64))
             .unwrap_or_default()
     };
     let (primary, primary_image_bytes) = screen(ScreenKey::Primary);

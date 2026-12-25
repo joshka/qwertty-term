@@ -274,7 +274,7 @@ fn kitty_image_scrolled_clips_top() {
 
     // Offset that puts the window top on the image's 3rd row (top_y = 2): the
     // image's first two rows clip above, rows 2..=3 show at frame rows 0..=1.
-    let total = term.screen().pages.total_rows();
+    let total = term.screen().pages().total_rows();
     let scrollback_len = total - usize::from(rows);
     let offset = scrollback_len - 2;
 

@@ -29,7 +29,6 @@ use qwertty_term_vt::pagelist::Pin;
 use qwertty_term_vt::paste::{PasteContents, PasteRequest, PasteSource};
 use qwertty_term_vt::point::{Point, Tag};
 use qwertty_term_vt::screen::selection::{Adjustment, Selection};
-use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::{SnapshotRow, SnapshotWindow};
 use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{
@@ -385,7 +384,7 @@ impl Engine {
     pub fn set_colors(&mut self, colors: Colors) {
         let terminal = self.terminal_mut();
         terminal.colors = colors;
-        terminal.screen_mut().pages.mark_all_dirty();
+        terminal.screen_mut().mark_all_dirty();
     }
 
     /// Enable or disable answering the window-title report query (`CSI 21 t`),
@@ -536,7 +535,7 @@ impl Engine {
             return None;
         }
         let point = Point::viewport(col as qwertty_term_vt::page::size::CellCountInt, row as u32);
-        self.terminal().screen().pages.pin(point)
+        self.terminal().screen().pages().pin(point)
     }
 
     /// Set (replace) the engine's selection. `Screen::select` tracks it from
@@ -570,7 +569,7 @@ impl Engine {
         rectangle: bool,
     ) -> Option<crate::selection::ScreenRange> {
         let sel = Selection::init(start, end, rectangle);
-        let pages = &self.terminal().screen().pages;
+        let pages = self.terminal().screen().pages();
         let tl = pages
             .point_from_pin(qwertty_term_vt::point::Tag::Screen, sel.top_left(pages))?
             .coord();
@@ -629,13 +628,10 @@ impl Engine {
             terminal.height_px,
         );
         let screen = terminal.screen_mut();
-        if screen.cursor.y > 0 {
-            screen.erase_active(screen.cursor.y - 1);
+        if screen.cursor().y > 0 {
+            screen.erase_active(screen.cursor().y - 1);
         }
-        let cursor = (screen.cursor.x, screen.cursor.y);
-        screen
-            .kitty_images
-            .delete(&mut screen.pages, &geometry, cursor, Delete::All(true));
+        screen.delete_images(&geometry, Delete::All(true));
         Some(false)
     }
 
@@ -659,10 +655,10 @@ impl Engine {
     pub fn adjust_selection(&mut self, adjustment: Adjustment) -> Option<usize> {
         let screen = self.terminal_mut().screen_mut();
         let mut selection = screen.selection()?;
-        selection.adjust(&screen.pages, adjustment);
+        selection.adjust(screen.pages(), adjustment);
         let end = selection.end();
         screen.select(Some(selection));
-        let end = screen.pages.point_from_pin(Tag::Screen, end)?;
+        let end = screen.pages().point_from_pin(Tag::Screen, end)?;
         Some(end.coord().y as usize)
     }
 
@@ -675,7 +671,7 @@ impl Engine {
         let terminal = self.terminal_mut();
         terminal.scroll_viewport(ScrollViewport::Row(top));
         terminal.scroll_viewport(ScrollViewport::DeltaPrompt(delta));
-        let pages = &terminal.screen().pages;
+        let pages = terminal.screen().pages();
         let row = pages
             .point_from_pin(Tag::Screen, pages.get_top_left(Tag::Viewport))
             .map_or(top, |point| point.coord().y as usize);
@@ -713,7 +709,7 @@ impl Engine {
         if col >= cols || row >= rows {
             return None;
         }
-        let total = self.terminal().screen().pages.total_rows();
+        let total = self.terminal().screen().pages().total_rows();
         let scrollback_len = total.saturating_sub(rows);
         let offset = scrollback_offset.min(scrollback_len);
         // `offset <= scrollback_len <= total`, so this cannot underflow.
@@ -746,7 +742,7 @@ impl Engine {
     /// lies beyond the written screen space.
     pub fn pin_at_screen(&self, x: usize, y: usize) -> Option<Pin> {
         let point = Point::screen(x as qwertty_term_vt::page::size::CellCountInt, y as u32);
-        self.terminal().screen().pages.pin(point)
+        self.terminal().screen().pages().pin(point)
     }
 
     /// Whether an absolute screen coordinate resolves to a written cell
@@ -776,7 +772,7 @@ impl Engine {
     /// the selection's own start→end order (callers that need top-left /
     /// bottom-right ordering use [`Engine::screen_range`] instead).
     fn selection_endpoints(&self, sel: &Selection) -> Option<((usize, usize), (usize, usize))> {
-        let pages = &self.terminal().screen().pages;
+        let pages = self.terminal().screen().pages();
         let s = pages
             .point_from_pin(qwertty_term_vt::point::Tag::Screen, sel.start())?
             .coord();
@@ -888,8 +884,9 @@ impl Engine {
 
         let mut ranges: Vec<crate::selection::ScreenRange> = Vec::new();
         {
-            let pages = &mut self.terminal_mut().screen_mut().pages;
-            let mut search = PageListSearch::from_end(needle, pages);
+            let screen = self.terminal_mut().screen_mut();
+            let mut search = screen.search_from_end(needle);
+            let pages = screen.pages();
             loop {
                 // Drain every match currently loaded in the window.
                 while let Some(flat) = search.next() {
@@ -998,7 +995,7 @@ impl Engine {
     /// viewport can be scrolled up into). Used to clamp a wheel-driven
     /// scrollback offset at the top of history.
     pub fn scrollback_len(&self) -> usize {
-        let total = self.terminal().screen().pages.total_rows();
+        let total = self.terminal().screen().pages().total_rows();
         total.saturating_sub(self.rows())
     }
 
@@ -1093,7 +1090,7 @@ mod tests {
         }
         engine.snapshot_window_tracking(0);
         let resident = |engine: &Engine| {
-            let pages = &engine.terminal().screen().pages;
+            let pages = engine.terminal().screen().pages();
             pages.memory_usage().resident_bytes
         };
         let (before, revision) = (resident(&engine), engine.frame_revision());

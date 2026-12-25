@@ -38,3 +38,5 @@ Each kind of position is made safe in the way that suits its use:
 
 - A stale `Pin` whose page was freed and whose address was then reused by a new page of the same
   list can name the wrong cell. It can't read freed memory.
+- `Screen::pages` and `Screen::cursor` are read-only methods. `Screen` and `Terminal` have methods
+  for the changes that callers need.

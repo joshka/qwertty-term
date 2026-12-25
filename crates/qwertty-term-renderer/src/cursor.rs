@@ -149,7 +149,7 @@ pub fn style(state: &CursorState, opts: StyleOptions) -> Option<Style> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use qwertty_term_vt::screen::cursor::CursorStyle;
+    use qwertty_term_vt::stream::CursorStyle;
     use qwertty_term_vt::stream::{Stream, TerminalHandler};
     use qwertty_term_vt::terminal::{Options, Terminal};
 
@@ -177,7 +177,7 @@ mod tests {
         // Set the cursor style directly, matching upstream's test which
         // pokes `cursor_style` directly rather than going through DECSCUSR.
         let mut term = feed(10, 10, b"");
-        term.screen_mut().cursor.cursor_style = CursorStyle::Bar;
+        term.set_cursor_style(CursorStyle::SteadyBar);
         term.modes
             .set(qwertty_term_vt::modes::Mode::CursorBlinking, true);
 
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn blinking_disabled() {
         let mut term = feed(10, 10, b"");
-        term.screen_mut().cursor.cursor_style = CursorStyle::Bar;
+        term.set_cursor_style(CursorStyle::SteadyBar);
         term.modes
             .set(qwertty_term_vt::modes::Mode::CursorBlinking, false);
 
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn explicitly_not_visible() {
         let mut term = feed(10, 10, b"\x1b[?25l");
-        term.screen_mut().cursor.cursor_style = CursorStyle::Bar;
+        term.set_cursor_style(CursorStyle::SteadyBar);
         term.modes
             .set(qwertty_term_vt::modes::Mode::CursorBlinking, false);
 

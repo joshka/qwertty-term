@@ -14,7 +14,7 @@ fn corners(stream: &mut Stream<TerminalHandler>) {
 
 /// Everything that copies rows out of the page list.
 fn read(t: &mut Terminal) {
-    if usize::from(t.cols()) * t.screen().pages.total_rows() > 1 << 20 {
+    if usize::from(t.cols()) * t.screen().pages().total_rows() > 1 << 20 {
         return;
     }
     t.screen_mut().scroll(Scroll::Top);

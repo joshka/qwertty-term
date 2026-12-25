@@ -359,7 +359,7 @@ pub unsafe extern "C" fn ghostty_kitty_graphics_placement_rect(
         else {
             return Result::INVALID_VALUE;
         };
-        let pages = &p.terminal.screen().pages;
+        let pages = p.terminal.screen().pages();
         let Some(rect) = p.placement.rect(pages, p.image, &geometry(p.terminal)) else {
             return Result::NO_VALUE;
         };
@@ -511,7 +511,7 @@ fn viewport_pos(p: &Placed<'_>) -> Option<(i32, i32, bool)> {
     if pin.garbage {
         return None;
     }
-    let pages = &screen.pages;
+    let pages = screen.pages();
     let row_of = |pin| {
         let point = pages.point_from_pin(Tag::Screen, pin)?;
         Some(i64::from(point.coord.y))

@@ -109,13 +109,13 @@ pub struct Resize {
 /// The viewport/cursor layer. Port of `Screen`.
 pub struct Screen {
     /// The paged scrollback list.
-    pub pages: PageList,
+    pub(crate) pages: PageList,
 
     /// Special case: no scrollback whatsoever (PageList rounds max_size 0 up).
     pub no_scrollback: bool,
 
     /// The current cursor.
-    pub cursor: Cursor,
+    pub(crate) cursor: Cursor,
 
     /// The saved cursor (DECSC).
     pub saved_cursor: Option<SavedCursor>,
@@ -182,6 +182,64 @@ impl Screen {
             kitty_images: crate::kitty::ImageStorage::new(),
             kitty_loading: None,
         }
+    }
+
+    /// The rows of the screen and its scrollback.
+    pub fn pages(&self) -> &PageList {
+        &self.pages
+    }
+
+    /// Follow `pin` as the contents move, or `None` if it is not on this screen.
+    pub fn track(&mut self, pin: Pin) -> Option<crate::pagelist::TrackedPin> {
+        self.pages.track(pin)
+    }
+
+    /// Follow a highlight as the contents move, or `None` if it is not on this screen.
+    pub fn track_highlight(
+        &mut self,
+        highlight: crate::highlight::Untracked,
+    ) -> Option<crate::highlight::Tracked> {
+        highlight.track(&mut self.pages)
+    }
+
+    /// Search the screen and its scrollback for `needle`, from the end. Pass
+    /// [`Screen::pages`] to [`PageListSearch::feed`](crate::search::PageListSearch::feed).
+    pub fn search_from_end(&mut self, needle: &[u8]) -> crate::search::PageListSearch {
+        crate::search::PageListSearch::from_end(needle, &mut self.pages)
+    }
+
+    /// The size and position of a scrollbar for the view.
+    pub fn scrollbar(&mut self) -> crate::pagelist::Scrollbar {
+        self.pages.scrollbar()
+    }
+
+    /// Make the next render draw every row again.
+    pub fn mark_all_dirty(&mut self) {
+        self.pages.mark_all_dirty();
+    }
+
+    /// Store a Kitty image, and discard old ones if there is no room.
+    pub fn add_image(
+        &mut self,
+        image: crate::kitty::Image,
+    ) -> Result<(), crate::kitty::storage::AddImageError> {
+        self.kitty_images.add_image(&mut self.pages, image)
+    }
+
+    /// Delete Kitty images or their placements, as the Kitty delete command does.
+    pub fn delete_images(
+        &mut self,
+        geometry: &crate::kitty::TerminalGeometry,
+        delete: crate::kitty::command::Delete,
+    ) {
+        let cursor = (self.cursor.x, self.cursor.y);
+        self.kitty_images
+            .delete(&mut self.pages, geometry, cursor, delete);
+    }
+
+    /// The cursor: its position, and the style that new text gets.
+    pub fn cursor(&self) -> &Cursor {
+        &self.cursor
     }
 
     /// Assert screen-local consistency (cursor pin vs. cached x/y). Port of

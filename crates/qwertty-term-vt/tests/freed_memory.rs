@@ -15,14 +15,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
 use qwertty_term_vt::highlight::Untracked;
-use qwertty_term_vt::pagelist::{Pin, Scroll, SplitError};
+use qwertty_term_vt::pagelist::Pin;
 use qwertty_term_vt::point::{Coordinate, Point, Tag};
 use qwertty_term_vt::render::RenderState;
-use qwertty_term_vt::screen::SelectLine;
 use qwertty_term_vt::screen::selection::{Adjustment, Order, Selection};
 use qwertty_term_vt::screen::selection_gesture::{
     DEFAULT_BEHAVIORS, Drag, Geometry, Press, SelectionGesture,
 };
+use qwertty_term_vt::screen::{Scroll, SelectLine};
 use qwertty_term_vt::search::{Results, Select, SelectScroll, TerminalSearch};
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
@@ -39,7 +39,7 @@ fn terminal(text: &[u8]) -> Terminal {
 }
 
 fn pin(t: &Terminal, x: u16, y: u32) -> Pin {
-    t.screen().pages.pin(Point::active(x, y)).unwrap()
+    t.screen().pages().pin(Point::active(x, y)).unwrap()
 }
 
 /// Every kind of selection of a terminal that is gone, including the screen's own.
@@ -75,7 +75,7 @@ fn selections_of_a_dropped_terminal() {
         assert!(t.selection_text(true).is_none());
         RenderState::new().update(&mut t);
 
-        let pages = &t.screen().pages;
+        let pages = t.screen().pages();
         let here = pin(&t, 0, 0);
         for adjustment in [
             Adjustment::Left,
@@ -122,11 +122,10 @@ fn pins_of_a_dropped_terminal() {
     let mut t = terminal(b"other");
     let old = pin(&terminal(b"one"), 1, 1);
     let screen = t.screen_mut();
-    assert!(!screen.pages.pin_is_valid(old));
-    assert!(screen.pages.point_from_pin(Tag::Screen, old).is_none());
-    assert!(screen.pages.track(old).is_none());
-    assert_eq!(screen.pages.split(old), Err(SplitError::InvalidPin));
-    screen.pages.scroll(Scroll::Pin(old));
+    assert!(!screen.pages().pin_is_valid(old));
+    assert!(screen.pages().point_from_pin(Tag::Screen, old).is_none());
+    assert!(screen.track(old).is_none());
+    screen.scroll(Scroll::Pin(old));
     assert!(screen.select_word(old, &[]).is_none());
     assert!(screen.select_word_between(old, old, &[]).is_none());
     assert!(screen.select_output(old).is_none());
@@ -136,7 +135,7 @@ fn pins_of_a_dropped_terminal() {
         start: old,
         end: old,
     };
-    assert!(highlight.track(&mut screen.pages).is_none());
+    assert!(screen.track_highlight(highlight).is_none());
     RenderState::new().update(&mut t);
 }
 
@@ -144,29 +143,30 @@ fn pins_of_a_dropped_terminal() {
 fn pins_of_a_pruned_page() {
     let mut t = terminal(b"one");
     let old = pin(&t, 0, 0);
-    let screen = t.screen_mut();
-    let tracked = screen.pages.track(old).unwrap();
-    screen.pages.set_max_bytes(Some(1));
-    for _ in 0..3 {
-        while !screen.pages.grow() {}
+    let tracked = t.screen_mut().track(old).unwrap();
+    t.set_scrollback_max_bytes(Some(1));
+    let mut stream = Stream::new(TerminalHandler::new(t));
+    for _ in 0..5_000 {
+        stream.feed(b"another line\r\n");
     }
+    let screen = stream.terminal_mut().screen_mut();
     // The page may have been reused, so the old pin can be valid again.
     screen.select_word(old, &[]);
     screen.selection_string(&Selection::init(old, old, true), true);
-    assert!(screen.pages.resolve(&tracked).unwrap().garbage);
+    assert!(screen.pages().resolve(&tracked).unwrap().garbage);
 }
 
 #[test]
 fn a_tracked_pin_outlives_its_terminal() {
     let mut t = terminal(b"one");
     let at = pin(&t, 0, 0);
-    let tracked = t.screen_mut().pages.track(at).unwrap();
+    let tracked = t.screen_mut().track(at).unwrap();
     let highlight = Untracked { start: at, end: at };
-    let highlight = highlight.track(&mut t.screen_mut().pages).unwrap();
+    let highlight = t.screen_mut().track_highlight(highlight).unwrap();
     drop(t);
     let t = terminal(b"other");
-    assert!(t.screen().pages.resolve(&tracked).is_none());
-    assert!(highlight.untracked(&t.screen().pages).is_none());
+    assert!(t.screen().pages().resolve(&tracked).is_none());
+    assert!(highlight.untracked(t.screen().pages()).is_none());
 }
 
 #[test]
@@ -184,10 +184,10 @@ fn matches_of_a_dropped_terminal() {
     drop(t);
     let mut t = other;
     for hl in &found {
-        assert!(!t.screen().pages.chunk_is_valid(&hl.chunks[0]));
+        assert!(!t.screen().pages().chunk_is_valid(&hl.chunks[0]));
         let sel = Selection::init(hl.start_pin(), hl.end_pin(), false);
         assert_eq!(t.screen().selection_string(&sel, true), "");
-        t.screen_mut().pages.scroll(Scroll::Pin(hl.start_pin()));
+        t.screen_mut().scroll(Scroll::Pin(hl.start_pin()));
     }
     // The search itself starts over in the other terminal.
     search.refresh(&mut t, Results::Selected);
@@ -236,6 +236,6 @@ fn a_gesture_moves_to_another_terminal() {
     let event = press(&t);
     gesture.press(&mut t, event);
     let at = gesture.anchor(&t.screens).unwrap();
-    let point = t.screen().pages.point_from_pin(Tag::Active, at).unwrap();
+    let point = t.screen().pages().point_from_pin(Tag::Active, at).unwrap();
     assert_eq!(point.coord, Coordinate { x: 0, y: 0 });
 }

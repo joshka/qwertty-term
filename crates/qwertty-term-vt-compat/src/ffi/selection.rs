@@ -206,7 +206,7 @@ pub unsafe extern "C" fn ghostty_terminal_selection_adjust(
         let (Some(t), Some(mut sel)) = (terminal_ref(terminal), selection_of(selection)) else {
             return Result::INVALID_VALUE;
         };
-        sel.adjust(&t.screen().pages, adjustment);
+        sel.adjust(t.screen().pages(), adjustment);
         put(selection.cast(), selection_c(&sel))
     }
 }
@@ -221,7 +221,7 @@ pub unsafe extern "C" fn ghostty_terminal_selection_order(
         let (Some(t), Some(sel)) = (terminal_ref(terminal), selection_of(selection)) else {
             return Result::INVALID_VALUE;
         };
-        let order = match sel.order(&t.screen().pages) {
+        let order = match sel.order(t.screen().pages()) {
             Order::Forward => SelectionOrder::FORWARD,
             Order::Reverse => SelectionOrder::REVERSE,
             Order::MirroredForward => SelectionOrder::MIRRORED_FORWARD,
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn ghostty_terminal_selection_ordered(
         let (Some(t), Some(sel)) = (terminal_ref(terminal), selection_of(selection)) else {
             return Result::INVALID_VALUE;
         };
-        let ordered = sel.ordered(&t.screen().pages, desired);
+        let ordered = sel.ordered(t.screen().pages(), desired);
         put(out_selection.cast(), selection_c(&ordered))
     }
 }
@@ -265,7 +265,7 @@ pub unsafe extern "C" fn ghostty_terminal_selection_contains(
         let (Some(t), Some(sel)) = (terminal_ref(terminal), selection_of(selection)) else {
             return Result::INVALID_VALUE;
         };
-        let pages = &t.screen().pages;
+        let pages = t.screen().pages();
         let Some(pin) = point_of(point).and_then(|p| pages.pin(p)) else {
             return Result::INVALID_VALUE;
         };

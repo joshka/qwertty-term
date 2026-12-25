@@ -291,7 +291,7 @@ pub unsafe extern "C" fn ghostty_selection_gesture_event(
         let foreign = |t: &mut EngineTerminal| {
             event
                 .pin
-                .is_some_and(|pin| !t.screen().pages.pin_is_valid(pin))
+                .is_some_and(|pin| !t.screen().pages().pin_is_valid(pin))
         };
         if terminal_ref(terminal).is_none_or(foreign) {
             return Result::INVALID_VALUE;
