@@ -106,6 +106,7 @@ mod windows;
 use clipboard::{ClipboardEvents, SelectionCopy, url_at_cell};
 use close::CloseScope;
 use menus::MainMenu;
+pub(crate) use menus::show_symbol;
 use render::on_screen;
 use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};

@@ -38,5 +38,7 @@ A failed check shows an old picture, or a pane that stands still.
    last tab it is gray.
 9. **Option in the Shell menu.** It shows Close and Close Window. While you hold Option it shows
    Close Tab and Close All Windows instead.
-10. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
+10. **Icons.** On macOS 26, the items have fitting icons that line up, also in the menu of a right
+    click on a pane.
+11. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
    the front. New Tab also works while the window is minimized.

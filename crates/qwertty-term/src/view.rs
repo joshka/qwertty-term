@@ -823,6 +823,8 @@ impl TerminalView {
                     };
                     menu_item.setTag(action.tag());
                     menu_item.setEnabled(is_enabled(action));
+                    let command = crate::menu::Command::Action(action.action());
+                    crate::app::show_symbol(&menu_item, crate::menu::symbol(&command));
                     // SAFETY: the target (this view) outlives the transient
                     // context menu; main-thread call.
                     unsafe { menu_item.setTarget(Some(self)) };

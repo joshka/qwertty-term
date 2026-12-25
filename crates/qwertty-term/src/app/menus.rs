@@ -1,9 +1,11 @@
 //! The menu bar as AppKit has it, made from [`crate::menu`].
 
+use objc2::available;
 use objc2::runtime::NSObject;
 use objc2_app_kit::{
     NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion,
-    NSAboutPanelOptionVersion, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSText,
+    NSAboutPanelOptionVersion, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSImage,
+    NSText,
 };
 use objc2_foundation::{NSDictionary, NSNotificationCenter};
 use qwertty_term_input::binding::action::CloseTabMode;
@@ -13,7 +15,7 @@ use super::*;
 use crate::keybind::Chord;
 use crate::menu::{
     Command, Entry, MenuState, PaneState, Role, Shortcut, SystemCommand, commands, menu_bar,
-    moves_the_cursor_in_text,
+    moves_the_cursor_in_text, symbol,
 };
 
 /// AppKit has no constant for this. It posts it for its own menus too, such as the one of a tab.
@@ -133,6 +135,8 @@ impl MenuTarget {
             Some(index) => menu.itemAtIndex(index as isize),
             None => {
                 let item = new_item(self.mtm(), "Close Tabs to the Right", action, Some(self));
+                let close_tabs = Command::Action(Action::CloseTab(CloseTabMode::Right));
+                show_symbol(&item, symbol(&close_tabs));
                 menu.insertItem_atIndex(&item, close_others as isize + 1);
                 Some(item)
             }
@@ -258,7 +262,11 @@ impl MainMenu {
                     self.item(&title, &command, *tag)
                 }
                 Entry::Separator => NSMenuItem::separatorItem(mtm),
-                Entry::Submenu(title, entries) => self.submenu(title, entries, tag),
+                Entry::Submenu(title, symbol, entries) => {
+                    let item = self.submenu(title, entries, tag);
+                    show_symbol(&item, Some(symbol));
+                    item
+                }
             };
             menu.addItem(&item);
         }
@@ -273,6 +281,7 @@ impl MainMenu {
         let target = (!is_native).then_some(&*self.ivars().target);
         let item = new_item(self.mtm(), title, selector, target);
         item.setTag(tag);
+        show_symbol(&item, symbol(command));
         item
     }
 
@@ -342,6 +351,18 @@ impl MainMenu {
                 Role::Other => {}
             }
         }
+    }
+}
+
+/// Show a symbol of the system beside an item. As upstream (`NSMenuItem+Extension.swift`), only
+/// from macOS 26 on, where menus have them.
+pub(crate) fn show_symbol(item: &NSMenuItem, name: Option<&str>) {
+    if available!(macos = 26.0)
+        && let Some(name) = name
+    {
+        let name = NSString::from_str(name);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
+        item.setImage(image.as_deref());
     }
 }
 
@@ -633,6 +654,30 @@ pub(super) mod tests {
         assert!(crate::clipboard::write_text(&selections, "text"));
         assert!(item("Paste Selection").isEnabled());
 
+        // Every item that AppKit doesn't perform has a symbol, and the system knows them all.
+        for command in commands() {
+            let has_own = matches!(command, Command::System(_)) || selector(&command).1;
+            let Some(name) = symbol(&command) else {
+                assert!(has_own, "{command:?}");
+                continue;
+            };
+            if available!(macos = 26.0) {
+                let name = NSString::from_str(name);
+                let image =
+                    NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
+                assert!(image.is_some(), "{command:?} {name}");
+            }
+        }
+        if available!(macos = 26.0) {
+            assert!(item("Copy").image().is_some());
+            for menu in menu.itemArray() {
+                for item in menu.submenu().unwrap().itemArray() {
+                    let has_image = item.submenu().is_none() || item.image().is_some();
+                    assert!(has_image, "{}", item.title());
+                }
+            }
+        }
+
         // A key that a pane didn't use isn't for the menu either.
         let window = view.window().unwrap();
         assert!(window.makeFirstResponder(Some(view)));
@@ -671,6 +716,9 @@ pub(super) mod tests {
             menu.itemAtIndex(index).unwrap()
         };
         assert!(pane_item("Clear Screen").isEnabled());
+        if available!(macos = 26.0) {
+            assert!(pane_item("Clear Screen").image().is_some());
+        }
         feed(b"\x1b[?1049h");
         assert!(!pane_item("Clear Screen").isEnabled());
         feed(b"\x1b[?1049l\x1bcthree");

@@ -67,7 +67,8 @@ pub enum Command {
 pub enum Entry {
     Item(String, Command),
     Separator,
-    Submenu(&'static str, Vec<Entry>),
+    /// A title, a symbol as in [`symbol`], and the items.
+    Submenu(&'static str, &'static str, Vec<Entry>),
 }
 
 /// What macOS adds to a menu, if anything.
@@ -159,6 +160,7 @@ pub fn menu_bar() -> Vec<Menu> {
                 Separator,
                 Submenu(
                     "Find",
+                    "text.page.badge.magnifyingglass",
                     vec![
                         item("Find…", Action::StartSearch),
                         item("Find Next", Action::NavigateSearch(NavigateSearch::Next)),
@@ -220,6 +222,7 @@ pub fn menu_bar() -> Vec<Menu> {
                 ),
                 Submenu(
                     "Select Split",
+                    "rectangle.split.2x1",
                     vec![
                         item(
                             "Select Split Above",
@@ -241,6 +244,7 @@ pub fn menu_bar() -> Vec<Menu> {
                 ),
                 Submenu(
                     "Resize Split",
+                    "arrow.left.and.right",
                     vec![
                         item("Equalize Splits", Action::EqualizeSplits),
                         Separator,
@@ -270,7 +274,7 @@ pub fn commands() -> Vec<Command> {
             match entry {
                 Entry::Item(_, command) => commands.push(command),
                 Entry::Separator => {}
-                Entry::Submenu(_, entries) => collect(entries, commands),
+                Entry::Submenu(_, _, entries) => collect(entries, commands),
             }
         }
     }
@@ -500,6 +504,70 @@ pub fn moves_the_cursor_in_text(action: &Action) -> bool {
     )
 }
 
+/// The name of the system's symbol for an item. Where upstream has the item, this is its symbol
+/// (`setupMenuImages` in `AppDelegate.swift`). AppKit has its own for the items that it performs.
+pub fn symbol(command: &Command) -> Option<&'static str> {
+    Some(match command {
+        Command::System(SystemCommand::About) => "info.circle",
+        Command::System(SystemCommand::Help) => "questionmark.circle",
+        Command::System(_) => return None,
+        Command::Action(action) => match action {
+            Action::OpenConfig => "gear",
+            Action::ReloadConfig => "arrow.trianglehead.2.clockwise.rotate.90",
+            Action::Quit => "power",
+            Action::NewWindow => "macwindow.badge.plus",
+            Action::NewTab => "macwindow",
+            Action::NewSplit(SplitDirection::Right) => "rectangle.righthalf.inset.filled",
+            Action::NewSplit(SplitDirection::Left) => "rectangle.leadinghalf.inset.filled",
+            Action::NewSplit(SplitDirection::Down) => "rectangle.bottomhalf.inset.filled",
+            Action::NewSplit(SplitDirection::Up) => "rectangle.tophalf.inset.filled",
+            Action::CloseSurface
+            | Action::CloseTab(_)
+            | Action::CloseWindow
+            | Action::CloseAllWindows
+            | Action::EndSearch => "xmark",
+            Action::CopyToClipboard(_) => "document.on.document",
+            Action::PasteFromClipboard => "document.on.clipboard",
+            Action::PasteFromSelection => "doc.on.clipboard.fill",
+            Action::SelectAll => "character.textbox",
+            Action::StartSearch => "magnifyingglass",
+            Action::NavigateSearch(NavigateSearch::Next) => "chevron.down",
+            Action::NavigateSearch(NavigateSearch::Previous) => "chevron.up",
+            Action::SearchSelection => "text.magnifyingglass",
+            Action::ScrollToSelection => "text.viewfinder",
+            Action::ClearScreen => "eraser",
+            Action::Reset => "arrow.trianglehead.2.clockwise",
+            Action::ResetFontSize => "textformat.size",
+            Action::IncreaseFontSize(_) => "textformat.size.larger",
+            Action::DecreaseFontSize(_) => "textformat.size.smaller",
+            Action::ScrollToTop => "arrow.up.to.line",
+            Action::ScrollToBottom => "arrow.down.to.line",
+            Action::ScrollPageUp => "arrow.up",
+            Action::ScrollPageDown => "arrow.down",
+            Action::JumpToPrompt(..=0) => "chevron.up",
+            Action::JumpToPrompt(_) => "chevron.down",
+            Action::ToggleQuickTerminal => "apple.terminal",
+            Action::ToggleSplitZoom => "arrow.up.left.and.arrow.down.right",
+            Action::GotoSplit(SplitFocusDirection::Previous) => "chevron.backward.2",
+            Action::GotoSplit(SplitFocusDirection::Next) => "chevron.forward.2",
+            Action::GotoSplit(SplitFocusDirection::Up) => "arrow.up",
+            Action::GotoSplit(SplitFocusDirection::Down) => "arrow.down",
+            Action::GotoSplit(SplitFocusDirection::Left) => "arrow.left",
+            Action::GotoSplit(SplitFocusDirection::Right) => "arrow.right",
+            Action::EqualizeSplits => {
+                "inset.filled.topleft.topright.bottomleft.bottomright.rectangle"
+            }
+            Action::ResizeSplit(resize) => match resize.direction {
+                SplitResizeDirection::Up => "arrow.up.to.line",
+                SplitResizeDirection::Down => "arrow.down.to.line",
+                SplitResizeDirection::Left => "arrow.left.to.line",
+                SplitResizeDirection::Right => "arrow.right.to.line",
+            },
+            _ => return None,
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,7 +608,7 @@ mod tests {
                         assert!(!title.to_lowercase().contains("ghostty"), "{title}");
                     }
                     Entry::Separator => {}
-                    Entry::Submenu(_, entries) => check(entries),
+                    Entry::Submenu(_, _, entries) => check(entries),
                 }
             }
         }
