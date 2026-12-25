@@ -3,11 +3,11 @@
 use objc2::available;
 use objc2::runtime::NSObject;
 use objc2_app_kit::{
-    NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion,
-    NSAboutPanelOptionVersion, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSImage,
-    NSText,
+    NSAboutPanelOptionApplicationIcon, NSAboutPanelOptionApplicationName,
+    NSAboutPanelOptionApplicationVersion, NSAboutPanelOptionVersion, NSControlStateValueOff,
+    NSControlStateValueOn, NSEvent, NSImage, NSText,
 };
-use objc2_foundation::{NSDictionary, NSNotificationCenter};
+use objc2_foundation::{NSMutableDictionary, NSNotificationCenter};
 use qwertty_term_input::binding::action::CloseTabMode;
 use qwertty_term_input::binding::{Action, Set};
 
@@ -409,7 +409,8 @@ fn show_shortcut(item: &NSMenuItem, shortcut: Option<Shortcut>) {
     item.setAllowsAutomaticKeyEquivalentMirroring(may_translate);
 }
 
-/// The standard About window. Without an app bundle, macOS doesn't know the name and version.
+/// The standard About window. Without an app bundle, macOS doesn't know the name and version, and
+/// shows the icon of the file instead of the one in the Dock.
 fn show_about(mtm: MainThreadMarker) {
     let name = NSString::from_str("qwertty-term");
     let version = NSString::from_str(env!("CARGO_PKG_VERSION"));
@@ -423,12 +424,17 @@ fn show_about(mtm: MainThreadMarker) {
             NSAboutPanelOptionVersion,
         ]
     };
-    let options = NSDictionary::from_slices(&keys, &[&*name, &*version, &*none]);
-    // SAFETY: the values have the types that these options ask for.
-    unsafe {
-        NSApplication::sharedApplication(mtm)
-            .orderFrontStandardAboutPanelWithOptions(options.cast_unchecked());
+    let app = NSApplication::sharedApplication(mtm);
+    let options = NSMutableDictionary::<NSString, AnyObject>::from_slices(
+        &keys,
+        &[&*name as &AnyObject, &*version, &*none],
+    );
+    if let Some(icon) = app.applicationIconImage() {
+        // SAFETY: this is a constant of AppKit.
+        options.insert(unsafe { NSAboutPanelOptionApplicationIcon }, &icon);
     }
+    // SAFETY: the values have the types that these options ask for.
+    unsafe { app.orderFrontStandardAboutPanelWithOptions(options.cast_unchecked()) };
 }
 
 /// The menu bar, if there is one yet.

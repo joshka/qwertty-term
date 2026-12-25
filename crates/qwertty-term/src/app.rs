@@ -47,13 +47,13 @@ use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSApplication,
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
-    NSBackingStoreType, NSColor, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSScreen,
-    NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowDelegate, NSWindowLevel,
+    NSBackingStoreType, NSColor, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem,
+    NSScreen, NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowDelegate, NSWindowLevel,
     NSWindowOcclusionState, NSWindowRestoration, NSWindowStyleMask, NSWindowTabbingMode,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSCoder, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString,
+    MainThreadMarker, NSBundle, NSCoder, NSData, NSNotification, NSObject, NSObjectProtocol,
+    NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString,
 };
 use objc2_quartz_core::CADisplayLink;
 use objc2_quartz_core::{CALayer, CATransaction};
@@ -121,6 +121,24 @@ pub use windows::{
     QuickTermDelegate, QuickTermDelegateIvars, QuickTerminalWindow, WindowDelegate,
     WindowDelegateIvars,
 };
+
+/// Show our icon in the Dock and the About window. A plain binary has no icon of its own; an app
+/// bundle does, and macOS then also applies a custom or tinted one, so leave that alone.
+fn set_app_icon(app: &NSApplication) {
+    if NSBundle::mainBundle().bundleIdentifier().is_some() {
+        return;
+    }
+    if let Some(icon) = app_icon() {
+        // SAFETY: the icon is a valid image.
+        unsafe { app.setApplicationIconImage(Some(&icon)) };
+    }
+}
+
+fn app_icon() -> Option<Retained<NSImage>> {
+    // Made by assets/icon/generate.py.
+    let png = NSData::with_bytes(include_bytes!("../res/icon.png"));
+    NSImage::initWithData(NSImage::alloc(), &png)
+}
 
 /// The initial window content size in points.
 /// Whether to run without stealing the user's keyboard focus.
@@ -3605,6 +3623,7 @@ pub fn run(
     } else {
         NSApplicationActivationPolicy::Regular
     });
+    set_app_icon(&app);
 
     let controller = Controller::new(config, mtm);
     let delegate = AppDelegate::new(
@@ -3652,6 +3671,12 @@ mod tests {
     use super::url_at_cell;
     use crate::engine::Engine;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn the_embedded_icon_is_an_image() {
+        let size = super::app_icon().expect("a readable image").size();
+        assert_eq!((size.width, size.height), (512.0, 512.0));
+    }
 
     #[test]
     fn url_at_cell_resolves_osc8_and_regex_urls() {

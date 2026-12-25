@@ -70,8 +70,9 @@ additive.
   - `link-osc8` turns off links that programs mark with OSC 8.
   - Programs can ask whether the terminal is light or dark, and be told when it
     changes (mode 2031).
+  - The app has an icon.
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
-  animations.
+  animations. The app has an icon and a desktop file, in `assets/linux`.
 - **`qwertty-term-vt-compat`** is a new crate with the API of libghostty-rs on this
   engine. A program that uses libghostty-rs can switch by changing one line in its
   `Cargo.toml`. It is a pre-release, `0.5.0-alpha.1`, because libghostty-rs has not
