@@ -794,7 +794,15 @@ impl TerminalView {
     /// and carries the action's tag; separators are inserted verbatim.
     fn build_context_menu(&self, has_selection: bool) -> Retained<NSMenu> {
         let mtm = self.mtm();
+        let (tab, surface) = (self.ivars().tab, self.ivars().surface);
+        let state = self.with_controller(|c| c.pane_menu_state(tab, surface));
+        let state = state.flatten();
+        let is_enabled = |action: crate::context_menu::ContextAction| {
+            state.is_some_and(|state| state.is_enabled(&action.action()))
+        };
         let menu = NSMenu::new(mtm);
+        // Items are gray because of the pane they act on, which need not have the focus.
+        menu.setAutoenablesItems(false);
         let empty = NSString::from_str("");
         for item in crate::context_menu::context_items(has_selection) {
             match item {
@@ -814,6 +822,7 @@ impl TerminalView {
                         )
                     };
                     menu_item.setTag(action.tag());
+                    menu_item.setEnabled(is_enabled(action));
                     // SAFETY: the target (this view) outlives the transient
                     // context menu; main-thread call.
                     unsafe { menu_item.setTarget(Some(self)) };

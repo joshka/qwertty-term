@@ -3126,6 +3126,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method_id(applicationDockMenu:))]
+        fn dock_menu(&self, _app: &NSApplication) -> Option<Retained<NSMenu>> {
+            menus::main_menu(self.mtm()).map(|menu| menu.dock_menu())
+        }
+
         /// Cmd-Q, the menu, the Dock and other quit requests all come through here.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _app: &NSApplication) -> NSApplicationTerminateReply {

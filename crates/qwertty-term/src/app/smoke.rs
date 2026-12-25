@@ -3526,10 +3526,12 @@ impl AppDelegate {
             fail("default right-click-action should be context-menu".into());
         }
 
-        // Menu contents with no selection: Paste, split ×4, Close (no Copy).
+        // Menu contents with no selection: no Copy.
         let titles = controller.context_menu_titles(tab, surface);
         let expected = vec![
             "Paste",
+            "Select All",
+            "Find…",
             "---",
             "Split Right",
             "Split Left",
@@ -3537,6 +3539,9 @@ impl AppDelegate {
             "Split Up",
             "---",
             "Close Pane",
+            "---",
+            "Clear Screen",
+            "Reset Terminal",
         ];
         if titles != expected {
             fail(format!(

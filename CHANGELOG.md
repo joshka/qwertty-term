@@ -60,6 +60,9 @@ additive.
   - The menu bar has everything the app can do, with the shortcuts from your config.
     Items that can't do anything at the moment are gray. Cmd-W is now called Close,
     and Close Tab closes all panes of a tab.
+  - A right click on a pane also offers Select All, Find, Clear Screen and Reset
+    Terminal, and one on a tab Close Tabs to the Right. The Dock menu has New Window
+    and New Tab.
   - The shortcut for the quick terminal, Cmd-backtick, can be changed with `keybind`.
   - `link-osc8` turns off links that programs mark with OSC 8.
   - Programs can ask whether the terminal is light or dark, and be told when it
