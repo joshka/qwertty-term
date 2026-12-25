@@ -41,7 +41,7 @@ use std::fmt;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLCommandQueue, MTLCopyAllDevices, MTLDevice, MTLGPUFamily, MTLPixelFormat,
+    MTLCommandQueue, MTLCopyAllDevices, MTLDevice, MTLGPUFamily, MTLLibrary, MTLPixelFormat,
     MTLResourceOptions, MTLStorageMode,
 };
 
@@ -305,11 +305,9 @@ impl GpuBackend for Metal {
         Frame::begin(&self.queue, completion)
     }
 
-    /// Compile one pipeline from the backend-agnostic description + MSL source:
-    /// build the shader library, translate the R3 vertex-attribute table into a
-    /// Metal `VertexLayout`, and create the pipeline against this device's
-    /// target pixel format. Folds the shader library + pixel format that used
-    /// to leak into the engine's pipeline-build helper.
+    /// Compile one pipeline from the backend-agnostic description + MSL source,
+    /// or reuse it if this process already did for the same device. Every pane
+    /// has its own `Metal`, and they all need the same pipelines.
     fn build_pipeline(
         &self,
         desc: &crate::shaders::PipelineDescription,
@@ -319,7 +317,56 @@ impl GpuBackend for Metal {
             ShaderSource::Msl(s) => s,
             ShaderSource::None => return Err(MetalError::MetalFailed),
         };
-        let library = library_from_source(&self.device, src)?;
+        if src != crate::shaders::SOURCE {
+            let library = library_from_source(&self.device, src)?;
+            return self.compile_pipeline(desc, &library);
+        }
+        // Held while compiling, so that nothing is compiled twice.
+        let mut all = SHARED_PIPELINES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let i = match all.iter().position(|s| s.device == self.device) {
+            Some(i) => i,
+            None => {
+                all.push(SharedPipelines {
+                    device: self.device.clone(),
+                    library: library_from_source(&self.device, src)?,
+                    pipelines: Vec::new(),
+                });
+                all.len() - 1
+            }
+        };
+        let shared = &mut all[i];
+        let key = (desc.name, self.target_pixel_format());
+        if let Some((_, pipeline)) = shared.pipelines.iter().find(|(k, _)| *k == key) {
+            return Ok(pipeline.clone());
+        }
+        let pipeline = self.compile_pipeline(desc, &shared.library)?;
+        shared.pipelines.push((key, pipeline.clone()));
+        Ok(pipeline)
+    }
+}
+
+/// The production shaders of one device, compiled once per process.
+struct SharedPipelines {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    library: Retained<ProtocolObject<dyn MTLLibrary>>,
+    /// By pipeline name and target format.
+    pipelines: Vec<((&'static str, MTLPixelFormat), Pipeline)>,
+}
+
+static SHARED_PIPELINES: std::sync::Mutex<Vec<SharedPipelines>> = std::sync::Mutex::new(Vec::new());
+
+impl Metal {
+    /// Compile one pipeline from its description: translate the R3 vertex-attribute table into a
+    /// Metal `VertexLayout`, and create the pipeline against this device's
+    /// target pixel format. Folds the shader library + pixel format that used
+    /// to leak into the engine's pipeline-build helper.
+    fn compile_pipeline(
+        &self,
+        desc: &crate::shaders::PipelineDescription,
+        library: &ProtocolObject<dyn MTLLibrary>,
+    ) -> Result<Pipeline, MetalError> {
         let pixel_format = self.target_pixel_format();
 
         let attrs: Vec<VertexAttribute> = desc
@@ -345,8 +392,8 @@ impl GpuBackend for Metal {
             &PipelineOptions {
                 vertex_fn: desc.vertex_fn,
                 fragment_fn: desc.fragment_fn,
-                vertex_library: &library,
-                fragment_library: &library,
+                vertex_library: library,
+                fragment_library: library,
                 vertex_layout,
                 attachments: &[ColorAttachment {
                     pixel_format,
@@ -418,6 +465,23 @@ mod tests {
             MTLStorageMode::Managed
         };
         assert_eq!(metal.default_storage_mode(), expected);
+    }
+
+    /// Panes share the compiled shaders.
+    #[test]
+    fn pipelines_are_compiled_once() {
+        let (Some(a), Some(b)) = (test_metal(), test_metal()) else {
+            return;
+        };
+        for desc in crate::shaders::PIPELINE_DESCRIPTIONS {
+            let build = |metal: &Metal| {
+                metal
+                    .build_pipeline(desc, ShaderSource::Msl(crate::shaders::SOURCE))
+                    .expect("pipeline")
+            };
+            let (a, b) = (build(&a), build(&b));
+            assert!(std::ptr::eq(a.state(), b.state()), "{}", desc.name);
+        }
     }
 
     #[test]

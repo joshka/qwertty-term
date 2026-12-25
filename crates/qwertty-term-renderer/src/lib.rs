@@ -67,6 +67,7 @@ pub mod link;
 pub mod options;
 pub mod present_stats;
 pub mod row;
+mod run_cache;
 pub mod shaders;
 pub mod size;
 pub mod snapshot;

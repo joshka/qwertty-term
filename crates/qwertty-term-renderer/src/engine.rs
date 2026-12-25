@@ -61,6 +61,7 @@
 //! ```
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use qwertty_term_font::grid::Grid;
 use qwertty_term_font::{AtlasKind, FontIndex, ShapedCell, Style};
@@ -77,6 +78,7 @@ use crate::gpu::{
 };
 #[cfg(target_os = "macos")]
 use crate::metal::{Buffer, Metal, MetalError, Pipeline};
+use crate::run_cache::{RunCache, RunKey};
 use crate::shaders;
 use crate::snapshot::{KittyImage, KittyPlacement, RenderSnapshot};
 use crate::swap_chain::{SwapChain, SwapChainMode};
@@ -136,26 +138,6 @@ impl Default for FrameOptions {
         }
     }
 }
-
-/// Cache key for a shaped text run: the resolved face (a [`FontIndex`], which
-/// uniquely names the styled face including its `wght`/style) plus the exact
-/// `(codepoint, run-relative cell)` sequence fed to the shaper. The cells matter:
-/// the same codepoints are one cell or several depending on grapheme clustering.
-/// Two equal runs shape identically regardless of where they sit on the grid, so
-/// the key is position-independent — the analog of upstream's
-/// `font/shaper/Cache.zig` run hash (font index + codepoints + style), reduced
-/// to our single-size single-collection scope.
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct RunKey {
-    index: FontIndex,
-    clusters: Vec<(char, u32)>,
-}
-
-/// A memoized shaped run: the shaper output for a [`RunKey`]. Caching the
-/// *output* (not a live `Shaper`, which borrows the face bytes) lets an
-/// unchanged run skip re-shaping on the next full-redraw frame. Upstream caches
-/// `[]font.shape.Cell` keyed by the run hash; this is the same idea.
-type RunCache = HashMap<RunKey, Vec<ShapedCell>>;
 
 /// The default render backend for an unparameterized [`Engine`]: `Metal` on
 /// macOS (the GPU path), the platform-free [`Software`](crate::software::Software)
@@ -333,7 +315,7 @@ impl<B: GpuBackend> Engine<B> {
             color_modified: vec![0; slot_count],
             screen_width: 0,
             screen_height: 0,
-            run_cache: RunCache::new(),
+            run_cache: RunCache::default(),
             prev_frame_key: None,
             prev_hover: (None, true),
             images: HashMap::new(),
@@ -946,7 +928,7 @@ impl<B: GpuBackend> Engine<B> {
             }
         };
 
-        for sc in shaped {
+        for sc in shaped.iter() {
             let cx = run_start + sc.cell_x as usize;
             // Apply the Nerd Fonts per-codepoint constraint for PUA icon cells
             // (keyed by the ORIGINATING codepoint at this cell, matching
@@ -1005,15 +987,15 @@ impl<B: GpuBackend> Engine<B> {
         grid: &Grid,
         index: FontIndex,
         clusters: &[(char, u32)],
-    ) -> Option<Vec<ShapedCell>> {
+    ) -> Option<Arc<[ShapedCell]>> {
         let key = RunKey {
             index,
             clusters: clusters.to_vec(),
         };
         if let Some(cached) = self.run_cache.get(&key) {
-            return Some(cached.clone());
+            return Some(cached);
         }
-        let shaped = self.shape_run(grid, index, clusters)?;
+        let shaped: Arc<[ShapedCell]> = self.shape_run(grid, index, clusters)?.into();
         self.run_cache.insert(key, shaped.clone());
         Some(shaped)
     }
