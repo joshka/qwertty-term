@@ -466,7 +466,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 
 ## Shell integration (`src/shell-integration`)
 
-- [x] Vendored bash/zsh/fish scripts (byte-identical, sha256 manifest)
+- [x] Vendored bash/zsh/fish/elvish/Nushell scripts (renamed for qwertty-term, sha256 manifest).
+      The bash script and `bash-preexec` 0.7.0 match upstream `44d45fd82`
 - [x] OSC 133 prompt marks, OSC 7 cwd, bar-cursor-at-prompt
 - [x] `shell-integration` auto-detect + injection (ZDOTDIR indirection)
 - [~] `shell-integration-features` granular toggles — parsed and emitted into

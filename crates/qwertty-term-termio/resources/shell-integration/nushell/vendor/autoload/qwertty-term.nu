@@ -1,11 +1,12 @@
 # Qwertty Term shell integration
 export module qwertty_term {
   def has_feature [feature: string] {
-    $feature in ($env.QWERTTY_TERM_SHELL_FEATURES | default "" | split row ',')
+    $feature in ($env.QWERTTY_TERM_SHELL_FEATURES? | default "" | split row ',')
   }
 
   # Wrap `ssh` with `qwertty-term +ssh` and translate the shell-integration
   # feature flags into command options.
+  @complete external
   export def --wrapped ssh [...args] {
     if not ((has_feature "ssh-env") or (has_feature "ssh-terminfo")) {
       ^ssh ...$args
@@ -24,6 +25,7 @@ export module qwertty_term {
   }
 
   # Wrap `sudo` to preserve qwertty-term's TERMINFO environment variable
+  @complete external
   export def --wrapped sudo [...args] {
     mut sudo_args = $args
 
