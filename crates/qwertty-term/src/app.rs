@@ -101,9 +101,9 @@ use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};
 use tmux::{DisplaySource, TmuxNativeAction, TmuxReconcileEvent, tmux_session_of};
 use windows::{
-    POPUP_MENU_WINDOW_LEVEL, apply_window_save_state_default, apply_window_theme,
+    POPUP_MENU_WINDOW_LEVEL, add_tab, apply_window_save_state_default, apply_window_theme,
     hide_window_buttons, make_quick_terminal_window, make_resize_overlay_field, make_window,
-    place_window, run_window_slide, set_window_background, set_window_restorable,
+    place_window, run_window_slide, set_window_background, set_window_restorable, show_window,
     window_bg_matches,
 };
 pub use windows::{
@@ -2204,11 +2204,11 @@ impl Controller {
                         .unwrap_or_else(|| pw.clone()),
                     crate::config::WindowNewTabPosition::Current => pw.clone(),
                 };
-                anchor.addTabbedWindow_ordered(&window, objc2_app_kit::NSWindowOrderingMode::Above);
+                add_tab(&anchor, &window);
             }
         }
 
-        window.makeKeyAndOrderFront(None);
+        show_window(&window);
         window.makeFirstResponder(Some(&view));
         Some(id)
     }

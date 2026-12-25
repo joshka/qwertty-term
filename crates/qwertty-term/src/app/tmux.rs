@@ -534,11 +534,11 @@ impl Controller {
                 .get(&control.control_tab)
                 .map(|t| t.window.clone());
             if let Some(pw) = parent_window {
-                pw.addTabbedWindow_ordered(&window, objc2_app_kit::NSWindowOrderingMode::Above);
+                add_tab(&pw, &window);
             }
         }
 
-        window.makeKeyAndOrderFront(None);
+        show_window(&window);
         Some(id)
     }
 
