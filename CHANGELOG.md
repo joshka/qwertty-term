@@ -73,6 +73,8 @@ additive.
   - Ctrl+Shift with a letter or a symbol works, for example undo in Emacs.
   - Arrow keys still move the cursor when they end a composition.
   - A held letter repeats, instead of showing a menu of accents.
+  - In a split, a shortcut that sends text goes to the pane with the focus. Before,
+    it always went to the first pane.
 - Emoji with a skin tone, joined emoji such as families, flags, and accents on
   fallback fonts draw completely. Everything after the first codepoint was lost.
 - A character that no font has shows as U+FFFD instead of a blank, as in Ghostty.
