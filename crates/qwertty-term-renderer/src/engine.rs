@@ -68,7 +68,9 @@ use qwertty_term_font::{AtlasKind, FontIndex, ShapedCell, Style};
 use qwertty_term_sprite::Sprite;
 use qwertty_term_vt::color::{Palette, Rgb};
 use qwertty_term_vt::page::size::CellCountInt;
-use qwertty_term_vt::snapshot::{CellStyle, SnapshotCell, SnapshotColor, SnapshotUnderline};
+use qwertty_term_vt::snapshot::{
+    CellStyle, SnapshotCell, SnapshotColor, SnapshotCursor, SnapshotUnderline,
+};
 
 use crate::cells::{self, Contents, Key};
 use crate::cursor::{self, Style as CursorStyle};
@@ -80,7 +82,7 @@ use crate::gpu::{
 use crate::metal::{Buffer, Metal, MetalError, Pipeline};
 use crate::run_cache::{RunCache, RunKey};
 use crate::shaders;
-use crate::snapshot::{KittyImage, KittyPlacement, RenderSnapshot};
+use crate::snapshot::{KittyImage, KittyPlacement, Preedit, RenderSnapshot};
 use crate::swap_chain::{SwapChain, SwapChainMode};
 use crate::wire::{
     Atlas, CellText, CellTextBools, Image, Mat, PaddingExtend, UniformBools, Uniforms,
@@ -202,6 +204,8 @@ pub struct Engine<B: GpuBackend = DefaultBackend> {
     prev_hover: (Option<(usize, usize)>, bool),
     /// The columns of each row that the hovered URL covered in the last frame.
     prev_hovered_url: Vec<(usize, std::ops::Range<usize>)>,
+    /// The composing text of the last frame and where it was.
+    prev_preedit: Option<(Preedit, PreeditCells)>,
     /// GPU textures for transmitted kitty images, keyed by image id. Content
     /// (not per-slot): textures are read-only after upload. Re-uploaded only
     /// when an id's `generation` changes (upstream's staleness protocol). R6
@@ -233,6 +237,26 @@ pub struct Engine<B: GpuBackend = DefaultBackend> {
     /// `QWERTTY_TERM_PRESENT_STATS` is set; fed from the readback present path.
     #[cfg(target_os = "macos")]
     present_recorder: Option<crate::present_stats::PresentStatsRecorder>,
+}
+
+/// The cells that composing text covers. Port of `PreeditRange` (`generic.zig`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreeditCells {
+    y: usize,
+    x: std::ops::Range<usize>,
+    /// How many characters at the start of the text don't fit.
+    cp_offset: usize,
+}
+
+impl PreeditCells {
+    fn new(preedit: &Preedit, cursor: &SnapshotCursor, cols: usize) -> Self {
+        let range = preedit.range(cursor.col as CellCountInt, (cols - 1) as CellCountInt);
+        PreeditCells {
+            y: cursor.row,
+            x: range.start as usize..range.end as usize + 1,
+            cp_offset: range.cp_offset,
+        }
+    }
 }
 
 /// A GPU-resident kitty image: its texture plus the `generation` it was
@@ -324,6 +348,7 @@ impl<B: GpuBackend> Engine<B> {
             prev_frame_key: None,
             prev_hover: (None, true),
             prev_hovered_url: Vec::new(),
+            prev_preedit: None,
             images: HashMap::new(),
             image_instances: Vec::new(),
             pending_placements: Vec::new(),
@@ -497,9 +522,21 @@ impl<B: GpuBackend> Engine<B> {
         let hover_changed = hover != self.prev_hover || hovered_url != self.prev_hovered_url;
         self.prev_hover = hover;
         self.prev_hovered_url.clone_from(&hovered_url);
+
+        // Composing text is drawn at the cursor, and not at all if the cursor is
+        // scrolled out of view. The terminal marks no rows as changed for it.
+        let cursor = snapshot.cursor();
+        let preedit = snapshot.preedit().and_then(|preedit| {
+            let cursor = cursor.filter(|c| c.row < rows && c.col < cols)?;
+            Some((preedit.clone(), PreeditCells::new(preedit, &cursor, cols)))
+        });
+        let preedit_changed = preedit != self.prev_preedit;
+        self.prev_preedit.clone_from(&preedit);
+
         let full_rebuild = size_changed
             || signals.global_forces_full
             || hover_changed
+            || preedit_changed
             || opts.force_full_rebuild
             || self.prev_frame_key != Some(signals.frame_key);
         self.prev_frame_key = Some(signals.frame_key);
@@ -518,25 +555,26 @@ impl<B: GpuBackend> Engine<B> {
         // Uniforms: screen/cell/grid geometry + projection + bg color.
         self.build_uniforms(cols, rows, default_bg, opts.min_contrast);
 
-        // Cursor style resolution (renderer-local focus/blink/preedit on top of
-        // the snapshot cursor). Preedit isn't wired in the reduced cut.
-        let cursor = snapshot.cursor();
-        let cursor_style = cursor.and_then(|c| {
-            // The snapshot carries the blink *mode* (DEC mode 12) via
-            // `SnapshotCursor.blinking` (#57); pass it through so
-            // `opts.cursor_blink_visible` actually gates the cursor's blink-off
-            // phase. When mode 12 is off, `blinking` is false and the cursor is
-            // drawn steady regardless of the blink phase.
-            let state = cursor::CursorState::from_snapshot_cursor(&c, c.blinking);
-            cursor::style(
-                &state,
-                cursor::StyleOptions {
-                    preedit: false,
-                    focused: opts.focused,
-                    blink_visible: opts.cursor_blink_visible,
-                },
-            )
-        });
+        // Cursor style resolution (renderer-local focus/blink on top of the
+        // snapshot cursor). Composing text replaces the cursor.
+        let cursor_style = cursor
+            .filter(|_| snapshot.preedit().is_none())
+            .and_then(|c| {
+                // The snapshot carries the blink *mode* (DEC mode 12) via
+                // `SnapshotCursor.blinking` (#57); pass it through so
+                // `opts.cursor_blink_visible` actually gates the cursor's blink-off
+                // phase. When mode 12 is off, `blinking` is false and the cursor is
+                // drawn steady regardless of the blink phase.
+                let state = cursor::CursorState::from_snapshot_cursor(&c, c.blinking);
+                cursor::style(
+                    &state,
+                    cursor::StyleOptions {
+                        preedit: false,
+                        focused: opts.focused,
+                        blink_visible: opts.cursor_blink_visible,
+                    },
+                )
+            });
 
         // The cursor column, when the cursor is drawn and on this row. Upstream
         // breaks shaper runs at the cursor position (`run.zig` cursor_x
@@ -570,6 +608,7 @@ impl<B: GpuBackend> Engine<B> {
                 .iter()
                 .find(|(r, _)| *r == y)
                 .map(|(_, rng)| rng);
+            let preedit = preedit.as_ref().filter(|(_, cells)| cells.y == y);
             self.rebuild_row(
                 y,
                 row,
@@ -580,7 +619,11 @@ impl<B: GpuBackend> Engine<B> {
                 cursor_x,
                 hovered_link.as_ref(),
                 url_range,
+                preedit.map_or(0..0, |(_, cells)| cells.x.clone()),
             );
+            if let Some((preedit, cells)) = preedit {
+                self.add_preedit(preedit, cells, grid, default_fg);
+            }
         }
 
         // Cursor.
@@ -647,7 +690,7 @@ impl<B: GpuBackend> Engine<B> {
     /// Rebuild one row: per-cell background colors + decorations (per-cell,
     /// like upstream), then shaped foreground glyphs placed by *run*. Port of
     /// `rebuildRow` reduced to the snapshot model (no selection/search/
-    /// highlight/link/preedit branches).
+    /// highlight branches). The cells in `skip` stay empty, for composing text.
     ///
     /// Decorations (underline/overline/strikethrough) and background stay
     /// per-cell — upstream draws them per-cell too, independent of run
@@ -666,6 +709,7 @@ impl<B: GpuBackend> Engine<B> {
         cursor_x: Option<usize>,
         hovered_link: Option<&qwertty_term_vt::page::hyperlink::LinkKey>,
         hovered_url_range: Option<&std::ops::Range<usize>>,
+        skip: std::ops::Range<usize>,
     ) {
         let cols = self.contents.cols();
 
@@ -673,6 +717,10 @@ impl<B: GpuBackend> Engine<B> {
         //     path; upstream keeps these per-cell regardless of runs). ---
         let mut x = 0usize;
         while x < cols && x < row.len() {
+            if skip.contains(&x) {
+                x = skip.end;
+                continue;
+            }
             let cell = &row[x];
 
             // The spacer tail of a wide glyph has the glyph's style, and gets its
@@ -751,7 +799,33 @@ impl<B: GpuBackend> Engine<B> {
         }
 
         // --- Foreground glyphs by run (multi-cell ligatures form here). ---
-        self.rebuild_row_runs(y, row, grid, palette, default_fg, default_bg, cursor_x);
+        self.rebuild_row_runs(
+            y, row, grid, palette, default_fg, default_bg, cursor_x, skip,
+        );
+    }
+
+    /// Draw composing text with an underline. Port of `addPreeditCell`.
+    fn add_preedit(
+        &mut self,
+        preedit: &Preedit,
+        cells: &PreeditCells,
+        grid: &mut Grid,
+        color: Rgb,
+    ) {
+        let cols = self.contents.cols();
+        let (y, mut x) = (cells.y, cells.x.start);
+        for cp in &preedit.codepoints[cells.cp_offset..] {
+            let width = if cp.wide { 2 } else { 1 };
+            // Text that is wider than the whole row goes on past its end.
+            for x in x..(x + width).min(cols) {
+                let underline = Sprite::Underline;
+                self.add_decoration(x, y, underline, color, 255, grid, Key::Underline);
+            }
+            if x < cols {
+                self.render_cell_unshaped(x, y, cp.codepoint, Style::Regular, grid, color, 255);
+            }
+            x += width;
+        }
     }
 
     /// Segment `row` into shaper runs and emit glyphs for each. A run is a
@@ -780,11 +854,16 @@ impl<B: GpuBackend> Engine<B> {
         default_fg: Rgb,
         default_bg: Rgb,
         cursor_x: Option<usize>,
+        skip: std::ops::Range<usize>,
     ) {
         let cols = self.contents.cols().min(row.len());
 
         let mut x = 0usize;
         while x < cols {
+            if skip.contains(&x) {
+                x = skip.end;
+                continue;
+            }
             let cell = &row[x];
 
             // Spacer: covered by a prior lead cell's glyph; never starts a run.
@@ -839,6 +918,9 @@ impl<B: GpuBackend> Engine<B> {
                 // last-included cell (run_end-1) is the cursor, or the next cell
                 // (run_end) is the cursor.
                 if cursor_x == Some(run_end) || cursor_x == Some(run_end - 1) {
+                    break;
+                }
+                if skip.contains(&run_end) {
                     break;
                 }
                 let next = &row[run_end];

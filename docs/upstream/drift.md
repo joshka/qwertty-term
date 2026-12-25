@@ -24,8 +24,6 @@ the rest were ported in [#354](https://github.com/joshka/qwertty-term/pull/354) 
 
 Left for later:
 
-- Composing text (Japanese, Chinese and so on) isn't drawn, and the list of candidates doesn't open
-  at the cursor.
 - Files and text can't be dropped onto the terminal.
 - A click doesn't move the cursor in a shell prompt.
 - Programs can't ask whether they are visible (mode 2033).

@@ -576,8 +576,8 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
 ## Platform: macOS (`macos/Sources`, ~45% reimplemented natively in Rust)
 
 - [x] Native window/tabs/splits/menu, theme, selection
-- [~] Input methods (`NSTextInputClient`), dead keys and Unicode Hex Input. Composing text isn't
-      drawn yet, and the list of candidates doesn't open at the cursor
+- [x] Input methods (`NSTextInputClient`), dead keys and Unicode Hex Input. Composing text is drawn
+      at the cursor, and the list of candidates opens there
 - [x] Typed text, key releases and modifier keys go through the key encoder, so programs get every
       key in the form they ask for (Kitty keyboard protocol, `modifyOtherKeys`, application keypad).
       Keys with Command are never sent

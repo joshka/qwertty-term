@@ -6,8 +6,8 @@
 //! (`spikes/appkit-input/src/view.rs`), promoted to production: the view backs
 //! its `layer` with the renderer's [`IOSurfaceLayer`], accepts first responder,
 //! and routes every encoded keystroke to the owning tab's PTY via the shared
-//! [`Controller`]. Preedit state is stored (for a future inline render) and the
-//! IME committed-text path sends composed text to the PTY.
+//! [`Controller`]. [`Surface`](crate::app) reads the composing text for each frame,
+//! and the IME committed-text path sends composed text to the PTY.
 //!
 //! The view holds a `*const` back-reference to the [`Controller`] and its own
 //! [`TabId`]; both are only touched on the main thread (AppKit guarantees
@@ -15,7 +15,7 @@
 
 #![cfg(target_os = "macos")]
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 
 use objc2::rc::Retained;
@@ -36,7 +36,7 @@ use crate::app::Controller;
 use crate::input::events::{PressedKeys, key_down_events, modifier_is_up};
 use crate::input::keymap::key_from_macos_keycode;
 use crate::input::mouse::button_from_appkit;
-use crate::input::preedit::Preedit;
+use crate::input::preedit::{CursorPlace, KeyDownResult, Preedit};
 use crate::input::surrogates::Surrogates;
 use crate::input::translate::{RawKeyEvent, text_of_characters};
 use crate::keybind::Chord;
@@ -48,6 +48,8 @@ use crate::tabs::TabId;
 pub struct Ivars {
     /// Preedit / marked-text state machine.
     preedit: RefCell<Preedit>,
+    /// Where the last frame has the cursor.
+    cursor_place: Cell<Option<CursorPlace>>,
     /// Half of a character that Unicode Hex Input is sending.
     surrogates: RefCell<Surrogates>,
     /// The keys that are down and that the program knows about.
@@ -136,6 +138,10 @@ define_class!(
             // A key that switched the keyboard layout was for the input method.
             if input_source_before.is_some_and(|before| before != input_source_id()) {
                 return;
+            }
+            if result == KeyDownResult::Composing {
+                let (tab, surface) = (self.ivars().tab, self.ivars().surface);
+                self.with_controller(|c| c.composing_in_surface(tab, surface));
             }
             let events = key_down_events(&raw, result);
             self.ivars().pressed.borrow_mut().key_down(&raw, &events);
@@ -449,12 +455,7 @@ define_class!(
         fn marked_range(&self) -> NSRange {
             // AppKit counts UTF-16 units.
             let preedit = self.ivars().preedit.borrow();
-            let len = preedit.marked_text().encode_utf16().count();
-            if len == 0 {
-                NSRange::new(NSUInteger::MAX, 0)
-            } else {
-                NSRange::new(0, len)
-            }
+            NSRange::new(0, preedit.marked_text().encode_utf16().count())
         }
 
         #[unsafe(method(selectedRange))]
@@ -462,8 +463,9 @@ define_class!(
             // NSTextInputClient's marked-text selection, not the terminal's
             // mouse selection (that's engine-side; see crate::selection /
             // crate::app::Controller::mouse_to_tab). This app never has a
-            // selected range within IME marked text, so always report empty.
-            NSRange::new(NSUInteger::MAX, 0)
+            // selected range within IME marked text, so always report empty, at
+            // the start as upstream does.
+            NSRange::new(0, 0)
         }
 
         #[unsafe(method_id(validAttributesForMarkedText))]
@@ -481,10 +483,26 @@ define_class!(
         }
 
         #[unsafe(method(firstRectForCharacterRange:actualRange:))]
-        fn first_rect(&self, _range: NSRange, _actual_range: NSRangePointer) -> NSRect {
-            // IME box placement from real cell geometry is a follow-on; the
-            // preedit state machine is what R5 wires. Return a zero rect.
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))
+        fn first_rect(&self, range: NSRange, _actual_range: NSRangePointer) -> NSRect {
+            // The view is flipped, so its origin is the top left, like that of the grid.
+            let rect = self
+                .ivars()
+                .cursor_place
+                .get()
+                .map(|place| {
+                    let width = self.preedit().map_or(0, |p| p.width());
+                    let rect = place.text_rect(width, range.location, range.length);
+                    NSRect::new(
+                        NSPoint::new(rect.x, rect.y),
+                        NSSize::new(rect.width, rect.height),
+                    )
+                })
+                .unwrap_or_default();
+            let rect = self.convertRect_toView(rect, None);
+            match self.window() {
+                Some(window) => window.convertRectToScreen(rect),
+                None => rect,
+            }
         }
 
         #[unsafe(method(characterIndexForPoint:))]
@@ -516,6 +534,7 @@ impl TerminalView {
         let layer = qwertty_term_renderer::metal::IOSurfaceLayer::new();
         let this = Self::alloc(mtm).set_ivars(Ivars {
             preedit: RefCell::new(Preedit::new()),
+            cursor_place: Cell::new(None),
             surrogates: RefCell::default(),
             pressed: RefCell::default(),
             tab,
@@ -559,6 +578,17 @@ impl TerminalView {
     /// The surface (pane) this view is.
     pub fn surface(&self) -> SurfaceId {
         self.ivars().surface
+    }
+
+    /// The text that the input method is composing, to draw at the cursor.
+    pub fn preedit(&self) -> Option<qwertty_term_renderer::snapshot::Preedit> {
+        let preedit = self.ivars().preedit.borrow();
+        qwertty_term_renderer::snapshot::Preedit::new(preedit.marked_text())
+    }
+
+    /// Tell the view where the cursor is, for the window of the input method.
+    pub fn set_cursor_place(&self, place: CursorPlace) {
+        self.ivars().cursor_place.set(Some(place));
     }
 
     /// The host layer to present into.
