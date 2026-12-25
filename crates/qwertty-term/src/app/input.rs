@@ -1235,7 +1235,11 @@ pub(super) mod tests {
         const FLAGS: NSEventType = NSEventType::FlagsChanged;
 
         let mtm = MainThreadMarker::new().unwrap();
-        let controller = Controller::new(&crate::config::Config::default(), mtm);
+        let config = crate::config::Config {
+            keybind: vec!["ctrl+x=text:hi".into()],
+            ..Default::default()
+        };
+        let controller = Controller::new(&config, mtm);
         let (tab, [first, second]) = two_panes(&controller, mtm);
         let only = |text: &str| vec![(1, text.to_string())];
         let feed = |bytes: &[u8]| controller.feed_surface_output(tab, SurfaceId(1), bytes);
@@ -1308,6 +1312,11 @@ pub(super) mod tests {
             first.keyUp(&event(UP, NONE, "a", 0x00));
             first.flagsChanged(&event(FLAGS, SHIFT, "", 0x38));
             assert_eq!(sent(), []);
+
+            // AppKit offers a shortcut to the first pane first.
+            let content = second.window().unwrap().contentView().unwrap();
+            assert!(content.performKeyEquivalent(&event(DOWN, CTRL, "\x18", 0x07)));
+            assert_eq!(sent(), only("hi"));
         });
         // The controller and its views refer to each other, and the process ends here.
         std::mem::forget(controller);

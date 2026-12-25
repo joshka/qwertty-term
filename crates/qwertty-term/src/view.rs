@@ -174,6 +174,9 @@ define_class!(
             // leader). The search-navigation chords still resolve normally.
             if let Some(editor) = self.focused_field_editor() {
                 self.perform_field_editor_key_equivalent(event, &editor)
+            } else if !self.is_first_responder() {
+                // AppKit asks every pane of a split in turn, not only the one with the focus.
+                false
             } else {
                 // Leader-key sequences (`ctrl+a>c`) get first crack: a leader key,
                 // or any key while a sequence is in progress, is consumed here.
