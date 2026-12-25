@@ -17,6 +17,7 @@ no dedicated perf tuning has happened yet. See `docs/benchmarks/` for the honest
 
 ```sh
 cargo run -p qwertty-term --release          # the terminal
+cargo build -p qwertty-term --profile dist  # to install: smaller and faster, slow to build
 cargo run -p frame-capture -- --help        # headless VT-bytes → PNG (embeddability demo)
 cargo test --workspace                      # ~1500 engine tests + differential + smokes
 ```
