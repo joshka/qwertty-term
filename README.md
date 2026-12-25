@@ -49,6 +49,23 @@ also an early Linux app, `qwertty-term-gtk`. It ignores the config, and shows no
 
 They work without a window. [Embedding](docs/embedding.md) shows how to go from bytes to a picture.
 
+## Other Rust ports of Ghostty
+
+Lines of code on 2026-12-25, in thousands, without blank lines and comments:
+
+| Project                                                                         | Covers                         | Follows Ghostty                                                                                                  | Code | Tests | Last commit |
+| ------------------------------------------------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---: | ----: | ----------- |
+| qwertty-term (this one)                                                         | macOS app, crates              | [See above](#which-ghostty-this-matches)                                                                         | 118  | 91    | 2026-12-25  |
+| [AirelyDev/rustty](https://github.com/AirelyDev/rustty)                         | Linux app, macOS core, library | [`246f702`](https://github.com/ghostty-org/ghostty/commit/246f702876b924a1cb7cade1e99274d1470302fc) (2026-10-09) | 266  | 239   | 2026-10-12  |
+| [autistic-computer/ghostty-rs](https://github.com/autistic-computer/ghostty-rs) | Linux app, macOS core, library | [`93967b7`](https://github.com/ghostty-org/ghostty/commit/93967b7f9478e94dcbb42125c8a90f34feb40d75) (2026-10-29) | 183  | 106   | 2026-12-20  |
+| [ddidderr/ghostty-rs](https://github.com/ddidderr/ghostty-rs)                   | Linux app, macOS core, library | [1.3.1](https://github.com/ghostty-org/ghostty/releases/tag/v1.3.1) (2026-03-13)                                 | 119  | 65    | 2026-10-29  |
+| [hakergeniusz/libphantom](https://github.com/hakergeniusz/libphantom)           | Library, in progress           | [`c4b980b`](https://github.com/ghostty-org/ghostty/commit/c4b980bff796ec248a395241593779c5bfa08a29) (2026-11-28) | 69   | 44    | 2026-11-29  |
+| [lassejlv/rustty](https://github.com/lassejlv/rustty)                           | Linux app, macOS core, library | [`93967b7`](https://github.com/ghostty-org/ghostty/commit/93967b7f9478e94dcbb42125c8a90f34feb40d75) (2026-10-29) | 181  | 105   | 2026-11-01  |
+| Ghostty itself, in Zig                                                          | Linux app, macOS core, library | [`44d45fd`][app] (2026-12-24)                                                                                    | 171  | 122   | 2026-12-24  |
+
+"macOS core" means that the app around it is Ghostty's own, in Swift, which isn't counted. The
+numbers show size, not quality or completeness. [How they were counted](docs/rust-ports.md).
+
 ## More
 
 - [Feature coverage](docs/feature-coverage.md), compared with Ghostty
