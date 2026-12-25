@@ -25,7 +25,7 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use objc2_core_foundation::{
-    CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRetained, CFString, CFType, CFURL,
+    CFAttributedString, CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CFURL,
     CFURLPathStyle, CGFloat, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
@@ -33,7 +33,9 @@ use objc2_core_graphics::{
 };
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontManagerCreateFontDescriptorFromData, CTFontOrientation,
-    CTFontSymbolicTraits, CTFontTableOptions, kCTFontURLAttribute, kCTFontVariationAttribute,
+    CTFontSymbolicTraits, CTFontTableOptions, CTRun, CTRunStatus, CTTypesetter,
+    kCTFontAttributeName, kCTFontURLAttribute, kCTFontVariationAttribute,
+    kCTTypesetterOptionForcedEmbeddingLevel,
 };
 
 use crate::constraint::{Constraint, GlyphSize};
@@ -572,6 +574,109 @@ impl Face {
             return None;
         }
         Some(glyphs[0] as u32)
+    }
+
+    /// Shape a run of `(char, cell_x)` with CoreText. Port of upstream
+    /// `shaper/coretext.zig` `shape`, for faces whose bytes we don't have.
+    /// `None` if CoreText can't make a typesetter.
+    pub(crate) fn shape_coretext(
+        &self,
+        clusters: &[(char, u32)],
+    ) -> Option<Vec<crate::shaper::ShapedCell>> {
+        use crate::shaper::RawGlyph;
+
+        // CoreText counts in UTF-16 units, so map each back to its codepoint.
+        let text: String = clusters.iter().map(|&(c, _)| c).collect();
+        let unit_to_index: Vec<usize> = clusters
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (c, _))| std::iter::repeat_n(i, c.len_utf16()))
+            .collect();
+
+        // SAFETY (both statics): constant CFString keys of CoreText.
+        let font_key = unsafe { kCTFontAttributeName };
+        let level_key = unsafe { kCTTypesetterOptionForcedEmbeddingLevel };
+        let attrs = CFDictionary::<CFString, CTFont>::from_slices(&[font_key], &[&*self.font]);
+        // SAFETY: the attributes are a valid font attribute dictionary.
+        let string = unsafe {
+            CFAttributedString::new(
+                None,
+                Some(&CFString::from_str(&text)),
+                Some(attrs.as_opaque()),
+            )
+        }?;
+        // Treat everything as left to right, since the grid is.
+        let level = CFNumber::new_i32(0);
+        let options = CFDictionary::<CFString, CFNumber>::from_slices(&[level_key], &[&*level]);
+        // SAFETY: the option is a number, as documented. An empty range means
+        // the whole string.
+        let line = unsafe {
+            CTTypesetter::with_attributed_string_and_options(&string, Some(options.as_opaque()))?
+                .line(CFRange {
+                    location: 0,
+                    length: 0,
+                })
+        };
+
+        let mut raw = Vec::new();
+        let mut non_ltr = false;
+        // SAFETY: a CTLine's glyph runs are an array of CTRun.
+        let runs = unsafe { line.glyph_runs().cast_unchecked::<CTRun>().to_vec() };
+        for run in &runs {
+            // SAFETY: `run` is valid, the buffers have room for `count`
+            // elements, and an empty range means the whole run.
+            let (glyphs, positions, advances, indices, substituted) = unsafe {
+                let count = run.glyph_count().max(0) as usize;
+                if count == 0 {
+                    continue;
+                }
+                let status = run.status();
+                non_ltr |=
+                    status.intersects(CTRunStatus::NonMonotonic | CTRunStatus::RightToLeft);
+                let all = CFRange {
+                    location: 0,
+                    length: 0,
+                };
+                let zero = CGPoint { x: 0.0, y: 0.0 };
+                let mut glyphs = vec![0u16; count];
+                let mut positions = vec![zero; count];
+                let mut advances = vec![
+                    CGSize {
+                        width: 0.0,
+                        height: 0.0
+                    };
+                    count
+                ];
+                let mut indices = vec![0; count];
+                run.glyphs(all, NonNull::new(glyphs.as_mut_ptr())?);
+                run.positions(all, NonNull::new(positions.as_mut_ptr())?);
+                run.advances(all, NonNull::new(advances.as_mut_ptr())?);
+                run.string_indices(all, NonNull::new(indices.as_mut_ptr())?);
+                // CoreText takes another font for a character that ours lacks,
+                // such as a lone joiner. Those glyph ids mean nothing in ours.
+                let attributes = run.attributes();
+                let substituted = attributes
+                    .cast_unchecked::<CFString, CFType>()
+                    .get(font_key)
+                    .is_some_and(|f| *f != **self.font);
+                (glyphs, positions, advances, indices, substituted)
+            };
+            for i in 0..glyphs.len() {
+                raw.push(RawGlyph {
+                    glyph: (!substituted).then_some(u32::from(glyphs[i])),
+                    index: *unit_to_index.get(indices[i] as usize)?,
+                    x: positions[i].x,
+                    y: positions[i].y,
+                    advance: advances[i].width,
+                });
+            }
+        }
+
+        let mut cells = crate::shaper::place_glyphs(clusters, raw.into_iter());
+        if non_ltr {
+            cells.sort_by_key(|c| c.cell_x);
+        }
+        Some(cells)
     }
 
     /// Rasterize a single glyph into a CPU [`Bitmap`], mirroring upstream's

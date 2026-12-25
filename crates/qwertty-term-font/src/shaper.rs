@@ -3,9 +3,7 @@
 //! Reduced port of Ghostty's `src/font/shaper/harfbuzz.zig` +
 //! `src/font/shaper/run.zig` (commit `2da015cd6`), per decision 1
 //! (rustybuzz-first). See `docs/analysis/font-shaping.md` for the cluster→cell
-//! mapping semantics this reproduces and what the single-font reduced cut
-//! keeps (style-boundary segmentation) vs defers (font-fallback / bad-ligature
-//! / emoji-presentation splits, complex-script cluster reordering).
+//! mapping semantics.
 //!
 //! # Cluster → cell mapping
 //!
@@ -15,14 +13,12 @@
 //! output glyphs, resetting a running "cell offset" each time the cluster
 //! advances and computing per-glyph pixel offsets from accumulated advances.
 //!
-//! The reduced cut supplies the **cell-X directly as the buffer cluster** (it
-//! has no multi-codepoint graphemes in scope, so cluster == cell X is exact,
-//! and the side-table indirection is unnecessary). rustybuzz keeps the minimum
-//! cluster per output glyph under `Characters` level, exactly as HarfBuzz does,
-//! so `info.cluster` is the glyph's cell X. Positions come back in font design
-//! units, scaled here to pixels by `px_per_em / units_per_em` and rounded
-//! round-half-up (the analog of upstream's `(v + ½) >> 6` on 26.6 fixed
-//! point).
+//! We do the same in [`place_glyphs`]: the buffer cluster is an index into the
+//! run's `(char, cell_x)` list. Positions come back in font design units, scaled
+//! here to pixels by `px_per_em / units_per_em`.
+//!
+//! A face without its bytes (a macOS system font, such as Apple Color Emoji) is
+//! shaped by CoreText instead ([`shape_clusters`]).
 
 use rustybuzz::{BufferClusterLevel, UnicodeBuffer};
 
@@ -42,6 +38,11 @@ pub trait ShapeFace {
     /// The applied `wght` variation instance, if any — so shaped glyph ids/
     /// advances match the instance the face rasterizes.
     fn wght(&self) -> Option<f32>;
+    /// Shape with the platform's own shaper, for a face without
+    /// [`source_bytes`](Self::source_bytes). `None` if there is none.
+    fn shape_native(&self, _clusters: &[(char, u32)]) -> Option<Vec<ShapedCell>> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -57,6 +58,10 @@ impl ShapeFace for crate::coretext::Face {
     }
     fn wght(&self) -> Option<f32> {
         crate::coretext::Face::wght(self)
+    }
+    #[cfg(not(feature = "freetype"))]
+    fn shape_native(&self, clusters: &[(char, u32)]) -> Option<Vec<ShapedCell>> {
+        self.shape_coretext(clusters)
     }
 }
 
@@ -97,6 +102,70 @@ pub struct ShapedCell {
     /// exposes it so the caller can verify wide-glyph geometry (advance ≈ 2
     /// cells) without a terminal.
     pub x_advance: u16,
+}
+
+/// Shape one run of `(char, cell_x)` with `face`: with rustybuzz if the face has
+/// its bytes, else with the platform's shaper. `None` if neither is possible.
+///
+/// Codepoints of one grapheme share a `cell_x`.
+pub fn shape_clusters<F: ShapeFace + ?Sized>(
+    face: &F,
+    clusters: &[(char, u32)],
+) -> Option<Vec<ShapedCell>> {
+    match Shaper::new(face) {
+        Some(mut shaper) => Some(shaper.shape_run_with_clusters(clusters.iter().copied())),
+        None => face.shape_native(clusters),
+    }
+}
+
+/// One glyph as a shaper returns it, before it is assigned to a cell.
+pub(crate) struct RawGlyph {
+    /// The glyph id, or `None` for a glyph that only moves the pen.
+    pub glyph: Option<u32>,
+    /// Index of the glyph's codepoint in the run.
+    pub index: usize,
+    /// Position in the run, in pixels.
+    pub x: f64,
+    pub y: f64,
+    pub advance: f64,
+}
+
+/// Assign shaped glyphs to cells. Port of the loop shared by upstream's shapers
+/// (`shaper/coretext.zig` and `shaper/harfbuzz.zig`, `shape`).
+///
+/// Each cell starts at the pen position of its first glyph, so that text stays
+/// on the grid. The exception is a cluster whose first codepoint gave no glyph,
+/// or whose glyph comes out of order. It was very likely merged with an earlier
+/// cluster, so its marks stay relative to that one.
+pub(crate) fn place_glyphs(
+    clusters: &[(char, u32)],
+    glyphs: impl Iterator<Item = RawGlyph>,
+) -> Vec<ShapedCell> {
+    let (mut run_x, mut run_cluster) = (0.0f64, 0u32);
+    let (mut cell_x, mut cell_cluster) = (0.0f64, 0u32);
+    let mut cells = Vec::with_capacity(glyphs.size_hint().0);
+    for g in glyphs {
+        let cluster = clusters[g.index].1;
+        if cell_cluster != cluster {
+            let first_in_cluster = g.index == 0 || clusters[g.index - 1].1 != cluster;
+            if first_in_cluster && cluster > run_cluster {
+                cell_cluster = cluster;
+                cell_x = run_x;
+            }
+        }
+        if let Some(glyph_index) = g.glyph {
+            cells.push(ShapedCell {
+                cell_x: cell_cluster as u16,
+                x_offset: round_half_up(g.x - cell_x) as i16,
+                y_offset: round_half_up(g.y) as i16,
+                glyph_index,
+                x_advance: round_half_up(g.advance).max(0) as u16,
+            });
+        }
+        run_x += g.advance;
+        run_cluster = run_cluster.max(cluster);
+    }
+    cells
 }
 
 /// A rustybuzz-backed shaper for one face's runs.
@@ -183,57 +252,41 @@ impl<'a> Shaper<'a> {
         &mut self,
         chars: impl IntoIterator<Item = (char, u32)>,
     ) -> Vec<ShapedCell> {
+        let clusters: Vec<(char, u32)> = chars.into_iter().collect();
         let mut buf = self.buf.take().unwrap_or_default();
         buf.clear();
         // Cluster level `characters` == upstream's `hb_buffer_set_cluster_level`
-        // to `CHARACTERS` (`harfbuzz.zig:270`): report the minimum cluster per
-        // output glyph so a ligature keeps its first codepoint's cell X.
+        // to `CHARACTERS`: report the first codepoint of each output glyph.
         buf.set_cluster_level(BufferClusterLevel::Characters);
-        for (ch, cluster) in chars {
-            buf.add(ch, cluster);
+        // The grid runs left to right, so force that, as upstream does.
+        buf.set_direction(rustybuzz::Direction::LeftToRight);
+        // The buffer's cluster is the index into `clusters`, which has the cell.
+        for (i, &(ch, _)) in clusters.iter().enumerate() {
+            buf.add(ch, i as u32);
         }
-        // Let rustybuzz infer direction/script/language (LTR for our scope).
         buf.guess_segment_properties();
 
         let glyphs = rustybuzz::shape(&self.face, &[], buf);
 
         let px = self.px_per_unit();
-        let infos = glyphs.glyph_infos();
-        let positions = glyph_positions_of(&glyphs);
-
-        // Accumulated pen position and the current cell's starting pen X, in
-        // whole pixels. Mirrors `run_offset` / `cell_offset` in
-        // `harfbuzz.zig`, reduced to the common-case reset (reset the cell
-        // origin whenever the cluster advances — the full ligature/mark
-        // heuristic guard is a deferred completeness pass).
-        let mut run_x: f64 = 0.0;
-        let mut cell_origin_x: f64 = 0.0;
-        let mut cur_cluster: Option<u32> = None;
-
-        let mut cells = Vec::with_capacity(infos.len());
-        for (info, pos) in infos.iter().zip(positions.iter()) {
-            // `info.cluster` is the cell X we supplied (cluster == cell X).
-            let cluster = info.cluster;
-            if cur_cluster != Some(cluster) {
-                cell_origin_x = run_x;
-                cur_cluster = Some(cluster);
-            }
-
-            let x_offset = run_x - cell_origin_x + f64::from(pos.x_offset) * px;
-            let y_offset = f64::from(pos.y_offset) * px;
-            let x_advance = f64::from(pos.x_advance) * px;
-
-            cells.push(ShapedCell {
-                cell_x: cluster as u16,
-                x_offset: round_half_up(x_offset) as i16,
-                y_offset: round_half_up(y_offset) as i16,
-                glyph_index: info.glyph_id,
-                x_advance: round_half_up(x_advance).max(0) as u16,
+        let mut run_x = 0.0;
+        let raw = glyphs
+            .glyph_infos()
+            .iter()
+            .zip(glyphs.glyph_positions())
+            .map(|(info, pos)| {
+                let advance = f64::from(pos.x_advance) * px;
+                let x = run_x + f64::from(pos.x_offset) * px;
+                run_x += advance;
+                RawGlyph {
+                    glyph: Some(info.glyph_id),
+                    index: info.cluster as usize,
+                    x,
+                    y: f64::from(pos.y_offset) * px,
+                    advance,
+                }
             });
-
-            // Advances apply to the next glyph (upstream `run_offset.x +=`).
-            run_x += x_advance;
-        }
+        let cells = place_glyphs(&clusters, raw);
 
         // Return the buffer for reuse.
         self.buf = Some(glyphs.clear());
@@ -245,11 +298,6 @@ impl<'a> Shaper<'a> {
 /// round-half-up on 26.6 positions).
 fn round_half_up(v: f64) -> i32 {
     v.round() as i32
-}
-
-/// Borrow glyph positions from a shaped buffer.
-fn glyph_positions_of(glyphs: &rustybuzz::GlyphBuffer) -> &[rustybuzz::GlyphPosition] {
-    glyphs.glyph_positions()
 }
 
 #[cfg(test)]
