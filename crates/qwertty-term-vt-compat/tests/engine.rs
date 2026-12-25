@@ -3,19 +3,19 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use libghostty_vt::color::{PaletteIndex, Rgb};
-use libghostty_vt::effect::{
+use qwertty_term_vt_compat::color::{PaletteIndex, Rgb};
+use qwertty_term_vt_compat::effect::{
     ConformanceLevel, DeviceAttributeFeature, DeviceAttributes, DeviceType, OnColorScheme,
     OnDeviceAttributes, OnProgramStatus, OnPtyWrite, OnSize, OnTitleChanged, OnXtversion,
     PrimaryDeviceAttributes, ProgramStatus, SecondaryDeviceAttributes, TertiaryDeviceAttributes,
 };
-use libghostty_vt::mode::Mode;
-use libghostty_vt::point::{Coordinate, Point, Space};
-use libghostty_vt::report::{ColorScheme, SizeReportSize};
-use libghostty_vt::search::{MatchBuffer, Search};
-use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent};
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{Error, Terminal, ffi, key, mouse, style};
+use qwertty_term_vt_compat::mode::Mode;
+use qwertty_term_vt_compat::point::{Coordinate, Point, Space};
+use qwertty_term_vt_compat::report::{ColorScheme, SizeReportSize};
+use qwertty_term_vt_compat::search::{MatchBuffer, Search};
+use qwertty_term_vt_compat::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent};
+use qwertty_term_vt_compat::terminal::ScrollViewport;
+use qwertty_term_vt_compat::{Error, Terminal, ffi, key, mouse, style};
 
 #[test]
 fn writes_move_the_cursor_and_set_the_pen() -> Result<(), Error> {

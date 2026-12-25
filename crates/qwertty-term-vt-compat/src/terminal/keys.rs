@@ -167,7 +167,7 @@ keys! {
                 /// On `Err(Error::OutOfMemory)`, the previous title is left unchanged.
                 ///
                 /// ```
-                /// use libghostty_vt::Terminal;
+                /// use qwertty_term_vt_compat::Terminal;
                 ///
                 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
                 /// let mut terminal = Terminal::new(80, 24)?;
@@ -225,7 +225,7 @@ keys! {
                 /// On `Err(Error::OutOfMemory)`, the previous pwd is left unchanged.
                 ///
                 /// ```
-                /// use libghostty_vt::Terminal;
+                /// use qwertty_term_vt_compat::Terminal;
                 ///
                 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
                 /// let mut terminal = Terminal::new(80, 24)?;

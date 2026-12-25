@@ -15,7 +15,7 @@
 //! # Example
 //!
 //! ```
-//! use libghostty_vt::color::Rgb;
+//! use qwertty_term_vt_compat::color::Rgb;
 //! let color: Rgb = "#abc".parse().unwrap();
 //! ```
 use std::{ffi::CStr, mem::MaybeUninit, slice};

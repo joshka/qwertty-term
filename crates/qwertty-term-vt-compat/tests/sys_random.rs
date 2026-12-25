@@ -6,7 +6,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use libghostty_vt::{
+use qwertty_term_vt_compat::{
     Error, Terminal,
     effect::{self, ClipboardMime, ClipboardReadError},
     paste::Options,

@@ -3,7 +3,7 @@
 // These call into libghostty, which Miri cannot execute.
 #![cfg(not(miri))]
 
-use libghostty_vt::{Error, Terminal, search::Search};
+use qwertty_term_vt_compat::{Error, Terminal, search::Search};
 
 fn fixture(terminal: &mut Terminal<'_>) -> Search<'static> {
     terminal.vt_write(b"fixture");
@@ -84,7 +84,7 @@ fn multiple_searches_share_identity_and_detach_on_terminal_drop() {
 
 #[test]
 fn match_storage_reuses_only_fresh_snapshots() {
-    use libghostty_vt::search::MatchBuffer;
+    use qwertty_term_vt_compat::search::MatchBuffer;
     let mut storage = MatchBuffer::new();
     let mut terminal = Terminal::new(8, 2).unwrap();
     let mut search = fixture(&mut terminal);

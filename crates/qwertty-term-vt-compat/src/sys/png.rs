@@ -117,7 +117,7 @@ unsafe extern "C" fn trampoline(
 /// A PNG decoder for [`sys::PNG_DECODER`](PNG_DECODER) using the [`png`] crate.
 ///
 /// ```rust
-/// use libghostty_vt::sys;
+/// use qwertty_term_vt_compat::sys;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// sys::PNG_DECODER.install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new())))?;

@@ -1,14 +1,14 @@
 //! The engine features that libghostty has no API for.
 
-use libghostty_vt::effect::OnPtyWrite;
-use libghostty_vt::extra::dnd::{
+use qwertty_term_vt_compat::effect::OnPtyWrite;
+use qwertty_term_vt_compat::extra::dnd::{
     DragEvent, DragInput, DropEvent, DropInput, InputError, Motion, Operations, Position,
 };
-use libghostty_vt::extra::notification::NotificationPayload;
-use libghostty_vt::extra::{lend_pane, tmux};
-use libghostty_vt::point::{Coordinate, Point};
-use libghostty_vt::selection::gesture::{Gesture, PressEvent};
-use libghostty_vt::{RenderState, Terminal};
+use qwertty_term_vt_compat::extra::notification::NotificationPayload;
+use qwertty_term_vt_compat::extra::{lend_pane, tmux};
+use qwertty_term_vt_compat::point::{Coordinate, Point};
+use qwertty_term_vt_compat::selection::gesture::{Gesture, PressEvent};
+use qwertty_term_vt_compat::{RenderState, Terminal};
 
 #[derive(Default)]
 struct Pty(Vec<u8>);

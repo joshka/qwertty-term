@@ -163,7 +163,7 @@ impl Mode {
     /// sized buffer.
     ///
     /// ```
-    /// use libghostty_vt::mode::{Mode, ReportState};
+    /// use qwertty_term_vt_compat::mode::{Mode, ReportState};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut buf = [0u8; 32];

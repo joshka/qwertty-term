@@ -10,7 +10,7 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::focus::Event;
+//! use qwertty_term_vt_compat::focus::Event;
 //! let mut buf = [0u8; 8];
 //! if let Ok(written) = Event::Gained.encode(&mut buf) {
 //!     println!("Encoded {written} bytes: {:?}", &buf[..written]);

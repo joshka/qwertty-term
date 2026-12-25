@@ -60,7 +60,7 @@ impl SizeReport {
     /// sized buffer.
     ///
     /// ```
-    /// use libghostty_vt::report::{SizeReport, SizeReportSize};
+    /// use qwertty_term_vt_compat::report::{SizeReport, SizeReportSize};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let size = SizeReportSize {

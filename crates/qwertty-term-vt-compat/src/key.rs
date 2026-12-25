@@ -14,8 +14,8 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::key;
-//! # use libghostty_vt::error::Error;
+//! use qwertty_term_vt_compat::key;
+//! # use qwertty_term_vt_compat::error::Error;
 //!
 //! # fn main() -> Result<(), Error> {
 //! // Create encoder

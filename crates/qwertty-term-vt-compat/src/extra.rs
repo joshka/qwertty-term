@@ -9,7 +9,7 @@
 //! direction you can handle, and take the events after each write:
 //!
 //! ```
-//! use libghostty_vt::{Terminal, extra::dnd::{DropEvent, DropInput, Motion, Operations}};
+//! use qwertty_term_vt_compat::{Terminal, extra::dnd::{DropEvent, DropInput, Motion, Operations}};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut terminal = Terminal::new(80, 24)?;
 //! terminal.enable_drops(true);
@@ -44,7 +44,7 @@
 //! as the program sent it. You put the parts of a notification together, and answer the program:
 //!
 //! ```
-//! use libghostty_vt::{Terminal, extra::notification::NotificationPayload};
+//! use qwertty_term_vt_compat::{Terminal, extra::notification::NotificationPayload};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut terminal = Terminal::new(80, 24)?;
 //! terminal.enable_kitty_notifications(true);
@@ -71,8 +71,8 @@
 //! keeps track of them, with a terminal for each pane:
 //!
 //! ```
-//! use libghostty_vt::{RenderState, Terminal, extra::lend_pane};
-//! use libghostty_vt::extra::tmux::{Notification, viewer::Action};
+//! use qwertty_term_vt_compat::{RenderState, Terminal, extra::lend_pane};
+//! use qwertty_term_vt_compat::extra::tmux::{Notification, viewer::Action};
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut terminal = Terminal::new(80, 24)?;
 //! terminal.enable_tmux(true);

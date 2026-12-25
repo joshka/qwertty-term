@@ -15,8 +15,8 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::fmt::{Formatter, Format};
-//! # use libghostty_vt::{Terminal, error::Error};
+//! use qwertty_term_vt_compat::fmt::{Formatter, Format};
+//! # use qwertty_term_vt_compat::{Terminal, error::Error};
 //!
 //! # fn main() -> Result<(), Error> {
 //! // Create a formatter for the terminal and ask for plain text with

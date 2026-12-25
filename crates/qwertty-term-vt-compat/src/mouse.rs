@@ -205,7 +205,7 @@ impl<'alloc> Encoder<'alloc> {
     /// That means you can sync the encoder before every event safely:
     ///
     /// ```
-    /// # use libghostty_vt::{Terminal, mouse::{Encoder, EncoderSize, Event}};
+    /// # use qwertty_term_vt_compat::{Terminal, mouse::{Encoder, EncoderSize, Event}};
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// # let terminal = Terminal::new(80, 24)?;
     /// # let mut encoder = Encoder::new()?;

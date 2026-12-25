@@ -14,7 +14,7 @@
 //!
 //! # Example
 //! ```rust
-//! use libghostty_vt::{
+//! use qwertty_term_vt_compat::{
 //!     build_info::{self, Feature},
 //!     error::Error,
 //! };
@@ -77,7 +77,7 @@ pub fn optimize_mode() -> Result<OptimizeMode> {
 /// # Example
 /// ```rust
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// let version = libghostty_vt::build_info::version_string();
+/// let version = qwertty_term_vt_compat::build_info::version_string();
 /// println!("libghostty-vt {:?}", version);
 /// # Ok(())
 /// # }

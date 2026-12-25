@@ -70,12 +70,12 @@ pub trait MultiSource: Source {
     /// # Example
     ///
     /// ```rust
-    /// use libghostty_vt::{
+    /// use qwertty_term_vt_compat::{
     ///     Terminal,
     ///     terminal::keys,
     ///     value::MultiSource,
     /// };
-    /// # use libghostty_vt::error::Result;
+    /// # use qwertty_term_vt_compat::error::Result;
     /// # fn main() -> Result<()> {
     /// let mut terminal = Terminal::new(80, 24)?;
     ///
@@ -129,7 +129,7 @@ pub trait Target: sealed::Sealed {
     /// live borrows from the same object:
     ///
     /// ```compile_fail,E0502
-    /// use libghostty_vt::{Terminal, terminal::keys, value::Target};
+    /// use qwertty_term_vt_compat::{Terminal, terminal::keys, value::Target};
     /// let mut terminal = Terminal::new(80, 24).unwrap();
     /// let title = terminal.title().unwrap();
     /// terminal.set::<keys::Title>((), b"new title").unwrap();

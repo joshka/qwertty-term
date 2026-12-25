@@ -259,7 +259,7 @@ use crate::{
 /// same as before, and you can keep drawing what you built last time:
 ///
 /// ```rust
-/// use libghostty_vt::{RenderState, Terminal, render::ImageIterator};
+/// use qwertty_term_vt_compat::{RenderState, Terminal, render::ImageIterator};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let terminal = Terminal::new(80, 24)?;
@@ -348,7 +348,7 @@ use crate::{
 /// // Create a terminal and render state, then update the render state
 /// // from the terminal. The render state captures a snapshot of everything
 /// // needed to draw a frame.
-/// use libghostty_vt::{Terminal, RenderState};
+/// use qwertty_term_vt_compat::{Terminal, RenderState};
 ///
 /// let mut terminal = Terminal::new(40, 5).unwrap();
 /// let mut render_state = RenderState::new().unwrap();
@@ -364,7 +364,7 @@ use crate::{
 /// ## Splitting an update
 ///
 /// ```rust
-/// use libghostty_vt::{RenderState, Terminal};
+/// use qwertty_term_vt_compat::{RenderState, Terminal};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let terminal = Terminal::new(80, 25)?;
@@ -388,7 +388,7 @@ use crate::{
 /// ```rust
 /// // Check the global dirty state to decide how much work the renderer
 /// // needs to do. After rendering, reset it to false.
-/// # use libghostty_vt::{Terminal, RenderState, render::Dirty};
+/// # use qwertty_term_vt_compat::{Terminal, RenderState, render::Dirty};
 /// # let terminal = Terminal::new(80, 25).unwrap();
 /// # let mut render_state = RenderState::new().unwrap();
 /// let snapshot = render_state.update(&terminal).unwrap();
@@ -405,7 +405,7 @@ use crate::{
 /// ```rust
 /// // Retrieve colors (background, foreground, palette) from the render
 /// // state. These are needed to resolve palette-indexed cell colors.
-/// # use libghostty_vt::{Terminal, RenderState};
+/// # use qwertty_term_vt_compat::{Terminal, RenderState};
 /// # let terminal = Terminal::new(80, 25).unwrap();
 /// # let mut render_state = RenderState::new().unwrap();
 /// let snapshot = render_state.update(&terminal).unwrap();
@@ -425,8 +425,8 @@ use crate::{
 ///
 /// ```rust
 /// // Read cursor position and visual style from the render state.
-/// use libghostty_vt::render::CursorViewport;
-/// # use libghostty_vt::{Terminal, RenderState};
+/// use qwertty_term_vt_compat::render::CursorViewport;
+/// # use qwertty_term_vt_compat::{Terminal, RenderState};
 /// # let terminal = Terminal::new(80, 25).unwrap();
 /// # let mut render_state = RenderState::new().unwrap();
 /// let snapshot = render_state.update(&terminal).unwrap();
@@ -445,7 +445,7 @@ use crate::{
 /// // Draw one frame of a smooth scroll. `offset_px` comes from the renderer's
 /// // own scroll animation: how far the grid is shifted up, from zero up to
 /// // but not including one row height.
-/// use libghostty_vt::{RenderState, Terminal, render::{Overscan, RowIterator}};
+/// use qwertty_term_vt_compat::{RenderState, Terminal, render::{Overscan, RowIterator}};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let terminal = Terminal::new(80, 25)?;
@@ -478,7 +478,7 @@ use crate::{
 ///
 /// ```rust
 /// use std::collections::HashMap;
-/// use libghostty_vt::{RenderState, Terminal, render::{RowId, RowIterator}};
+/// use qwertty_term_vt_compat::{RenderState, Terminal, render::{RowId, RowIterator}};
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let terminal = Terminal::new(80, 25)?;
@@ -505,13 +505,13 @@ use crate::{
 /// // Iterate rows via the row iterator. For each dirty row, iterate its
 /// // cells, read codepoints/graphemes and styles, and emit ANSI-colored
 /// // output as a simple "renderer".
-/// use libghostty_vt::{Terminal, RenderState};
-/// use libghostty_vt::style::Underline;
+/// use qwertty_term_vt_compat::{Terminal, RenderState};
+/// use qwertty_term_vt_compat::style::Underline;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// # let terminal = Terminal::new(80, 25).unwrap();
 /// # let mut render_state = RenderState::new()?;
-/// use libghostty_vt::render::{RowIterator, CellIterator};
+/// use qwertty_term_vt_compat::render::{RowIterator, CellIterator};
 ///
 /// // During setup:
 /// let mut rows = RowIterator::new()?;
@@ -653,7 +653,7 @@ pub struct CellIteration<'alloc, 's> {
 /// # Example
 ///
 /// ```rust
-/// use libghostty_vt::{
+/// use qwertty_term_vt_compat::{
 ///     RenderState, Terminal,
 ///     render::{ImageIterator, ImageProtocol},
 /// };
@@ -706,7 +706,7 @@ pub struct CellIteration<'alloc, 's> {
 ///     //             placement.pixel_width()?, placement.pixel_height()?, ...);
 /// #   assert_eq!(placement.image_id()?, 1);
 /// #   // z defaults to 0, which is above the text.
-/// #   assert_eq!(placement.layer()?, libghostty_vt::render::ImageLayer::AboveText);
+/// #   assert_eq!(placement.layer()?, qwertty_term_vt_compat::render::ImageLayer::AboveText);
 /// #   assert_eq!(placement.z()?, 0);
 /// #   // Displayed at the cursor in the top-left cell, with no offset.
 /// #   assert_eq!((x, y), (0, 0));
@@ -1176,7 +1176,7 @@ pub mod keys {
                     /// keep advancing while they are in use.
                     ///
                     /// ```compile_fail,E0505
-                    /// use libghostty_vt::{RenderState, Terminal, render::RowIterator};
+                    /// use qwertty_term_vt_compat::{RenderState, Terminal, render::RowIterator};
                     /// let terminal = Terminal::new(8, 2).unwrap();
                     /// let mut state = RenderState::new().unwrap();
                     /// let snapshot = state.update(&terminal).unwrap();
@@ -1691,7 +1691,7 @@ impl<'alloc> RowIterator<'alloc> {
     /// The iteration borrows the snapshot, so it cannot outlive it:
     ///
     /// ```compile_fail,E0505
-    /// use libghostty_vt::{Terminal, RenderState, render::RowIterator};
+    /// use qwertty_term_vt_compat::{Terminal, RenderState, render::RowIterator};
     /// let terminal = Terminal::new(8, 2).unwrap();
     /// let mut state = RenderState::new().unwrap();
     /// let snapshot = state.update(&terminal).unwrap();
@@ -1914,7 +1914,7 @@ impl<'alloc> CellIterator<'alloc> {
     /// The iteration borrows the row, so it cannot outlive it:
     ///
     /// ```compile_fail,E0505
-    /// use libghostty_vt::{
+    /// use qwertty_term_vt_compat::{
     ///     RenderState, Terminal,
     ///     render::{CellIterator, RowIterator},
     /// };
@@ -2160,7 +2160,7 @@ impl<'alloc> ImageIterator<'alloc> {
     /// fill the iterator again before using it:
     ///
     /// ```compile_fail,E0505
-    /// use libghostty_vt::{RenderState, Terminal, render::ImageIterator};
+    /// use qwertty_term_vt_compat::{RenderState, Terminal, render::ImageIterator};
     /// let terminal = Terminal::new(8, 2).unwrap();
     /// let mut state = RenderState::new().unwrap();
     /// let snapshot = state.update(&terminal).unwrap();

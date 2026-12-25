@@ -15,8 +15,8 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::point::{Point, Coordinate};
-//! # use libghostty_vt::{Terminal, error::Error};
+//! use qwertty_term_vt_compat::point::{Point, Coordinate};
+//! # use qwertty_term_vt_compat::{Terminal, error::Error};
 //!
 //! # fn main() -> Result<(), Error> {
 //! # let terminal = Terminal::new(80, 24)?;
@@ -278,7 +278,7 @@ impl GridRef<'_> {
 /// It uses the allocator of the terminal it was created from.
 ///
 /// ```compile_fail,E0597
-/// use libghostty_vt::{alloc::Allocator, point::{Point, Coordinate}, Terminal};
+/// use qwertty_term_vt_compat::{alloc::Allocator, point::{Point, Coordinate}, Terminal};
 ///
 /// let tracked = {
 ///     let allocator = Allocator::GLOBAL;
