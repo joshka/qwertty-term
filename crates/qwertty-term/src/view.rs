@@ -39,6 +39,7 @@ use crate::input::mouse::button_from_appkit;
 use crate::input::preedit::Preedit;
 use crate::input::surrogates::Surrogates;
 use crate::input::translate::{RawKeyEvent, text_of_characters};
+use crate::keybind::Chord;
 use crate::splits::SurfaceId;
 use crate::tabkeys::TabMods;
 use crate::tabs::TabId;
@@ -604,22 +605,18 @@ impl TerminalView {
     /// reaches the PTY encoder). Otherwise return `false` so AppKit keeps
     /// dispatching (→ `keyDown:` → encoder). Called from `performKeyEquivalent:`.
     ///
-    /// Uses the *physical* keycode (layout-independent) for the digit keys, so
-    /// `cmd+1..9` work on non-US layouts — matching upstream's `physical:one..`.
     /// Feed the event to the leader-key sequence state machine (see
     /// [`crate::app::Controller::handle_key_sequence`]). Returns `true` if it was
     /// consumed (started/continued/completed/aborted a sequence).
     fn try_handle_keybind_sequence(&self, event: &NSEvent) -> bool {
-        let key = key_from_macos_keycode(event.keyCode());
-        let mods = tab_mods_from_flags(event.modifierFlags());
+        let chord = chord_from_nsevent(event);
         let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-        self.with_controller(|c| c.handle_key_sequence(tab, surface, key, mods))
+        self.with_controller(|c| c.handle_key_sequence(tab, surface, chord))
             .unwrap_or(false)
     }
 
     fn try_handle_keybind_chord(&self, event: &NSEvent) -> bool {
-        let key = key_from_macos_keycode(event.keyCode());
-        let mods = tab_mods_from_flags(event.modifierFlags());
+        let chord = chord_from_nsevent(event);
         let (tab, surface) = (self.ivars().tab, self.ivars().surface);
         // One lookup against the unified keybind `Set` (default keymap + user
         // config), replacing the former separate search / split / tab tables. The
@@ -628,7 +625,7 @@ impl TerminalView {
         // anything else (menu / byte actions) returns false and falls through to
         // `keyDown:`. `end_search` self-gates on an open search bar so a plain
         // Escape still reaches the PTY encoder.
-        self.with_controller(|c| c.handle_keybind_chord(tab, surface, key, mods))
+        self.with_controller(|c| c.handle_keybind_chord(tab, surface, chord))
             .unwrap_or(false)
     }
 
@@ -700,11 +697,10 @@ impl TerminalView {
         }
 
         // 2. Search-navigation chords still fire while typing.
-        let key = key_from_macos_keycode(event.keyCode());
-        let mods = tab_mods_from_flags(event.modifierFlags());
+        let chord = chord_from_nsevent(event);
         let tab = self.ivars().tab;
         if self
-            .with_controller(|c| c.handle_search_field_chord(tab, key, mods))
+            .with_controller(|c| c.handle_search_field_chord(tab, chord))
             .unwrap_or(false)
         {
             return true;
@@ -718,14 +714,11 @@ impl TerminalView {
 
     /// If `event` matches a user `text:` keybind, send its bytes to this
     /// surface's pty (via the controller) and return `true` (consuming it before
-    /// the encoder). Otherwise `false`. Uses the same layout-independent physical
-    /// keycode + four-modifier bitset the built-in tables use. Called at the top
-    /// of `keyDown:`.
+    /// the encoder). Otherwise `false`. Called at the top of `keyDown:`.
     fn try_handle_text_keybind(&self, event: &NSEvent) -> bool {
-        let key = key_from_macos_keycode(event.keyCode());
-        let mods = tab_mods_from_flags(event.modifierFlags());
+        let chord = chord_from_nsevent(event);
         let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-        self.with_controller(|c| c.try_text_keybind_to_surface(tab, surface, key, mods))
+        self.with_controller(|c| c.try_text_keybind_to_surface(tab, surface, chord))
             .unwrap_or(false)
     }
 
@@ -954,6 +947,17 @@ fn mods_from_flags(flags: NSEventModifierFlags) -> qwertty_term_input::key_mods:
         alt: flags.contains(NSEventModifierFlags::Option),
         super_: flags.contains(NSEventModifierFlags::Command),
         ..Default::default()
+    }
+}
+
+/// A key press as shortcuts see it.
+fn chord_from_nsevent(event: &NSEvent) -> Chord {
+    let first = |text: String| text.chars().next();
+    Chord {
+        key: key_from_macos_keycode(event.keyCode()),
+        mods: tab_mods_from_flags(event.modifierFlags()),
+        typed: event.characters().and_then(|text| first(text.to_string())),
+        unshifted: first(characters_with(event, NSEventModifierFlags::empty())),
     }
 }
 

@@ -98,6 +98,8 @@ additive.
   - A held letter repeats, instead of showing a menu of accents.
   - In a split, a shortcut that sends text goes to the pane with the focus. Before,
     it always went to the first pane.
+  - Shortcuts follow the keyboard layout. They used the places of the letters on a U.S.
+    keyboard, so on a French one Cmd-Z closed the pane.
   - These shortcuts work: Cmd-K clears the screen, Cmd-A selects everything, Shift
     with an arrow key changes the selection, Cmd-J scrolls to it and Cmd-E searches
     for it. Cmd-Shift-Up and Cmd-Shift-Down jump between shell prompts.

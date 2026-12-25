@@ -31,6 +31,39 @@ use qwertty_term_input::key_mods::Mods;
 
 use crate::tabkeys::TabMods;
 
+/// A key press as shortcuts see it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Chord {
+    /// The physical key, whatever the keyboard layout.
+    pub key: Key,
+    pub mods: TabMods,
+    /// The character that the layout types with these modifiers.
+    pub typed: Option<char>,
+    /// The character that the layout types without modifiers.
+    pub unshifted: Option<char>,
+}
+
+impl Chord {
+    /// The triggers to look up, in the order of [`Set::get_event`]: the physical key, then the
+    /// characters of the keyboard layout. On a French keyboard, `cmd+a` is the key marked A, which
+    /// is Q on a U.S. keyboard.
+    ///
+    /// Layouts such as Russian type no ASCII letters. There, a letter in a shortcut is the key that
+    /// has it on a U.S. keyboard, unless another key matched already.
+    fn triggers(self) -> impl Iterator<Item = Trigger> {
+        let mods = to_mods(self.mods);
+        let is_latin = [self.typed, self.unshifted]
+            .into_iter()
+            .flatten()
+            .any(|c| c.is_ascii_graphic());
+        let us = if is_latin { None } else { self.key.codepoint() };
+        let unicode = [self.typed.map(u32::from), self.unshifted.map(u32::from), us];
+        std::iter::once(TriggerKey::Physical(self.key))
+            .chain(unicode.into_iter().flatten().map(TriggerKey::Unicode))
+            .map(move |key| Trigger { key, mods })
+    }
+}
+
 /// Build the keybind [`Set`]: the ported upstream default keymap
 /// ([`default_set`](qwertty_term_input::binding::default_set), macOS's 93 binds)
 /// with the user's `config.keybind` entries layered on top. Each user entry is a
@@ -51,10 +84,8 @@ pub fn build_set(entries: &[String]) -> Set {
 
 /// Resolve a physical key + modifier state to the bytes a byte-emitting binding
 /// sends to the pty (`text:` / `esc:` / `csi:`), or `None` for any other (or no)
-/// binding. Probes the physical trigger first, then the key's Unicode codepoint
-/// (mirroring the first two probes of [`Set::get_event`]) — a byte binding may be
-/// declared either way (`shift+enter` parses to physical `enter`; `ctrl+a` parses
-/// to unicode `a`).
+/// binding. A byte binding may be declared either way (`shift+enter` parses to
+/// physical `enter`; `ctrl+a` parses to unicode `a`), see [`Chord::triggers`].
 ///
 /// The three byte actions, per `Surface.performBindingAction` (Binding.zig /
 /// Surface.zig): `text:` sends its Zig-string-literal value decoded via
@@ -64,8 +95,9 @@ pub fn build_set(entries: &[String]) -> Set {
 /// word-motion bindings work. Non-byte actions fall through (`None`) — chord
 /// actions dispatch via [`crate::app::Controller::perform_keybind_chord`], and
 /// menu-covered chords via the menu.
-pub fn resolve_text_bytes(set: &Set, key: Key, mods: TabMods) -> Option<Vec<u8>> {
-    action_bytes(lookup_action(set, key, to_mods(mods))?)
+pub fn resolve_text_bytes(set: &Set, chord: Chord) -> Option<Vec<u8>> {
+    let bound = chord.triggers().find_map(|trigger| set.get(trigger))?;
+    action_bytes(&bound.action)
 }
 
 /// The pty bytes a byte-emitting action (`text:` / `esc:` / `csi:`) sends, or
@@ -108,12 +140,12 @@ pub enum SeqStep {
 /// far (empty ⇒ we're matching against the root, i.e. testing whether `key` is
 /// itself a leader or a top-level leaf). Navigates the `Set`'s
 /// `Leader`/`Leaf` storage: descends each `path` leader from the root, then looks
-/// up `(key, mods)` (physical trigger then the key's codepoint) in that level —
+/// up the chord's triggers in that level —
 /// a `Leaf` completes, a `Leader` descends, anything else is [`SeqStep::NoMatch`].
 ///
 /// Runtime port of the leader-key half of Ghostty's `getEvent` sequence
 /// handling; the idle-timeout flush is deferred (a follow-up).
-pub fn sequence_step(set: &Set, path: &[Trigger], key: Key, mods: TabMods) -> SeqStep {
+pub fn sequence_step(set: &Set, path: &[Trigger], chord: Chord) -> SeqStep {
     // Descend to the current level along the leader path.
     let mut level = set;
     for t in path {
@@ -122,8 +154,7 @@ pub fn sequence_step(set: &Set, path: &[Trigger], key: Key, mods: TabMods) -> Se
             None => return SeqStep::NoMatch, // stale path (config changed)
         }
     }
-    let m = to_mods(mods);
-    for trigger in candidate_triggers(key, m) {
+    for trigger in chord.triggers() {
         if let Some(bound) = level.get(trigger) {
             return SeqStep::Leaf(vec![bound.action.clone()]);
         }
@@ -138,12 +169,10 @@ pub fn sequence_step(set: &Set, path: &[Trigger], key: Key, mods: TabMods) -> Se
 }
 
 /// Resolve a physical key + modifier state to the action(s) it runs: one for a
-/// plain leaf, several for a `chain=` leaf, or empty if unbound. Probes physical
-/// then codepoint (like [`Set::get_event`]). Used by the single-key chord path
+/// plain leaf, several for a `chain=` leaf, or empty if unbound. Used by the single-key chord path
 /// (`performKeyEquivalent:`), which dispatches each action in order.
-pub fn resolve_actions(set: &Set, key: Key, mods: TabMods) -> Vec<Action> {
-    let m = to_mods(mods);
-    for trigger in candidate_triggers(key, m) {
+pub fn resolve_actions(set: &Set, chord: Chord) -> Vec<Action> {
+    for trigger in chord.triggers() {
         if let Some(bound) = set.get(trigger) {
             return vec![bound.action.clone()];
         }
@@ -152,37 +181,6 @@ pub fn resolve_actions(set: &Set, key: Key, mods: TabMods) -> Vec<Action> {
         }
     }
     Vec::new()
-}
-
-/// The physical then codepoint triggers to probe for a `(key, mods)`, matching
-/// the first two probes of [`Set::get_event`].
-fn candidate_triggers(key: Key, mods: Mods) -> impl Iterator<Item = Trigger> {
-    let physical = Some(Trigger {
-        key: TriggerKey::Physical(key),
-        mods,
-    });
-    let unicode = key.codepoint().map(|cp| Trigger {
-        key: TriggerKey::Unicode(cp),
-        mods,
-    });
-    physical.into_iter().chain(unicode)
-}
-
-/// The `text:` value stored by the port is the raw, still-escaped string; look
-/// it up by trigger and hand back a reference to it.
-fn lookup_action(set: &Set, key: Key, mods: Mods) -> Option<&Action> {
-    if let Some(bound) = set.get(Trigger {
-        key: TriggerKey::Physical(key),
-        mods,
-    }) {
-        return Some(&bound.action);
-    }
-    let cp = key.codepoint()?;
-    set.get(Trigger {
-        key: TriggerKey::Unicode(cp),
-        mods,
-    })
-    .map(|bound| &bound.action)
 }
 
 /// The four AppKit-free bindable modifiers, already in `mods.binding()` form (no
@@ -266,6 +264,80 @@ pub fn unescape_text(value: &str) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    /// A key press on a U.S. keyboard, without its shifted character.
+    fn us(key: Key, mods: TabMods) -> Chord {
+        let unshifted = key.codepoint().and_then(char::from_u32);
+        Chord {
+            key,
+            mods,
+            typed: unshifted,
+            unshifted,
+        }
+    }
+
+    fn command() -> TabMods {
+        TabMods {
+            super_: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_letter_is_where_the_keyboard_layout_has_it() {
+        let set = build_set(&[]);
+        let press = |key, character| {
+            let chord = Chord {
+                key,
+                mods: command(),
+                typed: Some(character),
+                unshifted: Some(character),
+            };
+            resolve_actions(&set, chord)
+        };
+        // French.
+        assert_eq!(press(Key::KeyW, 'z'), [Action::Undo]);
+        assert_eq!(press(Key::KeyZ, 'w'), [Action::CloseSurface]);
+        assert_eq!(press(Key::KeyQ, 'a'), [Action::SelectAll]);
+        // Dvorak.
+        assert_eq!(press(Key::KeyL, 'n'), [Action::NewWindow]);
+        // The digits of a French keyboard need Shift, so shortcuts use the physical keys too.
+        assert_eq!(press(Key::Digit2, 'é'), [Action::GotoTab(2)]);
+    }
+
+    #[test]
+    fn a_layout_without_ascii_letters_uses_the_places_of_the_us_keyboard() {
+        let set = build_set(&["ctrl+a=text:x".to_string()]);
+        let russian = |mods, typed| Chord {
+            key: Key::KeyA,
+            mods,
+            typed,
+            unshifted: Some('ф'),
+        };
+        assert_eq!(
+            resolve_actions(&set, russian(command(), Some('ф'))),
+            [Action::SelectAll]
+        );
+        assert_eq!(
+            resolve_text_bytes(&set, russian(ctrl(), Some('\u{1}'))),
+            Some(b"x".to_vec())
+        );
+    }
+
+    #[test]
+    fn a_shifted_character_still_finds_its_key() {
+        let set = build_set(&[]);
+        let chord = Chord {
+            key: Key::BracketRight,
+            mods: TabMods {
+                shift: true,
+                ..command()
+            },
+            typed: Some('}'),
+            unshifted: Some(']'),
+        };
+        assert_eq!(resolve_actions(&set, chord), [Action::NextTab]);
+    }
+
     fn shift() -> TabMods {
         TabMods {
             shift: true,
@@ -300,14 +372,14 @@ mod tests {
         // The maintainer's real config line.
         let set = build_set(&["shift+enter=text:\\x1b\\r".to_string()]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::Enter, shift()),
+            resolve_text_bytes(&set, us(Key::Enter, shift())),
             Some(b"\x1b\r".to_vec()),
             "shift+enter must send ESC CR"
         );
         // Plain enter (no shift) is NOT bound — it falls through to the encoder
         // (which sends \r), so this binding never swallows a normal Return.
         assert_eq!(
-            resolve_text_bytes(&set, Key::Enter, TabMods::default()),
+            resolve_text_bytes(&set, us(Key::Enter, TabMods::default())),
             None
         );
     }
@@ -318,7 +390,7 @@ mod tests {
         // the key's codepoint probe, not the physical one.
         let set = build_set(&["ctrl+a=text:\\e[A".to_string()]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::KeyA, ctrl()),
+            resolve_text_bytes(&set, us(Key::KeyA, ctrl())),
             Some(b"\x1b[A".to_vec())
         );
     }
@@ -328,7 +400,7 @@ mod tests {
         // The default `alt+left`=`esc:b` word-motion binding: ESC + "b".
         let set = build_set(&["alt+left=esc:b".to_string()]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::ArrowLeft, alt()),
+            resolve_text_bytes(&set, us(Key::ArrowLeft, alt())),
             Some(b"\x1bb".to_vec())
         );
     }
@@ -337,7 +409,7 @@ mod tests {
     fn csi_action_sends_esc_bracket_plus_value() {
         let set = build_set(&["ctrl+alt+a=csi:1;2A".to_string()]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::KeyA, ctrl_alt()),
+            resolve_text_bytes(&set, us(Key::KeyA, ctrl_alt())),
             Some(b"\x1b[1;2A".to_vec())
         );
     }
@@ -347,26 +419,26 @@ mod tests {
         let set = build_set(&["ctrl+a>c=text:zz".to_string()]);
 
         // `ctrl+a` at the root is a leader → descend (carrying its trigger).
-        let leader = match sequence_step(&set, &[], Key::KeyA, ctrl()) {
+        let leader = match sequence_step(&set, &[], us(Key::KeyA, ctrl())) {
             SeqStep::Descend(t) => t,
             other => panic!("expected Descend, got {other:?}"),
         };
 
         // Then `c` completes the sequence → its leaf action.
         assert_eq!(
-            sequence_step(&set, &[leader], Key::KeyC, TabMods::default()),
+            sequence_step(&set, &[leader], us(Key::KeyC, TabMods::default())),
             SeqStep::Leaf(vec![Action::Text("zz".to_string())])
         );
 
         // An unrelated key after the leader aborts (NoMatch).
         assert_eq!(
-            sequence_step(&set, &[leader], Key::KeyX, TabMods::default()),
+            sequence_step(&set, &[leader], us(Key::KeyX, TabMods::default())),
             SeqStep::NoMatch
         );
 
         // `c` at the *root* (no leader pressed) is not a sequence key here.
         assert_eq!(
-            sequence_step(&set, &[], Key::KeyC, TabMods::default()),
+            sequence_step(&set, &[], us(Key::KeyC, TabMods::default())),
             SeqStep::NoMatch
         );
     }
@@ -376,13 +448,13 @@ mod tests {
         // `x=text:A` then `chain=text:B` makes `x` a chained leaf running both.
         let set = build_set(&["x=text:A".to_string(), "chain=text:B".to_string()]);
         assert_eq!(
-            resolve_actions(&set, Key::KeyX, TabMods::default()),
+            resolve_actions(&set, us(Key::KeyX, TabMods::default())),
             vec![Action::Text("A".to_string()), Action::Text("B".to_string())]
         );
         // A plain (non-chained) binding resolves to a single-element vec.
         let plain = build_set(&["y=text:C".to_string()]);
         assert_eq!(
-            resolve_actions(&plain, Key::KeyY, TabMods::default()),
+            resolve_actions(&plain, us(Key::KeyY, TabMods::default())),
             vec![Action::Text("C".to_string())]
         );
     }
@@ -397,7 +469,7 @@ mod tests {
             "shift+enter=text:\\x1b\\r".to_string(),        // good
         ]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::Enter, shift()),
+            resolve_text_bytes(&set, us(Key::Enter, shift())),
             Some(b"\x1b\r".to_vec())
         );
     }
@@ -409,7 +481,7 @@ mod tests {
             "shift+enter=text:b".to_string(),
         ]);
         assert_eq!(
-            resolve_text_bytes(&set, Key::Enter, shift()),
+            resolve_text_bytes(&set, us(Key::Enter, shift())),
             Some(b"b".to_vec())
         );
     }
@@ -419,7 +491,7 @@ mod tests {
         // A bound non-`text:` action parses fine but is not dispatched here yet
         // (returns None → falls through), matching pre-collapse behaviour.
         let set = build_set(&["shift+enter=new_tab".to_string()]);
-        assert_eq!(resolve_text_bytes(&set, Key::Enter, shift()), None);
+        assert_eq!(resolve_text_bytes(&set, us(Key::Enter, shift())), None);
     }
 
     #[test]
