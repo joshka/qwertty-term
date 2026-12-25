@@ -104,7 +104,8 @@ use tmux::{DisplaySource, TmuxNativeAction, TmuxReconcileEvent, tmux_session_of}
 use windows::{
     POPUP_MENU_WINDOW_LEVEL, apply_window_save_state_default, apply_window_theme,
     hide_window_buttons, make_quick_terminal_window, make_resize_overlay_field, make_window,
-    run_window_slide, set_window_background, window_bg_matches,
+    place_window, run_window_slide, set_window_background, set_window_restorable,
+    window_bg_matches,
 };
 pub use windows::{
     QuickTermDelegate, QuickTermDelegateIvars, QuickTerminalWindow, WindowDelegate,
@@ -1717,6 +1718,15 @@ impl Controller {
                 .unwrap_or((0x18, 0x18, 0x18));
             apply_window_theme(&tab.window, theme, bg);
         }
+        // `window-save-state` too, for the windows that are open and for macOS at the next quit.
+        state.window_save_state = config.window_save_state();
+        apply_window_save_state_default(state.window_save_state);
+        let restorable = state.window_save_state != crate::config::WindowSaveState::Never;
+        for (id, tab) in &state.tabs {
+            if *id != QUICK_TERMINAL_TAB {
+                set_window_restorable(&tab.window, restorable);
+            }
+        }
         for tab in state.tabs.values_mut() {
             for surface in tab.surfaces.values_mut() {
                 surface.selection_colors = selection_colors;
@@ -2038,6 +2048,9 @@ impl Controller {
         let mtm = self.0.borrow().mtm;
         let scale = 2.0; // provisional; corrected below from the real window.
 
+        // The window the user is on, which a new window is placed next to.
+        let previous_window = self.active_window();
+
         // Register the tab, mint the first surface id.
         let id = self.0.borrow_mut().registry.add();
         let surface_id = SurfaceId(0);
@@ -2110,17 +2123,7 @@ impl Controller {
         // `window-save-state`: mark the window (non-)restorable so macOS's native
         // window restoration honors the config. `never` opts every window out.
         let restorable = self.0.borrow().window_save_state != crate::config::WindowSaveState::Never;
-        window.setRestorable(restorable);
-        if restorable {
-            // Give the window a stable identifier + name the app delegate as its
-            // restoration class so AppKit re-provides it on relaunch (the delegate
-            // hands back the launch window and refills content via the window
-            // delegate's `didDecodeRestorableState`). Content is encoded there.
-            window.setIdentifier(Some(&NSString::from_str(WINDOW_RESTORATION_IDENTIFIER)));
-            unsafe {
-                window.setRestorationClass(Some(<AppDelegate as objc2::ClassType>::class()));
-            }
-        }
+        set_window_restorable(&window, restorable);
 
         let window_delegate = WindowDelegate::new(mtm, self.clone(), id);
         window.setDelegate(Some(ProtocolObject::from_ref(&*window_delegate)));
@@ -2134,6 +2137,11 @@ impl Controller {
         if (real_scale - scale).abs() > f64::EPSILON {
             let family = self.0.borrow().font_family.clone();
             surface.rebuild_font(family.as_deref());
+        }
+
+        // A new tab takes the place of its group.
+        if tab_group_parent.is_none() || tabbing_mode == NSWindowTabbingMode::Disallowed {
+            place_window(&window, previous_window.as_deref());
         }
 
         // Apply configured initial geometry to the very first window only
