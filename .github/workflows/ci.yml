@@ -216,6 +216,7 @@ jobs:
       - run: gh actions-lock --verify
 
   # Passes only if every job in `needs` did. Require this one check to make them all block merging.
+  # The exception is a macOS job that never got a runner, which GitHub reports as `abandoned`.
   required:
     runs-on: ubuntu-slim
     needs: [linux-core, macos-build, linux-gtk, markdownlint, lockfile]
@@ -225,12 +226,12 @@ jobs:
       - name: Check required jobs
         env:
           NEEDS_JSON: ${{ toJson(needs) }}
-          FAILED: >-
-            ${{
-              contains(needs.*.result, 'failure')
-              || contains(needs.*.result, 'cancelled')
-              || contains(needs.*.result, 'skipped')
-            }}
+          MACOS: ${{ needs.macos-build.result }}
         run: |
           echo "$NEEDS_JSON"
-          [ "$FAILED" = false ]
+          if [ "$MACOS" = abandoned ]; then
+            echo '::warning::The macOS job never got a runner. Run its steps on a Mac before merging.'
+          fi
+          jq -e 'to_entries | all(
+            .value.result == "success" or (.key == "macos-build" and .value.result == "abandoned")
+          )' <<< "$NEEDS_JSON"
