@@ -90,7 +90,8 @@ fn render_with(cols: u16, feed: &[u8], opts: FrameOptions) -> Option<Frame> {
         cols,
         rows: 2,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(feed);
     let term = stream.handler.terminal;
@@ -227,11 +228,14 @@ fn new_text_in_one_row_of_a_url_updates_the_underline_in_the_other() {
     let metrics = Metrics::calc(text_face.face_metrics());
     let (cw, ch) = (metrics.cell_width, metrics.cell_height);
     let mut grid = make_grid(text_face);
-    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-        cols: 8,
-        rows: 2,
-        ..Default::default()
-    })));
+    let mut stream = Stream::new(TerminalHandler::new(
+        Terminal::new(Options {
+            cols: 8,
+            rows: 2,
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
     let mut engine = Engine::with_backend(backend, cw, ch).expect("engine");
     let opts = FrameOptions {
         hovered_cell: Some((2, 1)),

@@ -1561,7 +1561,8 @@ fn new_terminal(cols: CellCountInt, rows: CellCountInt, colors: &Colors) -> Term
         rows,
         colors: colors.clone(),
         ..Default::default()
-    });
+    })
+    .unwrap();
     // Images from files and shared memory stay off: tmux can be running on another machine.
     t.screen_mut().kitty_images.png_decoder = Some(decode_png);
     t

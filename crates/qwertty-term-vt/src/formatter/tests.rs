@@ -15,7 +15,8 @@ pub(super) fn feed(cols: u16, rows: u16, bytes: &[u8]) -> Terminal {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(bytes);
     stream.handler.terminal

@@ -16,12 +16,15 @@ impl Term {
     }
 
     fn with_scrollback(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Term {
-        Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols,
-            rows,
-            max_scrollback_bytes: Some(max_scrollback),
-            ..Default::default()
-        }))))
+        Term(Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols,
+                rows,
+                max_scrollback_bytes: Some(max_scrollback),
+                ..Default::default()
+            })
+            .unwrap(),
+        )))
     }
 
     fn feed(&mut self, bytes: &str) {
@@ -501,6 +504,7 @@ fn selection_of_a_dropped_terminal_is_not_drawn() {
             rows: 3,
             ..Default::default()
         })
+        .unwrap()
     };
     // Made first, so that it cannot reuse the memory of `other`.
     let mut t = terminal();

@@ -121,8 +121,8 @@ Nothing.
 
 ## Decisions to justify
 
-- `Terminal::new` still panics on zero dimensions, and the new `Terminal::try_new` returns an error.
-  This keeps every existing caller working. To undo it, make `new` fallible.
+- `Terminal::new` returns an error on zero dimensions. Until 2026-12-25 it panicked, next to a
+  `try_new` that was never released.
 - `Terminal::new` leaves `shell_redraws_prompt` on, as Zig's `Terminal.init` does. The C constructor
   turns it off, so `vt-diff` does too. The embedder API has to do the same.
 - Three `pagelist/` changes came with the resize work: the prompt iterator accepts a continuation row

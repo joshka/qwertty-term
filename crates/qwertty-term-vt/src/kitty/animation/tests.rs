@@ -18,7 +18,8 @@ fn term(base: &str) -> Terminal {
         cols: 5,
         rows: 5,
         ..Options::default()
-    });
+    })
+    .unwrap();
     ok(&mut t, base);
     t
 }

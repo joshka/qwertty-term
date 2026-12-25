@@ -9,12 +9,15 @@ struct Term(Stream<TerminalHandler>);
 
 impl Term {
     fn new(rows: CellCountInt) -> Term {
-        Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 10,
-            rows,
-            max_scrollback_bytes: Some(usize::MAX),
-            ..Default::default()
-        }))))
+        Term(Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 10,
+                rows,
+                max_scrollback_bytes: Some(usize::MAX),
+                ..Default::default()
+            })
+            .unwrap(),
+        )))
     }
 
     fn feed(&mut self, bytes: &str) {

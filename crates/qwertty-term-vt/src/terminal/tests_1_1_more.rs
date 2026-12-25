@@ -52,7 +52,8 @@ fn options_forward_optional_scrollback_limits() {
         max_scrollback_bytes: None,
         max_scrollback_lines: Some(123),
         ..Options::default()
-    });
+    })
+    .unwrap();
     let s = t.screen();
     assert_eq!(s.pages.explicit_max_size(), usize::MAX);
     assert_eq!(s.pages.explicit_max_lines(), 123);
@@ -68,7 +69,7 @@ fn options_forward_optional_scrollback_limits() {
 // Zig: the defaults of `Terminal.Options`.
 #[test]
 fn default_scrollback_limits() {
-    let t = Terminal::new(Options::default());
+    let t = Terminal::new(Options::default()).unwrap();
     assert_eq!(t.screen().pages.explicit_max_size(), 10_000);
     assert_eq!(t.screen().pages.explicit_max_lines(), usize::MAX);
 }

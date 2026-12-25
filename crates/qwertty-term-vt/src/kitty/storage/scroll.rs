@@ -292,7 +292,8 @@ mod tests {
             cols: 10,
             rows: 6,
             ..Options::default()
-        });
+        })
+        .unwrap();
         t.width_px = 100;
         t.height_px = 60;
         let screen = t.screen_mut();

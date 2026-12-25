@@ -24,7 +24,8 @@ fn terminal(cols: CellCountInt, rows: CellCountInt) -> Terminal {
         rows,
         max_scrollback_bytes: Some(usize::MAX),
         ..Default::default()
-    });
+    })
+    .unwrap();
     t.width_px = u32::from(cols) * 10;
     t.height_px = u32::from(rows) * 10;
     t.modes.set(Mode::GraphemeCluster, true);

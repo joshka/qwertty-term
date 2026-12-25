@@ -283,7 +283,8 @@ OPTIONS:
             cols: args.cols,
             rows: args.rows,
             ..Default::default()
-        });
+        })
+        .map_err(|e| format!("terminal: {e}"))?;
         // Without a size in pixels, the terminal draws no Kitty images.
         terminal.width_px = u32::from(args.cols) * metrics.cell_width;
         terminal.height_px = u32::from(args.rows) * metrics.cell_height;

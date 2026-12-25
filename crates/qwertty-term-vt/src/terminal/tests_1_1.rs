@@ -16,10 +16,11 @@ pub(super) fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
         rows,
         ..Options::default()
     })
+    .unwrap()
 }
 
 fn try_term(cols: CellCountInt, rows: CellCountInt) -> Result<Terminal, ResizeError> {
-    Terminal::try_new(Options {
+    Terminal::new(Options {
         cols,
         rows,
         ..Options::default()
@@ -669,7 +670,8 @@ fn cursor_defaults_update_current_default_cursor() {
         default_cursor_style: CursorStyle::Bar,
         default_cursor_blink: Some(true),
         ..Options::default()
-    });
+    })
+    .unwrap();
 
     // Initialization applies the configured defaults.
     assert!(t.cursor.is_default);
@@ -729,7 +731,8 @@ fn default_xt_checksum_survives_resets() {
         rows: 10,
         default_xt_checksum: 1,
         ..Options::default()
-    });
+    })
+    .unwrap();
     assert_eq!(t.flags.xt_checksum, 1);
 
     t.flags.xt_checksum = 16;

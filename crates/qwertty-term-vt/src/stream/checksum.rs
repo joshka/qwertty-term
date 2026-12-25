@@ -206,7 +206,8 @@ mod tests {
             cols: 10,
             rows: 5,
             ..Default::default()
-        });
+        })
+        .unwrap();
         Stream::new(TerminalHandler::new(terminal))
     }
 

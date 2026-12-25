@@ -115,7 +115,8 @@ fn first_pixels_offscreen_readback() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     // Green fg for the prompt, reset, then plain "hello", newline, wide + box.
     // \x1b[32m = green fg; \x1b[0m = reset.

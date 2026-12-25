@@ -142,11 +142,14 @@ fn zsh_integration_prompt_marks_and_bar_cursor() {
     let (waker, _wait_handle) = qwertty_term_termio::exec::CondvarWaker::new();
     let (tx, rx) = mailbox::channel(waker);
 
-    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-        cols: 80,
-        rows: 24,
-        ..Default::default()
-    })));
+    let mut stream = Stream::new(TerminalHandler::new(
+        Terminal::new(Options {
+            cols: 80,
+            rows: 24,
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
     let mut fed = 0usize;
 
     // Pump until the shell draws its first prompt (semantic-prompt marks

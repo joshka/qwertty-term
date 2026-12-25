@@ -161,8 +161,8 @@ fn verify_pages(t: &Terminal) {
 /// return the terminal that used `print_slice`.
 #[track_caller]
 fn check(opts: impl Fn() -> Options, setup: Setup, cps: &[u32]) -> Terminal {
-    let mut scalar = Terminal::new(opts());
-    let mut batched = Terminal::new(opts());
+    let mut scalar = Terminal::new(opts()).unwrap();
+    let mut batched = Terminal::new(opts()).unwrap();
     setup(&mut scalar);
     setup(&mut batched);
     for &cp in cps {
@@ -366,7 +366,7 @@ fn check_new_page(setup: Setup, cps: &[u32]) {
             max_scrollback_bytes: Some(max_scrollback),
             ..Options::default()
         };
-        let mut before = Terminal::new(opts());
+        let mut before = Terminal::new(opts()).unwrap();
         setup(&mut before);
         let old = page_id(&before);
         before.print_slice(cps);

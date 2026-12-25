@@ -8,7 +8,8 @@ fn sample() -> Header {
         rows: 3,
         max_scrollback_bytes: Some(12_345),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.width_px = 800;
     t.height_px = 600;
     t.scrolling_region = ScrollingRegion {
@@ -189,7 +190,8 @@ fn capture_row_limit_independently_of_byte_limit() {
     let mut t = Terminal::new(Options {
         max_scrollback_bytes: Some(12_345),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.screen_mut().pages.set_max_lines(Some(42));
     let h = Header::capture(&t);
     assert_eq!(h.max_scrollback_rows, Some(42));
@@ -198,7 +200,7 @@ fn capture_row_limit_independently_of_byte_limit() {
 
 #[test]
 fn explicit_cursor_can_look_identical_to_default() {
-    let mut t = Terminal::new(Options::default());
+    let mut t = Terminal::new(Options::default()).unwrap();
     assert!(Header::capture(&t).cursor_is_default);
     t.set_cursor_style(crate::stream::CursorStyle::SteadyBlock);
     t.set_default_cursor_style(CursorStyle::BlockHollow);

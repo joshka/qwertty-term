@@ -493,7 +493,8 @@ impl Header {
                 cursor: self.cursor_color,
                 palette: self.palette.clone(),
             },
-        });
+        })
+        .map_err(|_| Error::Invalid("screen dimensions"))?;
         if self.screen_count == 2 {
             t.screens.get_init(
                 ScreenKey::Alternate,

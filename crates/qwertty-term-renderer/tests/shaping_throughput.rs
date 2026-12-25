@@ -53,7 +53,8 @@ fn update_frame_throughput() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     for _ in 0..rows {
         // 80 columns of assorted content that segments into several runs.
@@ -108,7 +109,8 @@ fn busy_term(cols: u16, rows: u16) -> Terminal {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     for _ in 0..rows {
         stream.feed(b"let x = foo->bar == baz != qux; ");

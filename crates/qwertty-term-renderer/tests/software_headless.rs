@@ -95,7 +95,8 @@ fn render_headless(cols: u16, rows: u16, bytes: &[u8]) -> Readback {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(terminal));
     stream.feed(bytes);
 

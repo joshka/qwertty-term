@@ -20,7 +20,7 @@ impl Terminal {
     /// use qwertty_term_vt::stream::{Stream, TerminalHandler};
     /// use qwertty_term_vt::terminal::{Options, Terminal};
     ///
-    /// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+    /// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
     /// let mut stream = Stream::new(TerminalHandler::new(terminal));
     /// let up = KeyEvent { key: Key::ArrowUp, ..Default::default() };
     /// let encode = |t: &Terminal| key_encode::encode(&up, &t.key_encode_options());
@@ -68,7 +68,9 @@ mod tests {
     use crate::terminal::{MouseEvent, MouseFormat, Options};
 
     fn mouse_after(input: &[u8]) -> (MouseEvent, MouseFormat) {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options::default())));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options::default()).unwrap(),
+        ));
         stream.feed(input);
         let size = mouse_encode::Size {
             screen_width: 800.0,

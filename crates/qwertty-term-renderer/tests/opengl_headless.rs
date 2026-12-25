@@ -106,7 +106,8 @@ fn snapshot(cols: u16, rows: u16, bytes: &[u8]) -> FullSnapshot {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(terminal));
     stream.feed(bytes);
     FullSnapshot::capture_live(stream.terminal())

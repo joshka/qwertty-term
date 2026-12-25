@@ -120,7 +120,8 @@ fn live_reference_state() {
         rows: 4,
         max_scrollback_bytes: Some(1 << 20),
         ..Default::default()
-    });
+    })
+    .unwrap();
     // The C constructor differs from both native constructors
     // (src/terminal/c/terminal.zig:1057).
     t.flags.shell_redraws_prompt = crate::osc::Redraw::False;
@@ -143,9 +144,9 @@ fn live_reference_state() {
 #[test]
 fn cursor_style_needs_a_usable_slot_after_one_growth() {
     use crate::stream::{Stream, TerminalHandler};
-    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(
-        crate::terminal::Options::default(),
-    )));
+    let mut stream = Stream::new(TerminalHandler::new(
+        Terminal::new(crate::terminal::Options::default()).unwrap(),
+    ));
     for (pen, capacity, valid) in [
         (true, 1u16, false),
         (true, 2, true),
@@ -193,14 +194,15 @@ fn resume_every_input_cut() {
     use crate::stream::{Stream, TerminalHandler};
     let input="abc\x1b[31m界e\u{301}\x1b]8;id=a;http://z\x1b\\link\x1b]8;;\x1b\\\r\n1\r\n2\r\n3\r\n4\r\n\x1b[?1049hq".as_bytes();
     for i in 0..=input.len() {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(
-            crate::terminal::Options {
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(crate::terminal::Options {
                 cols: 24,
                 rows: 4,
                 max_scrollback_bytes: Some(1 << 22),
                 ..Default::default()
-            },
-        )));
+            })
+            .unwrap(),
+        ));
         stream.set_continuation_max_bytes(1024);
         stream.feed(&input[..i]);
         let state = State::capture_stream(&stream).unwrap();
@@ -372,7 +374,8 @@ fn limits_and_cursor_survive_resize_and_more_input() {
         default_cursor_style: CursorStyle::Bar,
         default_cursor_blink: Some(true),
         ..Default::default()
-    });
+    })
+    .unwrap();
     t.screen_mut().pages.set_max_lines(Some(3));
     t.set_cursor_style(crate::stream::CursorStyle::SteadyBlock);
     let mut restored = State::decode(&State::capture(&t).encode().unwrap())
@@ -403,12 +406,15 @@ mod after_restore {
     use crate::terminal::Options;
 
     fn plain(cols: u16, rows: u16) -> State {
-        State::capture(&Terminal::new(Options {
-            cols,
-            rows,
-            max_scrollback_bytes: Some(1 << 22),
-            ..Default::default()
-        }))
+        State::capture(
+            &Terminal::new(Options {
+                cols,
+                rows,
+                max_scrollback_bytes: Some(1 << 22),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
     }
 
     fn text(c: char, n: usize) -> Vec<Cell> {
@@ -609,11 +615,14 @@ mod after_restore {
     /// The page of a placement can be wider than the terminal.
     #[test]
     fn placements_past_the_last_column_move_to_it() {
-        let mut out = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 20,
-            rows: 3,
-            ..Default::default()
-        })));
+        let mut out = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 20,
+                rows: 3,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         out.feed(b"\x1b[1;15H\x1b_Ga=T,f=32,s=1,v=1,i=1,p=2;/////w==\x1b\\\x1b[H");
         let mut s = State::capture(&out.handler.terminal);
         s.header = plain(10, 3).header;
@@ -1051,11 +1060,14 @@ mod after_restore {
     #[test]
     fn partial_frame_upload_resumes_by_id_or_number() {
         for name in ["i=7", "I=9"] {
-            let mut a = Stream::new(TerminalHandler::new(Terminal::new(Options {
-                cols: 10,
-                rows: 4,
-                ..Default::default()
-            })));
+            let mut a = Stream::new(TerminalHandler::new(
+                Terminal::new(Options {
+                    cols: 10,
+                    rows: 4,
+                    ..Default::default()
+                })
+                .unwrap(),
+            ));
             a.feed(format!("\x1b_Ga=t,f=32,s=1,v=1,{name};/////w==\x1b\\").as_bytes());
             a.feed(format!("\x1b_Ga=f,f=32,s=1,v=1,{name},m=1;////\x1b\\").as_bytes());
             let bytes = State::capture_stream(&a).unwrap().encode().unwrap();

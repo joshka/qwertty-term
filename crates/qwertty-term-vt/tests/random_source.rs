@@ -26,7 +26,7 @@ impl Effects for Host {
 // without entropy fails and records no grant".
 #[test]
 fn paste_events_use_the_random_source() {
-    let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+    let mut handler = TerminalHandler::new(Terminal::new(Options::default()).unwrap());
     handler.set_effects(Box::new(Host));
     let mut s = Stream::new(handler);
     s.feed(b"\x1b[?5522h");

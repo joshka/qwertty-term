@@ -12,7 +12,8 @@ fn terminal(cols: u16, rows: u16, text: &str) -> Terminal {
         cols,
         rows,
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.print_string(text);
     t
 }

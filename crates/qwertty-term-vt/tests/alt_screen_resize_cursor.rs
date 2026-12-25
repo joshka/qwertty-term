@@ -26,7 +26,8 @@ fn stream(cols: u16, rows: u16) -> Stream<TerminalHandler> {
         rows,
         max_scrollback_bytes: Some(10_000),
         ..Default::default()
-    });
+    })
+    .unwrap();
     Stream::new(TerminalHandler::new(t))
 }
 

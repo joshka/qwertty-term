@@ -28,6 +28,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         colors: Default::default(),
         ..TermOptions::default()
     })
+    .unwrap()
 }
 
 /// Assert a highlight's untracked start/end map to the given active points.

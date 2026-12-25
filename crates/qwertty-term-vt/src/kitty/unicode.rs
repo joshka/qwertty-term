@@ -673,6 +673,7 @@ mod tests {
             colors: crate::terminal::Colors::default(),
             ..Options::default()
         })
+        .unwrap()
     }
 
     /// Collect every placement starting at the viewport's top-left. Test helper mirroring the

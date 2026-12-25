@@ -170,11 +170,14 @@ mod tests {
     use qwertty_term_vt::terminal::{Options, Terminal};
 
     fn grid(cols: u16, output: &str) -> Vec<SnapshotRow> {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols,
-            rows: 4,
-            ..Default::default()
-        })));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols,
+                rows: 4,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         stream.feed(output.as_bytes());
         stream.handler.terminal.snapshot_window(0).window
     }

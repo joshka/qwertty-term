@@ -71,6 +71,7 @@ pub(super) fn term_sb(cols: CellCountInt, rows: CellCountInt, max_scrollback: us
         max_scrollback_bytes: Some(max_scrollback),
         ..Options::default()
     })
+    .unwrap()
 }
 
 /// Linefeed until the last `below` active rows are on a second page.
@@ -940,7 +941,8 @@ fn scrolling_without_scrollback_drops_the_wrap_of_the_discarded_row() {
             rows,
             max_scrollback_bytes: Some(0),
             ..Default::default()
-        });
+        })
+        .unwrap();
         vt_write(&mut t, input);
         let last = at(&t, active(0, rows - 1)).row;
         assert!(!last.wrap(), "{input:?} on {cols}x{rows}");
@@ -1007,7 +1009,8 @@ fn rows_from_scrolling_are_blank_only_if_they_are_new() {
         rows: 4,
         max_scrollback_bytes: Some(0),
         ..Default::default()
-    });
+    })
+    .unwrap();
     vt_write(&mut t, "\x1b[2;3r\x1b[3;1H\n");
     assert!(!at(&t, active(0, 2)).row.blank());
 }

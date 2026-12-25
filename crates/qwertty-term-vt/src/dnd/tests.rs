@@ -41,7 +41,7 @@ struct Harness {
 impl Harness {
     fn new(drop: bool, drag: bool, write: bool) -> Self {
         let (tx, rx) = channel();
-        let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+        let mut handler = TerminalHandler::new(Terminal::new(Options::default()).unwrap());
         handler.set_effects(Box::new(Host {
             tx,
             drop,

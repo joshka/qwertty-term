@@ -18,7 +18,9 @@ fn frame(data: &str) -> String {
 }
 
 fn stream() -> Stream<TerminalHandler> {
-    Stream::new(TerminalHandler::new(Terminal::new(Default::default())))
+    Stream::new(TerminalHandler::new(
+        Terminal::new(Default::default()).unwrap(),
+    ))
 }
 
 #[test]

@@ -33,7 +33,7 @@ fn terminal(text: &[u8]) -> Terminal {
         rows: 4,
         ..Default::default()
     };
-    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(options)));
+    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(options).unwrap()));
     stream.feed(text);
     stream.handler.terminal
 }

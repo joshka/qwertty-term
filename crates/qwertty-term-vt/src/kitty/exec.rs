@@ -401,6 +401,7 @@ mod tests {
             colors: crate::terminal::Colors::default(),
             ..Options::default()
         })
+        .unwrap()
     }
 
     fn parse(s: &str) -> Command {

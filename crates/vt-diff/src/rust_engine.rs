@@ -129,7 +129,8 @@ impl RustTerminal {
             max_scrollback_bytes: Some(max_scrollback),
             colors: Default::default(),
             ..Options::default()
-        });
+        })
+        .unwrap();
         // The C constructor turns this off, because an embedder may not have
         // Ghostty's shell integration. A reset turns it on in both.
         terminal.flags.shell_redraws_prompt = Redraw::False;

@@ -93,7 +93,8 @@ impl Engine {
             rows: clamp_dim(rows),
             colors,
             ..Default::default()
-        });
+        })
+        .expect("a clamped size is not zero");
         Self::from_terminal(terminal)
     }
 
@@ -113,7 +114,8 @@ impl Engine {
             max_scrollback_bytes: scrollback.bytes,
             max_scrollback_lines: scrollback.lines,
             ..Options::default()
-        });
+        })
+        .expect("a clamped size is not zero");
         Self::from_terminal(terminal)
     }
 

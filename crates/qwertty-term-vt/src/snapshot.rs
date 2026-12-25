@@ -984,7 +984,8 @@ mod tests {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut stream = Stream::new(TerminalHandler::new(term));
         stream.feed(bytes);
         stream.handler.terminal
@@ -1307,11 +1308,14 @@ mod tests {
 
     #[test]
     fn snapshot_line_has_every_row_of_a_wrapped_line() {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 4,
-            rows: 2,
-            ..Default::default()
-        })));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 4,
+                rows: 2,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         stream.feed(b"one\r\nabcdefghij\r\nend");
         let screen = stream.handler.terminal.screen();
         let line = |y, max_rows| {

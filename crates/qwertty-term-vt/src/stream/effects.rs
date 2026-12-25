@@ -136,7 +136,7 @@ pub enum UnknownSequence<'a> {
 ///     }
 /// }
 ///
-/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
 /// let mut stream = Stream::new(TerminalHandler::new(terminal));
 /// stream.handler.set_effects(Box::new(Host::default()));
 /// stream.feed(b"\x07\x1b[5n");
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn unhandled_replies_are_the_same_as_without_callbacks() {
         let reply = |effects: Option<Bells>, query: &[u8]| {
-            let mut handler = TerminalHandler::new(Terminal::new(Default::default()));
+            let mut handler = TerminalHandler::new(Terminal::new(Default::default()).unwrap());
             handler.set_cell_size(8, 16);
             handler.set_color_scheme(ColorScheme::Dark);
             handler.set_enquiry_response(b"answer");
@@ -361,7 +361,9 @@ mod tests {
 
     #[test]
     fn state_can_be_read_back() {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Default::default())));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Default::default()).unwrap(),
+        ));
         assert!(stream.handler.effect_handler::<Bells>().is_none());
         stream.handler.set_effects(Box::new(Bells(0)));
         stream.feed(b"\x07\x07");
@@ -472,7 +474,7 @@ mod tests {
 
     fn capture() -> (Stream<TerminalHandler>, Receiver<Event>) {
         let (send, receive) = mpsc::channel();
-        let mut handler = TerminalHandler::new(Terminal::new(Default::default()));
+        let mut handler = TerminalHandler::new(Terminal::new(Default::default()).unwrap());
         handler.set_effects(Box::new(Capture(send)));
         (Stream::new(handler), receive)
     }
@@ -617,7 +619,9 @@ mod tests {
     #[test]
     fn semantic_prompt_marks_update_cursor_and_input_lifetime() {
         use crate::page::SemanticContent::{Input, Output, Prompt};
-        let mut s = Stream::new(TerminalHandler::new(Terminal::new(Default::default())));
+        let mut s = Stream::new(TerminalHandler::new(
+            Terminal::new(Default::default()).unwrap(),
+        ));
         let position = |s: &Stream<TerminalHandler>| {
             let cursor = &s.handler.terminal.screen().cursor;
             (cursor.x, cursor.y, cursor.semantic_content)
@@ -650,7 +654,7 @@ mod tests {
     fn disabled_callbacks_keep_terminal_state_without_pending_events() {
         struct Readonly;
         impl Effects for Readonly {}
-        let mut handler = TerminalHandler::new(Terminal::new(Default::default()));
+        let mut handler = TerminalHandler::new(Terminal::new(Default::default()).unwrap());
         handler.set_effects(Box::new(Readonly));
         let mut s = Stream::new(handler);
         s.feed(b"\x07\x1b]2;title\x07\x1b]9;ignored\x07\x1b]133;C\x07\x1b]133;D\x07ok");

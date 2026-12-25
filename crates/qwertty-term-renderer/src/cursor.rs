@@ -158,7 +158,8 @@ mod tests {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut stream = Stream::new(TerminalHandler::new(term));
         stream.feed(bytes);
         stream.handler.terminal

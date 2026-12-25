@@ -27,7 +27,7 @@ const KEYS: [ScreenKey; 2] = [ScreenKey::Primary, ScreenKey::Alternate];
 /// use qwertty_term_vt::stream::{Stream, TerminalHandler};
 /// use qwertty_term_vt::terminal::{Options, Terminal};
 ///
-/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
 /// let mut stream = Stream::new(TerminalHandler::new(terminal));
 /// stream.feed(b"error: one\r\nok\r\nError: two\r\n");
 /// let mut search = TerminalSearch::new(b"error");
