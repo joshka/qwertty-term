@@ -466,12 +466,13 @@ mod tests {
             "native (default) blending must render into a non-srgb target"
         );
 
-        // The color (emoji) atlas is always srgb (upstream `initAtlasTexture`)
-        // so the GPU auto-linearizes texels for the shader's linear assumption.
+        // The color (emoji) atlas is premultiplied, so it is sampled raw and the
+        // shader decodes it when blending is linear (upstream
+        // `initAtlasTexture`).
         assert_eq!(
-            super::pixel_format_for(TextureFormat::Bgra8UnormSrgb),
-            MTLPixelFormat::BGRA8Unorm_sRGB,
-            "color atlas must map to an srgb pixel format"
+            super::pixel_format_for(TextureFormat::Bgra8Unorm),
+            MTLPixelFormat::BGRA8Unorm,
+            "color atlas must map to a non-srgb pixel format"
         );
         // The grayscale (text mask) atlas is always non-srgb: a raw coverage
         // mask, not a gamma-encoded color.

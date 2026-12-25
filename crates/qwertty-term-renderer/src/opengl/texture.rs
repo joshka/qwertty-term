@@ -189,7 +189,7 @@ fn gl_target(format: TextureFormat) -> (u32, u32) {
 
 /// Map the backend-agnostic [`TextureFormat`] to a GL `(internal_format,
 /// client_format)` pair. Mirrors upstream `initAtlasTexture`
-/// (`grayscale => (.red, .red)`, `bgra => (.bgra, .srgba)`) and
+/// (`grayscale => (.red, .red)`, `bgra => (.bgra, .rgba)`) and
 /// `ImageTextureFormat.toPixelFormat`.
 fn gl_formats(format: TextureFormat) -> (u32, u32) {
     match format {
@@ -197,8 +197,8 @@ fn gl_formats(format: TextureFormat) -> (u32, u32) {
         TextureFormat::R8Unorm | TextureFormat::R8UnormSrgb => (glow::R8, glow::RED),
         TextureFormat::Rgba8Unorm => (glow::RGBA8, glow::RGBA),
         TextureFormat::Rgba8UnormSrgb => (glow::SRGB8_ALPHA8, glow::RGBA),
+        // Color (emoji) atlas: premultiplied texels, so they are sampled raw.
         TextureFormat::Bgra8Unorm => (glow::RGBA8, glow::BGRA),
-        // Color (emoji) atlas: srgb internal so the GPU linearizes on sample.
         TextureFormat::Bgra8UnormSrgb => (glow::SRGB8_ALPHA8, glow::BGRA),
     }
 }

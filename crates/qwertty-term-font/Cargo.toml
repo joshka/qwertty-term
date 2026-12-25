@@ -77,6 +77,8 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
     "std",
     "CFBase",
     "CFData",
+    # Shaping with CoreText (attributed string in, glyph runs out).
+    "CFAttributedString",
     "CFString",
     "CFCGTypes",
     # Discovery (F5-full) builds search descriptors and reads back matching
@@ -101,6 +103,10 @@ objc2-core-text = { version = "0.3", default-features = false, features = [
     "CTFontDescriptor",
     "CTFontManager",
     "CTFontTraits",
+    "CTLine",
+    "CTRun",
+    "CTStringAttributes",
+    "CTTypesetter",
     "objc2-core-graphics",
 ] }
 

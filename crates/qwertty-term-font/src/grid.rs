@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use crate::atlas::{Atlas, Format, Region};
 use crate::collection::{FontIndex, Style};
 use crate::metrics::Metrics;
-use crate::presentation::Presentation;
+use crate::presentation::{Presentation, PresentationMode};
 use crate::raster::PixelFormat;
 use crate::resolver::CodepointResolver;
 
@@ -106,8 +106,8 @@ impl std::error::Error for Error {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ConstraintKind {
     /// No constraint for a text/outline glyph, but color (emoji) glyphs still
-    /// get the fixed emoji `.cover` constraint (the historical default).
-    DefaultColorEmoji,
+    /// get the fixed emoji `.cover` constraint, over this many cells.
+    DefaultColorEmoji(u32),
     /// The Nerd Fonts per-codepoint constraint for `cp` (Item 3). Applied to PUA
     /// icon codepoints whose `nerd_font_constraints::get_constraint` is `Some`.
     Nerd(u32),
@@ -136,10 +136,11 @@ pub struct Grid {
     atlas: Atlas,
     /// Color (BGRA) atlas: emoji / color glyphs.
     color_atlas: Atlas,
-    /// (codepoint, style) → resolved font index (caches negatives too, as
-    /// upstream). Keyed by style so a bold and a regular request for the same
-    /// codepoint resolve — and cache — independently.
-    index_cache: HashMap<(u32, Style), Option<FontIndex>>,
+    /// (codepoint, style, explicit presentation) → resolved font index (caches
+    /// negatives too, as upstream `CodepointKey`). Keyed by style so a bold and
+    /// a regular request for the same codepoint resolve — and cache —
+    /// independently.
+    index_cache: HashMap<(u32, Style, Option<Presentation>), Option<FontIndex>>,
     /// (index, glyph) → atlas-resident glyph.
     glyph_cache: HashMap<GlyphKey, CachedGlyph>,
     /// Sprite metrics derived once from `metrics`.
@@ -156,6 +157,11 @@ const INITIAL_ATLAS_SIZE: u32 = 512;
 /// the smaller of the width/height cover factors, so a square emoji still
 /// scales to the cell height and centers within the 2-cell span.
 const EMOJI_CONSTRAINT_WIDTH: u32 = 2;
+
+/// Zero-width joiner, VS15 and VS16: a font needs no glyph for these.
+fn is_joiner_or_selector(c: char) -> bool {
+    matches!(c, '\u{200D}' | '\u{FE0E}' | '\u{FE0F}')
+}
 
 impl Grid {
     /// Build a grid over `resolver` with cell `metrics`, allocating fresh
@@ -212,12 +218,84 @@ impl Grid {
     /// slot, giving it a distinct [`FontIndex`] and thus a distinct glyph-cache
     /// entry from regular.
     pub fn get_index_styled(&mut self, cp: u32, style: Style) -> Option<FontIndex> {
-        if let Some(v) = self.index_cache.get(&(cp, style)) {
+        self.get_index_presentation(cp, style, None)
+    }
+
+    /// [`Grid::get_index_styled`] with an explicit presentation, or `None` for
+    /// the codepoint's default.
+    fn get_index_presentation(
+        &mut self,
+        cp: u32,
+        style: Style,
+        p: Option<Presentation>,
+    ) -> Option<FontIndex> {
+        if let Some(v) = self.index_cache.get(&(cp, style, p)) {
             return *v;
         }
-        let v = self.resolver.get_index(cp, style);
-        self.index_cache.insert((cp, style), v);
+        let v = self.resolver.get_index_p(cp, style, p);
+        self.index_cache.insert((cp, style, p), v);
         v
+    }
+
+    /// Resolve the font for a whole cell: `ch` and the codepoints that
+    /// `combining` adds to it. Port of upstream `shaper/run.zig` `indexForCell`
+    /// and its presentation rule.
+    ///
+    /// VS15, VS16 and a skin tone choose between text and emoji. The font must
+    /// have every codepoint except joiners and variation selectors, so the
+    /// candidates are the fonts of `ch` and of each codepoint after it. Returns
+    /// `None` if no font has them all.
+    pub fn get_index_for_cell(
+        &mut self,
+        ch: char,
+        combining: &[char],
+        style: Style,
+    ) -> Option<FontIndex> {
+        let Some(&first) = combining.first() else {
+            return self.get_index_styled(ch as u32, style);
+        };
+        let mut p = match first {
+            '\u{FE0E}' => Some(Presentation::Text),
+            '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => Some(Presentation::Emoji),
+            _ => None,
+        };
+        loop {
+            let primary = self.get_index_presentation(ch as u32, style, p)?;
+            if self.has_cell(primary, ch, combining, p) {
+                return Some(primary);
+            }
+            for &c in combining.iter().filter(|c| !is_joiner_or_selector(**c)) {
+                // Upstream gives up as well if a codepoint has no font at all.
+                let index = self.get_index_presentation(c as u32, style, None)?;
+                if self.has_cell(index, ch, combining, p) {
+                    return Some(index);
+                }
+            }
+            // A skin tone only prefers emoji (Ghostty `7a1dbc215`), so search
+            // again without it. VS16 insists.
+            if p != Some(Presentation::Emoji) || first == '\u{FE0F}' {
+                return None;
+            }
+            p = None;
+        }
+    }
+
+    /// Whether the face at `index` has `ch` in presentation `p`, and all of
+    /// `combining` in any.
+    fn has_cell(
+        &self,
+        index: FontIndex,
+        ch: char,
+        combining: &[char],
+        p: Option<Presentation>,
+    ) -> bool {
+        let faces = self.resolver.collection();
+        let mode = p.map_or(PresentationMode::Any, PresentationMode::Explicit);
+        faces.has_codepoint(index, ch as u32, mode)
+            && combining
+                .iter()
+                .filter(|c| !is_joiner_or_selector(**c))
+                .all(|&c| faces.has_codepoint(index, c as u32, PresentationMode::Any))
     }
 
     /// Render (and cache) the glyph at `glyph_index` for a face `index`,
@@ -228,7 +306,11 @@ impl Grid {
         index: FontIndex,
         glyph_index: u32,
     ) -> Result<CachedGlyph, Error> {
-        self.render_glyph_with(index, glyph_index, ConstraintKind::DefaultColorEmoji)
+        self.render_glyph_with(
+            index,
+            glyph_index,
+            ConstraintKind::DefaultColorEmoji(EMOJI_CONSTRAINT_WIDTH),
+        )
     }
 
     /// Render (and cache) a codepoint's glyph applying the **Nerd Fonts**
@@ -246,10 +328,22 @@ impl Grid {
         glyph_index: u32,
         cp: u32,
     ) -> Result<CachedGlyph, Error> {
+        self.render_glyph_cell(index, glyph_index, cp, EMOJI_CONSTRAINT_WIDTH)
+    }
+
+    /// [`Grid::render_glyph_nerd`] for an emoji that may cover `emoji_width`
+    /// cells (upstream `constraint_width`).
+    pub fn render_glyph_cell(
+        &mut self,
+        index: FontIndex,
+        glyph_index: u32,
+        cp: u32,
+        emoji_width: u32,
+    ) -> Result<CachedGlyph, Error> {
         let kind = if crate::nerd_font_constraints::get_constraint(cp).is_some() {
             ConstraintKind::Nerd(cp)
         } else {
-            ConstraintKind::DefaultColorEmoji
+            ConstraintKind::DefaultColorEmoji(emoji_width)
         };
         self.render_glyph_with(index, glyph_index, kind)
     }
@@ -350,12 +444,10 @@ impl Grid {
             match constraint {
                 ConstraintKind::Nerd(cp) => crate::nerd_font_constraints::get_constraint(cp)
                     .map(|c| (c, &self.metrics, EMOJI_CONSTRAINT_WIDTH)),
-                ConstraintKind::DefaultColorEmoji if is_color => Some((
-                    crate::constraint::Constraint::EMOJI,
-                    &self.metrics,
-                    EMOJI_CONSTRAINT_WIDTH,
-                )),
-                ConstraintKind::DefaultColorEmoji => None,
+                ConstraintKind::DefaultColorEmoji(width) if is_color => {
+                    Some((crate::constraint::Constraint::EMOJI, &self.metrics, width))
+                }
+                ConstraintKind::DefaultColorEmoji(_) => None,
             };
         let bmp = face
             .rasterize_constrained(glyph_index, constraint_arg)
@@ -571,5 +663,91 @@ mod tests {
             reg_glyph.width,
             reg_glyph.height
         );
+    }
+}
+
+#[cfg(all(test, target_os = "macos", not(feature = "freetype")))]
+mod cell_tests {
+    use super::*;
+    use crate::collection::Collection;
+    use crate::coretext::Face;
+
+    fn grid(collection: Collection) -> Grid {
+        let metrics = Metrics::calc(collection.primary().face_metrics());
+        Grid::new(CodepointResolver::without_discovery(collection), metrics).expect("grid")
+    }
+
+    fn primary() -> Collection {
+        Collection::new(Face::load_embedded(16.0).expect("primary"))
+    }
+
+    fn text_emoji() -> Face {
+        Face::load_from_bytes(crate::embedded::EMOJI_TEXT, 16.0).expect("text emoji")
+    }
+
+    fn apple_emoji() -> Option<Face> {
+        crate::discovery::discover_family("Apple Color Emoji", 16.0)
+    }
+
+    /// Upstream `shaper/coretext.zig` "shape emoji modifier implies emoji
+    /// presentation". The base characters default to text.
+    #[test]
+    fn skin_tone_implies_emoji_presentation() {
+        let Some(emoji) = apple_emoji() else {
+            eprintln!("SKIP: no Apple Color Emoji");
+            return;
+        };
+        let mut faces = primary();
+        let text = faces.add_fallback(Style::Regular, text_emoji());
+        let color = faces.add_fallback(Style::Regular, emoji);
+        let mut grid = grid(faces);
+        for base in ['\u{1F590}', '\u{270C}'] {
+            let mut index = |c: &[char]| grid.get_index_for_cell(base, c, Style::Regular);
+            assert_eq!(index(&['\u{1F3FB}']), Some(color), "{base:?} skin tone");
+            assert_eq!(index(&['\u{FE0F}']), Some(color), "{base:?} VS16");
+            assert_eq!(index(&['\u{FE0E}']), Some(text), "{base:?} VS15");
+            assert_eq!(index(&[]), Some(text), "{base:?} alone");
+        }
+    }
+
+    /// Upstream "shape emoji modifier without a color font".
+    #[test]
+    fn skin_tone_without_a_color_font() {
+        let mut faces = primary();
+        let text = faces.add_fallback(Style::Regular, text_emoji());
+        let mut grid = grid(faces);
+        let index = grid.get_index_for_cell('\u{1F590}', &['\u{1F3FB}'], Style::Regular);
+        assert_eq!(index, Some(text));
+    }
+
+    /// One font must have every codepoint of the cell.
+    #[test]
+    fn a_cell_needs_one_font_for_everything() {
+        let mut grid = grid(primary());
+        let mut index = |c: &[char]| grid.get_index_for_cell('e', c, Style::Regular);
+        assert!(index(&['\u{301}']).is_some());
+        assert_eq!(index(&['\u{1F3FB}']), None);
+    }
+
+    /// Each sequence is a single glyph of Apple Color Emoji, in its first cell.
+    #[test]
+    fn emoji_sequences_shape_to_one_glyph() {
+        let Some(face) = apple_emoji() else {
+            eprintln!("SKIP: no Apple Color Emoji");
+            return;
+        };
+        assert!(face.source_bytes().is_none(), "this is the CoreText path");
+        for text in ["👍🏽", "👨‍👩‍👧", "🇦🇺"] {
+            let run: Vec<_> = text.chars().map(|c| (c, 0)).collect();
+            let cells = crate::shaper::shape_clusters(&face, &run).expect("shaped");
+            let base = face.glyph_index(run[0].0);
+            assert_eq!(cells.len(), 1, "{text}: {cells:?}");
+            assert_eq!((cells[0].cell_x, cells[0].x_offset), (0, 0), "{text}");
+            assert_ne!(Some(cells[0].glyph_index), base, "{text}");
+        }
+        // The same codepoints in separate cells stay on the grid.
+        let cells = crate::shaper::shape_clusters(&face, &[('😀', 0), ('🦀', 2)]).unwrap();
+        let at: Vec<_> = cells.iter().map(|c| (c.cell_x, c.x_offset)).collect();
+        assert_eq!(at, [(0, 0), (2, 0)]);
     }
 }

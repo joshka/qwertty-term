@@ -139,15 +139,16 @@ impl Default for FrameOptions {
 
 /// Cache key for a shaped text run: the resolved face (a [`FontIndex`], which
 /// uniquely names the styled face including its `wght`/style) plus the exact
-/// codepoint sequence fed to the shaper. Two runs with the same face and the
-/// same codepoints shape identically regardless of where they sit on the grid,
-/// so the key is position-independent — the analog of upstream's
+/// `(codepoint, run-relative cell)` sequence fed to the shaper. The cells matter:
+/// the same codepoints are one cell or several depending on grapheme clustering.
+/// Two equal runs shape identically regardless of where they sit on the grid, so
+/// the key is position-independent — the analog of upstream's
 /// `font/shaper/Cache.zig` run hash (font index + codepoints + style), reduced
 /// to our single-size single-collection scope.
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct RunKey {
     index: FontIndex,
-    codepoints: Vec<char>,
+    clusters: Vec<(char, u32)>,
 }
 
 /// A memoized shaped run: the shaper output for a [`RunKey`]. Caching the
@@ -665,13 +666,8 @@ impl<B: GpuBackend> Engine<B> {
         while x < cols && x < row.len() {
             let cell = &row[x];
 
-            // Spacer tail of a wide glyph: no bg fill, no decoration (the lead
-            // cell painted it). Advance one.
-            if cell.is_spacer() {
-                x += 1;
-                continue;
-            }
-
+            // The spacer tail of a wide glyph has the glyph's style, and gets its
+            // background and decorations like any other cell.
             let style = &cell.style;
             let (fg, bg, bg_alpha) =
                 resolve_colors(style, cell.ch as u32, palette, default_fg, default_bg);
@@ -755,19 +751,16 @@ impl<B: GpuBackend> Engine<B> {
     /// - the same **foreground style** (bold/italic/fg color/faint/invisible),
     ///   mirroring upstream's `comparableStyle` break (background differences
     ///   don't break a run — they're per-cell above);
-    /// - the same **resolved font index** (a style change or a codepoint that
-    ///   resolves to a different face breaks the run — this also isolates
-    ///   sprite cells and fallback/emoji cells into their own runs, matching
-    ///   upstream where a font-index change breaks the run and special/sprite
-    ///   fonts shape trivially as `codepoint == glyph`);
+    /// - the same **resolved font index**, chosen for the whole cell including
+    ///   its combining codepoints (upstream `run.zig` `indexForCell`). This
+    ///   isolates sprite, fallback and emoji cells into their own runs;
     /// - and it does **not span the cursor**: the run breaks before and after
     ///   `cursor_x` (upstream `run.zig` cursor handling) so a ligature never
     ///   forms across the cursor cell.
     ///
     /// Each text run is shaped once (through the run cache) with the run's face;
     /// glyphs are placed by cluster (`cell_x`), leaving ligature-continuation
-    /// cells glyph-less. Sprite / fallback runs take the non-shaped per-cell
-    /// path (they're single-cell runs).
+    /// cells glyph-less. Sprites take the non-shaped per-cell path.
     #[allow(clippy::too_many_arguments)]
     fn rebuild_row_runs(
         &mut self,
@@ -794,7 +787,7 @@ impl<B: GpuBackend> Engine<B> {
             let style = &cell.style;
             // Blank / invisible cells emit no glyph and don't extend a run.
             let cp = cell.ch as u32;
-            if style.invisible || cp == 0 || cell.ch == ' ' {
+            if style.invisible || is_blank(cell) {
                 x += 1;
                 continue;
             }
@@ -804,30 +797,34 @@ impl<B: GpuBackend> Engine<B> {
             let font_style = style_of(style);
 
             // Resolve the lead cell's font index; it classifies the run.
-            let Some(index) = grid.get_index_styled(cp, font_style) else {
+            let Some((index, lead)) = resolve_cell(cell, font_style, grid) else {
                 x += 1;
                 continue;
             };
 
-            // Sprite and non-primary (fallback/emoji) cells are single-cell:
-            // they don't shape as a run (upstream shapes special fonts as
-            // codepoint==glyph, and a fallback face's glyph ids don't map into
-            // the primary shaping). Emit one glyph and advance.
-            let is_shapeable_primary = matches!(index, FontIndex::Face { slot: 0, .. });
-            if !is_shapeable_primary {
-                self.emit_nonprimary_cell(x, y, index, cp, font_style, grid, fg, alpha);
+            // Sprites don't shape: codepoint == glyph.
+            if index.is_sprite() {
+                self.emit_sprite_cell(x, y, lead as u32, grid, fg, alpha);
                 x += 1;
                 continue;
             }
 
             // Grow a text run over consecutive cells that keep the same
-            // foreground style, resolve to the SAME primary index, and don't
+            // foreground style, resolve to the SAME font index, and don't
             // cross the cursor. The run breaks at BOTH edges of the cursor cell
             // (upstream `run.zig`): the extension from cell `k` to `k+1` is
             // forbidden if either `k` or `k+1` is the cursor, so the cursor cell
             // is always alone or at a run edge and no ligature spans it.
+            //
+            // Gather the run's codepoints on the way, with **run-relative** cell-X
+            // clusters, so the shaper output, and thus the cache entry, is
+            // position-independent within the row (upstream hashes relative
+            // cluster positions). `emit_text_run` adds `run_start` back. Spacers
+            // contribute no codepoint (the wide lead's advance covers them).
             let run_start = x;
             let mut run_end = x + 1; // exclusive
+            let mut clusters: Vec<(char, u32)> = Vec::new();
+            push_cell_codepoints(&mut clusters, cell, lead, 0);
             while run_end < cols {
                 // Cursor break at either edge of the boundary being crossed:
                 // last-included cell (run_end-1) is the cursor, or the next cell
@@ -843,140 +840,75 @@ impl<B: GpuBackend> Engine<B> {
                     run_end += 1;
                     continue;
                 }
-                let ncp = next.ch as u32;
-                if next.style.invisible || ncp == 0 || next.ch == ' ' {
+                if next.style.invisible || is_blank(next) {
                     break;
                 }
                 // Same foreground style?
                 if !comparable_style(style, &next.style) {
                     break;
                 }
-                // Same primary face for this codepoint?
-                match grid.get_index_styled(ncp, style_of(&next.style)) {
-                    Some(FontIndex::Face { slot: 0, style: s }) if s == font_style => {}
+                // Same face for this cell?
+                match resolve_cell(next, font_style, grid) {
+                    Some((i, ch)) if i == index => {
+                        let rel = (run_end - run_start) as u32;
+                        push_cell_codepoints(&mut clusters, next, ch, rel);
+                    }
                     _ => break,
                 }
                 run_end += 1;
             }
 
-            // Gather the run's codepoints with **run-relative** cell-X clusters
-            // (`cx - run_start`), so the shaper output — and thus the cache
-            // entry — is position-independent within the row (upstream hashes
-            // relative cluster positions). The placement offset `run_start` is
-            // added back in `emit_text_run`. Spacers contribute no codepoint
-            // (the wide lead's advance covers them).
-            let mut clusters: Vec<(char, u32)> = Vec::with_capacity(run_end - run_start);
-            let mut codepoints: Vec<char> = Vec::with_capacity(run_end - run_start);
-            for (cx, c) in row.iter().enumerate().take(run_end).skip(run_start) {
-                if c.is_spacer() {
-                    continue;
-                }
-                let rel = (cx - run_start) as u32;
-                clusters.push((c.ch, rel));
-                codepoints.push(c.ch);
-                // Grapheme continuation codepoints share the cell's cluster
-                // (upstream adds each grapheme codepoint with the same cluster).
-                for &g in &c.combining {
-                    clusters.push((g, rel));
-                    codepoints.push(g);
-                }
-            }
-
-            self.emit_text_run(
-                y,
-                run_start,
-                index,
-                &clusters,
-                &codepoints,
-                grid,
-                fg,
-                alpha,
-                row,
-            );
+            self.emit_text_run(y, run_start, index, clusters, grid, fg, alpha, row);
 
             x = run_end;
         }
     }
 
-    /// Emit the glyph for a single non-primary cell (sprite, or a
-    /// fallback/emoji face). Mirrors the old per-cell path's sprite and
-    /// `slot != 0` branches.
-    #[allow(clippy::too_many_arguments)]
-    fn emit_nonprimary_cell(
+    /// Emit the glyph for a sprite cell: codepoint == glyph id, no shaping. The
+    /// Nerd constraint applies via `render_codepoint` (nerd PUA codepoints).
+    fn emit_sprite_cell(
         &mut self,
         x: usize,
         y: usize,
-        index: FontIndex,
         cp: u32,
-        font_style: Style,
         grid: &mut Grid,
         fg: Rgb,
         alpha: u8,
     ) {
-        match index {
-            FontIndex::Sprite => {
-                // Sprite: codepoint == glyph id, no shaping. Apply the Nerd
-                // constraint via render_codepoint (which routes nerd PUA cps).
-                if let Ok(Some(g)) = grid.render_codepoint(cp) {
-                    if g.width == 0 || g.height == 0 {
-                        return;
-                    }
-                    self.push_text_cell(
-                        x,
-                        y,
-                        fg,
-                        alpha,
-                        &g,
-                        0,
-                        0,
-                        Atlas::Grayscale,
-                        cells::no_min_contrast(cp),
-                        false,
-                        Key::Text,
-                    );
-                }
-            }
-            // Fallback/emoji face: resolve the glyph through the face's own
-            // cmap (shaping against the primary would sample wrong ids).
-            _ => {
-                if let Ok(Some(g)) = grid.render_codepoint_styled(cp, font_style) {
-                    if g.width == 0 || g.height == 0 {
-                        return;
-                    }
-                    self.push_text_cell(
-                        x,
-                        y,
-                        fg,
-                        alpha,
-                        &g,
-                        0,
-                        0,
-                        atlas_from_kind(g.atlas),
-                        false,
-                        false,
-                        Key::Text,
-                    );
-                }
-            }
+        let Ok(Some(g)) = grid.render_codepoint(cp) else {
+            return;
+        };
+        if g.width == 0 || g.height == 0 {
+            return;
         }
+        self.push_text_cell(
+            x,
+            y,
+            fg,
+            alpha,
+            &g,
+            0,
+            0,
+            Atlas::Grayscale,
+            cells::no_min_contrast(cp),
+            false,
+            Key::Text,
+        );
     }
 
-    /// Shape a primary-face text run once (through the run cache) and emit its
-    /// glyphs, each placed at its cluster's cell-X. Port of the primary-face
-    /// arm of upstream's shaped-glyph emission: one glyph per output cluster,
-    /// continuation cells (2nd half of a whole-ligature) left glyph-less.
+    /// Shape a text run once (through the run cache) and emit its glyphs, each
+    /// placed at its cluster's cell-X. Port of upstream's shaped-glyph emission:
+    /// continuation cells (2nd half of a whole-ligature) are left glyph-less.
     ///
-    /// Falls back to the unshaped per-codepoint path for a byte-less face
-    /// (name-loaded system faces whose primary `Face` has no `source_bytes`),
-    /// preserving the default-fg-ink fix for named families that can't shape.
+    /// Falls back to the unshaped per-codepoint path for a face that can't be
+    /// shaped, preserving the default-fg-ink fix.
     #[allow(clippy::too_many_arguments)]
     fn emit_text_run(
         &mut self,
         y: usize,
         run_start: usize,
         index: FontIndex,
-        clusters: &[(char, u32)],
-        codepoints: &[char],
+        clusters: Vec<(char, u32)>,
         grid: &mut Grid,
         fg: Rgb,
         alpha: u8,
@@ -986,14 +918,14 @@ impl<B: GpuBackend> Engine<B> {
             return;
         }
 
-        // Shape (or reuse) the run. `None` => the face has no byte-backed
-        // shaper; fall back to per-codepoint CoreText rendering per cell.
+        // Shape (or reuse) the run. `None` => the face can't be shaped; fall
+        // back to per-codepoint rendering per cell.
         // Clusters/`cell_x` are run-relative; the absolute grid column is
         // `run_start + rel`.
-        let shaped = match self.shape_run_cached(grid, index, clusters, codepoints) {
+        let shaped = match self.shape_run_cached(grid, index, &clusters) {
             Some(s) => s,
             None => {
-                for &(ch, rel) in clusters {
+                for &(ch, rel) in &clusters {
                     let cx = run_start + rel as usize;
                     // Only render the base char of each cell (combining marks
                     // can't be placed without shaping; deferred, as before).
@@ -1021,7 +953,29 @@ impl<B: GpuBackend> Engine<B> {
             // upstream where the codepoint range gates the constraint). A PUA
             // icon shapes as a single-cell run so this is well-defined.
             let cp_here = row.get(cx).map(|c| c.ch as u32).unwrap_or(0);
-            let g = match grid.render_glyph_nerd(index, sc.glyph_index, cp_here) {
+            // An emoji may cover the cells that upstream's `constraintWidth` gives
+            // it: two if it is wide or has a blank after it.
+            let ch_at = |i: Option<usize>| {
+                i.and_then(|i| row.get(i))
+                    .map_or(0, |c| if c.ch == '\0' { 0 } else { c.ch as u32 })
+            };
+            let emoji_width = cells::constraint_width(
+                if row.get(cx).is_some_and(|c| c.is_wide()) {
+                    2
+                } else {
+                    1
+                },
+                cp_here,
+                ch_at(cx.checked_sub(1)),
+                ch_at(Some(cx + 1)),
+                cx + 1 >= self.contents.cols(),
+            );
+            let g = match grid.render_glyph_cell(
+                index,
+                sc.glyph_index,
+                cp_here,
+                u32::from(emoji_width),
+            ) {
                 Ok(g) => g,
                 Err(_) => continue,
             };
@@ -1045,24 +999,20 @@ impl<B: GpuBackend> Engine<B> {
     }
 
     /// Look up (or shape and cache) a run's glyphs. Returns `None` for a face
-    /// with no byte-backed shaper.
+    /// that can't be shaped.
     fn shape_run_cached(
         &mut self,
         grid: &Grid,
         index: FontIndex,
         clusters: &[(char, u32)],
-        codepoints: &[char],
     ) -> Option<Vec<ShapedCell>> {
         let key = RunKey {
             index,
-            codepoints: codepoints.to_vec(),
+            clusters: clusters.to_vec(),
         };
         if let Some(cached) = self.run_cache.get(&key) {
             return Some(cached.clone());
         }
-        // Cache miss: shape now. A byte-less face yields `None` (not cached, so
-        // a later byte-backed load could still shape — but faces don't change
-        // identity mid-session, so this is just correctness insurance).
         let shaped = self.shape_run(grid, index, clusters)?;
         self.run_cache.insert(key, shaped.clone());
         Some(shaped)
@@ -1070,17 +1020,13 @@ impl<B: GpuBackend> Engine<B> {
 
     /// Render one cell's glyph without shaping, resolving the codepoint through
     /// the styled face's own cmap and rasterizing via CoreText
-    /// (`render_codepoint_styled`). This is the fallback for name-loaded system
-    /// faces whose primary `Face` has no `source_bytes` (so [`Engine::shape_cell`]
-    /// returns `None`): shaping needs the bytes, but CoreText glyph lookup +
-    /// rasterization does not, so the glyph still draws.
+    /// (`render_codepoint_styled`). This is the fallback for a face that
+    /// [`Engine::shape_run`] can't shape, so that the glyph still draws.
     ///
     /// The tradeoff vs the shaped path is no ligatures / kerning / GSUB for
     /// named faces (a documented deferral of the single-font reduced cut), but
     /// for a monospace terminal the per-cell advance is fixed anyway, so the
-    /// visible result is correct for the common (non-ligature) case. Sprites and
-    /// non-primary fallback faces already take their own non-shaped paths in the
-    /// caller, so this only ever runs for the primary face.
+    /// visible result is correct for the common (non-ligature) case.
     #[allow(clippy::too_many_arguments)]
     fn render_cell_unshaped(
         &mut self,
@@ -1113,8 +1059,8 @@ impl<B: GpuBackend> Engine<B> {
     }
 
     /// Shape a run's `(char, cell_x)` cluster sequence into shaped cells via the
-    /// face resolved at `index`. Returns `None` if the face has no byte-backed
-    /// shaper (name-loaded system faces; the caller then renders unshaped).
+    /// face resolved at `index`. Returns `None` if the face can't be shaped (the
+    /// caller then renders unshaped).
     ///
     /// Shaping against the *resolved* (styled) face means a bold/italic run
     /// shapes with its own face, so the shaper applies that face's `wght`
@@ -1133,8 +1079,7 @@ impl<B: GpuBackend> Engine<B> {
             .collection()
             .get_face(index)
             .unwrap_or_else(|| grid.resolver().collection().primary());
-        let mut shaper = qwertty_term_font::Shaper::new(face)?;
-        Some(shaper.shape_run_with_clusters(clusters.iter().copied()))
+        qwertty_term_font::shaper::shape_clusters(face, clusters)
     }
 
     /// Render a decoration sprite (underline/strikethrough/overline) into the
@@ -1680,11 +1625,9 @@ impl<B: GpuBackend> Engine<B> {
         if slot.color.width() != size || slot.color.height() != size {
             slot.color = self.backend.new_texture(
                 crate::gpu::TextureOptions {
-                    // `*_srgb` so the GPU auto-linearizes on sample: the
-                    // ATLAS_COLOR shader branch assumes premultiplied *linear*
-                    // texels. Matches upstream `initAtlasTexture`
-                    // (`.bgra => .bgra8unorm_srgb`).
-                    format: crate::gpu::TextureFormat::Bgra8UnormSrgb,
+                    // Premultiplied sRGB-encoded texels, sampled raw. See
+                    // `FrameSlot::new`.
+                    format: crate::gpu::TextureFormat::Bgra8Unorm,
                     usage: crate::gpu::TextureUsage::SHADER_READ,
                 },
                 size,
@@ -1909,6 +1852,43 @@ fn grid_style_of(index: FontIndex) -> Style {
     match index {
         FontIndex::Face { style, .. } => style,
         FontIndex::Sprite => Style::Regular,
+    }
+}
+
+/// A cell that draws no glyph of its own: empty, a plain space, or a Kitty
+/// Unicode placeholder (its image is drawn separately; upstream shapes a space).
+fn is_blank(cell: &SnapshotCell) -> bool {
+    match cell.ch {
+        '\0' => true,
+        ' ' => cell.combining.is_empty(),
+        c => c as u32 == qwertty_term_vt::kitty::unicode::PLACEHOLDER,
+    }
+}
+
+/// The font for a whole cell, and the character to draw with it: the cell's own,
+/// or U+FFFD if no font has all of the cell's codepoints. Port of the
+/// `font_info` block of upstream `run.zig` `next`.
+fn resolve_cell(cell: &SnapshotCell, style: Style, grid: &mut Grid) -> Option<(FontIndex, char)> {
+    if let Some(index) = grid.get_index_for_cell(cell.ch, &cell.combining, style) {
+        return Some((index, cell.ch));
+    }
+    let replacement = char::REPLACEMENT_CHARACTER;
+    grid.get_index_styled(replacement as u32, style)
+        .map(|index| (index, replacement))
+}
+
+/// Add one cell's codepoints to a run. `ch` is what [`resolve_cell`] returned:
+/// if it replaces the cell's own, the combining codepoints are left out too.
+/// Variation selectors only choose the font, so they are never shaped.
+fn push_cell_codepoints(run: &mut Vec<(char, u32)>, cell: &SnapshotCell, ch: char, cluster: u32) {
+    run.push((ch, cluster));
+    if ch == cell.ch {
+        run.extend(
+            cell.combining
+                .iter()
+                .filter(|c| !matches!(c, '\u{FE0E}' | '\u{FE0F}'))
+                .map(|&c| (c, cluster)),
+        );
     }
 }
 

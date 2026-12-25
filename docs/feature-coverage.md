@@ -134,6 +134,9 @@ Linux is materially behind — emoji don't render and glyph constraints are a no
 - [x] `font-family-bold`/`-italic`/`-bold-italic` explicit overrides
 - [x] Bold/italic via variable-font `wght` axis + synthetic fallback ladder
 - [x] Ligatures (rustybuzz shaping, run-based, live in the render engine)
+- [x] Cells of several codepoints on any font: skin tones, joined emoji, flags, VS15/VS16 and
+      accents. One font is chosen for the whole cell, and system fonts without readable bytes are
+      shaped by CoreText. Mode 2027 is still off by default, unlike Ghostty
 - [~] Emoji — **macOS only** (Apple Color Emoji discovery, pre-seeded like upstream, color
       atlas). **Not working on Linux/FreeType**, at four independent layers, any one of which
       alone would break it: rasterization hardcodes `RenderMode::Normal` and returns
