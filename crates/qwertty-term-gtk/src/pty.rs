@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use qwertty_term_termio::exec::inherited_env;
 use qwertty_term_termio::size::{GridSize, ScreenSize};
 use qwertty_term_termio::{Command, Config, Subprocess};
 
@@ -76,16 +77,14 @@ impl Pty {
     /// `working_directory` override in `Window.newTab` → `Tab.new`,
     /// `class/window.zig:434`). `None` inherits the launching process's cwd.
     pub fn spawn(cols: u16, rows: u16, w: u32, h: u32, cwd: Option<&str>) -> Option<Self> {
-        // The shell gets exactly this environment, so start from our own. Variables that aren't
-        // UTF-8 are left out, because `Config` can't hold them.
-        let env = std::env::vars_os()
-            .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-            .collect();
+        // The shell gets exactly this environment, so start from our own.
+        let (env, env_os) = inherited_env();
         let config = Config {
             // Without this, a wrapping `/bin/sh` runs the shell, and the shell itself would look
             // like a program running in the foreground (see `is_busy`).
             command: Some(Command::Direct(vec!["sh".into()])),
             env,
+            env_os,
             working_directory: cwd.map(str::to_owned),
             ..Config::default()
         };

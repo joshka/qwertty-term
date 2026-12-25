@@ -63,6 +63,9 @@ additive.
     Enter key now works.
 - The last output of a program that exits straight away is no longer lost on
   Linux. ([#346](https://github.com/joshka/qwertty-term/pull/346))
+- An environment variable that isn't UTF-8 no longer crashes the app when a tab
+  opens. Programs get it unchanged. `qwertty-term-termio` has a new
+  `Config::env_os` for such variables.
 - New tabs open in the current directory.
   ([#345](https://github.com/joshka/qwertty-term/pull/345))
 - Links to local files are checked before they open, and a program can no longer
