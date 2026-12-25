@@ -404,9 +404,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       clipboard, and window/tab-lifecycle (`new_window`/`new_tab`/`close_surface`/
       `close_tab`/`toggle_quick_terminal`/`toggle_fullscreen`) action categories are now
       dispatched too (e.g. the default ctrl+Enter → fullscreen, a non-menu bind, now works),
-      plus the `write_*_file` family. Remaining: actions needing new engine/selection
-      behavior (`clear_screen`, `select_all`, `jump_to_prompt`) + `performable` menu
-      fallthrough.
+      plus the `write_*_file` family and the actions on the terminal below. Remaining: the
+      other actions listed below + `performable` menu fallthrough.
 - [~] `Binding.zig` runtime: **leader-key sequences** (`ctrl+a>c`) **and `chain=`
       multi-action bindings dispatched** (`handle_key_sequence` + `resolve_actions`
       over the `Set`'s `Leader`/`Leaf`/`LeafChained` storage). Remaining: sequence
@@ -418,9 +417,12 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] `write_scrollback_file`/`write_screen_file`/`write_selection_file` (copy/paste/
       open): dump the focused pane's scrollback / viewport / selection to a temp file,
       then copy/paste/open the path (plain format only; `vt`/`html` fall back to plain)
-- [ ] Keybind *actions* still needing new behavior: `jump_to_prompt`, `inspector`,
-      `adjust_selection`, `select_all`, `clear_screen`, `scroll_to_selection`/`_to_row`,
-      `crash`
+- [x] Terminal keybind actions: `clear_screen`, `reset`, `select_all`, `adjust_selection`,
+      `scroll_to_selection`/`_to_row`, `jump_to_prompt` and `search_selection`. All but the
+      last do nothing in a tmux pane
+- [ ] Keybind *actions* still needing new behavior: `close_window`, `close_all_windows`,
+      `close_tab:other`/`:right`, `open_config`, `paste_from_selection`, `undo`/`redo`,
+      `toggle_command_palette`, `inspector`, `crash`
 - [x] `keybind` config parsing — the full trigger/action grammar (not just `text:`)
       parses and, for the wired action categories, dispatches
 - [~] Non-macOS `default_set()` — `build_other()` (`binding/defaults.rs:459`) ships 35 default
@@ -484,7 +486,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       `GHOSTTY_SHELL_FEATURES` (`shell_integration.rs:60-90,250`), but **not exposed as a
       config key**: `termio.rs:130` hardcodes upstream defaults, so the toggles are
       unreachable for users
-- [ ] `ssh-env` / `ssh-terminfo` propagation, `jump_to_prompt` navigation
+- [x] `jump_to_prompt` navigation (macOS)
+- [ ] `ssh-env` / `ssh-terminfo` propagation
 
 ## Config system (`src/config`, ~35% of the key surface — the *format* is a deliberate deviation)
 

@@ -96,6 +96,14 @@ define_class!(
             if self.try_handle_text_keybind(event) {
                 return;
             }
+            // AppKit doesn't offer every key to `performKeyEquivalent:`, for example Shift with an
+            // arrow key. During a composition those keys are for the input method.
+            let is_composing = self.ivars().preedit.borrow().is_composing();
+            if !is_composing
+                && (self.try_handle_keybind_sequence(event) || self.try_handle_keybind_chord(event))
+            {
+                return;
+            }
 
             let layout_before = {
                 let mut preedit = self.ivars().preedit.borrow_mut();

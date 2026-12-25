@@ -95,6 +95,7 @@ mod input;
 mod quit;
 mod render;
 mod selection;
+mod shortcuts;
 mod smoke;
 mod surface;
 mod tmux;

@@ -18,16 +18,21 @@ use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, ReadRequest, WriteReply,
     WriteRequest,
 };
+use qwertty_term_vt::csi::EraseDisplay;
+use qwertty_term_vt::kitty::TerminalGeometry;
+use qwertty_term_vt::kitty::command::Delete;
 use qwertty_term_vt::kitty::image::{Limits, decode_png};
 use qwertty_term_vt::modes::Mode;
 use qwertty_term_vt::pagelist::Pin;
 use qwertty_term_vt::paste::{PasteContents, PasteRequest, PasteSource};
-use qwertty_term_vt::point::Point;
-use qwertty_term_vt::screen::selection::Selection;
+use qwertty_term_vt::point::{Point, Tag};
+use qwertty_term_vt::screen::selection::{Adjustment, Selection};
 use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
 use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler};
-use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
+use qwertty_term_vt::terminal::{
+    CellSize, Colors, Options, ScrollViewport, Terminal, TerminalResize,
+};
 use std::time::Instant;
 
 /// The terminal engine, backed by `qwertty-term-vt`.
@@ -564,6 +569,87 @@ impl Engine {
     pub fn selection_string_opt(&self, trim: bool) -> Option<String> {
         let sel = self.terminal().screen().selection.as_ref()?;
         Some(self.terminal().screen().selection_string(sel, trim))
+    }
+
+    // -- shortcuts ---------------------------------------------------------
+
+    /// Clear the screen and its history, or return `None` on the alternate screen, where the
+    /// program would lose track of the cursor. At a shell prompt this returns `true`: the shell
+    /// must be sent a form feed to draw its prompt again. Port of `clearScreen`
+    /// (`termio/Termio.zig:604`).
+    pub fn clear_screen(&mut self) -> Option<bool> {
+        if self.alt_screen_active() {
+            return None;
+        }
+        self.clear_selection();
+        let terminal = self.terminal_mut();
+        if terminal.cursor_is_at_prompt() {
+            // A complete erase can move the screen into the history, so the history goes last.
+            terminal.erase_display(EraseDisplay::Complete, false);
+            terminal.erase_display(EraseDisplay::Scrollback, false);
+            return Some(true);
+        }
+
+        terminal.erase_display(EraseDisplay::Scrollback, false);
+        let geometry = TerminalGeometry::new(
+            terminal.cols,
+            terminal.rows,
+            terminal.width_px,
+            terminal.height_px,
+        );
+        let screen = terminal.screen_mut();
+        if screen.cursor.y > 0 {
+            screen.erase_active(screen.cursor.y - 1);
+        }
+        let cursor = (screen.cursor.x, screen.cursor.y);
+        screen
+            .kitty_images
+            .delete(&mut screen.pages, &geometry, cursor, Delete::All(true));
+        Some(false)
+    }
+
+    /// Reset the terminal, as `ESC c` does.
+    pub fn reset(&mut self) {
+        self.terminal_mut().full_reset();
+    }
+
+    /// Select everything but the blank space around it. Returns whether there is anything.
+    pub fn select_all(&mut self) -> bool {
+        let screen = self.terminal_mut().screen_mut();
+        let Some(all) = screen.select_all() else {
+            return false;
+        };
+        screen.select(Some(all));
+        true
+    }
+
+    /// Move the end of the selection, and return the row in the screen and its history that the
+    /// end is on now. `None` if nothing is selected.
+    pub fn adjust_selection(&mut self, adjustment: Adjustment) -> Option<usize> {
+        let screen = self.terminal_mut().screen_mut();
+        let selection = screen.selection.as_mut()?;
+        selection.adjust(&screen.pages, adjustment);
+        let end = selection.end();
+        screen.dirty.selection = true;
+        let end = screen.pages.point_from_pin(Tag::Screen, end)?;
+        Some(end.coord().y as usize)
+    }
+
+    /// The scrollback offset that shows the prompt `delta` prompts below the top of the view, or
+    /// above it if `delta` is negative. Without such a prompt the offset stays the same.
+    pub fn prompt_offset(&mut self, scrollback_offset: usize, delta: isize) -> usize {
+        let len = self.scrollback_len();
+        let top = len.saturating_sub(scrollback_offset);
+        // The app keeps the offset itself, so the terminal's own view is only borrowed for this.
+        let terminal = self.terminal_mut();
+        terminal.scroll_viewport(ScrollViewport::Row(top));
+        terminal.scroll_viewport(ScrollViewport::DeltaPrompt(delta));
+        let pages = &terminal.screen().pages;
+        let row = pages
+            .point_from_pin(Tag::Screen, pages.get_top_left(Tag::Viewport))
+            .map_or(top, |point| point.coord().y as usize);
+        terminal.scroll_viewport(ScrollViewport::Bottom);
+        len.saturating_sub(row)
     }
 
     // -- selection gestures (absolute-screen space) ------------------------
@@ -1384,6 +1470,80 @@ mod tests {
 
     /// Boundary set for the tests: the ported upstream default.
     const BOUNDARY: &[u32] = &qwertty_term_vt::screen::DEFAULT_WORD_BOUNDARIES;
+
+    /// History, then a screen with two lines of text and the cursor below them.
+    fn with_history() -> Engine {
+        let mut e = Engine::new(10, 4);
+        e.write(b"1\r\n2\r\n3\r\n4\r\n5\r\n");
+        assert_eq!(e.scrollback_len(), 2);
+        e
+    }
+
+    #[test]
+    fn clear_screen_keeps_only_the_cursor_line() {
+        let mut e = with_history();
+        e.write(b"last");
+        assert!(e.select_all());
+        assert_eq!(e.clear_screen(), Some(false));
+        assert_eq!(e.scrollback_len(), 0);
+        assert_eq!(e.plain_string().trim_end(), "last");
+        assert!(e.selection().is_none());
+    }
+
+    #[test]
+    fn clear_screen_at_a_prompt_clears_everything() {
+        let mut e = with_history();
+        e.write(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+        assert_eq!(e.clear_screen(), Some(true));
+        assert_eq!(e.scrollback_len(), 0);
+        assert_eq!(e.plain_string().trim_end(), "");
+    }
+
+    #[test]
+    fn clear_screen_leaves_the_alternate_screen_alone() {
+        let mut e = with_history();
+        e.write(b"\x1b[?1049hvim");
+        assert_eq!(e.clear_screen(), None);
+        assert!(e.plain_string().contains("vim"));
+    }
+
+    #[test]
+    fn select_all_includes_the_history() {
+        let mut e = Engine::new(10, 4);
+        assert!(!e.select_all());
+        e = with_history();
+        assert!(e.select_all());
+        assert_eq!(e.selection_string().unwrap(), "1\n2\n3\n4\n5");
+    }
+
+    #[test]
+    fn adjust_selection_moves_its_end() {
+        let mut e = with_history();
+        assert_eq!(e.adjust_selection(Adjustment::Down), None);
+        assert!(e.select_screen_points((0, 1), (0, 1), false));
+        assert_eq!(e.adjust_selection(Adjustment::Down), Some(2));
+        assert_eq!(e.selection_string().unwrap(), "2\n3");
+        assert_eq!(e.adjust_selection(Adjustment::Home), Some(0));
+        assert_eq!(e.selection_string().unwrap(), "1\n2");
+    }
+
+    #[test]
+    fn prompt_offset_finds_the_prompts_around_the_view() {
+        let mut e = Engine::new(10, 3);
+        for _ in 0..3 {
+            e.write(b"\x1b]133;A\x07$ \x1b]133;B\x07cmd\r\n\x1b]133;C\x07out\r\nout\r\n");
+        }
+        // Prompts are on rows 0, 3 and 6 of 10, and the last three rows are the screen.
+        assert_eq!(e.scrollback_len(), 7);
+        assert_eq!(e.prompt_offset(0, -1), 1);
+        assert_eq!(e.prompt_offset(1, -1), 4);
+        assert_eq!(e.prompt_offset(0, -3), 7);
+        assert_eq!(e.prompt_offset(7, -1), 7);
+        assert_eq!(e.prompt_offset(7, 1), 4);
+        // The terminal's own view hasn't moved.
+        let top = e.pin_at(0, 0).unwrap();
+        assert_eq!(e.screen_range(top, top, false).unwrap().top_left.1, 7);
+    }
 
     #[test]
     fn window_to_screen_point_maps_offsets() {
