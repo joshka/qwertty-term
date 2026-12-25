@@ -79,6 +79,7 @@ additive.
 
 ### Fixed
 
+- A right click on a pane opens its menu.
 - `qwertty-term-vt`: a cell, pin, selection, highlight or search match that outlived
   its terminal could read freed memory, without any `unsafe` in the caller. Now it
   doesn't compile, or is recognized as out of date.

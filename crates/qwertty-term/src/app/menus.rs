@@ -573,6 +573,9 @@ impl Controller {
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use objc2::ClassType;
     use objc2_app_kit::NSEventType;
 
     use super::super::input::tests::{event, mouse_event, sent, two_panes};
@@ -728,6 +731,43 @@ pub(super) mod tests {
         assert_eq!(selection().unwrap(), "three");
         assert!(pane_item("Copy").isEnabled());
         sent();
+
+        // A right click reaches AppKit, which shows the menu, unless the program gets the mouse. Here
+        // AppKit's part only counts, so that no menu opens.
+        {
+            static PASSED_ON: AtomicUsize = AtomicUsize::new(0);
+            extern "C-unwind" fn count(_: &NSView, _: Sel, _: &NSEvent) {
+                PASSED_ON.fetch_add(1, Ordering::Relaxed);
+            }
+            let method = NSView::class()
+                .instance_method(sel!(rightMouseDown:))
+                .unwrap();
+            // SAFETY: `count` has the signature of the method, and the original is put back below.
+            let original = unsafe {
+                method.set_implementation(std::mem::transmute::<
+                    extern "C-unwind" fn(&NSView, Sel, &NSEvent),
+                    objc2::runtime::Imp,
+                >(count))
+            };
+            let right_click = || {
+                let point = NSPoint::new(1.0, 1.0);
+                view.rightMouseDown(&mouse_event(
+                    view,
+                    NSEventType::RightMouseDown,
+                    NONE,
+                    1,
+                    point,
+                ));
+                PASSED_ON.load(Ordering::Relaxed)
+            };
+            assert_eq!(right_click(), 1);
+            feed(b"\x1b[?1000h");
+            assert_eq!(right_click(), 1);
+            feed(b"\x1b[?1000l");
+            // SAFETY: this is the implementation that the method had.
+            unsafe { method.set_implementation(original) };
+            sent();
+        }
 
         // A right click on a tab opens a menu of macOS, which gets one more item, also when it is
         // shown again. Other menus don't.
