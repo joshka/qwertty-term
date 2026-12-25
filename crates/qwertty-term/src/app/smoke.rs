@@ -3942,6 +3942,20 @@ impl AppDelegate {
             fail("confirming should let the close proceed".into());
         }
 
+        // 5. Quitting asks about the same programs, and Cancel keeps the app open.
+        if controller.tabs_to_confirm_quit() != [tab] {
+            fail("quitting should ask about the running command".into());
+        }
+        controller.set_close_confirm_hook(Some(false));
+        if controller.confirm_quit() {
+            fail("cancelling should keep the app open".into());
+        }
+        controller.feed_surface_output(tab, surface, b"\x1b]133;A\x07\x1b]133;B\x07");
+        Self::spin(0.2);
+        if !controller.confirm_quit() {
+            fail("at a shell prompt, quitting should not ask".into());
+        }
+
         println!(
             "OK: confirm-close smoke — confirm-close-surface needs confirmation only when a \
              process is running (or shell integration is absent), and the modal answer \

@@ -46,8 +46,8 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAnimatablePropertyContainer, NSAnimationContext, NSApplication,
-    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSColor,
-    NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSScreen,
+    NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
+    NSBackingStoreType, NSColor, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSScreen,
     NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowDelegate, NSWindowLevel,
     NSWindowRestoration, NSWindowStyleMask, NSWindowTabbingMode,
 };
@@ -89,6 +89,7 @@ macro_rules! tmux_trace {
 
 mod clipboard;
 mod input;
+mod quit;
 mod render;
 mod selection;
 mod smoke;
@@ -3116,6 +3117,16 @@ define_class!(
             }
         }
 
+        /// Cmd-Q, the menu, the Dock and other quit requests all come through here.
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, _app: &NSApplication) -> NSApplicationTerminateReply {
+            if self.ivars().controller.confirm_quit() {
+                NSApplicationTerminateReply::TerminateNow
+            } else {
+                NSApplicationTerminateReply::TerminateCancel
+            }
+        }
+
         #[unsafe(method(applicationShouldTerminateAfterLastWindowClosed:))]
         fn should_terminate_after_last(&self, _app: &NSApplication) -> bool {
             // Honor `quit-after-last-window-closed` (default false on macOS).
@@ -3201,6 +3212,8 @@ define_class!(
         /// Smoke auto-exit callback.
         #[unsafe(method(ghosttyAutoExit:))]
         fn auto_exit(&self, _timer: &AnyObject) {
+            // Nobody is there to answer.
+            self.ivars().controller.set_close_confirm_hook(Some(true));
             NSApplication::sharedApplication(self.mtm()).terminate(None);
         }
 
