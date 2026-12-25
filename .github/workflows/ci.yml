@@ -138,6 +138,34 @@ jobs:
           cargo clippy -p qwertty-term-font --features freetype --all-targets -- -D warnings
           cargo test -p qwertty-term-font --features freetype
 
+  # The GTK app builds only on Linux, so no other job compiles it. Its tests open real windows on a
+  # virtual display and draw with Mesa's software OpenGL.
+  linux-gtk:
+    name: Linux app (GTK, virtual display)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev libadwaita-1-dev libepoxy-dev libegl1 libgl1-mesa-dri xvfb xauth
+      - name: clippy
+        run: cargo clippy -p qwertty-term-gtk --all-targets -- -D warnings
+      - name: tests
+        env:
+          LIBGL_ALWAYS_SOFTWARE: 1
+        run: >
+          xvfb-run -a -s '-screen 0 1280x1024x24'
+          cargo test -p qwertty-term-gtk
+
   # Lint only the Markdown files touched by this push/PR — matching the
   # local gate ("markdownlint the touched .md"). The repo has pre-existing
   # violations in untouched files; a repo-wide sweep is tracked separately.
@@ -182,7 +210,8 @@ jobs:
       - run: gh extension install github/gh-actions-lock --pin v0.5.1
       - run: gh actions-lock --verify
 
-  # Passes only if every job above did. Require this one check to make them all block merging.
+  # Passes only if every job in `needs` did. Require this one check to make them all block merging.
+  # `linux-gtk` is not included yet: it runs on every PR but does not block merging.
   required:
     runs-on: ubuntu-slim
     needs: [linux-core, macos-build, markdownlint, lockfile]
