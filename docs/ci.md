@@ -10,6 +10,8 @@ the core is healthy, **not** that the app is shippable.
   (the release lane includes the property/differential integration tests); `vt-diff`
   (non-reference), input, sprite, termio, ffi tests; `cargo fmt --check`; clippy `-D warnings`
   on the platform-independent crate allowlist (see [Linux clippy scope](#linux-clippy-scope)).
+- **Linux app** (`ubuntu-latest`): clippy and tests of `qwertty-term-gtk`, which no other job
+  compiles. Its tests open windows under Xvfb and draw with Mesa's software OpenGL.
 - **macOS build + unit** (`macos-15`): clippy `-D warnings` on the full workspace (renderer,
   font, app included); `cargo test --workspace` (debug), with one flaky timing test skipped
   (see [Known CI-only skips](#known-ci-only-skips)); plus the `qwertty-term-font` `freetype`
@@ -19,7 +21,7 @@ the core is healthy, **not** that the app is shippable.
 
 - **actions lockfile**: `.github/workflows/actions.lock` matches the workflows. See
   [GitHub Actions maintenance](github-actions.md).
-- **required**: passes only when every other job does.
+- **required**: passes only when every other job except **Linux app** does.
 
 ## What CI does NOT cover
 
