@@ -61,11 +61,14 @@ mod tests {
     use qwertty_term_vt::terminal::{Options, Terminal, TerminalResize};
 
     fn stream() -> Stream<TerminalHandler> {
-        Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 10,
-            rows: 2,
-            ..Default::default()
-        })))
+        Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 10,
+                rows: 2,
+                ..Default::default()
+            })
+            .unwrap(),
+        ))
     }
 
     fn check(hold: &mut Hold, stream: &Stream<TerminalHandler>, now: Instant) -> Frame {

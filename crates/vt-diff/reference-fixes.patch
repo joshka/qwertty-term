@@ -1,0 +1,33 @@
+diff --git a/src/terminal/Terminal.zig b/src/terminal/Terminal.zig
+index 695504f81..35cdf7635 100644
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -2183,6 +2183,7 @@ pub fn print(self: *Terminal, c: u21) !void {
+             if (!emoji) return;
+         }
+ 
++        self.screens.active.cursorMarkDirty();
+         try self.screens.active.appendGrapheme(prev, c);
+         return;
+     }
+diff --git a/src/terminal/render.zig b/src/terminal/render.zig
+index 1489f800f..6e61f880f 100644
+--- a/src/terminal/render.zig
++++ b/src/terminal/render.zig
+@@ -1053,13 +1053,13 @@ pub const RenderState = struct {
+         // forces a redraw, so checking redraw is sufficient.
+         if (redraw) self.colors.palette = t.colors.palette.current;
+ 
+-        bg_fg: {
++        {
+             // Background/foreground can be unset initially which would
+             // depend on "default" background/foreground. The expected use
+             // case of Terminal is that the caller set their own configured
+             // defaults on load so this doesn't happen.
+-            const bg = t.colors.background.get() orelse break :bg_fg;
+-            const fg = t.colors.foreground.get() orelse break :bg_fg;
++            const bg = t.colors.background.get() orelse color.RGB{ .r = 0, .g = 0, .b = 0 };
++            const fg = t.colors.foreground.get() orelse color.RGB{ .r = 0xff, .g = 0xff, .b = 0xff };
+             if (t.modes.get(.reverse_colors)) {
+                 self.colors.background = fg;
+                 self.colors.foreground = bg;

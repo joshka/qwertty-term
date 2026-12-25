@@ -3727,7 +3727,8 @@ mod tests {
             cols: 40,
             rows: 2,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut stream = Stream::new(TerminalHandler::new(term));
         stream.feed(b"\x1b]8;;https://osc8.test\x1b\\ab\x1b]8;;\x1b\\ http://x.io");
         let snap = stream.handler.terminal.snapshot_window(0);

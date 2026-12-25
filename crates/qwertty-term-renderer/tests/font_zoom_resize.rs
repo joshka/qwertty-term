@@ -57,7 +57,8 @@ fn font_zoom_adopts_new_cell_metrics() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(terminal));
     stream.feed(b"hi");
 
@@ -121,7 +122,8 @@ fn unchanged_metrics_leave_the_target_alone() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(terminal));
     stream.feed(b"ok");
 
@@ -147,7 +149,8 @@ fn render_fresh(cols: u16, rows: u16, size_px: f64, content: &[u8]) -> Vec<u8> {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut s = Stream::new(TerminalHandler::new(t));
         s.feed(content);
         s.handler.terminal
@@ -192,7 +195,8 @@ fn zoom_after_pumped_session_is_crisp() {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut s = Stream::new(TerminalHandler::new(t));
         s.feed(&junk);
         s.handler.terminal
@@ -213,7 +217,8 @@ fn zoom_after_pumped_session_is_crisp() {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut s = Stream::new(TerminalHandler::new(t));
         s.feed(content);
         s.handler.terminal

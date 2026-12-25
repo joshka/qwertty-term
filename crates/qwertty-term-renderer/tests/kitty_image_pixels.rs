@@ -95,7 +95,8 @@ fn kitty_image_offscreen_readback() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     // The kitty placement geometry (`Placement::pixel_size`) divides the
     // terminal's pixel size by its cell count to get the cell size; set them to
     // match the renderer's cell metrics so a `c`/`r`-scaled image lines up on
@@ -182,7 +183,8 @@ fn kitty_image_eviction_on_delete() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     term.width_px = u32::from(cols) * cw;
     term.height_px = u32::from(rows) * ch;
 
@@ -258,7 +260,8 @@ fn kitty_image_scrolled_clips_top() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     term.width_px = u32::from(cols) * cw;
     term.height_px = u32::from(rows) * ch;
 
@@ -344,7 +347,8 @@ fn kitty_image_via_from_window_live_app_path() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     term.width_px = u32::from(cols) * cw;
     term.height_px = u32::from(rows) * ch;
 
@@ -416,7 +420,8 @@ fn kitty_image_z_order_below_and_above_text() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     term.width_px = u32::from(cols) * cw;
     term.height_px = u32::from(rows) * ch;
 

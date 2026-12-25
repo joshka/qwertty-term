@@ -241,7 +241,7 @@ fn run_rust(script: &str) -> String {
             buffered_bytes: buffered.parse().expect("a number"),
         };
         if name == "new" {
-            let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+            let mut handler = TerminalHandler::new(Terminal::new(Options::default()).unwrap());
             handler.terminal.dnd_limits = limits(words[3], words[4]);
             handler.set_effects(Box::new(Host {
                 log: log.clone(),

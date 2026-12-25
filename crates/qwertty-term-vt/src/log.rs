@@ -22,7 +22,7 @@
 //! }
 //!
 //! let lines = Lines::default();
-//! let mut terminal = Terminal::new(Options { cols: 10, rows: 2, ..Default::default() });
+//! let mut terminal = Terminal::new(Options { cols: 10, rows: 2, ..Default::default() }).unwrap();
 //! terminal.set_log(Log::new(lines.clone()));
 //! Stream::new(TerminalHandler::new(terminal)).feed(b"\x1b[1;2K");
 //! assert_eq!(

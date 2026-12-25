@@ -316,11 +316,14 @@ fn paste_rust(handler: &mut TerminalHandler, paste: &Paste) -> Result<bool, c_in
 
 fn run_rust(steps: &[Step]) -> Vec<Seen> {
     let host = Arc::new(Mutex::new(Host::default()));
-    let mut handler = TerminalHandler::new(Terminal::new(Options {
-        cols: 80,
-        rows: 24,
-        ..Default::default()
-    }));
+    let mut handler = TerminalHandler::new(
+        Terminal::new(Options {
+            cols: 80,
+            rows: 24,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
     handler.set_effects(Box::new(Listener(host.clone())));
     let mut stream = Stream::new(handler);
     let step = |step: &Step| {

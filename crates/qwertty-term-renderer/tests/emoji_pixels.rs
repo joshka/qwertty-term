@@ -173,7 +173,8 @@ fn emoji_pixels_offscreen_readback() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed("hi 😀 🦀 🥋 ok".as_bytes());
     let term = stream.handler.terminal;
@@ -311,7 +312,8 @@ fn emoji_edges_are_source_over_of_the_atlas() {
         cols: 4,
         rows: 1,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed("😀".as_bytes());
     let snapshot = FullSnapshot::capture(&stream.handler.terminal, 0);

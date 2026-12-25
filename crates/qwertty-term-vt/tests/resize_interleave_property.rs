@@ -118,7 +118,8 @@ fn run(ops: &[Op]) {
         cols: 80,
         rows: 24,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     for op in ops {
         match op {
@@ -173,7 +174,8 @@ fn field_crash_shape_over_dimension_grid() {
                 cols: 80,
                 rows: 24,
                 ..Default::default()
-            });
+            })
+            .unwrap();
             let mut s = Stream::new(TerminalHandler::new(term));
             s.feed(b"primary text");
             s.handler.terminal.resize(cols, rows);

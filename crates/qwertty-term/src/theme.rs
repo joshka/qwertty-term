@@ -22,9 +22,8 @@
 //! Search order for a bare theme name (not an absolute path):
 //!   1. `~/.config/qwertty-term/themes/<name>`
 //!   2. `~/.config/ghostty/themes/<name>` as a migration fallback
-//!   3. `$QWERTTY_TERM_THEMES_DIR/<name>` if set, else a hardcoded fallback
-//!      shared themes directory (the env var exists so this resolves on
-//!      machines without that checkout at that exact path).
+//!   3. `$QWERTTY_TERM_THEMES_DIR/<name>` if set, else the themes of an
+//!      installed Ghostty ([`INSTALLED_THEMES`]).
 
 use std::{env, fs, path::PathBuf};
 
@@ -129,9 +128,8 @@ impl ThemeColors {
 ///
 /// Absolute paths, and paths in the home directory that start with `~/`, are used as-is.
 /// Otherwise, the name is looked up first in `~/.config/qwertty-term/themes/`, then in the
-/// legacy `~/.config/ghostty/themes/`, then in the shared ghostty themes directory
-/// (overridable via `QWERTTY_TERM_THEMES_DIR` for machines without the hardcoded checkout
-/// path). Returns `None` (falling back to `qwertty-term-vt`'s built-in default colors) if the
+/// legacy `~/.config/ghostty/themes/`, then in `$QWERTTY_TERM_THEMES_DIR` or else in the themes
+/// of an installed Ghostty. Returns `None` (falling back to `qwertty-term-vt`'s built-in default colors) if the
 /// theme can't be found or read; a warning is printed to stderr in that case.
 pub(crate) fn load_theme(name: &str) -> Option<ThemeColors> {
     let path = resolve_theme_path(name)?;
@@ -144,10 +142,18 @@ pub(crate) fn load_theme(name: &str) -> Option<ThemeColors> {
     }
 }
 
-/// Fallback shared themes directory when `QWERTTY_TERM_THEMES_DIR` is unset —
-/// the maintainer's local ghostty checkout. Other machines should set the env
-/// var.
-const DEFAULT_SHARED_THEMES_DIR: &str = "/Users/joshka/local/ghostty/zig-out/share/ghostty/themes";
+/// Where an installed Ghostty has its themes. A leading `~/` is the home directory.
+const INSTALLED_THEMES: &[&str] = if cfg!(target_os = "macos") {
+    &[
+        "/Applications/Ghostty.app/Contents/Resources/ghostty/themes",
+        "~/Applications/Ghostty.app/Contents/Resources/ghostty/themes",
+    ]
+} else {
+    &[
+        "/usr/local/share/ghostty/themes",
+        "/usr/share/ghostty/themes",
+    ]
+};
 
 fn resolve_theme_path(name: &str) -> Option<PathBuf> {
     let path = expand_home(name, env::var_os("HOME").map(PathBuf::from));
@@ -155,7 +161,11 @@ fn resolve_theme_path(name: &str) -> Option<PathBuf> {
         return path.is_file().then_some(path);
     }
 
-    for directory in theme_search_dirs() {
+    let directories = theme_search_dirs(
+        env::var_os("HOME").map(PathBuf::from),
+        env::var_os("QWERTTY_TERM_THEMES_DIR").map(PathBuf::from),
+    );
+    for directory in &directories {
         let candidate = directory.join(name);
         if candidate.is_file() {
             return Some(candidate);
@@ -164,7 +174,7 @@ fn resolve_theme_path(name: &str) -> Option<PathBuf> {
 
     eprintln!(
         "theme '{name}' not found in {}",
-        theme_search_dirs()
+        directories
             .iter()
             .map(|dir| dir.display().to_string())
             .collect::<Vec<_>>()
@@ -182,19 +192,22 @@ fn expand_home(path: &str, home: Option<PathBuf>) -> PathBuf {
 }
 
 /// The theme directory search order: qwertty-term's user themes first, then
-/// upstream Ghostty's user-themes location as a migration fallback, then the
-/// shared themes directory (env-overridable).
-fn theme_search_dirs() -> Vec<PathBuf> {
+/// upstream Ghostty's user-themes location as a migration fallback, then
+/// `shared` (`$QWERTTY_TERM_THEMES_DIR`), or else the themes of an installed Ghostty.
+fn theme_search_dirs(home: Option<PathBuf>, shared: Option<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(home) = env::var_os("HOME") {
-        let home = PathBuf::from(home);
+    if let Some(home) = &home {
         dirs.push(home.join(".config/qwertty-term/themes"));
         dirs.push(home.join(".config/ghostty/themes"));
     }
-    let shared = env::var("QWERTTY_TERM_THEMES_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(DEFAULT_SHARED_THEMES_DIR));
-    dirs.push(shared);
+    match shared {
+        Some(shared) => dirs.push(shared),
+        None => dirs.extend(
+            INSTALLED_THEMES
+                .iter()
+                .map(|dir| expand_home(dir, home.clone())),
+        ),
+    }
     dirs
 }
 
@@ -311,6 +324,19 @@ foreground = #ffffff
             assert_eq!(expand(other), Path::new(other));
         }
         assert_eq!(expand_home("~/x", None), Path::new("~/x"));
+    }
+
+    #[test]
+    fn the_user_themes_come_first_and_a_shared_directory_replaces_the_installed_ones() {
+        let dirs = |shared: Option<&str>| {
+            theme_search_dirs(Some("/home/a".into()), shared.map(PathBuf::from))
+        };
+        let user = ["qwertty-term", "ghostty"].map(|app| format!("/home/a/.config/{app}/themes"));
+        let installed = dirs(None);
+        assert_eq!(installed[..2], user.clone().map(PathBuf::from));
+        assert_eq!(installed.len(), 2 + INSTALLED_THEMES.len());
+        assert!(installed.iter().all(|dir| dir.is_absolute()));
+        assert_eq!(dirs(Some("/themes"))[2..], [PathBuf::from("/themes")]);
     }
 
     #[test]

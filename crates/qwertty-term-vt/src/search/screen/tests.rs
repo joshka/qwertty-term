@@ -17,12 +17,15 @@ impl Term {
     }
 
     fn with_scrollback(rows: CellCountInt, max_scrollback: usize) -> Term {
-        Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 10,
-            rows,
-            max_scrollback_bytes: Some(max_scrollback),
-            ..Default::default()
-        }))))
+        Term(Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 10,
+                rows,
+                max_scrollback_bytes: Some(max_scrollback),
+                ..Default::default()
+            })
+            .unwrap(),
+        )))
     }
 
     /// Two rows and unlimited scrollback.

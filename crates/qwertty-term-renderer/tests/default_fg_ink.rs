@@ -87,7 +87,8 @@ fn render(face: Face, size_px: f64, line: &str) -> (Vec<u8>, usize, usize, usize
         cols: 40,
         rows: 1,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(line.as_bytes());
     let term = stream.handler.terminal;

@@ -16,12 +16,15 @@ impl Term {
     }
 
     fn with_scrollback(cols: CellCountInt, rows: CellCountInt, max_scrollback: usize) -> Term {
-        Term(Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols,
-            rows,
-            max_scrollback_bytes: Some(max_scrollback),
-            ..Default::default()
-        }))))
+        Term(Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols,
+                rows,
+                max_scrollback_bytes: Some(max_scrollback),
+                ..Default::default()
+            })
+            .unwrap(),
+        )))
     }
 
     fn feed(&mut self, bytes: &str) {
@@ -446,26 +449,47 @@ fn colors() {
     assert_eq!(state.colors.palette[0], Rgb::new(0xFF, 0xFF, 0xFF));
 }
 
-/// Not upstream: reverse color mode swaps the colors, but only once both are known.
+/// Not upstream: each color counts by itself, is swapped by reverse color mode, and goes back to its
+/// default when a program resets it.
 #[test]
-fn reverse_colors() {
+fn each_color_follows_the_terminal() {
+    let (black, white) = (Rgb::new(0, 0, 0), Rgb::new(0xFF, 0xFF, 0xFF));
     let (red, blue) = (Rgb::new(0xFF, 0, 0), Rgb::new(0, 0, 0xFF));
     let mut t = Term::new(10, 5);
-    t.feed("\x1b]10;#FF0000\x07\x1b[?5h");
     let mut state = t.state();
-    assert_eq!(state.colors.background, Rgb::new(0, 0, 0));
-    t.feed("\x1b]11;#0000FF\x07");
-    state.update(t.t());
-    assert_eq!(
-        (state.colors.background, state.colors.foreground),
-        (red, blue)
-    );
-    t.feed("\x1b[?5l");
-    state.update(t.t());
-    assert_eq!(
-        (state.colors.background, state.colors.foreground),
-        (blue, red)
-    );
+    let mut check = |input: &str, background, foreground| {
+        t.feed(input);
+        state.update(t.t());
+        let colors = (state.colors.background, state.colors.foreground);
+        assert_eq!(colors, (background, foreground), "{input:?}");
+    };
+    check("", black, white);
+    check("\x1b]10;#FF0000\x07", black, red);
+    check("\x1b[?5h", red, black);
+    check("\x1b]11;#0000FF\x07", red, blue);
+    check("\x1b[?5l", blue, red);
+    check("\x1b]110\x07", blue, white);
+    check("\x1b]111\x07", black, white);
+}
+
+/// Not upstream (yet, see ghostty-org/ghostty#15676): a combining character that arrives after an
+/// update is drawn by the next one.
+#[test]
+fn combining_character_after_an_update() {
+    for clusters in [false, true] {
+        let mut t = Term::new(5, 2);
+        t.feed(if clusters {
+            "\x1b[?2027h"
+        } else {
+            "\x1b[?2027l"
+        });
+        t.feed("xe");
+        let mut state = t.state();
+        t.feed("\u{301}");
+        state.update(t.t());
+        assert_ne!(state.dirty, Dirty::False);
+        assert!(state.row_data[0].dirty);
+    }
 }
 
 fn selections(state: &RenderState) -> Vec<Option<[CellCountInt; 2]>> {
@@ -501,6 +525,7 @@ fn selection_of_a_dropped_terminal_is_not_drawn() {
             rows: 3,
             ..Default::default()
         })
+        .unwrap()
     };
     // Made first, so that it cannot reuse the memory of `other`.
     let mut t = terminal();

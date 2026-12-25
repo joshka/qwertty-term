@@ -82,7 +82,8 @@ fn cursor_hidden_when_scrolled_back() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     // Push several rows into scrollback, then leave the cursor at a known empty
     // cell on the last active row.

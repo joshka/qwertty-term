@@ -16,6 +16,7 @@ fn term() -> Terminal {
         rows: 5,
         ..Options::default()
     })
+    .unwrap()
 }
 
 #[track_caller]
@@ -637,7 +638,7 @@ fn relative_placement_parent_fallback_picks_lowest_external_id() {
 
 #[test]
 fn placements_created_after_a_full_reset_are_retained() {
-    let mut t = Terminal::new(Options::default());
+    let mut t = Terminal::new(Options::default()).unwrap();
     t.full_reset();
     // The cursor pin survives reset. A stale garbage flag would be copied into
     // each new placement and cause the next command to reap it prematurely.
@@ -682,7 +683,8 @@ fn placement_ending_on_bottom_row_does_not_create_scrollback() {
         rows: 6,
         max_scrollback_bytes: Some(100_000),
         ..Options::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(terminal));
     stream.feed(b"a long line that wraps around\r\na long line that wraps around\r\n");
     stream.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=1,c=4,r=2;AAEC\x1b\\");

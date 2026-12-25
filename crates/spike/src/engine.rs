@@ -57,7 +57,8 @@ impl Engine {
             rows: clamp_dim(rows),
             colors,
             ..Default::default()
-        });
+        })
+        .unwrap();
         Self {
             stream: Stream::new(TerminalHandler::new(terminal)),
         }

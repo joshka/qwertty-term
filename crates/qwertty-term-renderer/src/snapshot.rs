@@ -478,7 +478,8 @@ mod tests {
             cols,
             rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let mut stream = Stream::new(TerminalHandler::new(term));
         stream.feed(bytes);
         stream.handler.terminal
@@ -701,11 +702,14 @@ mod tests {
             ids
         };
 
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 10,
-            rows: 4,
-            ..Default::default()
-        })));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 10,
+                rows: 4,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         stream.feed(&transmit(1));
         stream.feed(&transmit(2));
         assert_eq!(

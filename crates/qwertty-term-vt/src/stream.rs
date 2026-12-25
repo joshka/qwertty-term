@@ -2366,7 +2366,7 @@ pub enum OscColorReportFormat {
 /// use qwertty_term_vt::stream::Stream;
 /// use qwertty_term_vt::terminal::{CellSize, Options, TerminalResize};
 ///
-/// let mut stream = Stream::with_options(Options { cols: 80, rows: 24, ..Default::default() });
+/// let mut stream = Stream::with_options(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
 /// // The program asks to hear about resizes.
 /// stream.feed(b"\x1b[?2048h");
 /// stream.resize(TerminalResize {
@@ -2381,11 +2381,13 @@ impl Stream<TerminalHandler> {
     /// A stream that drives a new [`Terminal`]. For other settings of the
     /// handler, change [`handler`](Self::handler), or use [`Stream::new`].
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if either dimension is zero, like [`Terminal::new`].
-    pub fn with_options(options: crate::terminal::Options) -> Self {
-        Stream::new(TerminalHandler::new(Terminal::new(options)))
+    /// Fails if either dimension is zero, like [`Terminal::new`].
+    pub fn with_options(
+        options: crate::terminal::Options,
+    ) -> Result<Self, crate::terminal::ResizeError> {
+        Ok(Stream::new(TerminalHandler::new(Terminal::new(options)?)))
     }
 
     /// Resize the terminal, and tell the program if it asked for that. See
@@ -2413,7 +2415,7 @@ impl Stream<TerminalHandler> {
     /// use qwertty_term_vt::stream::{Stream, TerminalHandler};
     /// use qwertty_term_vt::terminal::{Options, Terminal};
     ///
-    /// let terminal = Terminal::new(Options { cols: 10, rows: 2, ..Default::default() });
+    /// let terminal = Terminal::new(Options { cols: 10, rows: 2, ..Default::default() }).unwrap();
     /// let mut stream = Stream::new(TerminalHandler::new(terminal));
     /// stream.feed(b"hello");
     /// assert_eq!(stream.terminal().plain_string(), "hello");

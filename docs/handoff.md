@@ -206,8 +206,9 @@ formatter differential vs ghostty_formatter_* is clean; trunk ~993 lib tests.
   `crates/spike` (old prototype, kept as Phase-2 debug frontend), `xtask`
   (`gen-unicode` codegen). Remaining Phase 0 items (fuzz targets, criterion skeleton)
   ride along with the Parser.zig chunk.
-- **Reference library**: build at the pin, the tag `vt-1.1.0`, with
-  `cd ~/local/ghostty-vt-1.1.0 && mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true
+- **Reference library**: build at the pin, the tag `vt-1.1.0`, with the fixes in
+  `crates/vt-diff/reference-fixes.patch`:
+  `cd ~/local/ghostty-vt-1.1.0-fixes && mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true
   -Doptimize=ReleaseFast`; then `cargo test -p vt-diff --features reference`. Earlier pins were
   `77190bd02` (from 2026-07-15, see `docs/analysis/scroll-region-opt.md`) and `2da015cd6`.
 - **Unicode done at exact parity** (0 mismatches over all codepoints vs ghostty's

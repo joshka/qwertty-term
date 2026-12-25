@@ -18,6 +18,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         colors: Default::default(),
         ..TermOptions::default()
     })
+    .unwrap()
 }
 
 fn feed(t: &mut Terminal, text: &str) {
@@ -185,7 +186,8 @@ fn a_changed_page_next_to_the_viewport_is_searched_again() {
         rows: 2,
         max_scrollback_bytes: Some(usize::MAX),
         ..TermOptions::default()
-    });
+    })
+    .unwrap();
     while t.screen().pages.total_pages() < 4 {
         feed(&mut t, "Fizz");
     }

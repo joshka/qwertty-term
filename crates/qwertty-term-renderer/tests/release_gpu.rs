@@ -34,11 +34,14 @@ fn released_panes_free_their_memory_and_draw_the_same_again() {
     let metrics = Metrics::calc(face.face_metrics());
     let faces = Collection::new_with_default_fallbacks(face, 26.0).expect("fallbacks");
     let mut grid = Grid::new(CodepointResolver::new(faces), metrics).expect("grid");
-    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-        cols: 120,
-        rows: 40,
-        ..Default::default()
-    })));
+    let mut stream = Stream::new(TerminalHandler::new(
+        Terminal::new(Options {
+            cols: 120,
+            rows: 40,
+            ..Default::default()
+        })
+        .unwrap(),
+    ));
     for i in 0..40 {
         stream.feed(format!("\x1b[3{}mline {i} 👍🏽 界\x1b[m\r\n", i % 8).as_bytes());
     }

@@ -132,7 +132,8 @@ fn render(grid: &mut Grid, cw: u32, ch: u32, bytes: &[u8], cols: u16) -> Rendere
         cols,
         rows: 1,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(bytes);
     let term = stream.handler.terminal;

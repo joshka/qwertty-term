@@ -117,7 +117,8 @@ fn render_line(backend: Software, size_px: f64, line: &str) -> (Frame, Px) {
         cols: 40,
         rows: 1,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(line.as_bytes());
     let term = stream.handler.terminal;

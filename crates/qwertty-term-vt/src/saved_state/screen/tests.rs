@@ -184,6 +184,7 @@ fn terminal(cols: u16, rows: u16) -> Terminal {
         max_scrollback_bytes: Some(0),
         ..Default::default()
     })
+    .unwrap()
 }
 
 // Build fresh record checksums around intentionally malformed or mixed-width
@@ -261,7 +262,8 @@ fn screen_captures_minimal_complete_page_suffix() {
         rows: page_rows + 1,
         max_scrollback_bytes: Some(usize::MAX),
         ..Default::default()
-    });
+    })
+    .unwrap();
     t.screen_mut().cursor_absolute(0, page_rows);
     for _ in 0..=page_rows {
         t.linefeed();

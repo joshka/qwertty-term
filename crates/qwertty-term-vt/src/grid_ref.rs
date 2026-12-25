@@ -14,7 +14,7 @@ use crate::terminal::Terminal;
 /// use qwertty_term_vt::point::Point;
 /// use qwertty_term_vt::terminal::{Options, Terminal};
 ///
-/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
 /// let here = terminal.grid_ref(Point::active(0, 0)).unwrap();
 /// drop(terminal);
 /// here.cell();
@@ -35,7 +35,7 @@ impl Terminal {
     /// use qwertty_term_vt::stream::{Stream, TerminalHandler};
     /// use qwertty_term_vt::terminal::{Options, Terminal};
     ///
-    /// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+    /// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() }).unwrap();
     /// let mut stream = Stream::new(TerminalHandler::new(terminal));
     /// stream.feed(b"\x1b[1mhi");
     /// let here = stream.terminal().grid_ref(Point::active(1, 0)).unwrap();

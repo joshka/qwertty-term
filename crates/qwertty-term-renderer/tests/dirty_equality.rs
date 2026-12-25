@@ -154,7 +154,8 @@ fn dirty_tracking_equals_full_redraw() {
             cols: sc.cols,
             rows: sc.rows,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let term_a = feed(term_a, sc.setup);
 
         // Render frame A on the dirty engine (tracking) so it holds stale rows.
@@ -279,7 +280,8 @@ fn dirty_tracking_equals_full_redraw_with_image() {
             cols: 16,
             rows: 5,
             ..Default::default()
-        }),
+        })
+        .unwrap(),
         b"before image\r\nsecond",
     );
     step(&mut dirty, &mut term, &mut grid, "no image");

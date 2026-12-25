@@ -146,7 +146,7 @@ const GHOSTTY: Answer = read_reply(&[content(TEXT, b"Ghostty")]);
 fn start(supported: &[EffectKind]) -> (Stream<TerminalHandler>, Host) {
     let host = Host(Arc::default());
     host.lock().supported = supported.to_vec();
-    let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+    let mut handler = TerminalHandler::new(Terminal::new(Options::default()).unwrap());
     handler.set_effects(Box::new(host.clone()));
     (Stream::new(handler), host)
 }
@@ -361,7 +361,9 @@ fn kitty_write_statuses() {
 #[test]
 fn kitty_requests_are_refused_without_callbacks() {
     let (mut with_effects, host) = start(&[WritePty]);
-    let mut queued = Stream::new(TerminalHandler::new(Terminal::new(Options::default())));
+    let mut queued = Stream::new(TerminalHandler::new(
+        Terminal::new(Options::default()).unwrap(),
+    ));
     for (request, reply) in [
         ("type=write:id=x", "type=write:status=ENOSYS:id=x"),
         (GHOST, ""),
@@ -749,7 +751,9 @@ fn paste_needs_write_pty() {
     assert_eq!(paste_text(&mut s, "hi", false), Err(PasteError::NoWritePty));
 
     // Without callbacks, the text joins the other replies.
-    let mut s = Stream::new(TerminalHandler::new(Terminal::new(Options::default())));
+    let mut s = Stream::new(TerminalHandler::new(
+        Terminal::new(Options::default()).unwrap(),
+    ));
     assert_eq!(paste_text(&mut s, "hi", false), Ok(true));
     assert_eq!(s.handler.take_output(), b"hi");
 }
@@ -959,7 +963,7 @@ mod queue {
     const READ: &str = "type=read:id=7:pw=cHc=:name=YXBw;dGV4dC9wbGFpbg==";
 
     fn start(access: ClipboardAccess) -> Stream<TerminalHandler> {
-        let mut handler = TerminalHandler::new(Terminal::new(Options::default()));
+        let mut handler = TerminalHandler::new(Terminal::new(Options::default()).unwrap());
         handler.set_clipboard_queue(Some(access));
         Stream::new(handler)
     }

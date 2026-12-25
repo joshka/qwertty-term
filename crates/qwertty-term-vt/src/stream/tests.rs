@@ -390,7 +390,8 @@ fn term(cols: u16, rows: u16) -> Stream<TerminalHandler> {
         max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     Stream::new(TerminalHandler::new(t))
 }
 

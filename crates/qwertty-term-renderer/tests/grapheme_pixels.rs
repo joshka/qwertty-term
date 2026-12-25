@@ -42,11 +42,14 @@ impl Screen {
 
     /// Draw `text` on a fresh one-row terminal, with or without mode 2027.
     fn draw(&mut self, text: &str, clusters: bool) -> Vec<u8> {
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 8,
-            rows: 1,
-            ..Default::default()
-        })));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 8,
+                rows: 1,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         // Hide the cursor, so that only the text can differ.
         stream.feed(b"\x1b[?25l");
         stream.feed(if clusters {

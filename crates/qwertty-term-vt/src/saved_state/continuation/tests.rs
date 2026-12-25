@@ -132,9 +132,9 @@ fn replay_start_boundaries() {
 #[test]
 fn split_input_tracks_only_consumed_bytes() {
     use crate::stream::{Boundaries, Stream, TerminalHandler};
-    let mut s = Stream::new(TerminalHandler::new(crate::terminal::Terminal::new(
-        Default::default(),
-    )));
+    let mut s = Stream::new(TerminalHandler::new(
+        crate::terminal::Terminal::new(Default::default()).unwrap(),
+    ));
     assert_eq!(s.continuation(), Err(ContinuationError::Disabled));
     s.set_continuation_max_bytes(6);
     s.feed(b"hello\x1b[");
@@ -154,11 +154,14 @@ use crate::terminal::{Options, Terminal};
 use crate::tmux::Notification;
 
 fn handler() -> TerminalHandler {
-    TerminalHandler::new(Terminal::new(Options {
-        cols: 20,
-        rows: 4,
-        ..Default::default()
-    }))
+    TerminalHandler::new(
+        Terminal::new(Options {
+            cols: 20,
+            rows: 4,
+            ..Default::default()
+        })
+        .unwrap(),
+    )
 }
 
 use crate::stream::{Stream, TerminalHandler};

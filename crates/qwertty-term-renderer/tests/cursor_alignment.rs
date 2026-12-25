@@ -150,7 +150,8 @@ fn cursor_rect_aligns_with_glyph_cell_box() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     // Row 1: two spaces then a full block, matching cols 0,1,2 blank / col 3 block.
     stream.feed(b"\x1b[2;1H"); // row 2 (1-indexed) = row 1 (0-indexed), col 1.
@@ -246,7 +247,8 @@ fn render_with_cursor_style(decscusr: &[u8]) -> Option<(Frame, u32, u32)> {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     // Set the cursor shape via DECSCUSR, then park the cursor at col 2, row 1
     // (0-indexed): CUP row 2, col 3 (1-indexed).

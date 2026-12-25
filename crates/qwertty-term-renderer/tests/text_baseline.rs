@@ -143,7 +143,8 @@ fn render_line(size_px: f64, text: &str) -> Option<(Frame, Metrics)> {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed(b"\x1b[2;1H"); // row 1 (0-indexed), col 0.
     stream.feed(text.as_bytes());
@@ -338,7 +339,8 @@ fn cursor_lands_on_prompt_row_and_col() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     // Line 0: a path. CRLF to line 1. Then the prompt marker + trailing space;
     // the cursor is left parked right after them.

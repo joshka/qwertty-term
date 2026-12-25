@@ -17,6 +17,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         colors: Default::default(),
         ..TermOptions::default()
     })
+    .unwrap()
 }
 
 /// Print `text`, translating a `\r\n` pair into carriage-return + linefeed.

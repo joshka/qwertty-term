@@ -236,7 +236,8 @@ pub unsafe extern "C" fn ghostty_terminal_new(
         cols,
         rows,
         ..Options::default()
-    });
+    })
+    .unwrap();
     // Resizing clears a prompt only when the shell says that it redraws it.
     t.flags.shell_redraws_prompt = Redraw::False;
     t.set_kitty_graphics_size_limit(DEFAULT_IMAGE_LIMIT);

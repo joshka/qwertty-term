@@ -126,8 +126,15 @@ programs.
 
 Everything that needs libghostty-vt is behind the `reference` feature, so the workspace builds
 without it. `build.rs` looks for `libghostty-vt.a` in `$GHOSTTY_VT_LIB_DIR`, then in
-`~/local/ghostty-vt-1.1.0/zig-out/lib`. To build it from a checkout of the `vt-1.1.0` tag:
+`~/local/ghostty-vt-1.1.0-fixes/zig-out/lib`.
+
+That is 1.1.0 with `reference-fixes.patch`, which fixes two drawing bugs that this engine doesn't
+have. Without it, thousands of cases would differ for those two reasons, and hide others. Add to the
+patch only what this engine fixes on purpose. To build the library from a clone of Ghostty:
 
 ```sh
+git worktree add --detach ~/local/ghostty-vt-1.1.0-fixes vt-1.1.0
+cd ~/local/ghostty-vt-1.1.0-fixes
+git apply <this repo>/crates/vt-diff/reference-fixes.patch
 mise exec zig@0.17.1 -- zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
 ```

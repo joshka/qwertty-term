@@ -19,6 +19,7 @@ fn term(cols: CellCountInt, rows: CellCountInt) -> Terminal {
         colors: Colors::default(),
         ..Options::default()
     })
+    .unwrap()
 }
 
 // Zig: "Terminal: input with no control characters" (structure/init smoke).
@@ -1526,16 +1527,17 @@ fn vs16_no_effect_with_2027_disabled() {
     assert_eq!(graphemes_at(&t, 0, 0).unwrap().len(), 1);
 }
 
-// Zig: "Terminal: ignored VS16 doesn't mark dirty".
+// Zig: "Terminal: ignored VS16 doesn't mark dirty". It does here, because the symbol can look
+// different with it.
 #[test]
-fn ignored_vs16_doesnt_mark_dirty() {
+fn vs16_marks_dirty_without_grapheme_clustering() {
     let mut t = term(5, 5);
     t.modes.set(Mode::GraphemeCluster, false);
     t.print(0x2764);
     assert!(t.is_dirty(Point::screen(0, 0)));
     t.clear_dirty();
     t.print(0xFE0F);
-    assert!(!t.is_dirty(Point::screen(0, 0)));
+    assert!(t.is_dirty(Point::screen(0, 0)));
 }
 
 // Zig: "Terminal: print invalid VS16 non-grapheme".
@@ -2035,7 +2037,8 @@ fn print_writes_to_bottom_if_scrolled() {
         max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.print_string("hello");
     t.set_cursor_pos(1, 1);
     // Make newlines so we create scrollback; 3 pushes "hello" off-screen.
@@ -3135,7 +3138,8 @@ fn insert_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         max_scrollback_bytes: Some(1024),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
 
     let first_page_rows = unsafe {
         let node = t.screen().pages.head_node();
@@ -3365,7 +3369,8 @@ fn scroll_up_simple_full() {
         max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.print_string("ABC");
     t.carriage_return();
     t.linefeed();
@@ -3624,7 +3629,8 @@ fn scroll_up_creates_scrollback_in_primary_screen() {
         max_scrollback_bytes: Some(10),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
 
     t.print_string("AAAAA");
     t.carriage_return();
@@ -3744,7 +3750,8 @@ fn scroll_up_with_max_scrollback_zero_and_left_right_margin() {
         max_scrollback_bytes: Some(0),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.print_string("AAAAABBBBB");
     t.carriage_return();
     t.linefeed();
@@ -4394,7 +4401,8 @@ fn index_bottom_of_primary_screen_background_sgr() {
         max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.set_cursor_pos(5, 1);
     t.print('A' as u32);
     t.set_attribute(Attribute::DirectColorBg(crate::color::Rgb::new(0xFF, 0, 0)));
@@ -4590,7 +4598,8 @@ fn index_bottom_of_scroll_region_creates_scrollback() {
         max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
     t.set_cursor_pos(4, 1);
@@ -4636,7 +4645,8 @@ fn index_bottom_of_scroll_region_blank_line_preserves_sgr() {
         max_scrollback_bytes: Some(10_000),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     t.set_top_and_bottom_margin(1, 3);
     t.print_string("1\n2\n3");
     t.set_cursor_pos(4, 1);
@@ -5039,7 +5049,8 @@ fn delete_lines_across_page_boundary_marks_all_shifted_rows_dirty() {
         max_scrollback_bytes: Some(1024),
         colors: Colors::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
 
     let first_page_rows = unsafe {
         let node = t.screen().pages.head_node();

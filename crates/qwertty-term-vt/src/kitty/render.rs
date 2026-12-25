@@ -496,7 +496,8 @@ mod tests {
             cols: 10,
             rows: 5,
             ..Default::default()
-        });
+        })
+        .unwrap();
         t.width_px = 100;
         t.height_px = 50;
         t
@@ -740,7 +741,8 @@ mod tests {
             cols: 10,
             rows: 4,
             ..Default::default()
-        });
+        })
+        .unwrap();
         t.width_px = 80;
         t.height_px = 64;
 
@@ -768,7 +770,8 @@ mod tests {
             cols: 10,
             rows: 6,
             ..Default::default()
-        });
+        })
+        .unwrap();
         // 8px cells (80/10, 48/6).
         t.width_px = 80;
         t.height_px = 48;
@@ -820,7 +823,8 @@ mod tests {
             cols: 10,
             rows: 4,
             ..Default::default()
-        });
+        })
+        .unwrap();
         t.width_px = 80; // 8px cells
         t.height_px = 32; // 4 rows × 8px
 
@@ -889,7 +893,8 @@ mod tests {
             cols: 8,
             rows: 4,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let screen = t.screen();
         let placements = resolve_placements(&screen.kitty_images, &screen.pages, &geo_of(&t), 0);
         assert!(placements.is_empty());
@@ -902,7 +907,8 @@ mod tests {
             cols: 4,
             rows: 4,
             ..Default::default()
-        });
+        })
+        .unwrap();
         let rgb = [10u8, 20, 30, 40, 50, 60]; // 2 px RGB
         let payload = base64::engine::general_purpose::STANDARD.encode(rgb);
         let s = format!("a=t,f=24,t=d,i=1,s=1,v=2;{payload}");

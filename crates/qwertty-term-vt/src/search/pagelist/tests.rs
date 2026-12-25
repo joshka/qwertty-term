@@ -17,6 +17,7 @@ fn term(cols: u16, rows: u16) -> Terminal {
         colors: Default::default(),
         ..TermOptions::default()
     })
+    .unwrap()
 }
 
 fn feed(t: &mut Terminal, text: &str) {

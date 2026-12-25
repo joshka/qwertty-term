@@ -42,7 +42,7 @@
 //! let mut grid = Grid::new(resolver, metrics)?;
 //!
 //! // 2. Terminal state machine: feed it raw VT bytes.
-//! let terminal = Terminal::new(Options { cols: 20, rows: 4, ..Default::default() });
+//! let terminal = Terminal::new(Options { cols: 20, rows: 4, ..Default::default() }).unwrap();
 //! let mut stream = Stream::new(TerminalHandler::new(terminal));
 //! stream.feed(b"\x1b[1;32mhello\x1b[0m");
 //!

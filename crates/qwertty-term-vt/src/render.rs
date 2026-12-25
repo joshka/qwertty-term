@@ -84,6 +84,10 @@ pub struct RenderState {
     images: image::State,
 }
 
+/// Used until the embedder or the program sets a color.
+const DEFAULT_BACKGROUND: Rgb = Rgb::new(0, 0, 0);
+const DEFAULT_FOREGROUND: Rgb = Rgb::new(0xff, 0xff, 0xff);
+
 /// The terminal's colors. Foreground and background are already swapped when the terminal is in
 /// reverse color mode. Port of `RenderState.Colors`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,8 +225,8 @@ impl RenderState {
             rows: 0,
             cols: 0,
             colors: Colors {
-                background: Rgb::new(0, 0, 0),
-                foreground: Rgb::new(0xff, 0xff, 0xff),
+                background: DEFAULT_BACKGROUND,
+                foreground: DEFAULT_FOREGROUND,
                 cursor: None,
                 palette: color::DEFAULT,
             },
@@ -343,11 +347,13 @@ impl RenderState {
         if redraw {
             self.colors.palette = t.colors.palette.current;
         }
-        if let (Some(bg), Some(fg)) = (t.colors.background.get(), t.colors.foreground.get()) {
-            let reverse = t.modes.get(Mode::ReverseColors);
-            (self.colors.background, self.colors.foreground) =
-                if reverse { (fg, bg) } else { (bg, fg) };
-        }
+        // 1.1.0 only does this while both are set. So a color that a program set and then reset
+        // stayed, if the embedder has no defaults.
+        let bg = t.colors.background.get().unwrap_or(DEFAULT_BACKGROUND);
+        let fg = t.colors.foreground.get().unwrap_or(DEFAULT_FOREGROUND);
+        let reverse = t.modes.get(Mode::ReverseColors);
+        (self.colors.background, self.colors.foreground) =
+            if reverse { (fg, bg) } else { (bg, fg) };
 
         self.row_data.resize_with(row_data_len, Row::empty);
         // Every row is rebuilt, which replaces any runs left from earlier updates.

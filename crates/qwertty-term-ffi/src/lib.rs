@@ -328,15 +328,14 @@ pub unsafe extern "C" fn qwertty_term_surface_new(
         }
         // SAFETY: non-null checked.
         let cfg = unsafe { *config };
-        if cfg.cols == 0 || cfg.rows == 0 {
-            return std::ptr::null_mut();
-        }
-        let terminal = Terminal::new(TerminalOptions {
+        let Ok(terminal) = Terminal::new(TerminalOptions {
             cols: cfg.cols,
             rows: cfg.rows,
             max_scrollback_bytes: Some(cfg.max_scrollback),
             ..TerminalOptions::default()
-        });
+        }) else {
+            return std::ptr::null_mut();
+        };
         let stream = Stream::new(TerminalHandler::new(terminal));
         Box::into_raw(Box::new(FfiSurface {
             stream,

@@ -11,11 +11,11 @@
 
 #![no_main]
 
+use libfuzzer_sys::fuzz_target;
 use qwertty_term_vt::parser::Parser;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
 use qwertty_term_vt::utf8_decoder::Utf8Decoder;
-use libfuzzer_sys::fuzz_target;
 
 /// Build a small terminal + stream for the feed-path fuzz below.
 fn stream() -> Stream<TerminalHandler> {
@@ -25,7 +25,8 @@ fn stream() -> Stream<TerminalHandler> {
         max_scrollback_bytes: Some(0),
         colors: Default::default(),
         ..Options::default()
-    });
+    })
+    .unwrap();
     Stream::new(TerminalHandler::new(terminal))
 }
 
@@ -81,14 +82,16 @@ fuzz_target!(|data: &[u8]| {
     for &b in data {
         slow.next(b);
     }
-    let fast_screen = fast.handler.terminal.screen().dump_string(
-        qwertty_term_vt::point::Tag::Screen,
-        false,
-    );
-    let slow_screen = slow.handler.terminal.screen().dump_string(
-        qwertty_term_vt::point::Tag::Screen,
-        false,
-    );
+    let fast_screen = fast
+        .handler
+        .terminal
+        .screen()
+        .dump_string(qwertty_term_vt::point::Tag::Screen, false);
+    let slow_screen = slow
+        .handler
+        .terminal
+        .screen()
+        .dump_string(qwertty_term_vt::point::Tag::Screen, false);
     assert_eq!(
         fast_screen, slow_screen,
         "Stream::feed fast path diverged from byte-at-a-time state machine"

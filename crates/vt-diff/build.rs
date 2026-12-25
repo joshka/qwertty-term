@@ -4,13 +4,8 @@
 //!
 //! Library search order:
 //! 1. `$GHOSTTY_VT_LIB_DIR` (a directory containing `libghostty-vt.a`)
-//! 2. `$HOME/local/ghostty-vt-1.1.0/zig-out/lib` (a checkout of the `vt-1.1.0` tag,
-//!    `zig build -Demit-lib-vt=true -Doptimize=ReleaseFast` run in the ghostty checkout)
-//!
-//! Build the library with (Zig 0.17.1, e.g. via `mise exec zig@0.17.1`):
-//! ```sh
-//! cd ~/local/ghostty-vt-1.1.0 && zig build -Demit-lib-vt=true -Doptimize=ReleaseFast
-//! ```
+//! 2. `$HOME/local/ghostty-vt-1.1.0-fixes/zig-out/lib`, a checkout of the `vt-1.1.0` tag with
+//!    `reference-fixes.patch` applied. See `README.md` for how to build it.
 
 use std::env;
 use std::path::PathBuf;
@@ -29,7 +24,7 @@ fn main() {
             env::var_os("HOME").map(|home| {
                 PathBuf::from(home)
                     .join("local")
-                    .join("ghostty-vt-1.1.0")
+                    .join("ghostty-vt-1.1.0-fixes")
                     .join("zig-out")
                     .join("lib")
             })

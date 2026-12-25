@@ -30,11 +30,14 @@ impl Screen {
         let metrics = Metrics::calc(face.face_metrics());
         let faces = Collection::new_with_default_fallbacks(face, 24.0).expect("fallbacks");
         let grid = Grid::new(CodepointResolver::without_discovery(faces), metrics).expect("grid");
-        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
-            cols: 6,
-            rows: 1,
-            ..Default::default()
-        })));
+        let mut stream = Stream::new(TerminalHandler::new(
+            Terminal::new(Options {
+                cols: 6,
+                rows: 1,
+                ..Default::default()
+            })
+            .unwrap(),
+        ));
         // Hide the cursor, so that only the text can differ.
         stream.feed(b"\x1b[?25l");
         Some(Screen {

@@ -21,9 +21,9 @@
 
 #![no_main]
 
+use libfuzzer_sys::fuzz_target;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
-use libfuzzer_sys::fuzz_target;
 
 /// Clamp for resize dimensions. Real windowing systems never deliver a
 /// zero-sized or absurdly huge grid; keep resizes in a band that exercises
@@ -53,7 +53,8 @@ fn run_script(data: &[u8]) {
         cols: 80,
         rows: 24,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
 
     let mut i = 0usize;

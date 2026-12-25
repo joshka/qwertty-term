@@ -104,7 +104,8 @@ fn sprite_specimen_offscreen_readback() {
         cols,
         rows,
         ..Default::default()
-    });
+    })
+    .unwrap();
     let mut stream = Stream::new(TerminalHandler::new(term));
     stream.feed("\u{250C}\u{2500}\u{252C}\u{2500}\u{2510} \u{2554}\u{2550}\u{2566}\u{2550}\u{2557} \u{256D}\u{2500}\u{256E}\r\n".as_bytes());
     stream.feed(

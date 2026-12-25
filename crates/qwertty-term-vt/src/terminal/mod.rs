@@ -426,22 +426,12 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Initialize a new terminal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if either dimension is zero. Use [`try_new`](Self::try_new) for a
-    /// size from an untrusted source.
-    pub fn new(opts: Options) -> Terminal {
-        Self::try_new(opts).expect("terminal dimensions must not be zero")
-    }
-
     /// Initialize a new terminal. Port of `init`.
     ///
     /// # Errors
     ///
     /// Returns [`ResizeError::InvalidValue`] if either dimension is zero.
-    pub fn try_new(opts: Options) -> Result<Terminal, ResizeError> {
+    pub fn new(opts: Options) -> Result<Terminal, ResizeError> {
         let cols = opts.cols;
         let rows = opts.rows;
         if cols == 0 || rows == 0 {
