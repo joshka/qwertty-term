@@ -122,9 +122,10 @@ impl Wrapper {
     ///
     /// A write needs exclusive access to the terminal, so no callback is running.
     fn prepare_write(&self) {
+        let decoder = sys::png_decoder();
         // SAFETY: As above, no other reference is in use.
         each_storage(unsafe { &mut self.handler().terminal }, |images| {
-            images.png_decoder = sys::png_decoder();
+            images.png_decoder = decoder;
         });
     }
 
@@ -133,11 +134,11 @@ impl Wrapper {
     pub(super) fn finish_write(&self) {
         // SAFETY: The write has ended, so nothing else refers to the handler.
         let handler = unsafe { self.handler() };
-        let replies = handler.take_output();
-        debug_assert!(replies.is_empty(), "replies go to the callback or nowhere");
-        handler.take_command_boundaries();
-        handler.take_tmux_notifications();
-        handler.take_clipboard();
+        debug_assert!(
+            handler.output.is_empty(),
+            "replies go to the callback or nowhere"
+        );
+        handler.discard_pending();
     }
 
     /// Whether the parser is between sequences. Never true inside a callback.

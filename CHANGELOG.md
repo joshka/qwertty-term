@@ -32,6 +32,7 @@ additive.
     `key_encode_options` and `mouse_encode_options` give the settings for encoding
     input, `Stream::with_options`, `resize` and `take_output` save going through
     the handler, and `TerminalSearch::run` searches everything.
+  - `TerminalHandler::discard_pending` drops replies and events that you don't poll for.
   - `TerminalHandler::effect_handler` gives your callbacks back, so you can read their state.
   - Log messages about input that is ignored, through `Terminal::set_log`. They are
     those of libghostty 1.1.0, and are discarded by default.
