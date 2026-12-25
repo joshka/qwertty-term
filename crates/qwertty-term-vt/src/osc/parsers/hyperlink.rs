@@ -1,10 +1,11 @@
 //! OSC 8: hyperlinks. Port of `osc/parsers/hyperlink.zig`.
 
+use crate::log::{Level, Log};
 use crate::osc::Command;
 
 /// Parse OSC 8. Port of `hyperlink.zig` `parse`. The id and URI are kept as
 /// raw bytes, which need not be UTF-8.
-pub fn parse(rest: &[u8]) -> Option<Command> {
+pub fn parse(rest: &[u8], log: &Log) -> Option<Command> {
     // `<key=value:key=value:...>;<uri>`
     let data = rest.strip_prefix(b";")?;
     let sep = data.iter().position(|b| *b == b';')?;
@@ -24,7 +25,19 @@ pub fn parse(rest: &[u8]) -> Option<Command> {
             break;
         };
         let (key, value) = (&option[..eq], &option[eq + 1..]);
-        if key == b"id" && !value.is_empty() {
+        if key != b"id" {
+            log.write(Level::Warning, "osc_hyperlink", |m| {
+                m.text(format_args!("unknown hyperlink option: '"));
+                // Zig has replaced the colon of an empty option by then.
+                if let [b':', key @ ..] = key {
+                    m.bytes(&[0]);
+                    m.bytes(key);
+                } else {
+                    m.bytes(key);
+                }
+                m.text(format_args!("'"));
+            });
+        } else if !value.is_empty() {
             id = Some(value);
         }
         options = options.get(end + 1..).unwrap_or_default();

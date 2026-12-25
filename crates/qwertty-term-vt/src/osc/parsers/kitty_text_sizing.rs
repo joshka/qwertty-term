@@ -1,7 +1,11 @@
 //! OSC 66: kitty text sizing protocol. Port of
 //! `osc/parsers/kitty_text_sizing.zig`.
 
+use crate::log::{Level, Log};
 use crate::osc::Command;
+
+/// The scope of log messages from here.
+const SCOPE: &str = "kitty_text_sizing";
 
 pub const MAX_PAYLOAD_LENGTH: usize = 4096;
 
@@ -48,25 +52,26 @@ impl Default for KittyTextSizing {
 }
 
 impl KittyTextSizing {
-    fn update(&mut self, key: u8, value: &[u8]) -> Result<(), ()> {
-        let value = std::str::from_utf8(value).map_err(|_| ())?;
-        let v: u8 = crate::parse_int::parse_unsigned(value).ok_or(())?;
+    fn update(&mut self, key: u8, value: &[u8]) -> Result<(), UpdateError> {
+        use UpdateError::InvalidValue;
+        let value = std::str::from_utf8(value).map_err(|_| InvalidValue)?;
+        let v: u8 = crate::parse_int::parse_unsigned(value).ok_or(InvalidValue)?;
         if v > 15 {
-            return Err(());
+            return Err(InvalidValue);
         }
         match key {
             b's' => {
                 if v == 0 {
-                    return Err(());
+                    return Err(InvalidValue);
                 }
                 if v > 7 {
-                    return Err(());
+                    return Err(InvalidValue);
                 }
                 self.scale = v;
             }
             b'w' => {
                 if v > 7 {
-                    return Err(());
+                    return Err(InvalidValue);
                 }
                 self.width = v;
             }
@@ -77,7 +82,7 @@ impl KittyTextSizing {
                     0 => VAlign::Top,
                     1 => VAlign::Bottom,
                     2 => VAlign::Center,
-                    _ => return Err(()),
+                    _ => return Err(InvalidValue),
                 }
             }
             b'h' => {
@@ -85,30 +90,43 @@ impl KittyTextSizing {
                     0 => HAlign::Left,
                     1 => HAlign::Right,
                     2 => HAlign::Center,
-                    _ => return Err(()),
+                    _ => return Err(InvalidValue),
                 }
             }
-            _ => return Err(()),
+            _ => return Err(UpdateError::UnknownKey),
         }
         Ok(())
     }
 }
 
+/// Why a parameter is skipped.
+enum UpdateError {
+    UnknownKey,
+    InvalidValue,
+}
+
 /// Parse OSC 66. Port of `kitty_text_sizing.zig` `parse`. Requires
 /// unbounded capture (checked by the caller). Only the text has to be UTF-8:
 /// a parameter that isn't is skipped like any other invalid one.
-pub fn parse(rest: &[u8]) -> Option<Command> {
+pub fn parse(rest: &[u8], log: &Log) -> Option<Command> {
     let data = rest.strip_prefix(b";")?;
 
-    let payload_start = data.iter().position(|&b| b == b';')?;
-    let payload = std::str::from_utf8(&data[payload_start + 1..]).ok()?;
+    let warn = |message: std::fmt::Arguments<'_>| log.warn(SCOPE, message);
+    let Some(payload_start) = data.iter().position(|&b| b == b';') else {
+        warn(format_args!("missing semicolon before payload"));
+        return None;
+    };
+    let payload = &data[payload_start + 1..];
 
     if payload.len() > MAX_PAYLOAD_LENGTH {
+        warn(format_args!("payload is too long"));
         return None;
     }
-    if !crate::osc::parsers::is_safe_utf8(payload) {
+    let payload = std::str::from_utf8(payload).ok();
+    let Some(payload) = payload.filter(|s| crate::osc::parsers::is_safe_utf8(s)) else {
+        warn(format_args!("payload is not escape code safe UTF-8"));
         return None;
-    }
+    };
 
     let mut cmd = KittyTextSizing {
         text: payload.to_string(),
@@ -119,11 +137,27 @@ pub fn parse(rest: &[u8]) -> Option<Command> {
         for kv in data[..payload_start].split(|&b| b == b':') {
             let mut it = kv.splitn(2, |&b| b == b'=');
             let Some(k) = it.next() else { continue };
-            if k.len() != 1 {
+            let &[key] = k else {
+                warn(format_args!("key must be a single character"));
                 continue;
+            };
+            let Some(value) = it.next() else {
+                warn(format_args!("missing value"));
+                continue;
+            };
+            if let Err(error) = cmd.update(key, value) {
+                log.write(Level::Warning, SCOPE, |m| {
+                    let (before, after) = match error {
+                        UpdateError::UnknownKey => ("unknown key: '", "'"),
+                        UpdateError::InvalidValue => {
+                            ("invalid value for key '", "': error.InvalidValue")
+                        }
+                    };
+                    m.text(format_args!("{before}"));
+                    m.bytes(&[key]);
+                    m.text(format_args!("{after}"));
+                });
             }
-            let Some(value) = it.next() else { continue };
-            let _ = cmd.update(k[0], value);
         }
     }
 

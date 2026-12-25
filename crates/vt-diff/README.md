@@ -91,6 +91,9 @@ The product name in the XTVERSION reply is left out, because it differs on purpo
 its own terminal. `tests/input_encoding.rs` compares the encoders themselves on 1.6 million random events.
 It has no baseline, because nothing differs.
 
+`tests/log_messages.rs` compares the log messages that the corpus, the fuzzing inputs and generated
+input cause. It has no baseline, because nothing differs except what the top of the test lists.
+
 `tests/clipboard.rs` compares OSC 52, OSC 5522 and pasting, which need callbacks that answer. Both
 engines get the same scripts, fixed answers and fixed "random" bytes.
 

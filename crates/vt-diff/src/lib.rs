@@ -33,7 +33,7 @@ mod oracle;
 pub use oracle::{CursorPos, Oracle, ScreenDump, TermState, normalize_screen_text};
 
 mod rust_engine;
-pub use rust_engine::RustTerminal;
+pub use rust_engine::{RustTerminal, set_log};
 
 #[cfg(feature = "reference")]
 pub mod ffi;

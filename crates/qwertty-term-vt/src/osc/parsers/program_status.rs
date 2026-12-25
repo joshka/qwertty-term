@@ -15,6 +15,7 @@
 //! completely. This parser only reads and validates one report at a time.
 //! Keeping records is up to the code that handles the command.
 
+use crate::log::Log;
 use base64::Engine as _;
 
 use crate::osc::kitty_metadata::{Values, trim};
@@ -205,13 +206,13 @@ impl ProgramStatusReport {
     /// A short label for the record, meant for people. It has no control
     /// characters but is otherwise untrusted text.
     pub fn title(&self) -> Option<String> {
-        decode_text(self.title_encoded()?.as_bytes())
+        decode_text(self.title_encoded()?.as_bytes()).ok()
     }
 
     /// One line of text for people about what the record is doing. It has no
     /// control characters but is otherwise untrusted text.
     pub fn msg(&self) -> Option<String> {
-        decode_text(self.msg_encoded()?.as_bytes())
+        decode_text(self.msg_encoded()?.as_bytes()).ok()
     }
 }
 
@@ -222,15 +223,20 @@ impl ProgramStatusReport {
 /// state is missing or unknown, any value is over its limit, an id is
 /// malformed, or text isn't base64 of printable UTF-8. An invalid id drops the
 /// report so that it can never fall back to the root record.
-pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
+pub fn parse(rest: &[u8], terminator: Terminator, log: &Log) -> Option<Command> {
     let data = rest.strip_prefix(b";")?;
+    let warn = |message: std::fmt::Arguments<'_>| log.warn("osc_program_status", message);
     if data.len() > MAX_BODY_BYTES {
+        let len = data.len();
+        warn(format_args!("OSC 7501 sequence too long len={len}"));
         return None;
     }
     if data == b"?" {
         return Some(Command::ProgramStatus(ProgramStatus::Query(terminator)));
     }
-    let state = validate(data)?;
+    let state = validate(data)
+        .map_err(|err| warn(format_args!("invalid OSC 7501 report err=error.{err:?}")))
+        .ok()?;
     Some(Command::ProgramStatus(ProgramStatus::Report(
         ProgramStatusReport {
             state,
@@ -239,42 +245,52 @@ pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
     )))
 }
 
+/// Why a report is dropped. The names are upstream's, and log messages show them.
+#[derive(Debug)]
+#[expect(clippy::enum_variant_names)]
+enum Invalid {
+    InvalidState,
+    InvalidId,
+    InvalidText,
+    TooLong,
+}
+
 /// Check a report body against the specification and return its state.
-fn validate(data: &[u8]) -> Option<ProgramState> {
+fn validate(data: &[u8]) -> Result<ProgramState, Invalid> {
     for pair in data.split(|&b| b == b':') {
         if let Some(eq) = pair.iter().position(|&b| b == b'=')
             && trim(&pair[..eq]).len() > MAX_KEY_BYTES
         {
-            return None;
+            return Err(Invalid::TooLong);
         }
     }
 
     // Every value is checked, even one that a later pair replaces, and without
     // filtering by allowed bytes. Filtering would skip an id with a bad byte,
     // so the report would look like it had no id.
-    if !Values::new(data, "id").all(is_valid_id) {
-        return None;
-    }
+    Values::new(data, "id").try_for_each(validate_id)?;
     for (key, max) in [
         ("app", MAX_APP_BYTES),
         ("title", MAX_TITLE_ENCODED_BYTES),
         ("msg", MAX_MSG_ENCODED_BYTES),
     ] {
         if Values::new(data, key).any(|v| v.len() > max) {
-            return None;
+            return Err(Invalid::TooLong);
         }
     }
 
     if let Some(v) = last_value("title", data)
         && decode_text(v)?.len() > MAX_TITLE_BYTES
     {
-        return None;
+        return Err(Invalid::TooLong);
     }
     if let Some(v) = last_value("msg", data) {
         decode_text(v)?;
     }
 
-    ProgramState::parse(last_value("state", data)?)
+    last_value("state", data)
+        .and_then(ProgramState::parse)
+        .ok_or(Invalid::InvalidState)
 }
 
 /// The last value of `key`, skipping values with bytes outside the value
@@ -295,29 +311,38 @@ fn is_name(s: &[u8]) -> bool {
 }
 
 /// An id is names joined by single slashes, within the limits.
-fn is_valid_id(value: &[u8]) -> bool {
-    value.len() <= MAX_ID_BYTES
-        && value.split(|&b| b == b'/').count() <= MAX_ID_DEPTH
-        && value
-            .split(|&b| b == b'/')
-            .all(|s| s.len() <= MAX_ID_SEGMENT_BYTES && is_name(s))
+fn validate_id(value: &[u8]) -> Result<(), Invalid> {
+    if value.len() > MAX_ID_BYTES {
+        return Err(Invalid::TooLong);
+    }
+    for (depth, segment) in value.split(|&b| b == b'/').enumerate() {
+        if depth >= MAX_ID_DEPTH || segment.len() > MAX_ID_SEGMENT_BYTES {
+            return Err(Invalid::TooLong);
+        }
+        if !is_name(segment) {
+            return Err(Invalid::InvalidId);
+        }
+    }
+    Ok(())
 }
 
 /// Decode a base64 title or msg and check that the text is safe to show.
 /// Padding is optional.
-fn decode_text(encoded: &[u8]) -> Option<String> {
+fn decode_text(encoded: &[u8]) -> Result<String, Invalid> {
     use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
     let decoded = if encoded.ends_with(b"=") {
         STANDARD.decode(encoded)
     } else {
         STANDARD_NO_PAD.decode(encoded)
     }
-    .ok()?;
+    .map_err(|_| Invalid::InvalidText)?;
     if decoded.len() > MAX_MSG_BYTES {
-        return None;
+        return Err(Invalid::TooLong);
     }
-    let text = String::from_utf8(decoded).ok()?;
-    super::is_safe_utf8(&text).then_some(text)
+    String::from_utf8(decoded)
+        .ok()
+        .filter(|text| super::is_safe_utf8(text))
+        .ok_or(Invalid::InvalidText)
 }
 
 #[cfg(test)]

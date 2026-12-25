@@ -339,6 +339,8 @@ pub struct GhosttyPaste {
 pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE: c_int = 27;
 pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_READ: c_int = 39;
 pub const GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE_MAX_BYTES: c_int = 40;
+/// Where log messages of the whole process go.
+pub const GHOSTTY_SYS_OPT_LOG: c_int = 3;
 /// Source of secure random bytes for the whole process.
 pub const GHOSTTY_SYS_OPT_RANDOM_SECURE: c_int = 4;
 

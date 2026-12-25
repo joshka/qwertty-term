@@ -33,6 +33,7 @@ use crate::charsets::{self, ActiveSlot, Charset, Slots};
 use crate::color::{DynamicPalette, DynamicRgb};
 use crate::csi::TabClear;
 use crate::kitty::storage::{ScrollMargins, ScrollOp};
+use crate::log::Log;
 use crate::modes::{Mode, ModeState};
 use crate::page::SemanticPrompt as RowSemanticPrompt;
 use crate::page::size::CellCountInt;
@@ -456,6 +457,8 @@ pub struct Terminal {
     /// The mouse cursor shape requested via OSC 22. Default [`MouseShape::Text`];
     /// the apprt reads this and applies the native cursor.
     pub mouse_shape: MouseShape,
+
+    log: Log,
 }
 
 impl Terminal {
@@ -518,10 +521,26 @@ impl Terminal {
             dnd_limits: Default::default(),
             dnd: None,
             mouse_shape: MouseShape::Text,
+            log: Log::default(),
         };
         terminal.set_default_xt_checksum(opts.default_xt_checksum);
         terminal.set_cursor_style(crate::stream::CursorStyle::Default);
         Ok(terminal)
+    }
+
+    /// Send messages about ignored input to `log`.
+    pub fn set_log(&mut self, log: Log) {
+        for key in [ScreenKey::Primary, ScreenKey::Alternate] {
+            if let Some(screen) = self.screens.get_mut(key) {
+                screen.kitty_images.log = log.clone();
+            }
+        }
+        self.log = log;
+    }
+
+    /// Where messages about ignored input go. Nowhere by default.
+    pub fn log(&self) -> &Log {
+        &self.log
     }
 
     /// The active screen. Port of `self.screens.active`.

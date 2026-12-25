@@ -297,6 +297,14 @@ impl Terminal {
         }
     }
 
+    #[cold]
+    fn log_no_prior_character(&self) {
+        self.log.warn(
+            "terminal",
+            format_args!("zero-width character with no prior character, ignoring"),
+        );
+    }
+
     /// Attach a zero-width codepoint to the previous cell. Port of the width-0
     /// branch of `print` (`Terminal.zig:962-1012`).
     fn print_zero_width(&mut self, c: u32) {
@@ -314,6 +322,7 @@ impl Terminal {
 
         // Malformed: zero-width at col 0 with no prior char.
         if self.screen().cursor.x == 0 && left == 1 {
+            self.log_no_prior_character();
             return;
         }
 
@@ -327,6 +336,7 @@ impl Terminal {
             };
 
             if !(*prev).has_text() {
+                self.log_no_prior_character();
                 return;
             }
 

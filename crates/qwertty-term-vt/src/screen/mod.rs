@@ -214,6 +214,7 @@ impl Screen {
         images.image_limits = from.image_limits.clone();
         images.total_limit = from.total_limit;
         images.png_decoder = from.png_decoder;
+        images.log = from.log.clone();
         images
     }
 
@@ -2562,7 +2563,16 @@ impl Screen {
                 }
                 Redraw::True => (*self.cursor.page_pin)
                     .prompt_iterator(Direction::LeftUp)
-                    .next(),
+                    .next()
+                    .or_else(|| {
+                        self.kitty_images.log.warn(
+                            "screen",
+                            format_args!(
+                                "cursor on prompt line but promptIterator found no prompt"
+                            ),
+                        );
+                        None
+                    }),
             }
         }
     }

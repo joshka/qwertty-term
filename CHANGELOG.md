@@ -28,6 +28,8 @@ additive.
   - The glyph protocol, drag and drop, OSC 5522 clipboard access and OSC 99
     notifications, through callbacks.
   - A viewer for tmux control mode, in `tmux::viewer`.
+  - Log messages about input that is ignored, through `Terminal::set_log`. They are
+    those of libghostty 1.1.0, and are discarded by default.
 - **`qwertty-term` (app):**
   - Kitty images and animations, also in the panes of a `tmux -CC` session.
   - Programs can copy and read the clipboard, with OSC 52 and the Kitty
@@ -59,6 +61,9 @@ additive.
 
 ### Fixed
 
+- `qwertty-term-vt`: `CSI > 1 ; 2 u`, a Kitty keyboard push with more than one
+  parameter, now pushes 0 instead of nothing. Numbers in Kitty image commands can
+  have a sign and underscores. Both are as in Ghostty.
 - `qwertty-term` (app): quitting asks first if programs are running, as
   `confirm-close-surface` says.
 - `qwertty-term` (app): pasted text is cleaned as Ghostty does it. Control characters become

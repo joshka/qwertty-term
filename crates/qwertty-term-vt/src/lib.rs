@@ -21,6 +21,7 @@ pub mod highlight;
 #[doc(hidden)]
 pub mod inspect;
 pub mod kitty;
+pub mod log;
 pub mod modes;
 pub mod osc;
 pub mod page;

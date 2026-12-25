@@ -3,6 +3,7 @@
 //!
 //! Specification: <https://sw.kovidgoyal.net/kitty/desktop-notifications/>
 
+use crate::log::Log;
 use crate::osc::kitty_metadata::Values;
 use crate::osc::{Command, Terminator};
 use crate::parse_int::parse_signed;
@@ -227,9 +228,13 @@ fn is_value_byte(b: u8) -> bool {
 }
 
 /// Parse OSC 99. Port of `kitty_desktop_notification.zig` `parse`.
-pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
+pub fn parse(rest: &[u8], terminator: Terminator, log: &Log) -> Option<Command> {
     let data = rest.strip_prefix(b";")?;
-    let split = data.iter().position(|&b| b == b';')?;
+    let warn = |message: std::fmt::Arguments<'_>| log.warn("kitty_desktop_notification", message);
+    let Some(split) = data.iter().position(|&b| b == b';') else {
+        warn(format_args!("missing semicolon before payload"));
+        return None;
+    };
     let (metadata, payload) = (&data[..split], &data[split + 1..]);
 
     let encoded = Values::with_allowed(metadata, "e", is_value_byte).next() == Some(b"1");
@@ -239,13 +244,16 @@ pub fn parse(rest: &[u8], terminator: Terminator) -> Option<Command> {
         MAX_PLAIN_PAYLOAD_BYTES
     };
     if payload.len() > max {
+        let size = payload.len();
+        warn(format_args!("payload is too large: size={size} max={max}"));
         return None;
     }
 
-    let payload = std::str::from_utf8(payload).ok()?;
-    if !super::is_safe_utf8(payload) {
+    let payload = std::str::from_utf8(payload).ok();
+    let Some(payload) = payload.filter(|s| super::is_safe_utf8(s)) else {
+        warn(format_args!("payload is not escape code safe UTF-8"));
         return None;
-    }
+    };
     Some(Command::KittyDesktopNotification(
         KittyDesktopNotification {
             metadata: metadata.to_vec(),

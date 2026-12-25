@@ -103,7 +103,8 @@ impl Wrapper {
         }
     }
 
-    fn new(terminal: EngineTerminal, allocator: *const Allocator) -> Self {
+    fn new(mut terminal: EngineTerminal, allocator: *const Allocator) -> Self {
+        terminal.set_log(super::sys::log().clone());
         Self {
             stream: UnsafeCell::new(Stream::new(TerminalHandler::new(terminal))),
             active: Cell::new(core::ptr::null_mut()),

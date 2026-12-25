@@ -5,7 +5,11 @@
 use super::{MAX_MIME_LEN, Metadata, decode_text, mime_types};
 use crate::base64_stream::StreamDecoder;
 use crate::clipboard::Content;
+use crate::log::{Level, Log};
 use crate::osc::ClipboardStatus;
+
+/// The scope of log messages from here.
+const SCOPE: &str = "kitty_clipboard";
 
 /// The most decoded bytes in one write, unless the embedder sets a limit.
 pub(crate) const MAX_WRITE_SIZE: usize = 64 * 1024 * 1024;
@@ -41,6 +45,7 @@ pub(crate) struct WriteState {
     /// The entry that is receiving data.
     current: Option<usize>,
     decoder: StreamDecoder,
+    log: Log,
 }
 
 struct Entry {
@@ -55,7 +60,7 @@ struct Alias {
 }
 
 impl WriteState {
-    pub(crate) fn new(meta: Metadata, max_size: usize) -> Self {
+    pub(crate) fn new(meta: Metadata, max_size: usize, log: Log) -> Self {
         Self {
             meta,
             max_size,
@@ -64,6 +69,7 @@ impl WriteState {
             aliases: Vec::new(),
             current: None,
             decoder: StreamDecoder::default(),
+            log,
         }
     }
 
@@ -85,6 +91,11 @@ impl WriteState {
                 });
                 self.current = Some(self.entries.len() - 1);
             } else {
+                self.log.write(Level::Warning, SCOPE, |m| {
+                    m.text(format_args!(
+                        "clipboard write has too many MIME types, ignoring mime={mime}"
+                    ));
+                });
                 return Ok(());
             }
         }
@@ -118,6 +129,10 @@ impl WriteState {
                     target: target.to_owned(),
                 });
             } else {
+                self.log.warn(
+                    SCOPE,
+                    format_args!("clipboard write has too many aliases, ignoring"),
+                );
                 return Ok(());
             }
         }
@@ -178,7 +193,11 @@ mod tests {
     const TEXT: &str = "text/plain";
 
     fn write(max_size: usize) -> WriteState {
-        WriteState::new(Metadata::parse("type=write").unwrap(), max_size)
+        WriteState::new(
+            Metadata::parse("type=write").unwrap(),
+            max_size,
+            Log::default(),
+        )
     }
 
     /// Feed (type, base64) chunks and commit.

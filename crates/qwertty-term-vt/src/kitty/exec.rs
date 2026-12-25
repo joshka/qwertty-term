@@ -13,9 +13,10 @@ pub fn execute(terminal: &mut Terminal, cmd: &Command) -> Option<Response> {
     let images = &terminal.screen().kitty_images;
     let decoder = image::Decoder(images.png_decoder);
     let dir = images.image_limits.temporary_directory.clone();
-    execute_with(terminal, cmd, &decoder, |medium, t, payload| match &dir {
-        Some(dir) => image::read_medium_in(dir, medium, t, payload),
-        None => image::read_medium(medium, t, payload),
+    let dir = dir.unwrap_or_else(|| std::env::temp_dir().into());
+    let log = images.log.clone();
+    execute_with(terminal, cmd, &decoder, |medium, t, payload| {
+        image::read_medium_with_log(&log, &dir, medium, t, payload)
     })
 }
 
@@ -42,15 +43,21 @@ pub fn execute_with(
     // Reject before any action can interrupt an upload or mutate storage.
     if ids.image_id != 0 && ids.image_number != 0 {
         response.message = "EINVAL: image ID and number are mutually exclusive".into();
+        log_error(terminal, &response);
         return (quiet != command::Quiet::Failures).then_some(response);
     }
     let resp = match &cmd.control {
         Control::Query(t) => {
             if t.image_id == 0 {
+                // There is no way to respond without an ID.
+                response.message = "EINVAL: image ID required".into();
+                log_error(terminal, &response);
                 return None;
             }
-            if let Err(err) = LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium)
-                .and_then(|mut l| l.complete(decoder))
+            let log = storage.log.clone();
+            if let Err(err) =
+                LoadingImage::init_with_log(&log, cmd, &storage.image_limits, decoder, read_medium)
+                    .and_then(|mut l| l.complete_with_log(decoder, &log))
             {
                 encode_error(&mut response, err);
             }
@@ -85,11 +92,22 @@ pub fn execute_with(
             animation::compose(&mut terminal.screen_mut().kitty_images, c)
         }
     };
+    if !resp.ok() {
+        log_error(terminal, &resp);
+    }
     match quiet {
         command::Quiet::No if !resp.is_empty() => Some(resp),
         command::Quiet::Ok if !resp.ok() => Some(resp),
         _ => None,
     }
+}
+
+#[cold]
+fn log_error(terminal: &Terminal, response: &Response) {
+    terminal.log().warn(
+        super::LOG_SCOPE,
+        format_args!("erroneous kitty graphics response: {}", response.message),
+    );
 }
 
 fn delete(terminal: &mut Terminal, action: command::Delete) {
@@ -138,7 +156,7 @@ fn transmit(
             encode_error(&mut response, image::Error::OutOfMemory);
             return response;
         }
-        if let Err(err) = load.add_data(&cmd.data) {
+        if let Err(err) = load.add_data_with_log(&cmd.data, &storage.log) {
             let mut response = load.response.clone();
             let frame = load.frame.is_some();
             screen.kitty_loading = Some(load);
@@ -155,7 +173,9 @@ fn transmit(
             Err(response) => return response,
         }
     } else {
-        let mut load = match LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium) {
+        let log = storage.log.clone();
+        let limits = &storage.image_limits;
+        let mut load = match LoadingImage::init_with_log(&log, cmd, limits, decoder, read_medium) {
             Ok(load) => load,
             Err(err) => {
                 delete_replaced(terminal, t.image_id);
@@ -189,7 +209,7 @@ fn transmit(
         return animation::complete_frame(storage, &mut screen.pages, &mut load, decoder);
     }
 
-    let result = load.complete(decoder);
+    let result = load.complete_with_log(decoder, &storage.log);
     // Keep the original visible during a retransmission. Completion, even
     // a failed one, retires the old image and any dependent placements.
     let mut response = load.response;

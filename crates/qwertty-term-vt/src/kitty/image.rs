@@ -13,6 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::command::{self, Compression, Format, Medium, Transmission};
+use crate::log::{Level, Log};
 use crate::pagelist::Pin;
 
 /// Maximum width or height of an image. Taken directly from kitty.
@@ -262,6 +263,16 @@ impl LoadingImage {
         decoder: &dyn ImageDecoder,
         read_medium: impl FnOnce(command::Medium, Transmission, &[u8]) -> Result<Vec<u8>, Error>,
     ) -> Result<LoadingImage, Error> {
+        Self::init_with_log(Log::none(), cmd, limits, decoder, read_medium)
+    }
+
+    pub(super) fn init_with_log(
+        log: &Log,
+        cmd: &command::Command,
+        limits: &Limits,
+        decoder: &dyn ImageDecoder,
+        read_medium: impl FnOnce(command::Medium, Transmission, &[u8]) -> Result<Vec<u8>, Error>,
+    ) -> Result<LoadingImage, Error> {
         let t = cmd.transmission().ok_or(Error::InvalidData)?;
         if t.format_unknown {
             return Err(Error::UnsupportedFormat);
@@ -291,7 +302,7 @@ impl LoadingImage {
 
         // Direct medium: the chunk is added directly (base64 already decoded by the parser).
         if t.medium == command::Medium::Direct {
-            result.add_data(&cmd.data)?;
+            result.add_data_with_log(&cmd.data, log)?;
             return Ok(result);
         }
 
@@ -319,9 +330,12 @@ impl LoadingImage {
             }
         }
 
-        if cmd.data.contains(&0)
-            || (t.medium == Medium::SharedMemory && !valid_shared_memory_name(&cmd.data, 255))
-        {
+        if cmd.data.contains(&0) {
+            warn(log, format_args!("invalid image path: BadPathName"));
+            return Err(Error::InvalidData);
+        }
+        if t.medium == Medium::SharedMemory && !valid_shared_memory_name(&cmd.data, NAME_MAX) {
+            warn(log, format_args!("invalid shared memory name"));
             return Err(Error::InvalidData);
         }
         // The reader owns path resolution, validation and unlinking. Enforce
@@ -336,10 +350,18 @@ impl LoadingImage {
 
     /// Adds a chunk of data (the `m` continuation parameter). Port of `LoadingImage.addData`.
     pub fn add_data(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.add_data_with_log(data, Log::none())
+    }
+
+    pub(super) fn add_data_with_log(&mut self, data: &[u8], log: &Log) -> Result<(), Error> {
         if data.is_empty() {
             return Ok(());
         }
         if data.len() > MAX_SIZE.saturating_sub(self.data.len()) {
+            warn(
+                log,
+                format_args!("image data too large max_size={MAX_SIZE}"),
+            );
             return Err(Error::InvalidData);
         }
         self.data
@@ -352,6 +374,14 @@ impl LoadingImage {
     /// Complete the chunked image, returning a finished [`Image`]. Port of
     /// `LoadingImage.complete`.
     pub fn complete(&mut self, decoder: &dyn ImageDecoder) -> Result<Image, Error> {
+        self.complete_with_log(decoder, Log::none())
+    }
+
+    pub(super) fn complete_with_log(
+        &mut self,
+        decoder: &dyn ImageDecoder,
+        log: &Log,
+    ) -> Result<Image, Error> {
         // Decompress if compressed.
         if self.image.compression == Compression::ZlibDeflate {
             let inflated = decoder
@@ -370,6 +400,11 @@ impl LoadingImage {
                 .decode_png(&self.data)
                 .ok_or(Error::UnsupportedFormat)??;
             if decoded.data.len() > MAX_SIZE {
+                let size = decoded.data.len();
+                warn(
+                    log,
+                    format_args!("png image too large size={size} max_size={MAX_SIZE}"),
+                );
                 return Err(Error::InvalidData);
             }
             self.data = decoded.data;
@@ -389,12 +424,29 @@ impl LoadingImage {
         // Data length must match.
         let bpp = Transmission::format_bpp(self.image.format) as usize;
         let expected_len = self.image.width as usize * self.image.height as usize * bpp;
+        // Upstream uses the unscoped logger for these two.
+        let actual_len = self.data.len();
+        let Image {
+            id, width, height, ..
+        } = self.image;
         if self.frame.is_some() {
-            if self.data.len() < expected_len {
+            if actual_len < expected_len {
+                log.warn(
+                    "",
+                    format_args!(
+                        "insufficient frame data image id={id} expected_len={expected_len} actual_len={actual_len}"
+                    ),
+                );
                 return Err(Error::InsufficientData);
             }
             self.data.truncate(expected_len);
-        } else if self.data.len() != expected_len {
+        } else if actual_len != expected_len {
+            log.warn(
+                "",
+                format_args!(
+                    "unexpected length image id={id} width={width} height={height} bpp={bpp} expected_len={expected_len} actual_len={actual_len}"
+                ),
+            );
             return Err(Error::InvalidData);
         }
 
@@ -405,6 +457,45 @@ impl LoadingImage {
         self.data.shrink_to_fit();
         result.data = std::mem::take(&mut self.data);
         Ok(result)
+    }
+}
+
+#[cold]
+fn warn(log: &Log, message: std::fmt::Arguments<'_>) {
+    log.warn(super::LOG_SCOPE, message);
+}
+
+/// The longest shared memory name.
+const NAME_MAX: usize = 255;
+
+/// An operating system error as Zig names it, for log messages. Names that a
+/// program is unlikely to cause are all `Unexpected`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn zig_error(err: &std::io::Error) -> &'static str {
+    match err.raw_os_error() {
+        Some(libc::ENOENT) => "error.FileNotFound",
+        Some(libc::EACCES) => "error.AccessDenied",
+        Some(libc::EPERM) => "error.PermissionDenied",
+        Some(libc::ENOTDIR) => "error.NotDir",
+        Some(libc::EISDIR) => "error.IsDir",
+        Some(libc::ELOOP) => "error.SymLinkLoop",
+        Some(libc::ENAMETOOLONG) => "error.NameTooLong",
+        Some(libc::ENXIO) => "error.NoDevice",
+        _ => "error.Unexpected",
+    }
+}
+
+/// An `errno` as Zig names it.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn errno_name(err: &std::io::Error) -> &'static str {
+    match err.raw_os_error() {
+        Some(libc::ENOENT) => "NOENT",
+        Some(libc::EACCES) => "ACCES",
+        Some(libc::EPERM) => "PERM",
+        Some(libc::EINVAL) => "INVAL",
+        Some(libc::ENAMETOOLONG) => "NAMETOOLONG",
+        Some(libc::EMFILE) => "MFILE",
+        _ => "unknown",
     }
 }
 
@@ -449,13 +540,23 @@ pub fn read_medium_in(
     t: Transmission,
     payload: &[u8],
 ) -> Result<Vec<u8>, Error> {
+    read_medium_with_log(Log::none(), dir, medium, t, payload)
+}
+
+pub(super) fn read_medium_with_log(
+    log: &Log,
+    dir: &Path,
+    medium: Medium,
+    t: Transmission,
+    payload: &[u8],
+) -> Result<Vec<u8>, Error> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         use std::fs::{self, File};
         use std::os::unix::ffi::OsStrExt;
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         if medium == Medium::SharedMemory {
-            return read_shared_memory(t, payload);
+            return read_shared_memory(log, t, payload);
         }
         if !matches!(medium, Medium::File | Medium::TemporaryFile) {
             return Err(Error::UnsupportedMedium);
@@ -467,15 +568,32 @@ pub fn read_medium_in(
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
             .open(path)
-            .map_err(|_| Error::InvalidData)?;
+            .map_err(|err| {
+                let err = zig_error(&err);
+                warn(log, format_args!("failed to open image file: {err}"));
+                Error::InvalidData
+            })?;
         let path = opened_path(&file)?;
         let temporary = medium == Medium::TemporaryFile;
-        validate_file_path_in(dir, &path, temporary)?;
-        let stat = file.metadata().map_err(|_| Error::InvalidData)?;
+        validate_file_path_in(dir, &path, temporary).inspect_err(|err| {
+            if *err == Error::InvalidData {
+                warn(
+                    log,
+                    format_args!("failed to validate image file path: error.InvalidData"),
+                );
+            }
+        })?;
+        let stat = file.metadata().map_err(|err| {
+            let err = zig_error(&err);
+            warn(log, format_args!("failed to stat file: {err}"));
+            Error::InvalidData
+        })?;
         if !stat.is_file() {
+            let kind = file_kind(stat.file_type());
+            warn(log, format_args!("file is not a regular file kind=.{kind}"));
             return Err(Error::InvalidData);
         }
-        let result = read_file(file, t);
+        let result = read_file(log, file, t);
         if temporary
             && fs::symlink_metadata(&path)
                 .is_ok_and(|s| s.dev() == stat.dev() && s.ino() == stat.ino())
@@ -486,8 +604,22 @@ pub fn read_medium_in(
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = (dir, medium, t, payload);
+        let _ = (log, dir, medium, t, payload);
         Err(Error::UnsupportedMedium)
+    }
+}
+
+/// The name of `std.Io.File.Kind` for a file that isn't a regular one.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn file_kind(kind: std::fs::FileType) -> &'static str {
+    use std::os::unix::fs::FileTypeExt;
+    match () {
+        () if kind.is_dir() => "directory",
+        () if kind.is_char_device() => "character_device",
+        () if kind.is_block_device() => "block_device",
+        () if kind.is_fifo() => "named_pipe",
+        () if kind.is_socket() => "unix_domain_socket",
+        () => "unknown",
     }
 }
 
@@ -513,7 +645,7 @@ fn opened_path(file: &std::fs::File) -> Result<std::path::PathBuf, Error> {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn read_file(mut file: std::fs::File, t: Transmission) -> Result<Vec<u8>, Error> {
+fn read_file(log: &Log, mut file: std::fs::File, t: Transmission) -> Result<Vec<u8>, Error> {
     use std::io::{Read, Seek, SeekFrom};
     let size = t.size as usize;
     if size > MAX_SIZE {
@@ -525,17 +657,32 @@ fn read_file(mut file: std::fs::File, t: Transmission) -> Result<Vec<u8>, Error>
     let limit = if size == 0 { MAX_SIZE + 1 } else { size };
     file.take(limit as u64)
         .read_to_end(&mut data)
-        .map_err(|_| Error::InvalidData)?;
-    if data.len() > MAX_SIZE || (size != 0 && data.len() != size) {
+        .map_err(|_| {
+            warn(
+                log,
+                format_args!("failed to read image file: error.ReadFailed"),
+            );
+            Error::InvalidData
+        })?;
+    if size != 0 && data.len() != size {
+        warn(
+            log,
+            format_args!("failed to read image file: error.EndOfStream"),
+        );
+        return Err(Error::InvalidData);
+    }
+    if data.len() > MAX_SIZE {
+        warn(log, format_args!("failed to read image file: null"));
         return Err(Error::InvalidData);
     }
     Ok(data)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn read_shared_memory(t: Transmission, name: &[u8]) -> Result<Vec<u8>, Error> {
+fn read_shared_memory(log: &Log, t: Transmission, name: &[u8]) -> Result<Vec<u8>, Error> {
     use std::os::fd::FromRawFd;
-    if !valid_shared_memory_name(name, 255) {
+    if !valid_shared_memory_name(name, NAME_MAX) {
+        warn(log, format_args!("invalid shared memory name"));
         return Err(Error::InvalidData);
     }
     let name = std::ffi::CString::new(name).map_err(|_| Error::InvalidData)?;
@@ -544,6 +691,12 @@ fn read_shared_memory(t: Transmission, name: &[u8]) -> Result<Vec<u8>, Error> {
     let file = unsafe {
         let fd = libc::shm_open(name.as_ptr(), libc::O_RDONLY, 0);
         if fd < 0 {
+            let err = errno_name(&std::io::Error::last_os_error());
+            log.write(Level::Warning, super::LOG_SCOPE, |m| {
+                m.text(format_args!("unable to open shared memory "));
+                m.bytes(name.to_bytes());
+                m.text(format_args!(": .{err}"));
+            });
             return Err(Error::InvalidData);
         }
         libc::shm_unlink(name.as_ptr());

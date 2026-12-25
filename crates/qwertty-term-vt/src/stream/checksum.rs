@@ -5,10 +5,11 @@
 //! [xtermCheckRect]: https://github.com/ThomasDickey/xterm-snapshots/blob/xterm-411/screen.c#L3162-L3290
 //! [CSBITS]: https://github.com/ThomasDickey/xterm-snapshots/blob/xterm-411/ptyx.h#L488-L496
 
-use super::{Handler, Mode, Terminal};
+use super::{Handler, Mode, Terminal, warn};
 use crate::page::style::{Flags, Underline};
 use crate::page::{Cell, Wide};
 use crate::pagelist::{CellSubset, Direction};
+use crate::parser::Csi;
 use crate::point::Point;
 use crate::screen::selection::Selection;
 
@@ -29,8 +30,9 @@ pub struct ChecksumRequest {
     pub right: u16,
 }
 
-pub(super) fn dispatch(handler: &mut impl Handler, intermediates: &[u8], params: &[u16]) {
-    match intermediates {
+pub(super) fn dispatch(handler: &mut impl Handler, input: &Csi<'_>) {
+    let params = input.params;
+    match input.intermediates {
         b"*" if params.len() <= 6 => {
             let mut values = [0; 6];
             values[..params.len()].copy_from_slice(params);
@@ -47,7 +49,12 @@ pub(super) fn dispatch(handler: &mut impl Handler, intermediates: &[u8], params:
             let bits = params.first().copied().unwrap_or_default();
             handler.xt_checksum_extension((bits & 0x1f) as u8);
         }
-        _ => {}
+        b"*" => warn(handler, format_args!("invalid DECRQCRA command: {input}")),
+        b"#" => warn(handler, format_args!("invalid XTCHECKSUM command: {input}")),
+        _ => warn(
+            handler,
+            format_args!("ignoring unimplemented CSI y: {input}"),
+        ),
     }
 }
 

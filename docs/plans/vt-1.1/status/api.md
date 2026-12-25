@@ -143,7 +143,9 @@ Nothing outside this effort.
   pointers that a later update invalidates.
 - **Image order.** The C library lists images in hash table order, which it does not specify. Ours
   differs.
-- **The log hook is stored but never called**, because the engine writes no log messages.
+- **A few log messages are never sent:** those about failed allocations, about placeholder cells of
+  virtual image placements, from the stand-alone SGR parser and mouse encoder, and about answering a
+  clipboard request twice.
 - **`ImageStorage::temporary_directory` and `raw_pin`** are small additions to the engine for this
   crate. Grid references hold a page pointer, as in C, so the engine needs a way to make one.
 - **UTF-8 mouse reports for a cell at 0xD7DF to 0xDFDE are dropped.** Those values are not

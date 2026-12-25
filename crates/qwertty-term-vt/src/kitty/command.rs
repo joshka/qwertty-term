@@ -5,8 +5,11 @@
 //! a [`Response`]. The parser is fed the bytes immediately following the `G`.
 
 use std::fmt::Write as _;
+use std::ops::RangeInclusive;
 
 use base64::Engine as _;
+
+use crate::log::Log;
 
 /// All control keys are ASCII letters. A presence mask keeps an omitted
 /// key distinct from a zero value without allocating or hashing per command.
@@ -101,6 +104,8 @@ pub struct Parser {
     data: Vec<u8>,
     max_bytes: usize,
     state: State,
+    /// The last error was a value that isn't a number. Only log messages say so.
+    invalid_character: bool,
 }
 
 impl Parser {
@@ -117,6 +122,7 @@ impl Parser {
             data: Vec::new(),
             max_bytes,
             state: State::ControlKey,
+            invalid_character: false,
         }
     }
 
@@ -195,6 +201,10 @@ impl Parser {
 
     /// Complete parsing after all bytes have been fed. Port of `Parser.complete`.
     pub fn complete(&mut self) -> Result<Command, Error> {
+        self.complete_with_log(Log::none())
+    }
+
+    pub(crate) fn complete_with_log(&mut self, log: &Log) -> Result<Command, Error> {
         match self.state {
             // Ending in a key state is never valid (e.g. "a=1,b").
             State::ControlKey | State::ControlKeyIgnore => return Err(Error::InvalidFormat),
@@ -230,7 +240,7 @@ impl Parser {
             _ => Quiet::Failures,
         };
 
-        let data = self.decode_data()?;
+        let data = self.decode_data(log)?;
 
         Ok(Command {
             control,
@@ -243,7 +253,7 @@ impl Parser {
     ///
     /// Zig decodes in-place on top of `self.data` (encoded size >= decoded size); the `base64`
     /// crate's slice API can't safely alias input and output, so we decode into a fresh `Vec`.
-    fn decode_data(&mut self) -> Result<Vec<u8>, Error> {
+    fn decode_data(&mut self, log: &Log) -> Result<Vec<u8>, Error> {
         use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
         // Ghostty's simdutf accepts unpadded tails and nonzero trailing bits,
@@ -269,6 +279,12 @@ impl Parser {
             }
             result => result,
         }
+        .inspect_err(|_| {
+            log.warn(
+                super::LOG_SCOPE,
+                format_args!("failed to decode base64 payload data: error.Base64Invalid"),
+            );
+        })
     }
 
     /// Accumulate a byte into `kv_temp`; on overflow drop to `overflow_state`. Port of
@@ -282,6 +298,17 @@ impl Parser {
             return;
         }
         self.kv_temp[idx] = c;
+    }
+
+    /// Upstream's name for an error, for log messages.
+    pub(crate) fn error_name(&self, err: Error) -> &'static str {
+        match err {
+            Error::InvalidFormat if self.invalid_character => "InvalidCharacter",
+            Error::InvalidFormat => "InvalidFormat",
+            Error::InvalidData => "InvalidData",
+            Error::OutOfMemory => "OutOfMemory",
+            Error::Overflow => "Overflow",
+        }
     }
 
     /// Finish the current value and store it. Port of `Parser.finishValue`.
@@ -298,28 +325,44 @@ impl Parser {
             }
         }
 
-        let s = std::str::from_utf8(&self.kv_temp[0..self.kv_temp_len])
-            .map_err(|_| Error::InvalidFormat)?;
-        // Signed fields are parsed as i32 then bitcast to u32; the rest as u32.
-        let v: u32 = match self.kv_current {
-            b'z' | b'H' | b'V' => s.parse::<i32>().map_err(map_int_err)? as u32,
-            _ => s.parse::<u32>().map_err(map_int_err)?,
+        let digits = &self.kv_temp[..self.kv_temp_len];
+        let range = match self.kv_current {
+            b'z' | b'H' | b'V' => i64::from(i32::MIN)..=i64::from(i32::MAX),
+            _ => 0..=i64::from(u32::MAX),
         };
+        let v = parse_int(digits, range).inspect_err(|err| {
+            self.invalid_character = *err == Error::InvalidFormat;
+        })?;
+        // The signed fields keep their bits.
+        let v = v as u32;
         self.kv.insert(self.kv_current, v);
         self.kv_temp_len = 0;
         Ok(())
     }
 }
 
-/// Map a Rust `ParseIntError` to the Zig-equivalent error. Out-of-range → `Overflow`, anything
-/// else (empty/invalid digit) → `InvalidFormat`. Zig's `parseInt` returns `error.Overflow`
-/// specifically for range violations, which several tests assert on.
-fn map_int_err(e: std::num::ParseIntError) -> Error {
-    use std::num::IntErrorKind;
-    match e.kind() {
-        IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => Error::Overflow,
-        _ => Error::InvalidFormat,
+/// Parse a decimal number as Zig's `std.fmt.parseInt` does, with a sign, and underscores between
+/// digits. A number outside `range` is an `Overflow`, even if a wrong character follows, and
+/// anything else is an `InvalidFormat`.
+fn parse_int(value: &[u8], range: RangeInclusive<i64>) -> Result<i64, Error> {
+    let (sign, digits) = match value {
+        [b'-', digits @ ..] => (-1, digits),
+        [b'+', digits @ ..] | digits => (1, digits),
+    };
+    if let [] | [b'_', ..] | [.., b'_'] = digits {
+        return Err(Error::InvalidFormat);
     }
+    let mut n = 0;
+    for &c in digits.iter().filter(|&&c| c != b'_') {
+        if !c.is_ascii_digit() {
+            return Err(Error::InvalidFormat);
+        }
+        n = n * 10 + sign * i64::from(c - b'0');
+        if !range.contains(&n) {
+            return Err(Error::Overflow);
+        }
+    }
+    Ok(n)
 }
 
 /// A possible response to a command. Port of `graphics_command.Response`.

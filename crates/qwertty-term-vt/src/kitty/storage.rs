@@ -5,6 +5,8 @@
 //! Relative placements reference keys, so removing a parent also requires
 //! pruning its orphaned descendants.
 
+use super::LOG_SCOPE;
+use crate::log::Log;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -354,6 +356,9 @@ pub struct ImageStorage {
     /// Total loaded image bytes and the eviction limit. `enabled()` is `total_limit != 0`.
     pub total_bytes: usize,
     pub total_limit: usize,
+
+    /// The terminal's log.
+    pub(crate) log: Log,
 }
 
 impl Default for ImageStorage {
@@ -370,6 +375,7 @@ impl Default for ImageStorage {
             image_limits: super::image::Limits::DIRECT,
             total_bytes: 0,
             total_limit: DEFAULT_TOTAL_LIMIT,
+            log: Log::default(),
         }
     }
 }
@@ -411,7 +417,17 @@ impl ImageStorage {
             self.next_internal_placement_id = 0;
             self.mark_mutated();
         } else if limit < self.total_bytes {
-            self.evict(pages, self.total_bytes - limit, None);
+            let required = self.total_bytes - limit;
+            self.log.info(
+                LOG_SCOPE,
+                format_args!("evicting images to lower limit, evicting={required}"),
+            );
+            if !self.evict(pages, required, None) {
+                self.log.warn(
+                    LOG_SCOPE,
+                    format_args!("failed to evict enough images for required bytes"),
+                );
+            }
         }
         self.total_limit = limit;
     }
@@ -443,7 +459,17 @@ impl ImageStorage {
         // Reuse the previous reservation, including still-pending pixels.
         let retained = self.total_bytes - old.unwrap_or_default();
         let required = retained.saturating_sub(self.total_limit - len);
+        if required > 0 {
+            self.log.info(
+                LOG_SCOPE,
+                format_args!("evicting images to make space for {required} bytes"),
+            );
+        }
         if !self.evict(pages, required, Some(img.id)) {
+            self.log.warn(
+                LOG_SCOPE,
+                format_args!("failed to evict enough images for required bytes"),
+            );
             return Err(AddImageError::OutOfMemory);
         }
         if let Some(old) = old {
@@ -470,7 +496,18 @@ impl ImageStorage {
             .total_limit
             .checked_sub(bytes)
             .ok_or(AddImageError::OutOfMemory)?;
-        if !self.evict(pages, self.total_bytes.saturating_sub(remaining), Some(id)) {
+        let required = self.total_bytes.saturating_sub(remaining);
+        if required > 0 {
+            self.log.info(
+                LOG_SCOPE,
+                format_args!("evicting images for animation frame, evicting={required}"),
+            );
+        }
+        if !self.evict(pages, required, Some(id)) {
+            self.log.warn(
+                LOG_SCOPE,
+                format_args!("failed to evict enough images for animation frame"),
+            );
             return Err(AddImageError::OutOfMemory);
         }
         self.total_bytes += bytes;
@@ -494,7 +531,12 @@ impl ImageStorage {
             else {
                 break;
             };
-            required = required.saturating_sub(self.images[&id].storage_size());
+            let bytes = self.images[&id].storage_size();
+            self.log.info(
+                LOG_SCOPE,
+                format_args!("evicting image id={id} bytes={bytes}"),
+            );
+            required = required.saturating_sub(bytes);
             self.delete_by_id(pages, id, 0, true);
         }
         if before != self.images.len() {
@@ -860,6 +902,17 @@ impl ImageStorage {
             }),
             All(_) => self.delete_visible_placements(pages, geo, delete),
             _ => {
+                let invalid = match cmd {
+                    IntersectCell { x, y, .. } | IntersectCellZ { x, y, .. } => {
+                        (x == 0 || y == 0).then_some("intersect cell coords must be at least 1")
+                    }
+                    Column { x: 0, .. } => Some("column must be greater than zero"),
+                    Row { y: 0, .. } => Some("row must be greater than zero"),
+                    _ => None,
+                };
+                if let Some(invalid) = invalid {
+                    self.log.warn(LOG_SCOPE, format_args!("delete {invalid}"));
+                }
                 let target = match cmd {
                     IntersectCursor(_) => pages.pin(Point::active(cursor.0, cursor.1.into())),
                     IntersectCell { x, y, .. } | IntersectCellZ { x, y, .. } => x

@@ -6,11 +6,13 @@
 //! (screen text + cursor) the same way [`crate::ReferenceTerminal`] does for
 //! the Zig library, so the two can be diffed byte-for-byte.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
 use qwertty_term_vt::compress::CompressionMode;
 use qwertty_term_vt::inspect::InspectCell;
+use qwertty_term_vt::log::Log;
 use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, Overscan, RenderState};
 use qwertty_term_vt::screen::selection::Selection;
@@ -95,6 +97,19 @@ impl Effects for Listener {
     }
 }
 
+thread_local! {
+    static LOG: RefCell<Log> = RefCell::default();
+}
+
+/// Give this log to every [`RustTerminal`] that this thread makes from now on.
+pub fn set_log(log: Log) {
+    LOG.set(log);
+}
+
+fn current_log() -> Log {
+    LOG.with_borrow(Log::clone)
+}
+
 impl RustTerminal {
     /// Create a terminal with the given grid size and no scrollback.
     ///
@@ -120,6 +135,7 @@ impl RustTerminal {
         // The C constructor turns this off, because an embedder may not have
         // Ghostty's shell integration. A reset turns it on in both.
         terminal.flags.shell_redraws_prompt = Redraw::False;
+        terminal.set_log(current_log());
         let mut handler = TerminalHandler::new(terminal);
         handler.set_title_reporting(true);
         Self {
@@ -160,6 +176,7 @@ impl RustTerminal {
             return self.note("restore failed");
         };
         self.stream = stream;
+        self.stream.handler.terminal.set_log(current_log());
         self.stream.handler.set_title_reporting(true);
         let listener = Listener(self.heard.clone());
         self.stream.handler.set_effects(Box::new(listener));
@@ -406,6 +423,10 @@ impl RustTerminal {
 }
 
 impl Engine for RustTerminal {
+    fn replay(case: &Case) {
+        Self::steps(case);
+    }
+
     fn save(case: &Case) -> Vec<u8> {
         let terminal = Self::steps(case).0;
         let state = Snapshot::capture_stream(&terminal.stream).expect("unfinished input is kept");

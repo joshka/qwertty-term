@@ -14,6 +14,7 @@
 
 pub mod glyph;
 use crate::kitty;
+use crate::log::Log;
 
 /// A completed APC command (mirrors ghostty's `Command` union, `apc.zig:213-231`).
 #[derive(Debug, PartialEq, Eq)]
@@ -189,6 +190,22 @@ impl State {
     }
 }
 
+#[cold]
+fn log_kitty(log: &Log, err: &str) {
+    log.warn(
+        "terminal_apc",
+        format_args!("kitty graphics protocol error: error.{err}"),
+    );
+}
+
+#[cold]
+fn log_glyph(log: &Log, err: &str) {
+    log.warn(
+        "terminal_apc",
+        format_args!("glyph protocol error: error.{err}"),
+    );
+}
+
 /// APC command handler. This should be hooked into a terminal stream handler; the
 /// start/feed/end methods are meant to be called from the APC parser events
 /// (`apc.zig:10-12`).
@@ -254,6 +271,10 @@ impl Handler {
 
     /// Feed one byte into the APC handler (`Handler.feed`, `apc.zig:45-114`).
     pub fn feed(&mut self, byte: u8) {
+        self.feed_with_log(byte, Log::none());
+    }
+
+    pub(crate) fn feed_with_log(&mut self, byte: u8, log: &Log) {
         match &mut self.state {
             State::Inactive => debug_assert!(false, "feed called before start"),
 
@@ -311,13 +332,15 @@ impl Handler {
             }
 
             State::Kitty(parser) => {
-                if parser.feed(byte).is_err() {
+                if let Err(err) = parser.feed(byte) {
+                    log_kitty(log, parser.error_name(err));
                     self.state = State::Ignore;
                 }
             }
 
             State::Glyph { data, max_bytes } => {
                 if data.len() >= *max_bytes {
+                    log_glyph(log, "OutOfMemory");
                     self.state = State::Ignore;
                     return;
                 }
@@ -335,13 +358,17 @@ impl Handler {
     /// Port of the bulk `feed` path in upstream `apc.zig` (f6f79acce); the
     /// stream drives it via [`crate::stream::Handler::apc_put_slice`].
     pub fn feed_slice(&mut self, bytes: &[u8]) {
+        self.feed_slice_with_log(bytes, Log::none());
+    }
+
+    pub(crate) fn feed_slice_with_log(&mut self, bytes: &[u8], log: &Log) {
         let mut i = 0;
 
         // The identify state resolves the protocol from the leading bytes and
         // can change state on any byte (`G`, `;`, or identify-buffer overflow),
         // so drive it one byte at a time until we leave it.
         while i < bytes.len() && matches!(self.state, State::Identify { .. }) {
-            self.feed(bytes[i]);
+            self.feed_with_log(bytes[i], log);
             i += 1;
         }
 
@@ -361,7 +388,8 @@ impl Handler {
             State::Unknown { unknown, max_bytes } => unknown.append(rest, *max_bytes),
 
             State::Kitty(parser) => {
-                if parser.feed_slice(rest).is_err() {
+                if let Err(err) = parser.feed_slice(rest) {
+                    log_kitty(log, parser.error_name(err));
                     self.state = State::Ignore;
                 }
             }
@@ -374,6 +402,7 @@ impl Handler {
                     data.extend_from_slice(rest);
                 } else {
                     data.extend_from_slice(&rest[..remaining_cap]);
+                    log_glyph(log, "OutOfMemory");
                     self.state = State::Ignore;
                 }
             }
@@ -383,6 +412,10 @@ impl Handler {
     /// Called on APC end (`Handler.end`, `apc.zig:116-147`). Always resets to
     /// inactive afterward.
     pub fn end(&mut self) -> Option<Command> {
+        self.end_with_log(Log::none())
+    }
+
+    pub(crate) fn end_with_log(&mut self, log: &Log) -> Option<Command> {
         let state = std::mem::replace(&mut self.state, State::Inactive);
         match state {
             State::Inactive => {
@@ -390,8 +423,18 @@ impl Handler {
                 None
             }
             State::Ignore | State::Identify { .. } => None,
-            State::Kitty(mut parser) => parser.complete().ok().map(Command::Kitty),
-            State::Glyph { data, .. } => glyph::Request::parse(data).map(Command::Glyph),
+            State::Kitty(mut parser) => parser
+                .complete_with_log(log)
+                .map_err(|err| log_kitty(log, parser.error_name(err)))
+                .ok()
+                .map(Command::Kitty),
+            State::Glyph { data, .. } => {
+                let request = glyph::Request::parse(data);
+                if request.is_none() {
+                    log_glyph(log, "InvalidFormat");
+                }
+                request.map(Command::Glyph)
+            }
             State::Unknown { unknown, .. } => Some(Command::Unknown(unknown)),
         }
     }
