@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use qwertty_term_termio::exec::{Command, Config, Notifier};
+use qwertty_term_termio::exec::{Command, Config, Notifier, inherited_env};
 use qwertty_term_termio::hub::{HubHandler, Termio, Writer};
 use qwertty_term_termio::shell_integration::{self, EnvMap, Shell, ShellIntegrationFeatures};
 use qwertty_term_termio::size::{CellSize, GridSize, ScreenSize, Size};
@@ -126,7 +126,8 @@ impl TabIo {
         // basename-`detect`, since this app always launches `$SHELL` as a
         // `Command::Direct` argv (no shell-parsed command line to sniff) and
         // zsh is macOS's default login shell.
-        let mut si_env = EnvMap::from_pairs(std::env::vars().collect());
+        let (env, env_os) = inherited_env();
+        let mut si_env = EnvMap::from_pairs(env);
         shell_integration::setup_features(&mut si_env, ShellIntegrationFeatures::default(), true);
         let command = command.map(|cmd| {
             match shell_integration::setup(
@@ -170,6 +171,7 @@ impl TabIo {
             // has already layered ZDOTDIR/QWERTTY_TERM_SHELL_FEATURES/etc. on top
             // of this same base.
             env: si_env.into_pairs(),
+            env_os,
             ..Config::default()
         };
 

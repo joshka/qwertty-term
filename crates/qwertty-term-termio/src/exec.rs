@@ -33,7 +33,7 @@
 //!   mailbox (chunk E/N). The exit-code/runtime capture and password
 //!   heuristic are identical.
 
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, OsString};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -114,6 +114,9 @@ pub struct Config {
     pub command: Option<Command>,
     /// The base environment. Exec adds/overrides `TERM`, `COLORTERM`, etc.
     pub env: Vec<(String, String)>,
+    /// Variables of the base environment whose name or value isn't UTF-8. They are passed on as
+    /// they are, unless this config sets a variable of the same name. See [`inherited_env`].
+    pub env_os: Vec<(OsString, OsString)>,
     /// Env vars that override any others, applied last.
     pub env_override: Vec<(String, String)>,
     /// The working directory, propagated as `PWD` and `chdir`ed into if
@@ -132,12 +135,55 @@ impl Default for Config {
         Config {
             command: None,
             env: Vec::new(),
+            env_os: Vec::new(),
             env_override: Vec::new(),
             working_directory: None,
             resources_dir: None,
             term: "xterm-ghostty".to_string(),
         }
     }
+}
+
+/// This process's environment, for [`Config::env`] and [`Config::env_os`]. Unlike
+/// [`std::env::vars`], it doesn't panic if a variable isn't UTF-8.
+#[allow(clippy::type_complexity)]
+pub fn inherited_env() -> (Vec<(String, String)>, Vec<(OsString, OsString)>) {
+    split_env(std::env::vars_os())
+}
+
+#[allow(clippy::type_complexity)]
+fn split_env(
+    vars: impl Iterator<Item = (OsString, OsString)>,
+) -> (Vec<(String, String)>, Vec<(OsString, OsString)>) {
+    let (mut text, mut other) = (Vec::new(), Vec::new());
+    for (name, value) in vars {
+        match (name.to_str(), value.to_str()) {
+            (Some(name), Some(value)) => text.push((name.to_owned(), value.to_owned())),
+            _ => other.push((name, value)),
+        }
+    }
+    (text, other)
+}
+
+/// Variables that the terminal we were started from set for its own programs. `VTE_VERSION` marks
+/// VTE-based terminals. `OSC7577_TOKEN` is a secret, and programs take it to mean that the terminal
+/// supports OSC 7577 (Program Resume), which we don't. One set in [`Config::env_override`] still
+/// gets through. Port of `Exec.zig:755-771` (`44d45fd82`).
+const NOT_INHERITED: [&str; 2] = ["VTE_VERSION", "OSC7577_TOKEN"];
+
+/// The `NAME=value` strings to start the child with: `env` from [`build_env`], and what it doesn't
+/// set from [`Config::env_os`].
+fn child_env(env: &[(String, String)], env_os: &[(OsString, OsString)]) -> Vec<CString> {
+    let unset = |name: &OsString| {
+        !NOT_INHERITED.iter().any(|key| name == key)
+            && !env.iter().any(|(key, _)| name == key.as_str())
+    };
+    let text = env.iter().map(|(k, v)| [k.as_bytes(), v.as_bytes()]);
+    let other = env_os.iter().filter(|(name, _)| unset(name));
+    let other = other.map(|(k, v)| [k.as_encoded_bytes(), v.as_encoded_bytes()]);
+    text.chain(other)
+        .map(|pair| CString::new(pair.join(&b'=')).expect("env contains NUL"))
+        .collect()
 }
 
 /// The default POSIX shell used when no command is configured. Port of the
@@ -181,6 +227,8 @@ fn build_env(cfg: &Config, exe_dir: Option<&str>) -> Vec<(String, String)> {
     // Append the ghostty bin dir to PATH (last priority) + QWERTTY_TERM_BIN_DIR.
     if let Some(exe_dir) = exe_dir {
         put(&mut env, "QWERTTY_TERM_BIN_DIR", exe_dir.to_string());
+        // A PATH that isn't UTF-8 stays as it is, since setting ours would replace it.
+        let foreign = cfg.env_os.iter().any(|(name, _)| name == "PATH");
         let current = env
             .iter()
             .find(|(k, _)| k == "PATH")
@@ -192,6 +240,7 @@ fn build_env(cfg: &Config, exe_dir: Option<&str>) -> Vec<(String, String)> {
                     put(&mut env, "PATH", format!("{path}:{exe_dir}"));
                 }
             }
+            None if foreign => {}
             None => put(&mut env, "PATH", exe_dir.to_string()),
         }
     }
@@ -204,11 +253,7 @@ fn build_env(cfg: &Config, exe_dir: Option<&str>) -> Vec<(String, String)> {
         env!("CARGO_PKG_VERSION").to_string(),
     );
 
-    // Variables that the terminal we were started from set for its own programs. `VTE_VERSION`
-    // marks VTE-based terminals. `OSC7577_TOKEN` is a secret, and programs take it to mean that
-    // the terminal supports OSC 7577 (Program Resume), which we don't. One set in `env_override`
-    // still gets through. Port of `Exec.zig:755-771` (`44d45fd82`).
-    env.retain(|(k, _)| !matches!(k.as_str(), "VTE_VERSION" | "OSC7577_TOKEN"));
+    env.retain(|(k, _)| !NOT_INHERITED.contains(&k.as_str()));
 
     // Propagate cwd as PWD (symlink-friendly prompts).
     if let Some(cwd) = &cfg.working_directory {
@@ -317,6 +362,8 @@ pub fn current_passwd() -> PasswdEntry {
 pub struct Subprocess {
     /// The environment for the child, already fully constructed.
     env: Vec<(String, String)>,
+    /// Inherited variables that aren't UTF-8.
+    env_os: Vec<(OsString, OsString)>,
     /// The working directory (if set and accessible at start).
     cwd: Option<String>,
     /// The argv, resolved at [`Subprocess::init`].
@@ -354,6 +401,7 @@ impl Subprocess {
 
         Subprocess {
             env,
+            env_os: cfg.env_os,
             cwd: cfg.working_directory.clone(),
             args,
             grid_size: GridSize::default(),
@@ -412,11 +460,7 @@ impl Subprocess {
         let mut argv: Vec<*const libc::c_char> = argv_owned.iter().map(|c| c.as_ptr()).collect();
         argv.push(std::ptr::null());
 
-        let env_owned: Vec<CString> = self
-            .env
-            .iter()
-            .map(|(k, v)| CString::new(format!("{k}={v}").into_bytes()).expect("env contains NUL"))
-            .collect();
+        let env_owned = child_env(&self.env, &self.env_os);
         let mut envp: Vec<*const libc::c_char> = env_owned.iter().map(|c| c.as_ptr()).collect();
         envp.push(std::ptr::null());
 
@@ -1890,6 +1934,48 @@ mod tests {
 
         cfg.env_override = vec![pair("OSC7577_TOKEN", "own")];
         assert!(build_env(&cfg, None).contains(&pair("OSC7577_TOKEN", "own")));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn variables_that_are_not_utf8_reach_the_child() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = |bytes: &[u8]| OsString::from_vec(bytes.to_vec());
+        let vars = [
+            (raw(b"HOME"), raw(b"/home/a")),
+            (raw(b"LATIN1"), raw(b"caf\xe9")),
+            (raw(b"N\xffME"), raw(b"x")),
+            (raw(b"OSC7577_TOKEN"), raw(b"\xff")),
+            (raw(b"PATH"), raw(b"/opt/\xe9:/bin")),
+            (raw(b"TERM"), raw(b"\xff")),
+        ];
+        let (env, env_os) = split_env(vars.into_iter());
+        assert_eq!(env, [("HOME".to_string(), "/home/a".to_string())]);
+        assert_eq!(env_os.len(), 5);
+
+        let cfg = Config {
+            env,
+            env_os,
+            ..Config::default()
+        };
+        let child = child_env(&build_env(&cfg, Some("/app")), &cfg.env_os);
+        let has = |var: &[u8]| child.iter().filter(|v| v.as_bytes() == var).count() == 1;
+        assert!(has(b"HOME=/home/a"));
+        assert!(has(b"LATIN1=caf\xe9"));
+        assert!(has(b"N\xffME=x"));
+        assert!(has(b"PATH=/opt/\xe9:/bin"));
+        // What we set ourselves wins, and no name appears twice.
+        assert!(has(b"TERM=xterm-256color"));
+        assert!(!has(b"TERM=\xff"));
+        // Nor do variables of the terminal we were started from get through this way.
+        assert!(!has(b"OSC7577_TOKEN=\xff"));
+        assert_eq!(
+            child
+                .iter()
+                .filter(|v| v.as_bytes().starts_with(b"PATH="))
+                .count(),
+            1
+        );
     }
 
     #[test]
