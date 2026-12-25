@@ -37,8 +37,10 @@ pub struct Preedit {
 /// What to send for a keyDown once the input method has seen it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyDownResult {
-    /// The input method committed this text. Empty if nothing in it is for the program.
-    Text(Vec<String>),
+    /// The key typed this text. Empty if nothing in it is for the program.
+    Typed(Vec<String>),
+    /// The key made the input method commit composed text, which isn't the text of the key.
+    Committed(Vec<String>),
     /// The key belongs to the composition, so nothing is sent.
     Composing,
     /// The input method did nothing, so the key itself is encoded.
@@ -86,7 +88,11 @@ impl Preedit {
         }
         // Half of a character from Unicode Hex Input arrives as empty text.
         committed.retain(|text| !text.is_empty() && !(composing && is_control(text)));
-        KeyDownResult::Text(committed)
+        if self.marked_before {
+            KeyDownResult::Committed(committed)
+        } else {
+            KeyDownResult::Typed(committed)
+        }
     }
 
     /// `setMarkedText:` — set/replace the composing string.
@@ -146,7 +152,7 @@ mod tests {
         p.begin_key_event();
         assert_eq!(p.commit("\u{ac00}"), None);
         let drained = p.end_key_event();
-        assert_eq!(drained, KeyDownResult::Text(vec!["\u{ac00}".to_string()]));
+        assert_eq!(drained, KeyDownResult::Typed(vec!["\u{ac00}".to_string()]));
     }
 
     #[test]
@@ -161,7 +167,10 @@ mod tests {
         p.begin_key_event();
         assert_eq!(p.commit("\u{00e9}"), None);
         let drained = p.end_key_event();
-        assert_eq!(drained, KeyDownResult::Text(vec!["\u{00e9}".to_string()]));
+        assert_eq!(
+            drained,
+            KeyDownResult::Committed(vec!["\u{00e9}".to_string()])
+        );
         assert!(!p.is_composing());
     }
 
@@ -197,7 +206,7 @@ mod tests {
         p.commit("\u{8}");
         assert_eq!(
             p.end_key_event(),
-            KeyDownResult::Text(vec!["\u{3131}".to_string()])
+            KeyDownResult::Committed(vec!["\u{3131}".to_string()])
         );
     }
 
@@ -206,6 +215,6 @@ mod tests {
         let mut p = Preedit::new();
         p.begin_key_event();
         p.commit("");
-        assert_eq!(p.end_key_event(), KeyDownResult::Text(vec![]));
+        assert_eq!(p.end_key_event(), KeyDownResult::Typed(vec![]));
     }
 }
