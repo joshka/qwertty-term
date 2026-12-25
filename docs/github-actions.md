@@ -37,7 +37,8 @@ gh extension install github/gh-actions-lock --pin v0.5.1
 ```
 
 Use the same version that the `lockfile` job pins, because a newer or older version may write a
-different lockfile.
+different lockfile. `renovate.json` pins the same version in `constraints.ghActionsLock`; bump all
+three together.
 
 ## Common tasks
 
@@ -52,7 +53,8 @@ different lockfile.
 
 ### Review a dependency update PR
 
-Dependabot updates the workflow and `actions.lock` in the same PR. Before merging, check:
+Renovate updates the workflow and `actions.lock` in the same PR. It merges compatible Rust updates
+on its own once CI passes, but not Actions updates, so review each one. Before merging, check:
 
 - the release notes for the new version.
 - that only the commit for the action being bumped changed in `actions.lock`.
