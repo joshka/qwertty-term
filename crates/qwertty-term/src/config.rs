@@ -359,6 +359,10 @@ pub struct Config {
     /// [`Config::window_new_tab_position`].
     #[serde(rename = "window-new-tab-position")]
     pub window_new_tab_position: Option<String>,
+    /// Which tab to show after closing the current one: `right` (the default) or `left` (upstream
+    /// `window-close-tab-focus`). Read with [`Config::window_close_tab_focus`].
+    #[serde(rename = "window-close-tab-focus")]
+    pub window_close_tab_focus: Option<String>,
     /// The tab bar visibility policy: `auto` (default, the macOS convention —
     /// visible only at 2+ tabs), `always` (visible even with one tab), or `never`
     /// (native tabbing disabled; new tabs open as windows). Upstream
@@ -534,6 +538,7 @@ impl Default for Config {
             window_position_y: None,
             window_subtitle: None,
             window_new_tab_position: None,
+            window_close_tab_focus: None,
             window_show_tab_bar: None,
             window_step_resize: false,
             // macOS windows cast a shadow by default (upstream `Config.zig:3335`).
@@ -906,6 +911,14 @@ impl Config {
             .unwrap_or_default()
     }
 
+    /// The parsed `window-close-tab-focus` (default `Right`).
+    pub fn window_close_tab_focus(&self) -> WindowCloseTabFocus {
+        match self.window_close_tab_focus.as_deref().map(str::trim) {
+            Some("left") => WindowCloseTabFocus::Left,
+            _ => WindowCloseTabFocus::Right,
+        }
+    }
+
     /// The parsed `window-new-tab-position` (default `Current`).
     pub fn window_new_tab_position(&self) -> WindowNewTabPosition {
         self.window_new_tab_position
@@ -1052,6 +1065,14 @@ impl WindowNewTabPosition {
             _ => Self::Current,
         }
     }
+}
+
+/// Which tab to show after closing the current one (`window-close-tab-focus`). If there is none on
+/// that side, the one on the other side is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowCloseTabFocus {
+    Left,
+    Right,
 }
 
 /// The tab bar visibility policy (`window-show-tab-bar`, upstream
@@ -2027,6 +2048,27 @@ mod tests {
         ] {
             let config = parse(toml).unwrap();
             assert_eq!(config.clipboard_write_limit_bytes(), expected, "{toml:?}");
+        }
+    }
+
+    #[test]
+    fn parses_window_close_tab_focus() {
+        for (toml, expected) in [
+            ("", WindowCloseTabFocus::Right),
+            (
+                "window-close-tab-focus = \"left\"",
+                WindowCloseTabFocus::Left,
+            ),
+            (
+                "window-close-tab-focus = \"right\"",
+                WindowCloseTabFocus::Right,
+            ),
+            (
+                "window-close-tab-focus = \"up\"",
+                WindowCloseTabFocus::Right,
+            ),
+        ] {
+            assert_eq!(parse(toml).unwrap().window_close_tab_focus(), expected);
         }
     }
 

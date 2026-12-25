@@ -358,6 +358,11 @@ impl Controller {
                 self.reload_config();
                 true
             }
+            A::SetWindowTheme(theme) => {
+                self.set_window_theme(*theme);
+                true
+            }
+            A::MoveTabToNewWindow => self.move_tab_to_new_window(tab),
 
             // Everything else (menu actions, byte actions, inactive end_search,
             // unhandled) falls through so the menu / keyDown-encoder path handles

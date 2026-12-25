@@ -107,6 +107,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("window-save-state", Kind::Str),
     ("window-subtitle", Kind::Str),
     ("window-new-tab-position", Kind::Str),
+    ("window-close-tab-focus", Kind::Str),
     ("window-show-tab-bar", Kind::Str),
     ("window-step-resize", Kind::Bool),
     ("window-theme", Kind::Str),

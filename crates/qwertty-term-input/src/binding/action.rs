@@ -163,6 +163,9 @@ pub enum Action {
     /// Move a tab by a relative offset (wraps cyclically). (Binding.zig:588)
     MoveTab(isize),
 
+    /// Move a tab to a new window. (Binding.zig:591 at `44d45fd82`)
+    MoveTabToNewWindow,
+
     /// Toggle the tab overview (Linux, libadwaita >= 1.4). (Binding.zig:595)
     ToggleTabOverview,
 
@@ -220,6 +223,10 @@ pub enum Action {
 
     /// Reload the configuration. (Binding.zig:701)
     ReloadConfig,
+
+    /// Use a light or dark app for this session, whatever `window-theme` says, also after the
+    /// config is reloaded. (Binding.zig:737 at `44d45fd82`)
+    SetWindowTheme(WindowTheme),
 
     /// Close the current surface (window, tab, split, etc.). (Binding.zig:707)
     CloseSurface,
@@ -568,6 +575,29 @@ impl InspectorMode {
     }
 }
 
+/// Parameter for [`Action::SetWindowTheme`]. Port of `Action.WindowTheme` (Binding.zig:1233 at
+/// `44d45fd82`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowTheme {
+    /// Go back to the configured `window-theme`.
+    Config,
+    System,
+    Light,
+    Dark,
+}
+
+impl WindowTheme {
+    fn parse(value: &str) -> Result<WindowTheme, BindError> {
+        match value {
+            "config" => Ok(WindowTheme::Config),
+            "system" => Ok(WindowTheme::System),
+            "light" => Ok(WindowTheme::Light),
+            "dark" => Ok(WindowTheme::Dark),
+            _ => Err(BindError::InvalidFormat),
+        }
+    }
+}
+
 /// Parameter for [`Action::CloseTab`]. Port of `Action.CloseTabMode`
 /// (Binding.zig:1181-1187).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -785,6 +815,7 @@ impl Action {
             "previous_tab" => void(param, Action::PreviousTab),
             "next_tab" => void(param, Action::NextTab),
             "last_tab" => void(param, Action::LastTab),
+            "move_tab_to_new_window" => void(param, Action::MoveTabToNewWindow),
             "toggle_tab_overview" => void(param, Action::ToggleTabOverview),
             "prompt_surface_title" => void(param, Action::PromptSurfaceTitle),
             "prompt_tab_title" => void(param, Action::PromptTabTitle),
@@ -851,6 +882,7 @@ impl Action {
                 param,
                 NavigateSearch::parse,
             )?)),
+            "set_window_theme" => Ok(Action::SetWindowTheme(required(param, WindowTheme::parse)?)),
             "adjust_selection" => Ok(Action::AdjustSelection(required(
                 param,
                 AdjustSelection::parse,
@@ -903,7 +935,8 @@ impl Action {
     ///
     /// The app-scoped set is: `ignore`, `unbind`, `open_config`, `reload_config`,
     /// `close_all_windows`, `quit`, `toggle_quick_terminal`, `toggle_visibility`,
-    /// `check_for_updates`, `show_gtk_inspector`, `new_window`, `undo`, `redo`.
+    /// `check_for_updates`, `show_gtk_inspector`, `new_window`, `undo`, `redo`,
+    /// `set_window_theme`.
     /// Everything else (including all tab/split/window management actions such as
     /// `new_tab`, `goto_split`, and `close_window`) is surface-scoped.
     pub fn scope(&self) -> Scope {
@@ -912,6 +945,7 @@ impl Action {
             | Action::Unbind
             | Action::OpenConfig
             | Action::ReloadConfig
+            | Action::SetWindowTheme(_)
             | Action::CloseAllWindows
             | Action::Quit
             | Action::ToggleQuickTerminal
@@ -1029,6 +1063,31 @@ mod tests {
             Action::parse("close_tab"),
             Ok(Action::CloseTab(CloseTabMode::This))
         );
+    }
+
+    #[test]
+    fn window_actions() {
+        assert_eq!(
+            Action::parse("move_tab_to_new_window"),
+            Ok(Action::MoveTabToNewWindow)
+        );
+        for (value, theme) in [
+            ("config", WindowTheme::Config),
+            ("system", WindowTheme::System),
+            ("light", WindowTheme::Light),
+            ("dark", WindowTheme::Dark),
+        ] {
+            let action = Action::parse(&format!("set_window_theme:{value}")).unwrap();
+            assert_eq!(action, Action::SetWindowTheme(theme));
+            assert_eq!(action.scope(), Scope::App);
+        }
+        for bad in [
+            "set_window_theme",
+            "set_window_theme:auto",
+            "move_tab_to_new_window:1",
+        ] {
+            assert_eq!(Action::parse(bad), Err(BindError::InvalidFormat), "{bad}");
+        }
     }
 
     /// Int parameter, with sign (Binding.zig:3376-3390).

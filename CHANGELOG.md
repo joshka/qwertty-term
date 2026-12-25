@@ -43,6 +43,10 @@ additive.
     `"unlimited"`.
   - `vt-window-resize-allowed` lets programs resize a window that has a single
     pane, with `CSI 8 t`. It is off by default.
+  - Two actions for shortcuts: `move_tab_to_new_window`, and `set_window_theme`,
+    which switches between light and dark until the app quits.
+  - `window-close-tab-focus = "left"` shows the tab on the left after you close one.
+  - `theme` can be a path that starts with `~/`.
   - `link-osc8` turns off links that programs mark with OSC 8.
   - Programs can ask whether the terminal is light or dark, and be told when it
     changes (mode 2031).

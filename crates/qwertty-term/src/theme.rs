@@ -26,7 +26,7 @@
 //!      shared themes directory (the env var exists so this resolves on
 //!      machines without that checkout at that exact path).
 
-use std::{env, fs, path::Path, path::PathBuf};
+use std::{env, fs, path::PathBuf};
 
 use qwertty_term_vt::color::{DEFAULT, Rgb, parse_palette_entry};
 use qwertty_term_vt::terminal::Colors;
@@ -127,13 +127,12 @@ impl ThemeColors {
 
 /// Resolve a `theme` config value to a theme file path and load+parse it.
 ///
-/// Absolute paths are used as-is. Otherwise, the name is looked up first in
-/// `~/.config/qwertty-term/themes/`, then in the legacy `~/.config/ghostty/themes/`,
-/// then in the shared ghostty themes directory (overridable via
-/// `QWERTTY_TERM_THEMES_DIR` for machines without the hardcoded checkout path).
-/// Returns `None` (falling back to `qwertty-term-vt`'s built-in default colors)
-/// if the theme can't be found or read; a warning is printed to stderr in that
-/// case.
+/// Absolute paths, and paths in the home directory that start with `~/`, are used as-is.
+/// Otherwise, the name is looked up first in `~/.config/qwertty-term/themes/`, then in the
+/// legacy `~/.config/ghostty/themes/`, then in the shared ghostty themes directory
+/// (overridable via `QWERTTY_TERM_THEMES_DIR` for machines without the hardcoded checkout
+/// path). Returns `None` (falling back to `qwertty-term-vt`'s built-in default colors) if the
+/// theme can't be found or read; a warning is printed to stderr in that case.
 pub(crate) fn load_theme(name: &str) -> Option<ThemeColors> {
     let path = resolve_theme_path(name)?;
     match fs::read_to_string(&path) {
@@ -151,9 +150,9 @@ pub(crate) fn load_theme(name: &str) -> Option<ThemeColors> {
 const DEFAULT_SHARED_THEMES_DIR: &str = "/Users/joshka/local/ghostty/zig-out/share/ghostty/themes";
 
 fn resolve_theme_path(name: &str) -> Option<PathBuf> {
-    let as_path = Path::new(name);
-    if as_path.is_absolute() {
-        return as_path.is_file().then(|| as_path.to_path_buf());
+    let path = expand_home(name, env::var_os("HOME").map(PathBuf::from));
+    if path.is_absolute() {
+        return path.is_file().then_some(path);
     }
 
     for directory in theme_search_dirs() {
@@ -172,6 +171,14 @@ fn resolve_theme_path(name: &str) -> Option<PathBuf> {
             .join(", ")
     );
     None
+}
+
+/// `path` with a leading `~/` replaced, as in upstream's `expandHome` (`Config.zig:4696`).
+fn expand_home(path: &str, home: Option<PathBuf>) -> PathBuf {
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(path),
+    }
 }
 
 /// The theme directory search order: qwertty-term's user themes first, then
@@ -194,6 +201,7 @@ fn theme_search_dirs() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     // A fixture theme covering the full observed key set, modeled on the real
     // "Aardvark Blue" ghostty theme (values changed to avoid asserting
@@ -293,6 +301,16 @@ foreground = #ffffff
         assert_eq!(theme.unwrap().background, Some(Rgb::new(0x01, 0x02, 0x03)));
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_theme_path_can_start_with_the_home_directory() {
+        let expand = |path| expand_home(path, Some("/home/a".into()));
+        assert_eq!(expand("~/themes/x"), Path::new("/home/a/themes/x"));
+        for other in ["/etc/x", "Aardvark Blue", "~", "~bob/x", "a/~/b"] {
+            assert_eq!(expand(other), Path::new(other));
+        }
+        assert_eq!(expand_home("~/x", None), Path::new("~/x"));
     }
 
     #[test]

@@ -738,6 +738,10 @@ pub struct ControllerState {
     /// `NSAppearance` (light/dark, `auto` by background luminosity, or `None`
     /// to follow the system).
     window_theme: crate::config::WindowTheme,
+    /// The theme chosen with `set_window_theme`, which counts before `window_theme`.
+    session_window_theme: Option<crate::config::WindowTheme>,
+    /// Which tab to show after closing the current one (`window-close-tab-focus`).
+    window_close_tab_focus: crate::config::WindowCloseTabFocus,
     /// Whether the system is in light or dark mode, for `window-theme = system`.
     system_color_scheme: qwertty_term_vt::stream::ColorScheme,
     /// Whether to answer the `CSI 21 t` window-title report query
@@ -1037,6 +1041,8 @@ impl Controller {
             macos_window_shadow: config.macos_window_shadow,
             macos_window_buttons: config.macos_window_buttons(),
             window_theme: config.window_theme(),
+            session_window_theme: None,
+            window_close_tab_focus: config.window_close_tab_focus(),
             system_color_scheme: qwertty_term_vt::stream::ColorScheme::Light,
             title_report: config.title_report,
             enquiry_response: config.enquiry_response_bytes().to_vec(),
@@ -1102,6 +1108,7 @@ impl Controller {
         if let Some(t) = removed {
             // No controller borrow is held here: the synchronous
             // windowDidBecomeKey → set_active re-entrancy is now safe.
+            self.select_tab_before_closing(&t.window);
             t.window.close();
         }
         let state = &mut *self.0.borrow_mut();
@@ -1707,6 +1714,7 @@ impl Controller {
         state.macos_window_shadow = config.macos_window_shadow;
         state.macos_window_buttons = config.macos_window_buttons();
         state.window_theme = config.window_theme();
+        state.window_close_tab_focus = config.window_close_tab_focus();
         // VT config toggles. The four live setters re-apply to every existing
         // surface's engine below; `scrollback-limit` is construction-only, so a
         // reload only affects new surfaces (upstream `Config.zig:1387`);
@@ -1729,14 +1737,7 @@ impl Controller {
         };
         // `window-theme` re-applies live to every existing window (appearance is
         // freely settable at runtime).
-        let theme = state.window_theme;
-        for tab in state.tabs.values() {
-            let bg = tab
-                .focused_surface()
-                .map(|s| s.default_bg)
-                .unwrap_or((0x18, 0x18, 0x18));
-            apply_window_theme(&tab.window, theme, bg);
-        }
+        state.apply_window_theme_to_all();
         // `window-save-state` too, for the windows that are open and for macOS at the next quit.
         state.window_save_state = config.window_save_state();
         apply_window_save_state_default(state.window_save_state);
@@ -2119,7 +2120,7 @@ impl Controller {
                     state.macos_window_shadow,
                     state.macos_window_buttons,
                     state.window_step_resize,
-                    state.window_theme,
+                    state.window_theme(),
                 )
             };
             // `window-theme`: light/dark/auto(-by-luminosity) NSAppearance, or

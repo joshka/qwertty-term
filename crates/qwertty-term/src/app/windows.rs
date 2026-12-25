@@ -1,6 +1,7 @@
 //! Making and styling windows, and their delegates.
 
 use super::*;
+use crate::config::WindowCloseTabFocus;
 
 /// Apply `window-save-state` to the `NSQuitAlwaysKeepsWindows` standard user
 /// default that AppKit reads at quit to decide whether to persist/restore
@@ -261,6 +262,51 @@ impl Controller {
     }
 }
 
+/// The tab to show before the one at `closing` closes, if AppKit's own choice isn't right. AppKit
+/// takes the tab on the right, or the last one that is left.
+fn tab_to_select(focus: WindowCloseTabFocus, selected: usize, closing: usize) -> Option<usize> {
+    match focus {
+        WindowCloseTabFocus::Left if selected == closing => closing.checked_sub(1),
+        _ => None,
+    }
+}
+
+impl Controller {
+    /// Do what `window-close-tab-focus` says, just before `window` closes. Port of
+    /// `selectTabBeforeClosing` (`TerminalController.swift:763`).
+    pub(super) fn select_tab_before_closing(&self, window: &NSWindow) {
+        let focus = self.0.borrow().window_close_tab_focus;
+        let Some(group) = window.tabGroup() else {
+            return;
+        };
+        let tabs = group.windows();
+        let position = |w: &NSWindow| tabs.iter().position(|tab| std::ptr::eq(&*tab, w));
+        let selected = group.selectedWindow().and_then(|w| position(&w));
+        if let (Some(selected), Some(closing)) = (selected, position(window))
+            && let Some(index) = tab_to_select(focus, selected, closing)
+        {
+            // This makes the tab active, which borrows the controller.
+            show_window(&tabs.objectAtIndex(index));
+        }
+    }
+
+    /// Do `move_tab_to_new_window`. Returns whether there was anything to move: a lone tab
+    /// already has a window of its own.
+    pub(super) fn move_tab_to_new_window(&self, tab: TabId) -> bool {
+        let window = self.0.borrow().tabs.get(&tab).map(|t| t.window.clone());
+        let Some(window) = window else {
+            return false;
+        };
+        let has_others = window
+            .tabGroup()
+            .is_some_and(|group| group.windows().len() > 1);
+        if has_others {
+            window.moveTabToNewWindow(None);
+        }
+        has_others
+    }
+}
+
 /// Hide the three standard traffic-light window buttons (close/miniaturize/
 /// zoom) for `macos-window-buttons = hidden` (upstream
 /// `TerminalWindow.swift:570-573`).
@@ -455,7 +501,17 @@ define_class!(
                 if let Some(ctrl_surface) = controller.tmux_control_surface_of(tab) {
                     controller.teardown_tmux_control(tab, ctrl_surface);
                 }
-                controller.confirm_close_window(tab)
+                let close = controller.confirm_close_window(tab);
+                let window = controller
+                    .0
+                    .borrow()
+                    .tabs
+                    .get(&tab)
+                    .map(|t| t.window.clone());
+                if close && let Some(window) = window {
+                    controller.select_tab_before_closing(&window);
+                }
+                close
             }
         }
 
@@ -627,6 +683,17 @@ impl QuickTermDelegate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_a_tab_can_go_to_the_left() {
+        use WindowCloseTabFocus::{Left, Right};
+        assert_eq!(tab_to_select(Left, 2, 2), Some(1));
+        // Nothing is on the left, so AppKit takes the only neighbor.
+        assert_eq!(tab_to_select(Left, 0, 0), None);
+        // Closing another tab never changes the current one.
+        assert_eq!(tab_to_select(Left, 0, 2), None);
+        assert_eq!(tab_to_select(Right, 2, 2), None);
+    }
 
     #[test]
     fn an_exception_does_not_end_the_app() {
