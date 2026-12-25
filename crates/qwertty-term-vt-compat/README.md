@@ -7,6 +7,9 @@ libghostty-vt C library. It needs no Zig and no C library to build.
 It has the API for libghostty 1.1.0, from libghostty-rs at commit `2ebb50de`. This is not an
 official crate of Ghostty or libghostty-rs.
 
+**This is a pre-release.** libghostty-rs has not released that API yet, so it can still change, and
+this crate changes with it. The first normal release will match a released version of libghostty-rs.
+
 ## Usage
 
 The library keeps the name `libghostty_vt`, so code that uses libghostty-rs only needs another line
@@ -14,8 +17,11 @@ in `Cargo.toml`:
 
 ```toml
 [dependencies]
-libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5" }
+libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5.0-alpha.1" }
 ```
+
+Cargo only picks a pre-release if the version names one. It then also takes later ones, which can have
+breaking changes. Write `=0.5.0-alpha.1` to stay on this one.
 
 ```rust
 use libghostty_vt::Terminal;

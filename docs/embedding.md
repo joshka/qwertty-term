@@ -56,7 +56,7 @@ so their full API is visible.
 
 ## Versioning
 
-All ten crates share one workspace version and release together. 0.1.x is
+All crates but `qwertty-term-vt-compat` share one workspace version and release together. 0.1.x is
 additive-only; breaking changes are batched into a single 0.2.0 with migration
 notes (see `CHANGELOG.md`).
 
@@ -64,3 +64,4 @@ Eight are the embeddable library/bin crates covered by this guide. `qwertty-term
 is the Linux GTK4 desktop host — published for completeness, not intended as an
 embedding dependency. `qwertty-term-vt-compat` has the API of
 [libghostty-rs](https://github.com/Uzaaft/libghostty-rs), for programs that already use it.
+It has its own version, and is a pre-release until libghostty-rs releases that API.

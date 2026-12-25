@@ -1,11 +1,13 @@
 # release-plz configuration — https://release-plz.dev/docs/config
 #
-# The ten crates share ONE workspace version (`version.workspace = true` in the
+# Nine of the ten crates share ONE workspace version (`version.workspace = true` in the
 # root Cargo.toml) and release together, under a single root CHANGELOG.md.
 # (`qwertty-term-gtk` joined as the ninth; it was reserved at 0.0.0 by a manual
 # publish because Trusted Publishing can only update an existing crate, never
 # create one — a new crate must exist before a trusted publisher can be added.
-# `qwertty-term-vt-compat` is the tenth, and needs the same two steps before 0.5.0.)
+# `qwertty-term-vt-compat` is the tenth, set up in the same way. It has its own version: a
+# pre-release, until libghostty-rs releases the API that it copies. release-plz then only raises the
+# last number, as in `0.5.0-alpha.2`. Set the version by hand for the first normal release.)
 # release-plz opens a release PR (version bump + changelog); merging it publishes
 # every crate in dependency order. Nothing publishes without merging that PR.
 
@@ -33,3 +35,8 @@ release_always = false
 # "cliff.toml"` (git-cliff). Not adopted here: with `changelog_update = false`
 # the changelog is fully hand-maintained, which we prefer for readable,
 # release-note-quality entries over generated commit dumps.
+
+[[package]]
+name = "qwertty-term-vt-compat"
+# Mark its GitHub release as a pre-release while its version is one.
+git_release_type = "auto"

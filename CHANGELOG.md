@@ -5,9 +5,10 @@ Disable markdownlint here — changelog content routinely trips line-length,
 bare-url, list-style, and duplicate-heading rules, and shouldn't block CI. -->
 <!-- markdownlint-disable -->
 
-All notable changes to the qwertty-term crate family. The ten crates share one
-workspace version and release together (`qwertty-term-gtk`, the Linux GTK4 host, and
-`qwertty-term-vt-compat` are released from 0.5.0 on). This project adheres to
+All notable changes to the qwertty-term crate family. Nine of the ten
+crates share one workspace version and release together (`qwertty-term-gtk`, the Linux
+GTK4 host, from 0.5.0 on). `qwertty-term-vt-compat` has its own version, and is a
+pre-release until libghostty-rs releases the API it copies. This project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); pre-1.0, a minor
 bump (`0.x.0`) may carry breaking changes and a patch bump (`0.x.y`) is
 additive.
@@ -71,7 +72,8 @@ additive.
   animations.
 - **`qwertty-term-vt-compat`** is a new crate with the API of libghostty-rs on this
   engine. A program that uses libghostty-rs can switch by changing one line in its
-  `Cargo.toml`.
+  `Cargo.toml`. It is a pre-release, `0.5.0-alpha.1`, because libghostty-rs has not
+  released this API yet.
 
 ### Fixed
 
