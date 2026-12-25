@@ -7,8 +7,6 @@
 use std::fmt::Write as _;
 use std::ops::RangeInclusive;
 
-use base64::Engine as _;
-
 use crate::log::Log;
 
 /// All control keys are ASCII letters. A presence mask keeps an omitted
@@ -254,36 +252,13 @@ impl Parser {
     /// Zig decodes in-place on top of `self.data` (encoded size >= decoded size); the `base64`
     /// crate's slice API can't safely alias input and output, so we decode into a fresh `Vec`.
     fn decode_data(&mut self, log: &Log) -> Result<Vec<u8>, Error> {
-        use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-
-        // Ghostty's simdutf accepts unpadded tails and nonzero trailing bits,
-        // but if padding is present it must complete the last quartet.
-        const ENGINE: GeneralPurpose = GeneralPurpose::new(
-            &base64::alphabet::STANDARD,
-            GeneralPurposeConfig::new()
-                .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-                .with_decode_allow_trailing_bits(true),
-        );
-        fn decode(bytes: &[u8]) -> Result<Vec<u8>, Error> {
-            if bytes.ends_with(b"=") && !bytes.len().is_multiple_of(4) {
-                return Err(Error::InvalidData);
-            }
-            ENGINE.decode(bytes).map_err(|_| Error::InvalidData)
-        }
-
-        // Skip ASCII whitespace like simdutf. Keep the common case to a single pass.
-        match decode(&self.data) {
-            Err(_) if self.data.iter().any(u8::is_ascii_whitespace) => {
-                self.data.retain(|b| !b.is_ascii_whitespace());
-                decode(&self.data)
-            }
-            result => result,
-        }
-        .inspect_err(|_| {
+        let decoded = crate::base64_stream::decode_forgiving(&mut self.data);
+        decoded.ok_or_else(|| {
             log.warn(
                 super::LOG_SCOPE,
                 format_args!("failed to decode base64 payload data: error.Base64Invalid"),
             );
+            Error::InvalidData
         })
     }
 
