@@ -2226,6 +2226,9 @@ pub struct TerminalHandler {
     /// surfaces the bell via the apprt `ring_bell` action; the app drains this
     /// on its pace tick. The `bell()` handler was previously a no-op.
     pending_bell: bool,
+    /// The window size that a program has asked for (`CSI 8 t`) since the last
+    /// [`TerminalHandler::take_resize_window`].
+    pending_resize_window: Option<ResizeWindow>,
     /// The most recent OSC 9 / OSC 777 desktop notification received since the
     /// last [`TerminalHandler::take_notification`] drain, as `(title, body)`.
     /// Latest-wins (like `pending_clipboard`): a burst within one frame
@@ -2362,6 +2365,7 @@ impl TerminalHandler {
             effects: None,
             dnd_events: None,
             pending_bell: false,
+            pending_resize_window: None,
             pending_notification: None,
             pending_command_boundaries: Vec::new(),
             pending_progress: None,
@@ -2468,6 +2472,12 @@ impl TerminalHandler {
     /// [`TerminalHandler::pending_bell`].
     pub fn take_bell(&mut self) -> bool {
         std::mem::take(&mut self.pending_bell)
+    }
+
+    /// Take the window size that a program has asked for (`CSI 8 t`), if any. A
+    /// zero dimension should stay as it is. The embedder decides whether to do it.
+    pub fn take_resize_window(&mut self) -> Option<ResizeWindow> {
+        self.pending_resize_window.take()
     }
 
     /// Take (and clear) the most recent pending desktop notification as
@@ -2821,7 +2831,18 @@ impl Handler for TerminalHandler {
         }
     }
     fn resize_window(&mut self, request: ResizeWindow) {
-        if self.supports(EffectKind::ResizeWindow) {
+        if self.effects.is_none() {
+            // Several requests in a row add up, since each can leave out a dimension.
+            let ResizeWindow::Grid { rows, columns } = request;
+            let (old_rows, old_columns) = match self.pending_resize_window {
+                Some(ResizeWindow::Grid { rows, columns }) => (rows, columns),
+                None => (0, 0),
+            };
+            self.pending_resize_window = Some(ResizeWindow::Grid {
+                rows: if rows > 0 { rows } else { old_rows },
+                columns: if columns > 0 { columns } else { old_columns },
+            });
+        } else if self.supports(EffectKind::ResizeWindow) {
             self.with_effects(|fx, ctx| fx.resize_window(ctx, request));
         }
     }

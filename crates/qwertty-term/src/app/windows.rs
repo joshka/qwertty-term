@@ -193,6 +193,74 @@ pub(super) fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
     lum / 255.0 > 0.5
 }
 
+/// The smallest grid that a program can shrink a window to, so that it can't hide its output
+/// (`Surface.zig:57`).
+const MIN_REQUESTED_COLUMNS: u16 = 40;
+const MIN_REQUESTED_ROWS: u16 = 10;
+
+/// The size in points of a pane with the grid in `request`, or zero for a dimension to keep.
+fn requested_size(request: ResizeWindow, cell: (u32, u32), scale: f64) -> NSSize {
+    let ResizeWindow::Grid { rows, columns } = request;
+    let points = |cells: u16, min: u16, cell: u32| match cells {
+        0 => 0.0,
+        _ => (f64::from(cells.max(min)) * f64::from(cell) / scale).ceil(),
+    };
+    NSSize::new(
+        points(columns, MIN_REQUESTED_COLUMNS, cell.0),
+        points(rows, MIN_REQUESTED_ROWS, cell.1),
+    )
+}
+
+/// The frame of a window after its only pane changes from `pane` to `size`. The top left corner
+/// stays where it is, unless the window would leave the screen. Port of `resizeWindow`
+/// (`TerminalController.swift:1444`).
+fn resized_frame(frame: NSRect, screen: NSRect, pane: NSSize, size: NSSize) -> NSRect {
+    let change = |to: f64, from: f64| if to > 0.0 { to - from } else { 0.0 };
+    let width = (frame.size.width + change(size.width, pane.width)).min(screen.size.width);
+    let height = (frame.size.height + change(size.height, pane.height)).min(screen.size.height);
+    let top = frame.origin.y + frame.size.height;
+    // At most the size of the screen, so there is always room.
+    let x = (frame.origin.x)
+        .min(screen.origin.x + screen.size.width - width)
+        .max(screen.origin.x);
+    let y = (top - height)
+        .min(screen.origin.y + screen.size.height - height)
+        .max(screen.origin.y);
+    NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+}
+
+impl Controller {
+    /// Resize the window as the program in `surface` asked. Ignored if that would resize other
+    /// panes or tabs too, and for the quick terminal and full screen windows.
+    pub(super) fn resize_window_to(&self, tab: TabId, surface: SurfaceId, request: ResizeWindow) {
+        let (window, pane, size) = {
+            let state = self.0.borrow();
+            let Some(t) = state.tabs.get(&tab).filter(|_| tab != QUICK_TERMINAL_TAB) else {
+                return;
+            };
+            let Some(s) = t.surfaces.get(&surface).filter(|s| s.tmux.is_none()) else {
+                return;
+            };
+            if t.surfaces.len() != 1 {
+                return;
+            }
+            let cell = (s.font.cell_width, s.font.cell_height);
+            let size = requested_size(request, cell, s.scale);
+            (t.window.clone(), s.view.frame().size, size)
+        };
+        let has_tabs = window.tabbedWindows().is_some_and(|tabs| tabs.len() > 1);
+        if has_tabs || window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+            return;
+        }
+        let mtm = self.0.borrow().mtm;
+        let Some(screen) = window.screen().or_else(|| NSScreen::mainScreen(mtm)) else {
+            return;
+        };
+        let frame = resized_frame(window.frame(), screen.visibleFrame(), pane, size);
+        window.setFrame_display(frame, true);
+    }
+}
+
 /// Hide the three standard traffic-light window buttons (close/miniaturize/
 /// zoom) for `macos-window-buttons = hidden` (upstream
 /// `TerminalWindow.swift:570-573`).
@@ -569,5 +637,36 @@ mod tests {
         };
         assert!(without_exception("reading in range", || char_at(0)));
         assert!(!without_exception("reading out of range", || char_at(9)));
+    }
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    }
+
+    #[test]
+    fn requested_sizes_have_a_minimum() {
+        let size = |rows, columns| {
+            let size = requested_size(ResizeWindow::Grid { rows, columns }, (15, 31), 2.0);
+            (size.width, size.height)
+        };
+        assert_eq!(size(30, 100), (750.0, 465.0));
+        // Rounded up, so that the last row fits.
+        assert_eq!(size(31, 101), (758.0, 481.0));
+        assert_eq!(size(0, 100), (750.0, 0.0));
+        assert_eq!(size(1, 1), (300.0, 155.0));
+    }
+
+    #[test]
+    fn a_resized_window_keeps_its_corner_and_stays_on_the_screen() {
+        let screen = rect(0.0, 50.0, 1000.0, 800.0);
+        let pane = NSSize::new(400.0, 300.0);
+        // The title bar takes 28 points.
+        let frame = rect(100.0, 400.0, 400.0, 328.0);
+        let resize = |w, h| resized_frame(frame, screen, pane, NSSize::new(w, h));
+        assert_eq!(resize(500.0, 200.0), rect(100.0, 500.0, 500.0, 228.0));
+        assert_eq!(resize(0.0, 200.0), rect(100.0, 500.0, 400.0, 228.0));
+        // It moves left and up when there is no room.
+        assert_eq!(resize(950.0, 700.0), rect(50.0, 50.0, 950.0, 728.0));
+        assert_eq!(resize(9000.0, 9000.0), screen);
     }
 }

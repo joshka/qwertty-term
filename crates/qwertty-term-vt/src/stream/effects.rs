@@ -463,8 +463,13 @@ mod tests {
             [Grid(30, 100), Grid(0, 120), Grid(42, 0), Grid(0, 0)]
         );
         s.handler.take_effects();
-        s.feed(b"\x1b[8;30;100t");
+        s.feed(b"\x1b[8;30;100t\x1b[8;;120t");
         assert_eq!((s.handler.terminal.rows, s.handler.terminal.cols), (24, 80));
+        // Without effects, the embedder asks for it.
+        let (rows, columns) = (30, 120);
+        let request = s.handler.take_resize_window();
+        assert_eq!(request, Some(ResizeWindow::Grid { rows, columns }));
+        assert_eq!(s.handler.take_resize_window(), None);
         assert!(s.handler.take_output().is_empty());
     }
 

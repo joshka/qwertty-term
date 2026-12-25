@@ -83,12 +83,23 @@ impl Controller {
             let mtm = self.0.borrow().mtm;
             NSApplication::sharedApplication(mtm).isActive()
         };
-        let (exited, bell_rang, notifications, clipboard, command_finishes, tmux_events) = {
+        let (
+            exited,
+            bell_rang,
+            window_sizes,
+            notifications,
+            clipboard,
+            command_finishes,
+            tmux_events,
+        ) = {
             let mut state = self.0.borrow_mut();
             let mut dead: Vec<(TabId, SurfaceId)> = Vec::new();
             // Whether any pane rang this tick — drives the once-per-tick
             // audible/attention effects below (the title indicator is per-tab).
             let mut any_bell = false;
+            // Window sizes that programs asked for, applied after the borrow drops.
+            let mut window_sizes: Vec<(TabId, SurfaceId, ResizeWindow)> = Vec::new();
+            let resize_allowed = state.vt_window_resize_allowed;
             // OSC 9/777 desktop notifications observed this tick (across all
             // panes); throttled + delivered after the borrow drops.
             let mut notifications: Vec<(String, String)> = Vec::new();
@@ -176,6 +187,9 @@ impl Controller {
                         }
                         any_bell = true;
                     }
+                    if resize_allowed && let Some(size) = result.resize_window {
+                        window_sizes.push((*tid, *sid, size));
+                    }
                     let requests = result.clipboard.into_iter();
                     clipboard.requests.extend(requests.map(|r| (*tid, *sid, r)));
                     let requests = result.tmux_clipboard.into_iter();
@@ -210,6 +224,7 @@ impl Controller {
             (
                 dead,
                 any_bell,
+                window_sizes,
                 notifications,
                 clipboard,
                 command_finishes,
@@ -246,6 +261,9 @@ impl Controller {
                     objc2_app_kit::NSRequestUserAttentionType::InformationalRequest,
                 );
             }
+        }
+        for (tab, surface, size) in window_sizes {
+            self.resize_window_to(tab, surface, size);
         }
         self.handle_clipboard_events(clipboard);
         // Rate-limit the collected desktop notifications (1/sec global + 5s
