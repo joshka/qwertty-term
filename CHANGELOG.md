@@ -41,6 +41,8 @@ additive.
   - `scrollback-limit-lines` limits scrollback in lines. `scrollback-limit-bytes` is
     the new name of `scrollback-limit`, which still works. Both can be
     `"unlimited"`.
+  - Scrollback is compressed while nothing happens in a pane, which uses less
+    memory. `scrollback-compression = false` turns it off.
   - `vt-window-resize-allowed` lets programs resize a window that has a single
     pane, with `CSI 8 t`. It is off by default.
   - Two actions for shortcuts: `move_tab_to_new_window`, and `set_window_theme`,

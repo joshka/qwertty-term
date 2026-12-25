@@ -91,7 +91,8 @@ does not use them yet. Those lines say so.
 - [x] DCS: DECRQSS (SGR/DECSCUSR/DECSTBM/DECSLRM), XTGETTCAP (full terminfo cap set)
 - [x] Scrollback engine + viewport pins; Unicode 18 grapheme break + width (UAX #29/#11, exact)
 - [x] Scrollback limits in bytes and in lines, changeable while running
-- [x] Compression of idle scrollback pages (`Terminal::compress`; the app does not call it yet)
+- [x] Compression of idle scrollback pages (`Terminal::compress`). The macOS app
+      calls it for panes that haven't changed for 250 ms, if `scrollback-compression` is on
 - [x] Selection model + literal-substring search (no regex, matches upstream)
 - [x] Snapshot/formatter (owned styled grid + reply queue) — the embeddability seam
 - [x] Render state (`render`): what to draw, with row identity, dirty rows and image placements

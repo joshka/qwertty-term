@@ -15,6 +15,10 @@ pub(super) fn on_screen(window: &NSWindow) -> bool {
         .contains(NSWindowOcclusionState::Visible)
 }
 
+/// How long a pane must not change before its scrollback is compressed (upstream
+/// `renderer/Thread.zig:756`).
+const COMPRESS_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl Controller {
     /// Ask the app delegate to re-point the render display link at a visible
     /// window after a control tab's visibility changed. Reached through the
@@ -116,6 +120,8 @@ impl Controller {
             // Window sizes that programs asked for, applied after the borrow drops.
             let mut window_sizes: Vec<(TabId, SurfaceId, ResizeWindow)> = Vec::new();
             let resize_allowed = state.vt_window_resize_allowed;
+            // At most one page in one pane per tick, so that ticks stay short.
+            let mut may_compress = state.scrollback_compression;
             // OSC 9/777 desktop notifications observed this tick (across all
             // panes); throttled + delivered after the borrow drops.
             let mut notifications: Vec<(String, String)> = Vec::new();
@@ -157,6 +163,15 @@ impl Controller {
                     if surface.display.is_none() {
                         let revision = surface.engine().revision();
                         surface.quiet.observe(revision, now_tick);
+                        // The rows of a pane that is scrolled up can be compressed too, and
+                        // drawing them would restore them each time.
+                        if may_compress
+                            && !surface.is_dead()
+                            && surface.scrollback_offset == 0
+                            && surface.quiet.duration(now_tick) >= COMPRESS_AFTER
+                        {
+                            may_compress = !surface.engine().compress_scrollback();
+                        }
                     }
                     // tmux control-mode: a tree change (plan) or an exit is
                     // recorded for post-borrow application to native tabs.

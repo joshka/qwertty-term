@@ -19,6 +19,7 @@ use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, ReadRequest, WriteReply,
     WriteRequest,
 };
+use qwertty_term_vt::compress::{CompressionMode, CompressionResult};
 use qwertty_term_vt::csi::EraseDisplay;
 use qwertty_term_vt::kitty::TerminalGeometry;
 use qwertty_term_vt::kitty::command::Delete;
@@ -47,6 +48,8 @@ pub struct Engine {
     color_scheme: Option<ColorScheme>,
     /// See [`Engine::revision`].
     revision: u64,
+    /// The revision whose scrollback is compressed as far as it can be.
+    compressed_revision: Option<u64>,
     /// When the clock for Kitty animations started.
     animation_clock: Instant,
     /// The last OSC 7 value seen, so [`Engine::write`] can tell when it changes.
@@ -159,6 +162,7 @@ impl Engine {
             cell_size: None,
             color_scheme: None,
             revision: 0,
+            compressed_revision: None,
             animation_clock: Instant::now(),
             reported_pwd: Vec::new(),
             local_pwd: None,
@@ -200,6 +204,22 @@ impl Engine {
     /// looks like, except for running animations.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Compress one more page of the scrollback. Returns whether there was anything left to do.
+    ///
+    /// This doesn't change [`Engine::revision`], because the text stays the same. Reading a
+    /// compressed page restores it.
+    pub fn compress_scrollback(&mut self) -> bool {
+        if self.compressed_revision == Some(self.revision) {
+            return false;
+        }
+        // `terminal_mut` would count this as a change.
+        let terminal = &mut self.stream.handler.terminal;
+        if terminal.compress(CompressionMode::Incremental) != CompressionResult::Pending {
+            self.compressed_revision = Some(self.revision);
+        }
+        true
     }
 
     /// What the next frame looks like.
@@ -1112,6 +1132,48 @@ mod tests {
         let mut engine = Engine::new(20, 3);
         engine.write(b"hello");
         assert!(engine.screen_dump().contains("hello"));
+    }
+
+    #[test]
+    fn compressing_the_scrollback_does_not_count_as_a_change() {
+        let limits = ScrollbackLimits {
+            bytes: Some(10_000_000),
+            lines: None,
+        };
+        let mut engine = Engine::with_options(80, 24, Colors::default(), limits);
+        for i in 0..5000 {
+            engine.write(format!("line {i}\r\n").as_bytes());
+        }
+        engine.snapshot_window_tracking(0);
+        let resident = |engine: &Engine| {
+            let pages = &engine.terminal().screen().pages;
+            pages.memory_usage().resident_bytes
+        };
+        let (before, revision) = (resident(&engine), engine.frame_revision());
+
+        let mut steps = 0;
+        while engine.compress_scrollback() {
+            steps += 1;
+            assert!(steps < 1000, "it never ends");
+        }
+        assert_eq!(engine.frame_revision(), revision);
+        let window = engine.snapshot_window_tracking(0);
+        assert!(!window.row_dirty.contains(&true));
+        if !qwertty_term_vt::compress::can_reclaim() {
+            return;
+        }
+        assert!(steps > 2, "one page at a time");
+        let after = resident(&engine);
+        assert!(after < before / 2, "{before} bytes, then {after}");
+
+        // Reading restores the text, and is no change either.
+        assert!(engine.scrollback_string().starts_with("line 0\nline 1\n"));
+        assert_eq!(engine.frame_revision(), revision);
+        assert!(!engine.compress_scrollback());
+
+        // Output starts it again.
+        engine.write(b"x");
+        assert!(engine.compress_scrollback());
     }
 
     #[test]

@@ -72,6 +72,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("clipboard-write-limit-bytes", Kind::Limit),
     ("scrollback-limit-bytes", Kind::Limit),
     ("scrollback-limit-lines", Kind::Limit),
+    ("scrollback-compression", Kind::Bool),
     ("clipboard-paste-protection", Kind::Bool),
     ("clipboard-paste-bracketed-safe", Kind::Bool),
     ("clipboard-trim-trailing-spaces", Kind::Bool),
