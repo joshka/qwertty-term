@@ -277,6 +277,11 @@ impl SearchOverlay {
         self.ivars().field.stringValue().to_string()
     }
 
+    /// Replace the needle text in the field. The caller runs the search.
+    pub fn set_needle(&self, text: &str) {
+        self.ivars().field.setStringValue(&NSString::from_str(text));
+    }
+
     /// Update the "N/M" counter label text.
     pub fn set_counter(&self, text: &str) {
         self.ivars()

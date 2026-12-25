@@ -412,7 +412,8 @@ impl Controller {
             }
             return true;
         }
-        self.perform_keybind_chord(tab, action)
+        self.perform_terminal_action(tab, surface, action)
+            .unwrap_or_else(|| self.perform_keybind_chord(tab, action))
     }
 
     pub fn handle_tab_action(&self, action: TabAction) -> bool {
@@ -1168,8 +1169,8 @@ pub(super) mod tests {
         let window = make_window(mtm, &container, NSWindowTabbingMode::Disallowed);
         assert!(!window.isVisible());
         assert!(window.makeFirstResponder(Some(&views[1])));
-        let mut tree = SplitTree::leaf(SurfaceId(0));
-        tree.focus(SurfaceId(0));
+        let mut tree = SplitTree::leaf(SurfaceId(1));
+        tree.focus(SurfaceId(1));
         let tab_state = Tab {
             tree,
             surfaces,
@@ -1317,6 +1318,71 @@ pub(super) mod tests {
             let content = second.window().unwrap().contentView().unwrap();
             assert!(content.performKeyEquivalent(&event(DOWN, CTRL, "\x18", 0x07)));
             assert_eq!(sent(), only("hi"));
+
+            // Shift+Left goes to the program, unless there is a selection to change.
+            const COMMAND: NSEventModifierFlags = NSEventModifierFlags::Command;
+            feed(b"\x1bcone two");
+            let selection = || {
+                let state = controller.0.borrow();
+                let engine = state.tabs[&tab].surfaces[&SurfaceId(1)].engine();
+                engine.selection_string()
+            };
+            second.keyDown(&event(DOWN, SHIFT, "\u{f702}", 0x7B));
+            assert_eq!(sent(), only("\x1b[1;2D"));
+            assert!(content.performKeyEquivalent(&event(DOWN, COMMAND, "a", 0x00)));
+            assert_eq!(selection().unwrap(), "one two");
+            assert_eq!(crate::clipboard::read(), None);
+            second.keyDown(&event(DOWN, SHIFT, "\u{f702}", 0x7B));
+            assert_eq!(selection().unwrap(), "one tw");
+            assert_eq!(sent(), []);
+
+            // Command+K clears the screen, and asks a shell to draw its prompt again.
+            let clear = || content.performKeyEquivalent(&event(DOWN, COMMAND, "k", 0x28));
+            feed(b"\r\nthree");
+            assert!(clear());
+            assert_eq!(selection(), None);
+            assert_eq!(sent(), []);
+            feed(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+            assert!(clear());
+            assert_eq!(sent(), only("\x0c"));
+            feed(b"\x1b[?1049h");
+            assert!(!clear());
+            assert_eq!(sent(), []);
+
+            // Command+Shift+Up shows the prompt above, Command+J the selection, and Command+E
+            // searches for it.
+            let offset =
+                || controller.0.borrow().tabs[&tab].surfaces[&SurfaceId(1)].scrollback_offset;
+            let command = |flags, characters, keycode| {
+                let event = event(DOWN, COMMAND | flags, characters, keycode);
+                assert!(content.performKeyEquivalent(&event));
+            };
+            feed(b"\x1bc\x1b]133;A\x07$ \x1b]133;B\x07cat\r\n\x1b]133;C\x07");
+            feed("text\r\n".repeat(200).as_bytes());
+            assert_eq!(offset(), 0);
+            command(SHIFT, "\u{f700}", 0x7E);
+            let top = offset();
+            assert!(top > 100);
+            controller.0.borrow_mut().copy_on_select = true;
+            command(NONE, "a", 0x00);
+            assert!(crate::clipboard::read().unwrap().starts_with("$ cat\ntext"));
+            command(SHIFT, "\u{f701}", 0x7D);
+            assert_eq!(offset(), top, "there is no prompt below");
+            command(NONE, "\u{f72b}", 0x77);
+            assert_eq!(offset(), 0);
+            command(NONE, "j", 0x26);
+            assert_eq!(offset(), top);
+            {
+                let state = controller.0.borrow();
+                let mut engine = state.tabs[&tab].surfaces[&SurfaceId(1)].engine();
+                assert!(engine.select_screen_points((2, 0), (4, 0), false));
+            }
+            command(NONE, "e", 0x0E);
+            let state = controller.0.borrow();
+            let pane = &state.tabs[&tab].surfaces[&SurfaceId(1)];
+            assert_eq!(pane.search_needle(), "cat");
+            assert_eq!(pane.search_match_count(), 1);
+            assert_eq!(pane.search_overlay.as_ref().unwrap().needle(), "cat");
         });
         // The controller and its views refer to each other, and the process ends here.
         std::mem::forget(controller);
