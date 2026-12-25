@@ -41,10 +41,10 @@ pub struct Config {
     /// [`crate::theme::load_theme`] into the engine's startup palette + fg/bg/
     /// cursor/selection colors (see `crate::app::Controller::new`).
     pub theme: Option<String>,
-    /// When true, finishing a mouse-drag selection immediately copies it to
-    /// the system clipboard (see `crate::app::Controller::mouse_to_tab`).
+    /// Where selected text is copied, without a copy command (upstream `copy-on-select`,
+    /// `Config.zig:2569` at `44d45fd82`).
     #[serde(rename = "copy-on-select")]
-    pub copy_on_select: bool,
+    pub copy_on_select: CopyOnSelect,
     #[serde(rename = "font-size")]
     pub font_size: Option<f32>,
     #[serde(rename = "font-family")]
@@ -191,8 +191,8 @@ pub struct Config {
     /// `focus-follows-mouse`, `Config.zig:2348`, default false).
     #[serde(rename = "focus-follows-mouse")]
     pub focus_follows_mouse: bool,
-    /// What a middle-click does: `primary-paste` (default) / `ignore` (upstream
-    /// `middle-click-action`, `Config.zig:2442`). Parsed by
+    /// What a middle-click does: `primary-paste` (default, the selection clipboard) / `ignore`
+    /// (upstream `middle-click-action`, `Config.zig:2442`). Parsed by
     /// [`Config::middle_click_action`].
     #[serde(rename = "middle-click-action")]
     pub middle_click_action: Option<String>,
@@ -466,7 +466,7 @@ impl Default for Config {
         Config {
             is_incomplete: false,
             theme: None,
-            copy_on_select: false,
+            copy_on_select: CopyOnSelect::default(),
             font_size: None,
             font_family: None,
             adjust_cell_width: None,
@@ -1190,11 +1190,51 @@ impl WindowSaveState {
     }
 }
 
+/// Where to copy selected text (`copy-on-select`, upstream `Config.zig:8918` at `44d45fd82`).
+/// `true` is `primary`, and `false` is `none`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(from = "CopyOnSelectValue")]
+pub enum CopyOnSelect {
+    /// Don't.
+    None,
+    /// To the selection clipboard, which is the app's own. The system clipboard stays as it is.
+    #[default]
+    Primary,
+    /// To the system clipboard.
+    Clipboard,
+    /// To both.
+    Both,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum CopyOnSelectValue {
+    Switch(bool),
+    Name(String),
+}
+
+impl From<CopyOnSelectValue> for CopyOnSelect {
+    /// Unknown names fall back to the default.
+    fn from(value: CopyOnSelectValue) -> Self {
+        let name = match value {
+            CopyOnSelectValue::Switch(true) => return Self::Primary,
+            CopyOnSelectValue::Switch(false) => return Self::None,
+            CopyOnSelectValue::Name(name) => name,
+        };
+        match name.trim().to_ascii_lowercase().as_str() {
+            "none" | "false" => Self::None,
+            "clipboard" => Self::Clipboard,
+            "both" => Self::Both,
+            _ => Self::Primary,
+        }
+    }
+}
+
 /// What a middle-click does (`middle-click-action`, upstream `MiddleClickAction`,
 /// `Config.zig:8610`, default `primary-paste`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MiddleClickAction {
-    /// Paste the current selection into the pane (the X11-style "primary" paste).
+    /// Paste the selection clipboard, which [`CopyOnSelect`] fills.
     #[default]
     PrimaryPaste,
     /// Do nothing.
@@ -1286,8 +1326,10 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # theme; the program's OSC 4 still wins at runtime.
 # palette = ["0=#1e1e2e", "1=#f38ba8"]
 
-# Copy the mouse selection to the clipboard as soon as the drag finishes.
-# copy-on-select = false
+# Copy text as soon as it is selected: "primary" (to a separate selection clipboard,
+# which Cmd-Shift-V and the middle mouse button paste), "clipboard" (to the system
+# clipboard), "both" or "none". true means "primary", and false means "none".
+# copy-on-select = "primary"
 
 # Terminal font size in points.
 # font-size = 14.0
@@ -1347,7 +1389,7 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # right-click-action = "context-menu"
 # mouse-hide-while-typing = false
 # focus-follows-mouse focuses the pane the mouse moves over (default false).
-# middle-click-action is "primary-paste" (paste the selection) or "ignore".
+# middle-click-action is "primary-paste" (paste the selection clipboard) or "ignore".
 # focus-follows-mouse = false
 # middle-click-action = "primary-paste"
 
@@ -1915,9 +1957,30 @@ mod tests {
     }
 
     #[test]
+    fn copy_on_select_takes_names_and_switches() {
+        use CopyOnSelect::{Both, Clipboard, None, Primary};
+        for (value, expected) in [
+            ("true", Primary),
+            ("false", None),
+            ("\"true\"", Primary),
+            ("\"false\"", None),
+            ("\"none\"", None),
+            ("\"primary\"", Primary),
+            ("\"clipboard\"", Clipboard),
+            ("\"both\"", Both),
+            ("\"elsewhere\"", Primary),
+        ] {
+            let config = parse(&format!("copy-on-select = {value}")).unwrap();
+            assert_eq!(config.copy_on_select, expected, "{value}");
+        }
+        let config = merged_with_overrides("", &["--copy-on-select=both"]);
+        assert_eq!(config.copy_on_select, Both);
+    }
+
+    #[test]
     fn default_config_is_empty() {
         let config = Config::default();
-        assert!(!config.copy_on_select);
+        assert_eq!(config.copy_on_select, CopyOnSelect::Primary);
         assert!(config.link_osc8);
         assert_eq!(config.theme, None);
         assert_eq!(config.font_size, None);
@@ -2630,7 +2693,7 @@ mod tests {
         let config = parse(toml).unwrap();
         assert_eq!(config.theme.as_deref(), Some("Nord"));
         assert!(!config.link_osc8);
-        assert!(config.copy_on_select);
+        assert_eq!(config.copy_on_select, CopyOnSelect::Primary);
         assert_eq!(config.font_size, Some(16.5));
         assert_eq!(
             config.font_family.as_deref(),
@@ -2961,7 +3024,7 @@ mod tests {
     #[test]
     fn cli_override_beats_file_and_infers_types() {
         let config = merged_with_overrides(
-            "theme = \"File\"\nfont-size = 10\n",
+            "theme = \"File\"\nfont-size = 10\ncopy-on-select = false\n",
             &[
                 "--theme=Cli",           // bare string
                 "--font-size=16",        // number
@@ -2970,7 +3033,7 @@ mod tests {
         );
         assert_eq!(config.theme.as_deref(), Some("Cli"));
         assert_eq!(config.font_size, Some(16.0));
-        assert!(config.copy_on_select);
+        assert_eq!(config.copy_on_select, CopyOnSelect::Primary);
     }
 
     #[test]
@@ -3054,8 +3117,8 @@ mod tests {
 
     #[test]
     fn cli_flag_alone_turns_a_boolean_setting_on() {
-        let config = merged_with_overrides("", &["--copy-on-select"]);
-        assert!(config.copy_on_select);
+        let config = merged_with_overrides("copy-on-select = false", &["--copy-on-select"]);
+        assert_eq!(config.copy_on_select, CopyOnSelect::Primary);
     }
 
     #[test]

@@ -225,16 +225,11 @@ pub fn convert(contents: &str) -> String {
             // entry syntax; only the array framing/quoting changes).
             "palette" => palettes.push(value),
 
-            // Our `copy-on-select` is on or off, and copies to the system clipboard. `true` and
-            // `primary` name Ghostty's own selection clipboard on macOS. `true` still becomes
-            // `true`, but someone who wrote `primary` doesn't want the system clipboard changed.
             "copy-on-select" => match value.as_str() {
-                "true" | "clipboard" | "both" => set_scalar(&key, format!("{key} = true")),
-                "false" | "none" => set_scalar(&key, format!("{key} = false")),
-                "primary" => comments.push(format!(
-                    "# needs manual conversion (`true` copies to the system clipboard, and there \
-                     is no other one yet): {key} = {value}"
-                )),
+                "true" | "false" => set_scalar(&key, format!("{key} = {value}")),
+                "none" | "primary" | "clipboard" | "both" => {
+                    set_scalar(&key, format!("{key} = {}", toml_string(&value)));
+                }
                 _ => comments.push(format!("# unsupported value: {key} = {value}")),
             },
 
@@ -368,7 +363,7 @@ keybind = shift+enter=text:\\x1b\\r
             "{toml}"
         );
         assert!(toml.contains("theme = \"Aardvark Ink\""), "{toml}");
-        assert!(toml.contains("copy-on-select = true"), "{toml}");
+        assert!(toml.contains("copy-on-select = \"clipboard\""), "{toml}");
         assert!(toml.contains("font-size = 16"), "{toml}");
         // TOML emits a literal (single-quoted) string when the value has
         // backslashes, so the keybind's `\x1b\r` carries over unescaped.
@@ -393,20 +388,22 @@ keybind = shift+enter=text:\\x1b\\r
 
     #[test]
     fn copy_on_select_values() {
-        for (value, expected) in [
-            ("true", "copy-on-select = true"),
-            ("clipboard", "copy-on-select = true"),
-            ("both", "copy-on-select = true"),
-            ("false", "copy-on-select = false"),
-            ("none", "copy-on-select = false"),
+        use crate::config::CopyOnSelect::{Both, Clipboard, None, Primary};
+        for (value, line, expected) in [
+            ("true", "copy-on-select = true", Primary),
+            ("false", "copy-on-select = false", None),
+            ("none", "copy-on-select = \"none\"", None),
+            ("primary", "copy-on-select = \"primary\"", Primary),
+            ("clipboard", "copy-on-select = \"clipboard\"", Clipboard),
+            ("both", "copy-on-select = \"both\"", Both),
         ] {
             let toml = convert(&format!("copy-on-select = {value}\n"));
-            assert!(toml.lines().any(|line| line == expected), "{toml}");
+            assert!(toml.lines().any(|l| l == line), "{toml}");
+            let config = crate::config::parse(&toml).unwrap();
+            assert_eq!(config.copy_on_select, expected, "{toml}");
         }
-        let toml = convert("copy-on-select = primary\n");
-        assert!(toml.contains("): copy-on-select = primary"), "{toml}");
-        let config = crate::config::parse(&toml).unwrap();
-        assert!(!config.copy_on_select, "{toml}");
+        let toml = convert("copy-on-select = maybe\n");
+        assert!(toml.contains("# unsupported value: copy-on-select = maybe"));
     }
 
     #[test]

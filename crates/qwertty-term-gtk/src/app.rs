@@ -958,21 +958,25 @@ fn apply_selection(
     area.queue_render();
 }
 
-/// Copy the current selection to both the CLIPBOARD and the PRIMARY selection
-/// (the X11/Wayland middle-click buffer). No-op with no selection. Mirrors
-/// upstream's copy path (`Surface.zig` `copyToClipboard` writes both).
+fn selected_text(shared: &Shared) -> Option<String> {
+    let surface = shared.surface.borrow();
+    surface.as_ref()?.engine().selection_string()
+}
+
+/// Copy the current selection to the CLIPBOARD, as `copy_to_clipboard` does upstream
+/// (`Surface.zig:5224` at `44d45fd82`). No-op with no selection.
 fn copy_selection(area: &gtk::GLArea, shared: &Shared) {
-    let text = shared
-        .surface
-        .borrow()
-        .as_ref()
-        .and_then(|s| s.engine().selection_string());
-    let Some(text) = text else {
-        return;
-    };
-    let display = area.display();
-    display.clipboard().set_text(&text);
-    display.primary_clipboard().set_text(&text);
+    if let Some(text) = selected_text(shared) {
+        area.display().clipboard().set_text(&text);
+    }
+}
+
+/// Copy the current selection to the PRIMARY selection, which the middle button pastes. This is
+/// `copy-on-select = primary`, the default upstream (`Surface.zig:2517` at `44d45fd82`).
+fn copy_to_primary(area: &gtk::GLArea, shared: &Shared) {
+    if let Some(text) = selected_text(shared) {
+        area.display().primary_clipboard().set_text(&text);
+    }
 }
 
 /// Read a clipboard asynchronously and paste its text. `primary` selects the PRIMARY selection
@@ -1160,6 +1164,7 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
     }
     {
         let shared = shared.clone();
+        let area = gl_area.downgrade();
         drag.connect_drag_end(move |g, off_x, off_y| {
             let point = g.start_point().and_then(|(sx, sy)| {
                 let sref = shared.surface.borrow();
@@ -1173,6 +1178,9 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
                 .map(|s| s.engine().alt_screen_active())
                 .unwrap_or(false);
             shared.gesture.borrow_mut().release(point, alt);
+            if let Some(area) = area.upgrade() {
+                copy_to_primary(&area, &shared);
+            }
         });
     }
     gl_area.add_controller(drag);

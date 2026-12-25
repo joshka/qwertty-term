@@ -22,17 +22,33 @@ use qwertty_term_vt::clipboard::is_text_mime;
 const TEXT: &str = "text/plain";
 const URI_LIST: &str = "text/uri-list";
 
-/// The clipboard: the user's, or a private one for the whole process in tests and smokes.
-pub fn pasteboard() -> Retained<NSPasteboard> {
-    static PRIVATE_NAME: OnceLock<Option<String>> = OnceLock::new();
-    let private = PRIVATE_NAME.get_or_init(|| {
+/// The name of the selection clipboard. Every process of the app uses the same one.
+const SELECTION_NAME: &str = "net.joshka.qwertty-term.selection";
+
+/// The names of the private clipboards for the whole process in tests and smokes: the one that
+/// stands in for the user's, and the one for selections.
+fn private_names() -> Option<&'static (String, String)> {
+    static NAMES: OnceLock<Option<(String, String)>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
         let names = std::env::vars_os().map(|(name, _)| name);
-        (cfg!(test) || is_smoke(names)).then(private_name)
+        (cfg!(test) || is_smoke(names)).then(|| (private_name(), private_name()))
     });
-    match private {
-        Some(name) => NSPasteboard::pasteboardWithName(&NSString::from_str(name)),
+    names.as_ref()
+}
+
+/// The clipboard: the user's, or a private one in tests and smokes.
+pub fn pasteboard() -> Retained<NSPasteboard> {
+    match private_names() {
+        Some((name, _)) => NSPasteboard::pasteboardWithName(&NSString::from_str(name)),
         None => NSPasteboard::generalPasteboard(),
     }
+}
+
+/// The selection clipboard, which `copy-on-select` fills. It is separate from the user's
+/// clipboard, as upstream's `NSPasteboard.ghosttySelection`.
+pub fn selection_pasteboard() -> Retained<NSPasteboard> {
+    let name = private_names().map_or(SELECTION_NAME, |(_, name)| name);
+    NSPasteboard::pasteboardWithName(&NSString::from_str(name))
 }
 
 /// A new name for a private pasteboard. The system's own unique names come from the time, so two
@@ -62,7 +78,12 @@ pub fn read_text(pasteboard: &NSPasteboard) -> Option<String> {
 
 /// Replace the clipboard with `text`. Returns whether the write succeeded.
 pub fn write(text: &str) -> bool {
-    write_data(&pasteboard(), &[(TEXT, text.as_bytes())])
+    write_text(&pasteboard(), text)
+}
+
+/// Replace the contents of `pasteboard` with `text`. Returns whether the write succeeded.
+pub fn write_text(pasteboard: &NSPasteboard, text: &str) -> bool {
+    write_data(pasteboard, &[(TEXT, text.as_bytes())])
 }
 
 /// Replace the contents of `pasteboard` with the [`writable`] ones of these `(MIME type, data)`
@@ -278,6 +299,10 @@ mod tests {
         let user = NSPasteboard::generalPasteboard();
         assert_ne!(pasteboard().name(), user.name());
         assert_eq!(pasteboard().name(), pasteboard().name());
+        let selection = selection_pasteboard().name();
+        assert_ne!(selection.to_string(), SELECTION_NAME);
+        assert_ne!(selection, pasteboard().name());
+        assert_eq!(selection, selection_pasteboard().name());
         assert!(write("private"));
         assert_eq!(read().as_deref(), Some("private"));
     }

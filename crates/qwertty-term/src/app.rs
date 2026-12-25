@@ -103,7 +103,7 @@ mod surface;
 mod tmux;
 mod windows;
 
-use clipboard::{ClipboardEvents, url_at_cell};
+use clipboard::{ClipboardEvents, SelectionCopy, url_at_cell};
 use render::on_screen;
 use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};
@@ -590,9 +590,8 @@ pub struct ControllerState {
     /// `selection-background`/`selection-foreground` if the theme set them,
     /// else a plain inverse-video swap).
     selection_colors: SelectionColors,
-    /// Whether finishing a mouse-drag selection immediately copies it to the
-    /// clipboard (`copy-on-select` config key).
-    copy_on_select: bool,
+    /// Where selected text is copied (`copy-on-select`).
+    copy_on_select: crate::config::CopyOnSelect,
     /// The click-repeat interval for double/triple-click detection: the
     /// `click-repeat-interval` config value if set, else the OS double-click
     /// interval, falling back to upstream's 500ms default
@@ -1850,6 +1849,9 @@ impl Controller {
             }
             MenuAction::Copy => self.copy_selection_from_active(),
             MenuAction::Paste => self.paste_into_active(),
+            MenuAction::PasteSelection => {
+                self.paste_selection_into_active();
+            }
             MenuAction::FontSizeUp => self.font_size_active(FontStep::Up),
             MenuAction::FontSizeDown => self.font_size_active(FontStep::Down),
             MenuAction::FontSizeReset => self.font_size_active(FontStep::Reset),

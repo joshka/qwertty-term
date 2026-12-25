@@ -24,7 +24,7 @@ impl Surface {
     }
 
     /// Run `action`, and return whether it did something. `None` if it isn't one of these.
-    fn perform(&mut self, action: &Action, copy_on_select: bool) -> Option<bool> {
+    fn perform(&mut self, action: &Action, selection_copy: SelectionCopy) -> Option<bool> {
         let performed = match action {
             Action::ClearScreen => {
                 let cleared = self.engine().clear_screen();
@@ -43,11 +43,8 @@ impl Surface {
             }
             Action::SelectAll => {
                 let selected = self.engine().select_all();
-                if selected && copy_on_select {
-                    let text = self.engine().selection_string();
-                    if let Some(text) = text {
-                        crate::clipboard::write(&text);
-                    }
+                if selected {
+                    selection_copy.copy(|trim| self.engine().selection_string_opt(trim));
                 }
                 true
             }
@@ -100,13 +97,13 @@ impl Controller {
             return Some(self.search_selection(tab, surface));
         }
         let mut state = self.0.borrow_mut();
-        let copy_on_select = state.copy_on_select;
+        let selection_copy = state.selection_copy();
         let pane = state.tabs.get_mut(&tab)?.surfaces.get_mut(&surface)?;
         // The engine of a tmux pane's surface is empty.
         if pane.display_source().is_some() {
             return None;
         }
-        pane.perform(action, copy_on_select)
+        pane.perform(action, selection_copy)
     }
 
     /// Search for the selected text.
