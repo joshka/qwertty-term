@@ -130,6 +130,7 @@ does not use them yet. Those lines say so.
       (`set_osc_color_report_format`), `image-storage-limit`
       (`Engine::set_kitty_graphics_size_limit`, which delegates), `scrollback-limit-bytes`
       (old name `scrollback-limit`, default 50 MB) and `-lines` (new panes only, per upstream),
+      `grapheme-width-method` (default `unicode`, new panes only, per upstream),
       `vt-kam-allowed` (KAM mode 2 gates the key-input path in `encode_key_to_surface`/`send_text_to_surface`)
 
 ## Fonts & text shaping (`src/font`, ~70% macOS / ~55% Linux)
@@ -143,7 +144,7 @@ Linux is materially behind — emoji don't render and glyph constraints are a no
 - [x] Ligatures (rustybuzz shaping, run-based, live in the render engine)
 - [x] Cells of several codepoints on any font: skin tones, joined emoji, flags, VS15/VS16 and
       accents. One font is chosen for the whole cell, and system fonts without readable bytes are
-      shaped by CoreText. Mode 2027 is still off by default, unlike Ghostty
+      shaped by CoreText. In the app, mode 2027 is on by default (`grapheme-width-method`)
 - [~] Emoji — **macOS only** (Apple Color Emoji discovery, pre-seeded like upstream, color
       atlas). **Not working on Linux/FreeType**, at four independent layers, any one of which
       alone would break it: rasterization hardcodes `RenderMode::Normal` and returns
@@ -176,7 +177,7 @@ Linux is materially behind — emoji don't render and glyph constraints are a no
 - [x] `adjust-*` metric overrides (13 keys: cell width/height, font-baseline,
       underline/strikethrough/overline pos+thickness, cursor thickness/height,
       box-thickness, icon-height → font `Metrics::apply`; imports + live on reload)
-- [ ] `font-codepoint-map`, `font-style*` name overrides, `grapheme-width-method` config
+- [ ] `font-codepoint-map`, `font-style*` name overrides config
 - [~] FreeType **face** backend (Linux) shipped — load/shape/rasterize/metrics/synthetic
       bold+italic + query parity, cfg-selected `Face` alias (ADR 003 P2). fontconfig
       **discovery wired** (`fontconfig` feature, dlopen; enabled on Linux via the renderer):

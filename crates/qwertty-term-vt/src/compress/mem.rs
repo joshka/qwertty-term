@@ -56,6 +56,20 @@ pub(crate) fn map(len: usize) -> Option<*mut u8> {
     }
 }
 
+/// Whether the system would give out `len` more bytes now.
+pub(crate) fn is_available(len: usize) -> bool {
+    if !can_reclaim() || cfg!(miri) {
+        // `map` doesn't ask the system here, so there is no answer.
+        return true;
+    }
+    let Some(base) = map(len) else {
+        return false;
+    };
+    // SAFETY: mapped just now, with this length.
+    unsafe { unmap(base, len) };
+    true
+}
+
 /// # Safety
 /// Exactly one call per successful map, with the same length.
 pub(crate) unsafe fn unmap(base: *mut u8, len: usize) {

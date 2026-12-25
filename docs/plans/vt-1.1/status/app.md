@@ -58,7 +58,9 @@ Known gaps in `tmux -CC` panes:
   for 2 seconds, and each further denial doubles that, up to 10 minutes, until the user allows
   something, closes the pane or reloads the config. All panes of a `tmux -CC` session count as one.
   Upstream has none of this. One prompt is open at a time for the whole app.
-- A prompt can also open for a pane in the background. Upstream waits until the pane has focus.
+- A prompt waits until the user goes to the tab. Upstream waits for the pane. Another pane of the
+  same tab can ask at once, and the prompt names it. The tab gets the mark of the bell, and the Dock
+  icon bounces once if the user is in another app. The 60 seconds start when the prompt opens.
 - The prompt shows exactly what will be written, with all its text. If several entries are the same
   type on the pasteboard, only the first is written. Upstream shows one text.
 - The prompt writes out invisible characters in text as `\u{…}`. Upstream shows the text as it is.

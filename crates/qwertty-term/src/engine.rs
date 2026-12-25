@@ -11,7 +11,7 @@
 //! the app doesn't path-depend on `qwertty-term-spike` (which pulls in eframe). The
 //! subset here is what R5 actually exercises.
 
-use crate::config::ScrollbackLimits;
+use crate::config::{GraphemeWidthMethod, ScrollbackLimits};
 use qwertty_term_input::key_encode::Options as EncodeOptions;
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
 use qwertty_term_renderer::sync_output::{self, Hold};
@@ -117,6 +117,14 @@ impl Engine {
         })
         .expect("a clamped size is not zero");
         Self::from_terminal(terminal)
+    }
+
+    /// Set how to count the columns of a symbol that is made of several characters, also after a
+    /// reset. Text that is there already stays as it is, so call this for a new engine.
+    pub fn set_grapheme_width(&mut self, method: GraphemeWidthMethod) {
+        let clusters = method == GraphemeWidthMethod::Unicode;
+        let modes = &mut self.terminal_mut().modes;
+        modes.set_default(Mode::GraphemeCluster, clusters);
     }
 
     fn from_terminal(mut terminal: Terminal) -> Self {
@@ -363,12 +371,15 @@ impl Engine {
     /// Resize the grid.
     pub fn resize(&mut self, cols: usize, rows: usize) {
         self.revision += 1;
-        // `clamp_dim` rules out the only error, a zero dimension.
-        let _ = self.stream.handler.resize(TerminalResize {
+        let result = self.stream.handler.resize(TerminalResize {
             cols: clamp_dim(cols),
             rows: clamp_dim(rows),
             cell_size_px: self.cell_size,
         });
+        // The terminal then keeps its old size, and works on.
+        if let Err(err) = result {
+            eprintln!("cannot resize the terminal to {cols}x{rows}: {err}");
+        }
     }
 
     /// Set the size of a cell in device pixels. Until this is set, the terminal draws no Kitty
@@ -1144,6 +1155,23 @@ mod tests {
 
         engine.write(b"\x1b[?2031l");
         assert_eq!(engine.color_scheme_report(), None);
+    }
+
+    #[test]
+    fn grapheme_width_decides_the_columns_of_a_joined_emoji() {
+        let columns = |method, before: &str| {
+            let mut engine = Engine::new(20, 5);
+            engine.set_grapheme_width(method);
+            engine.write(before.as_bytes());
+            engine.write("👩‍🚀".as_bytes());
+            engine.terminal().screen().cursor().x
+        };
+        for reset in ["", "\x1bc"] {
+            assert_eq!(columns(GraphemeWidthMethod::Unicode, reset), 2);
+            assert_eq!(columns(GraphemeWidthMethod::Legacy, reset), 4);
+        }
+        // A program can turn it on itself.
+        assert_eq!(columns(GraphemeWidthMethod::Legacy, "\x1b[?2027h"), 2);
     }
 
     #[test]

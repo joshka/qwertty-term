@@ -8752,3 +8752,30 @@ fn set_kitty_graphics_size_limit_applies_to_all_screens() {
     t.switch_screen(ScreenKey::Alternate);
     assert!(!t.screen().kitty_images.enabled());
 }
+
+#[test]
+fn a_resize_beyond_the_page_size_changes_nothing() {
+    let mut t = Terminal::new(Options::default()).unwrap();
+    t.print_string("text");
+    // No program gets this far in practice, so pretend that a page has this many links.
+    let page = unsafe { &mut (*t.screens.active_mut().pages.pages.first).data };
+    let capacity = std::mem::replace(&mut page.capacity.string_bytes, u32::MAX);
+    let resize = |t: &mut Terminal| {
+        t.resize_with(TerminalResize {
+            cols: 40,
+            rows: 10,
+            cell_size_px: Some(CellSize {
+                width: 8,
+                height: 16,
+            }),
+        })
+    };
+    assert_eq!(resize(&mut t), Err(ResizeError::OutOfMemory));
+    assert_eq!((t.cols, t.rows, t.width_px), (80, 24, 0));
+    assert_eq!(t.plain_string().trim_end(), "text");
+
+    let page = unsafe { &mut (*t.screens.active_mut().pages.pages.first).data };
+    page.capacity.string_bytes = capacity;
+    assert_eq!(resize(&mut t), Ok(()));
+    assert_eq!((t.cols, t.rows), (40, 10));
+}

@@ -60,9 +60,12 @@ purpose.
 
 ### Errors
 
-- **Running out of memory ends the program.** libghostty returns an error. In Rust, a failed
-  allocation normally aborts. A resize also panics if one row needs more than the largest page, which
-  is 4 GiB.
+- **Running out of memory** usually ends the program, as in most Rust programs. libghostty returns an
+  error.
+- **A resize checks for memory first.** It returns `ResizeError::OutOfMemory` and changes nothing if
+  the system doesn't have the memory for the new size, or if the links and graphemes of one row
+  could need more than a page of text can hold, which is 4 GiB. If the memory is used up by something
+  else during the resize, it panics.
 - **A position whose text is gone selects nothing.** libghostty leaves it to the caller not to use
   such a position. This covers selections and the formatter. Other functions that take a `Pin` still
   trust it.

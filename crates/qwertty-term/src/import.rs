@@ -117,6 +117,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("macos-titlebar-style", Kind::Str),
     // Terminal
     ("title-report", Kind::Bool),
+    ("grapheme-width-method", Kind::Str),
     ("enquiry-response", Kind::Str),
     ("osc-color-report-format", Kind::Str),
     ("image-storage-limit", Kind::Num),

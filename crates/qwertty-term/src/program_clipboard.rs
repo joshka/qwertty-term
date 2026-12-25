@@ -8,6 +8,8 @@
 //!   they do get the list of types.
 //! - One prompt is open at a time. Whatever else needs permission meanwhile is denied, so programs
 //!   can't queue up prompts.
+//! - Only a program in the tab that the user is looking at gets a prompt. One in another tab waits
+//!   until the user goes there, as in upstream. Each pane has at most one request waiting.
 //! - A prompt that nobody answers counts as denied. One whose program is gone gets no answer.
 //! - After a denial, the same pane is denied without a prompt for a while, and longer each time.
 //!   Otherwise a program that asks in a loop would leave no time to close its tab. All the panes of
@@ -193,6 +195,35 @@ struct Prompt {
     deadline: Instant,
 }
 
+/// What became of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// It was carried out or refused.
+    Done,
+    /// The user has to answer this prompt.
+    Prompt(PromptId),
+    /// It waits until the user goes to its tab. See [`ProgramClipboard::take_ready`].
+    Waiting,
+}
+
+/// A request from a pane, before anything has been decided.
+pub struct PaneRequest {
+    pub tab: TabId,
+    pub surface: SurfaceId,
+    /// The pane itself, or for a tmux pane the one that runs `tmux -CC`.
+    pub source: (TabId, SurfaceId),
+    pub request: ClipboardRequest,
+}
+
+impl PaneRequest {
+    fn action(&self) -> Action {
+        match &self.request {
+            ClipboardRequest::Read(_) => Action::Read,
+            ClipboardRequest::Write(_) => Action::Write,
+        }
+    }
+}
+
 /// See the [module docs](self).
 pub struct ProgramClipboard {
     pasteboard: Retained<NSPasteboard>,
@@ -200,6 +231,8 @@ pub struct ProgramClipboard {
     write: Access,
     write_limit: Option<usize>,
     prompt: Option<Prompt>,
+    /// Requests that need a prompt, from tabs that the user isn't looking at.
+    waiting: Vec<PaneRequest>,
     last_id: u64,
     /// The panes that were denied since the user last allowed them something.
     quiet: HashMap<(TabId, SurfaceId), Quiet>,
@@ -213,6 +246,7 @@ impl ProgramClipboard {
             write: config.clipboard_write(),
             write_limit: config.clipboard_write_limit_bytes(),
             prompt: None,
+            waiting: Vec::new(),
             last_id: 0,
             quiet: HashMap::new(),
         }
@@ -264,17 +298,44 @@ impl ProgramClipboard {
         engine.wants_paste_events() && engine.paste_event(&available_mimes(&self.pasteboard))
     }
 
-    /// Carry out what a program asked, refuse it, or return the prompt to show for it. `source` is
-    /// the pane itself, or for a tmux pane the one that runs `tmux -CC`.
+    /// Take the waiting requests that can be decided now, to pass to [`request`](Self::request)
+    /// again. Call this often. `is_in_front` is whether the user is looking at a tab.
+    pub fn take_ready(
+        &mut self,
+        panes: &impl Panes,
+        is_in_front: impl Fn(TabId) -> bool,
+    ) -> Vec<PaneRequest> {
+        self.waiting
+            .retain(|w| panes.is_current(w.tab, w.surface, &w.request));
+        // A second prompt would be denied, so take one at a time.
+        let mut can_prompt = self.prompt.is_none();
+        let (read, write) = (self.read, self.write);
+        let is_ready = |w: &mut PaneRequest| {
+            let policy = match w.action() {
+                Action::Read => read,
+                Action::Write => write,
+            };
+            policy != Access::Ask
+                || (is_in_front(w.tab) && std::mem::replace(&mut can_prompt, false))
+        };
+        self.waiting.extract_if(.., is_ready).collect()
+    }
+
+    /// Carry out what a program asked, refuse it, or return the prompt to show for it.
+    /// `is_in_front` is whether the user is looking at the program's tab.
     pub fn request(
         &mut self,
         panes: &mut impl Panes,
-        tab: TabId,
-        surface: SurfaceId,
-        source: (TabId, SurfaceId),
-        request: ClipboardRequest,
+        request: PaneRequest,
+        is_in_front: bool,
         now: Instant,
-    ) -> Option<PromptId> {
+    ) -> Outcome {
+        let PaneRequest {
+            tab,
+            surface,
+            source,
+            request,
+        } = request;
         let location = match &request {
             ClipboardRequest::Read(read) => read.location(),
             ClipboardRequest::Write(write) => write.location(),
@@ -297,12 +358,12 @@ impl ProgramClipboard {
                     panes.answer_write(tab, surface, write, WriteReply::Unsupported);
                 }
             }
-            return None;
+            return Outcome::Done;
         }
         let (mut contents, mut available) = (Vec::new(), Vec::new());
         if let ClipboardRequest::Read(read) = &request {
             // Leave the clipboard alone for a program that is refused anyway.
-            if !read.needs_permission() || self.may_allow(Action::Read, source, now) {
+            if !read.needs_permission() || self.may_allow(Action::Read, source, is_in_front, now) {
                 contents = read
                     .mimes()
                     .iter()
@@ -321,15 +382,27 @@ impl ProgramClipboard {
             contents,
             available,
         };
-        self.decide(panes, wanted, now)
+        self.decide(panes, wanted, is_in_front, now)
     }
 
-    /// Whether something that needs permission can get it: from the config, or from a new prompt.
-    fn may_allow(&self, action: Action, source: (TabId, SurfaceId), now: Instant) -> bool {
+    /// Whether something that needs permission can get it: from the config, or from a prompt now or
+    /// later.
+    fn may_allow(
+        &self,
+        action: Action,
+        source: (TabId, SurfaceId),
+        is_in_front: bool,
+        now: Instant,
+    ) -> bool {
+        let can_ask = if is_in_front {
+            self.prompt.is_none()
+        } else {
+            !self.waiting.iter().any(|w| w.source == source)
+        };
         let is_quiet = self.quiet.get(&source).is_some_and(|q| now < q.until);
         match self.policy(action) {
             Access::Allow => true,
-            Access::Ask => self.prompt.is_none() && !is_quiet,
+            Access::Ask => can_ask && !is_quiet,
             Access::Deny => false,
         }
     }
@@ -338,18 +411,28 @@ impl ProgramClipboard {
         &mut self,
         panes: &mut impl Panes,
         wanted: ClipboardUse,
+        is_in_front: bool,
         now: Instant,
-    ) -> Option<PromptId> {
+    ) -> Outcome {
         let action = wanted.action();
         let allow = Answer::Allow { remember: false };
         if self.policy(action) == Access::Allow || !wanted.needs_permission() {
             // `finish` still refuses if the config says `deny`.
             self.finish(panes, wanted, allow);
-        } else if !self.may_allow(action, wanted.source, now) {
+        } else if !self.may_allow(action, wanted.source, is_in_front, now) {
             self.finish(panes, wanted, Answer::Deny);
         } else if action == Action::Read && wanted.contents().is_empty() {
             // There is nothing to give away. Upstream doesn't ask either.
             self.finish(panes, wanted, allow);
+        } else if !is_in_front {
+            // What a read would give away is looked up again later, when the prompt shows it.
+            self.waiting.push(PaneRequest {
+                tab: wanted.tab,
+                surface: wanted.surface,
+                source: wanted.source,
+                request: wanted.request,
+            });
+            return Outcome::Waiting;
         } else {
             self.last_id += 1;
             let id = PromptId(self.last_id);
@@ -358,9 +441,9 @@ impl ProgramClipboard {
                 wanted,
                 deadline: now + PROMPT_TIMEOUT,
             });
-            return Some(id);
+            return Outcome::Prompt(id);
         }
-        None
+        Outcome::Done
     }
 
     /// What a prompt is about, while it is open.
@@ -533,6 +616,8 @@ mod tests {
         panes: Engines,
         now: Instant,
         board: PrivatePasteboard,
+        /// The tab that the user is looking at. `None` counts as all of them.
+        in_front: Option<TabId>,
     }
 
     impl App {
@@ -550,6 +635,7 @@ mod tests {
                 panes: panes.collect(),
                 now: Instant::now(),
                 board,
+                in_front: None,
             };
             app.configure_engines();
             app
@@ -593,11 +679,31 @@ mod tests {
             let (tab, surface) = pane;
             requests
                 .into_iter()
-                .filter_map(|r| {
-                    let clipboard = &mut self.clipboard;
-                    clipboard.request(&mut self.panes, tab, surface, source, r, self.now)
+                .filter_map(|request| {
+                    self.request(PaneRequest {
+                        tab,
+                        surface,
+                        source,
+                        request,
+                    })
                 })
                 .collect()
+        }
+
+        fn request(&mut self, request: PaneRequest) -> Option<PromptId> {
+            let is_in_front = self.in_front.is_none_or(|tab| tab == request.tab);
+            let clipboard = &mut self.clipboard;
+            match clipboard.request(&mut self.panes, request, is_in_front, self.now) {
+                Outcome::Prompt(id) => Some(id),
+                Outcome::Done | Outcome::Waiting => None,
+            }
+        }
+
+        /// Go to a tab, and handle what waited, as a tick does.
+        fn go_to(&mut self, tab: TabId) -> Vec<PromptId> {
+            self.in_front = Some(tab);
+            let ready = self.clipboard.take_ready(&self.panes, |other| other == tab);
+            ready.into_iter().filter_map(|r| self.request(r)).collect()
         }
 
         /// What the prompt shows of the data.
@@ -690,6 +796,49 @@ mod tests {
         let mut app = App::new("");
         assert_eq!(app.output(TAB, &OSC_5522.repeat(2)).len(), 1);
         assert_eq!(app.replies(TAB).matches(DENIED).count(), 1);
+    }
+
+    #[test]
+    fn a_program_in_another_tab_waits_for_the_user() {
+        let mut app = App::new("clipboard-read = \"ask\"\n");
+        app.in_front = Some(TAB);
+        assert_eq!(app.output(OTHER_TAB, OSC_5522), []);
+        assert_eq!(app.replies(OTHER_TAB), "", "still waiting");
+        // A pane can have only one request waiting.
+        assert_eq!(app.output(OTHER_TAB, OSC_5522), []);
+        assert!(app.replies(OTHER_TAB).contains(DENIED));
+
+        // It keeps nobody else from asking.
+        let open = app.output(TAB, OSC_52);
+        assert_eq!(open.len(), 1);
+        assert_eq!(app.go_to(OTHER_TAB), [], "a prompt is open");
+        app.answer(open[0], ALLOW);
+
+        // The prompt shows what is on the clipboard by now.
+        write_data(&app.board, &[("text/plain", b"newer")]);
+        assert_eq!(app.go_to(TAB), []);
+        let prompts = app.go_to(OTHER_TAB);
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(app.shown(prompts[0]), "newer");
+        app.answer(prompts[0], ALLOW);
+        assert!(app.replies(OTHER_TAB).contains("bmV3ZXI="));
+        assert_eq!(app.go_to(OTHER_TAB), []);
+    }
+
+    #[test]
+    fn a_waiting_request_ends_with_its_program_or_the_config() {
+        let mut app = App::new("clipboard-read = \"ask\"\n");
+        app.in_front = Some(TAB);
+        assert_eq!(app.output(OTHER_TAB, OSC_5522), []);
+        assert_eq!(app.output(OTHER_TAB, "\x1bc"), []);
+        assert_eq!(app.go_to(OTHER_TAB), []);
+        assert_eq!(app.replies(OTHER_TAB), "");
+
+        app.in_front = Some(TAB);
+        assert_eq!(app.output(OTHER_TAB, OSC_5522), []);
+        app.reload("clipboard-read = \"deny\"\n");
+        assert_eq!(app.go_to(TAB), []);
+        assert!(app.replies(OTHER_TAB).contains(DENIED));
     }
 
     #[test]

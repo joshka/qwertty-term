@@ -200,14 +200,14 @@ impl Effects for Bridge {
     fn drop_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DropEvent) {
         // SAFETY: As in `Bridge::call`.
         let events = unsafe { &(*self.0).extras.drop_events };
-        events.borrow_mut().push(event.clone());
+        events.push(event.clone());
     }
 
     #[cfg(feature = "extra")]
     fn drag_event(&mut self, _ctx: &mut TerminalHandler, event: &qwertty_term_vt::dnd::DragEvent) {
         // SAFETY: As in `Bridge::call`.
         let events = unsafe { &(*self.0).extras.drag_events };
-        events.borrow_mut().push(event.clone());
+        events.push(event.clone());
     }
 
     #[cfg(feature = "extra")]
@@ -218,7 +218,7 @@ impl Effects for Bridge {
     ) {
         // SAFETY: As in `Bridge::call`.
         let events = unsafe { &(*self.0).extras.notification_events };
-        events.borrow_mut().push(notification.clone());
+        events.push(notification.clone());
     }
 
     #[cfg(feature = "extra")]
@@ -229,7 +229,7 @@ impl Effects for Bridge {
     ) {
         // SAFETY: As in `Bridge::call`.
         let events = unsafe { &(*self.0).extras.tmux_events };
-        events.borrow_mut().push(notification.clone());
+        events.push(notification.clone());
     }
 
     fn clipboard_write(

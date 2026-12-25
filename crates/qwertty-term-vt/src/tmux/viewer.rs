@@ -629,7 +629,7 @@ impl Pane {
     fn resize(&mut self, cols: CellCountInt, rows: CellCountInt) {
         let t = self.stream.terminal_mut();
         if (t.cols, t.rows) != (cols, rows) {
-            // tmux never sends a zero dimension, the only error.
+            // tmux never sends a zero dimension. Without enough memory, the size stays.
             let _ = t.resize_with(TerminalResize {
                 cols,
                 rows,

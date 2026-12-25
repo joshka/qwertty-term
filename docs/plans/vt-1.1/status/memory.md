@@ -133,8 +133,11 @@ directly. The snapshot lane owns the wire decoder.
 
 - Preserve Rust style fields and pointer access. Pack to canonical 128-bit values for hashing and
   interchange. Changing physical storage would require migrating field and pointer consumers.
-- Keep infallible resize. Exhausting the absolute page limit can panic where Zig returns OOM.
-  A fallible API would require propagating errors through the screen and terminal.
+- A resize checks for memory first, and returns `ResizeError::OutOfMemory` without changing
+  anything. Zig returns the error at the point where memory runs out, and can leave pages of
+  different widths, which safe Rust must not have. The check is an estimate: a row may need an
+  eighth of the page limit for its links and graphemes, and the system must give out the memory for
+  the wider rows once. If something else takes it in between, the resize panics with a message.
 - Port the 1.1 raw LZ4 codec to preserve match choice and the short output limit. A replacement
   must reproduce those vectors. Normalize padded Rust fields in aligned scratch before encoding.
 - Dedicated mappings allow strict decommit without replacing allocator pages. Miri simulates

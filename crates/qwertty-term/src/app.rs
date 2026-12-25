@@ -65,7 +65,9 @@ use crate::font::{self, FontGrid};
 use crate::font_size::FontSize;
 use crate::geometry;
 use crate::input::translate::{InputConfig, RawKeyEvent};
-use crate::program_clipboard::{Answer, ClipboardUse, Panes, ProgramClipboard, PromptId};
+use crate::program_clipboard::{
+    Answer, ClipboardUse, Outcome, PaneRequest, Panes, ProgramClipboard, PromptId,
+};
 use crate::redraw::{self, Overlay, Redraw, Revision};
 use crate::selection::{ScreenRange, SelectionColors, tint_selection};
 use crate::splitkeys::SplitAction;
@@ -783,6 +785,8 @@ pub struct ControllerState {
     /// How much scrollback a surface keeps (`scrollback-limit-*`). Applied at
     /// surface construction; a reload only affects new surfaces (upstream).
     scrollback_limits: crate::config::ScrollbackLimits,
+    /// How new surfaces count the columns of joined characters (`grapheme-width-method`).
+    grapheme_width: crate::config::GraphemeWidthMethod,
     /// Whether KAM (ANSI mode 2) may suppress keyboard input (`vt-kam-allowed`,
     /// default false). When true and the program has enabled KAM, keyboard
     /// input to the pty is dropped (upstream `Surface.zig:2699`).
@@ -823,11 +827,12 @@ struct VtToggles {
     /// What programs may ask of the clipboard, and the most bytes in one write.
     clipboard: (ClipboardAccess, Option<usize>),
     scrollback_limits: crate::config::ScrollbackLimits,
+    grapheme_width: crate::config::GraphemeWidthMethod,
 }
 
 impl VtToggles {
-    /// Apply the live setters (everything except the construction-only
-    /// scrollback limit) to `engine`. Called on the freshly built engine and
+    /// Apply the live setters (everything except the scrollback limits and grapheme
+    /// width, which are only for new surfaces) to `engine`. Called on the freshly built engine and
     /// on every existing engine during `reload_config`.
     fn apply(&self, engine: &mut Engine) {
         engine.set_title_reporting(self.title_report);
@@ -1072,6 +1077,7 @@ impl Controller {
             osc_color_report_format: config.osc_color_report_format(),
             image_storage_limit: config.image_storage_limit as usize,
             scrollback_limits: config.scrollback_limits(),
+            grapheme_width: config.grapheme_width_method(),
             vt_kam_allowed: config.vt_kam_allowed,
             scrollback_compression: config.scrollback_compression,
             vt_window_resize_allowed: config.vt_window_resize_allowed,
@@ -1753,6 +1759,7 @@ impl Controller {
         state.osc_color_report_format = config.osc_color_report_format();
         state.image_storage_limit = config.image_storage_limit as usize;
         state.scrollback_limits = config.scrollback_limits();
+        state.grapheme_width = config.grapheme_width_method();
         state.vt_kam_allowed = config.vt_kam_allowed;
         state.scrollback_compression = config.scrollback_compression;
         state.vt_window_resize_allowed = config.vt_window_resize_allowed;
@@ -1764,6 +1771,7 @@ impl Controller {
             image_storage_limit: state.image_storage_limit,
             clipboard: state.program_clipboard.engine_settings(),
             scrollback_limits: state.scrollback_limits,
+            grapheme_width: state.grapheme_width,
         };
         // `window-theme` re-applies live to every existing window (appearance is
         // freely settable at runtime).
