@@ -14,6 +14,7 @@
 //! known bytes) or from a pty running the user's shell ([`crate::pty::Pty::spawn`], the
 //! interactive path).
 
+use crate::mouse::{Wheel, WheelEvent};
 use qwertty_term::engine::Engine as TermEngine;
 use qwertty_term::selection::{SelectionColors, tint_selection};
 use qwertty_term_font::grid::Grid;
@@ -57,6 +58,8 @@ pub struct SurfaceState {
     cell_h: usize,
     /// Whether the shell has marked a prompt (OSC 133), so that the marks can be relied on.
     prompt_seen: bool,
+    /// The scroll position.
+    pub wheel: Wheel,
 }
 
 impl SurfaceState {
@@ -97,6 +100,7 @@ impl SurfaceState {
             cell_w,
             cell_h,
             prompt_seen: false,
+            wheel: Wheel::default(),
         })
     }
 
@@ -154,9 +158,17 @@ impl SurfaceState {
         if bytes.is_empty() {
             return false;
         }
+        let history = self.engine.scrollback_len();
         self.engine.write(bytes);
+        self.wheel
+            .history_changed(history, self.engine.scrollback_len());
         self.prompt_seen |= self.engine.cursor_is_at_prompt();
         true
+    }
+
+    /// Handle a wheel movement. Returns the bytes for the program, if it handles the wheel.
+    pub fn scroll(&mut self, event: &WheelEvent) -> Vec<u8> {
+        self.wheel.scroll(&mut self.engine, event)
     }
 
     /// What the shell's prompt marks say: whether it is at a prompt, or `None` if it has none.
@@ -184,14 +196,13 @@ impl SurfaceState {
         // Resolve the selection range first (immutable borrow), then take the
         // window snapshot and overlay the selection tint CPU-side before wrapping
         // it in a `FullSnapshot` — the exact render path the macOS view runs
-        // (`qwertty-term/src/app.rs:765-798`). No scrollback UI is wired, so the
-        // scrollback offset is always 0.
+        // (`qwertty-term/src/app.rs:765-798`).
         let range = self
             .engine
             .selection()
             .and_then(|(start, end, rect)| self.engine.screen_range(start, end, rect));
         // This also moves running Kitty animations on.
-        let mut window = self.engine.snapshot_window_tracking(0);
+        let mut window = self.engine.snapshot_window_tracking(self.wheel.offset());
         if let Some(range) = range {
             // No theme is wired in the GTK host yet, so highlight selected cells
             // with inverse video (the terminal-convention unthemed selection).

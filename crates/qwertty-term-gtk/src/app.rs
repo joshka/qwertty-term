@@ -43,14 +43,14 @@ use glow::HasContext;
 use gtk::glib::translate::IntoGlib;
 use gtk::{gdk, gio, glib};
 
-use crate::input::gdk_key_to_bytes;
+use crate::input::{GdkKey, gdk_key_to_bytes, mods_from_gdk_state};
+use crate::mouse::WheelEvent;
 use crate::pty::Pty;
 use crate::surface::SurfaceState;
 use qwertty_term::gesture::{DEFAULT_BEHAVIORS, Drag, Geometry, Press, SelectionGesture};
 use qwertty_term::tabkeys::TabAction;
 use qwertty_term::tabs::inherit_pwd;
 use qwertty_term_input::key::Action;
-use qwertty_term_input::key_encode::Options as EncodeOptions;
 use qwertty_term_renderer::opengl::{MIN_VERSION_MAJOR, MIN_VERSION_MINOR};
 
 /// Word-boundary codepoints for double-click word selection (the vt default
@@ -793,18 +793,19 @@ fn render_interactive(area: &gtk::GLArea, gl: &glow::Context, shared: &Shared) {
 /// (`class/surface.zig:3644` binds `key_pressed`; the handler is `keyEvent`,
 /// `class/surface.zig:1240`).
 ///
+/// The encoder follows the modes that the program set, such as application cursor keys and the
+/// Kitty keyboard protocol.
+///
 /// TODO(ime): full IME / dead-key / compose needs a `GtkIMMulticontext`
 /// filtering the event first (`class/surface.zig:1246-1334`). This is the
 /// direct keyval→bytes path only; the seam is [`crate::input`].
-///
-/// The encoder options are the default (legacy encoder, normal cursor/keypad
-/// modes). TODO(modes): thread live terminal state (DECCKM, kitty flags) from
-/// the `SurfaceState`'s `Terminal` into [`EncodeOptions`] so app-cursor-mode
-/// arrows and the kitty protocol encode correctly.
 fn attach_keyboard(gl_area: &gtk::GLArea, shared: Rc<Shared>, tabs: TabControl) {
     let controller = gtk::EventControllerKey::new();
     let area = gl_area.clone();
-    controller.connect_key_pressed(move |_ctrl, keyval, keycode, state| {
+    // The key that finished a shortcut, until it is released.
+    let shortcut = Rc::new(std::cell::Cell::new(None));
+    let (pressed, released) = (shortcut.clone(), shared.clone());
+    controller.connect_key_pressed(move |ctrl, keyval, keycode, state| {
         // Tab-management chords take precedence over everything: new/close/next/
         // prev/goto-N. They map to `qwertty_term::tabkeys::TabAction` (the same
         // action enum the macOS app dispatches), so shortcuts match across
@@ -812,6 +813,7 @@ fn attach_keyboard(gl_area: &gtk::GLArea, shared: Rc<Shared>, tabs: TabControl) 
         // `{next,previous}_tab` / `goto_tab N` (`Config.zig` defaults; dispatched
         // by `Window.performBindingAction`, `class/window.zig:1383`).
         if let Some(action) = tab_shortcut(keyval, state) {
+            pressed.set(Some(keycode));
             tabs.perform(&area, &shared, action);
             return glib::Propagation::Stop;
         }
@@ -820,35 +822,80 @@ fn attach_keyboard(gl_area: &gtk::GLArea, shared: Rc<Shared>, tabs: TabControl) 
         // default `copy_to_clipboard` / `paste_from_clipboard` keybinds
         // (`Config.zig` defaults; `Surface.zig` `performBindingAction`).
         if let Some(shortcut) = clipboard_shortcut(keyval, state) {
+            pressed.set(Some(keycode));
             match shortcut {
                 ClipboardShortcut::Copy => copy_selection(&area, &shared),
                 ClipboardShortcut::Paste => paste_clipboard(&area, &shared, false),
             }
             return glib::Propagation::Stop;
         }
-        let bytes = gdk_key_to_bytes(
-            Action::Press,
-            keyval.into_glib(),
-            keycode,
-            state.bits(),
-            &EncodeOptions::default(),
-        );
-        match bytes {
-            Some(bytes) => {
-                if let Some(pty) = shared.pty.borrow().as_ref() {
-                    pty.write(&bytes);
-                }
-                // Repaint promptly so the shell's echo shows without waiting
-                // for the next tick.
-                area.queue_render();
-                glib::Propagation::Stop
-            }
-            None => glib::Propagation::Proceed,
+        if send_key(ctrl, &shared, Action::Press, keyval, keycode, state) {
+            pressed.set(None);
+            // Repaint promptly so the shell's echo shows without waiting
+            // for the next tick.
+            area.queue_render();
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    controller.connect_key_released(move |ctrl, keyval, keycode, state| {
+        // Programs can ask for releases. The last key of a shortcut wasn't theirs.
+        if shortcut.get() == Some(keycode) {
+            shortcut.set(None);
+        } else {
+            send_key(ctrl, &released, Action::Release, keyval, keycode, state);
         }
     });
     gl_area.add_controller(controller);
     // The GLArea must hold focus to receive key events.
     gl_area.grab_focus();
+}
+
+/// Send a key event to the program. Returns whether there was anything to send.
+fn send_key(
+    controller: &gtk::EventControllerKey,
+    shared: &Shared,
+    action: Action,
+    keyval: gdk::Key,
+    keycode: u32,
+    state: gdk::ModifierType,
+) -> bool {
+    let mut key = GdkKey {
+        keyval: keyval.into_glib(),
+        keycode,
+        text: keyval.to_unicode(),
+        unshifted: None,
+        state: state.bits(),
+        consumed: 0,
+    };
+    if let Some(event) = controller.current_event()
+        && let Some(event) = event.downcast_ref::<gdk::KeyEvent>()
+    {
+        key.consumed = event.consumed_modifiers().bits();
+        // Port of `keyvalUnicodeUnshifted` (`src/apprt/gtk/key.zig:107`).
+        let layout = event.layout();
+        let keys = event.display().and_then(|d| d.map_keycode(keycode));
+        key.unshifted = keys.unwrap_or_default().iter().find_map(|(at, keyval)| {
+            let plain = at.group() as u32 == layout && at.level() == 0;
+            plain.then(|| keyval.to_unicode())?
+        });
+    }
+    let mut surface = shared.surface.borrow_mut();
+    let Some(surface) = surface.as_mut() else {
+        return false;
+    };
+    let options = surface.engine().key_encode_options();
+    let Some(bytes) = gdk_key_to_bytes(action, &key, &options) else {
+        return false;
+    };
+    if action == Action::Press {
+        surface.wheel.reset();
+    }
+    if let Some(pty) = shared.pty.borrow().as_ref() {
+        pty.write(&bytes);
+    }
+    true
 }
 
 /// Which clipboard shortcut a key event is, if any.
@@ -877,14 +924,15 @@ fn clipboard_shortcut(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Clip
 /// Map a GLArea pointer position (widget/device pixels — this host has no HiDPI
 /// scaling wired, so they coincide) to an absolute *screen* point the selection
 /// gesture works in: pixel → grid cell ([`crate::mouse::pixel_to_cell`]) →
-/// screen point ([`Engine::window_to_screen_point`] at offset 0). `None` when
+/// screen point ([`Engine::window_to_screen_point`] at the scroll position). `None` when
 /// the cell maps to unwritten space (a blank pad row), where nothing can be
 /// selected.
 fn screen_point(surface: &SurfaceState, x: f64, y: f64) -> Option<(usize, usize)> {
     let (cw, ch) = surface.cell_size();
     let (cols, rows) = surface.grid_size();
     let (col, row) = crate::mouse::pixel_to_cell(x, y, cw, ch, cols, rows);
-    surface.engine().window_to_screen_point(col, row, 0)
+    let offset = surface.wheel.offset();
+    surface.engine().window_to_screen_point(col, row, offset)
 }
 
 /// Apply a gesture's selection result to the terminal: `Some(bounds)` sets the
@@ -964,6 +1012,9 @@ fn paste_text(area: &gtk::GLArea, shared: &Rc<Shared>, text: &str) {
 fn write_paste(area: &gtk::GLArea, shared: &Shared, text: &str) {
     // The program can change the mode while the user decides, so read it now.
     let bytes = qwertty_term::paste::encode(text, bracketed_paste(shared));
+    if let Some(surface) = shared.surface.borrow_mut().as_mut() {
+        surface.wheel.reset();
+    }
     if let Some(pty) = shared.pty.borrow().as_ref() {
         pty.write(&bytes);
     }
@@ -1115,6 +1166,52 @@ fn attach_mouse(gl_area: &gtk::GLArea, shared: Rc<Shared>) {
         });
     }
     gl_area.add_controller(drag);
+
+    // --- wheel ---------------------------------------------------------------
+    // Port of `ecMouseScroll` (`class/surface.zig:3204` at `44d45fd82`), vertical only.
+    let pointer = Rc::new(std::cell::Cell::new((0.0, 0.0)));
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let (enter, moved) = (pointer.clone(), pointer.clone());
+        motion.connect_enter(move |_, x, y| enter.set((x, y)));
+        motion.connect_motion(move |_, x, y| moved.set((x, y)));
+    }
+    gl_area.add_controller(motion);
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    // Only a touchpad has a beginning and an end.
+    let touchpad = Rc::new(std::cell::Cell::new(false));
+    {
+        let (begin, end) = (touchpad.clone(), touchpad.clone());
+        wheel.connect_scroll_begin(move |_| begin.set(true));
+        wheel.connect_scroll_end(move |_| end.set(false));
+        let shared = shared.clone();
+        let area = gl_area.clone();
+        wheel.connect_scroll(move |wheel, _, down| {
+            let bytes = {
+                let mut surface = shared.surface.borrow_mut();
+                let Some(surface) = surface.as_mut() else {
+                    return glib::Propagation::Proceed;
+                };
+                let precise = touchpad.get();
+                surface.scroll(&WheelEvent {
+                    // Upstream's factor, for a better response from touchpads.
+                    distance: -down * if precise { 10.0 } else { 1.0 },
+                    precise,
+                    mods: mods_from_gdk_state(wheel.current_event_state().bits()),
+                    position: pointer.get(),
+                    cell: surface.cell_size(),
+                })
+            };
+            if !bytes.is_empty()
+                && let Some(pty) = shared.pty.borrow().as_ref()
+            {
+                pty.write(&bytes);
+            }
+            area.queue_render();
+            glib::Propagation::Stop
+        });
+    }
+    gl_area.add_controller(wheel);
 
     // --- middle button: paste the PRIMARY selection ------------------------
     let middle = gtk::GestureClick::new();
