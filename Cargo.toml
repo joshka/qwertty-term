@@ -13,7 +13,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/joshka/qwertty-term"
 
 # For builds of the app that people install: smaller and a bit faster than `release`, but several
-# times slower to build. `cargo build -p qwertty-term --profile dist` puts it in `target/dist`.
+# times slower to build. `cargo xtask install` uses it.
 [profile.dist]
 inherits = "release"
 lto = "fat"

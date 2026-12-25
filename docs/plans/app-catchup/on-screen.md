@@ -50,3 +50,16 @@ The rest of the menus has been checked in the running app.
    Show All Tabs work.
 9. **Tabs in the menu bar.** Show Previous Tab, Show Next Tab and Move Tab to New Window in the Window
    menu work, and so does Show All Tabs, which macOS adds.
+
+## The installed app
+
+Run `cargo xtask install`, and start the app from Finder or Spotlight.
+
+1. **Shell.** It starts in the home directory. `echo $PATH` has the same directories as in another
+   terminal, `echo $LANG` ends in `UTF-8`, and `echo é` shows an é.
+2. **Shell integration.** `cd /tmp` and Cmd-T: the new tab opens in `/tmp`. Cmd-Shift-Up jumps to the
+   prompt before.
+3. **tmux.** `tmux -CC` opens its windows as tabs.
+4. **Icon.** The Dock, Finder and Cmd-Tab show the keyboard icon. Close all windows and click the one
+   in the Dock: a window opens.
+5. **Permissions.** `ls ~/Documents` asks once, in the name of qwertty-term.

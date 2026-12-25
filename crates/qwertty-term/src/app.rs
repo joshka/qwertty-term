@@ -3186,6 +3186,19 @@ define_class!(
             self.ivars().controller.quit_after_last_window_closed()
         }
 
+        /// The user opened the app again, with its icon or from Finder. Port of upstream's method of
+        /// the same name (`AppDelegate.swift:458` at `44d45fd82`).
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn should_handle_reopen(&self, _app: &NSApplication, has_visible_windows: bool) -> bool {
+            let controller = &self.ivars().controller;
+            // With a window there already, macOS brings it to the front.
+            let macos_does_it = has_visible_windows || controller.tab_count() > 0;
+            if !macos_does_it {
+                controller.new_window();
+            }
+            macos_does_it
+        }
+
         /// Opt into secure-coded window restoration (required on macOS 12+, else
         /// AppKit logs and disables restoration). Our restorable state is a single
         /// secure-coded `NSString` (JSON), decoded via `decodeObjectOfClass:`.

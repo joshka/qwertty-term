@@ -42,6 +42,7 @@ lives in `docs/analysis/` (commit-stamped) and decisions in `docs/adr/`.
 # Build / run the app — macOS 13+ (Metal); the crate/binary is `qwertty-term`
 cargo run -p qwertty-term --release
 cargo build -p qwertty-term --profile dist  # what to ship: fat LTO, slow to build, in target/dist
+cargo xtask install                         # build qwertty-term.app into /Applications
 cargo run -p frame-capture -- --help        # headless VT-bytes → PNG (the embeddability demo)
 
 # Test
@@ -104,7 +105,7 @@ bytes → PNG):
 | `qwertty-term`            | the macOS AppKit app: NSWindow tabs, splits, menu, `NSTextInputClient` IME, TOML config + live reload, keybind dispatch — wires all of the above                                                                                                    |
 | `qwertty-term-ffi`        | C ABI over the stack                                                                                                                                                                                                                                |
 | `vt-diff`                 | differential harness: `Oracle` trait, `ReferenceTerminal` (libghostty-vt FFI) vs `RustTerminal`, a corpus, and reply-byte diffing                                                                                                                   |
-| `xtask`                   | codegen (`gen-unicode`, `gen-nerd-constraints`)                                                                                                                                                                                                     |
+| `xtask`                   | the macOS app bundle (`install`, `bundle`) and codegen (`gen-unicode`, `gen-nerd-constraints`)                                                                                                                                                      |
 | `spike` / `spike-runtime` | pre-rewrite prototypes, kept as scaffolding                                                                                                                                                                                                         |
 
 Load-bearing design decisions (each in `docs/adr/` — read before deviating): **threads +

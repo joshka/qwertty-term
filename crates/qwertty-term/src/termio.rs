@@ -25,12 +25,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use qwertty_term_termio::exec::{Command, Config, Notifier, inherited_env};
+use qwertty_term_termio::exec::{Command, Config, Notifier, current_passwd, inherited_env};
 use qwertty_term_termio::hub::{HubHandler, Termio, Writer};
 use qwertty_term_termio::shell_integration::{self, EnvMap, ShellIntegrationFeatures};
 use qwertty_term_termio::size::{CellSize, GridSize, ScreenSize, Size};
 
 use crate::engine::Engine;
+use crate::launch;
 
 /// A surface event pushed from an io thread to the main pace tick.
 #[derive(Debug, Clone, Copy)]
@@ -107,11 +108,16 @@ impl TabIo {
     ) -> std::io::Result<TabIo> {
         let (tx, events) = channel();
 
-        // Config: default shell ($SHELL), TERM/COLORTERM set by Exec; inherit
-        // cwd when it exists (matches the interim path's `spawn_in_dir`).
-        let command = std::env::var("SHELL")
-            .ok()
-            .map(|shell| Command::Direct(vec![shell]));
+        // TERM/COLORTERM are set by Exec; inherit cwd when it exists (matches the
+        // interim path's `spawn_in_dir`). As upstream, this is a login shell. Only
+        // those read `~/.zprofile` and the like, which often set the PATH, and an app
+        // started from Finder has no useful PATH to inherit.
+        let command = launch::choose_shell(
+            std::env::var("SHELL").ok(),
+            current_passwd().shell,
+            launch::from_desktop(),
+        )
+        .map(Command::Shell);
         let working_directory = cwd
             .filter(|p| p.is_dir())
             .map(|p| p.to_string_lossy().into_owned());

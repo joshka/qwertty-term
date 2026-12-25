@@ -192,8 +192,8 @@ Native UI behavior still needs stronger validation. Future options:
 - Clipboard and title policy are too simple.
 - PTY lifecycle has a minimal wrapper, not a full session model with structured
   diagnostics.
-- App bundle icon generation lives in `xtask`; a production app needs
-  reviewed brand assets and signing/notarization workflow.
+- The app bundle is made by `xtask`, for the Mac that builds it. An app to
+  download needs a Developer ID and notarization.
 - Configuration does not exist.
 - There is no stable app-state versus UI-state separation yet.
 

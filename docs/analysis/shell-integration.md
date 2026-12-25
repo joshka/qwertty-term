@@ -9,8 +9,8 @@ from `docs/plans/m2-termio.md` (after chunk D/Exec).
 
 Zig references:
 
-| file                               | LoC   | inline tests | Rust module                               |
-| ---------------------------------- | ----- | ------------ | ----------------------------------------- |
+| file                               | LoC   | inline tests | Rust module                                    |
+| ---------------------------------- | ----- | ------------ | ---------------------------------------------- |
 | `src/termio/shell_integration.zig` | 1,032 | 20\*         | `qwertty-term-termio/src/shell_integration.rs` |
 
 \* 21 `test` blocks exist in the file; `test "force shell"` loops over all 5
@@ -22,16 +22,16 @@ the same 20 behaviors the plan's LoC/test survey counted.
 Scripts copied verbatim (plan decision 5 — these are shell code, not Zig; only
 the injection logic above is ported):
 
-| upstream path                                                             | bytes        | vendored at                                                                     |
-| ------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------- |
+| upstream path                                                                  | bytes        | vendored at                                                                          |
+| ------------------------------------------------------------------------------ | ------------ | ------------------------------------------------------------------------------------ |
 | `src/shell-integration/bash/qwertty-term.bash`                                 | see manifest | `resources/shell-integration/bash/qwertty-term.bash`                                 |
-| `src/shell-integration/bash/bash-preexec.sh`                              | see manifest | `resources/shell-integration/bash/bash-preexec.sh`                              |
-| `src/shell-integration/zsh/.zshenv`                                       | see manifest | `resources/shell-integration/zsh/.zshenv`                                       |
+| `src/shell-integration/bash/bash-preexec.sh`                                   | see manifest | `resources/shell-integration/bash/bash-preexec.sh`                                   |
+| `src/shell-integration/zsh/.zshenv`                                            | see manifest | `resources/shell-integration/zsh/.zshenv`                                            |
 | `src/shell-integration/zsh/qwertty-term-integration`                           | see manifest | `resources/shell-integration/zsh/qwertty-term-integration`                           |
 | `src/shell-integration/fish/vendor_conf.d/qwertty-term-shell-integration.fish` | see manifest | `resources/shell-integration/fish/vendor_conf.d/qwertty-term-shell-integration.fish` |
 | `src/shell-integration/elvish/lib/qwertty-term-integration.elv`                | see manifest | `resources/shell-integration/elvish/lib/qwertty-term-integration.elv`                |
 | `src/shell-integration/nushell/vendor/autoload/qwertty-term.nu`                | see manifest | `resources/shell-integration/nushell/vendor/autoload/qwertty-term.nu`                |
-| `src/shell-integration/README.md`                                         | see manifest | `resources/shell-integration/README.md`                                         |
+| `src/shell-integration/README.md`                                              | see manifest | `resources/shell-integration/README.md`                                              |
 
 Exact byte counts + sha256 live in the checked-in manifest
 (`crates/qwertty-term-termio/resources/shell-integration-manifest.txt`); a test
@@ -322,16 +322,17 @@ The Rust port's shape (`resources_dir()` in `shell_integration.rs`):
    (we don't have upstream's release/debug distinction machinery, and always
    honoring an explicit override is the least surprising choice for an
    embedder/dev-time tool).
-2. Else, a `CARGO_MANIFEST_DIR`-relative fallback
+2. Else, `Contents/Resources/qwertty-term` of the app bundle that the program is
+   in, found by climbing as upstream does. The sentinel is the
+   `shell-integration` directory, since we don't ship a terminfo entry.
+3. Else, a `CARGO_MANIFEST_DIR`-relative fallback
    (`concat!(env!("CARGO_MANIFEST_DIR"), "/resources/shell-integration")`,
    compiled in) — this is how the vendored resources are found **at dev time**
    running `cargo run`/`cargo test` straight out of the workspace, without any
    install step. This is a Rust-specific addition with no direct upstream
    analogue (upstream always has a real installed/bundled resources dir by
-   the time shell integration runs); it only matters for this repo's
-   dev-loop and would be replaced by a real packaged-resources path in an
-   eventual release build (out of scope for chunk G — flagged as a
-   deferral).
+   the time shell integration runs); it matters for this repo's
+   dev-loop and for `cargo install`.
 
 ## App wiring (chunk G's one permitted app touch)
 

@@ -21,6 +21,7 @@ pub mod gesture;
 pub mod import;
 pub mod input;
 pub mod keybind;
+pub mod launch;
 pub mod menu;
 pub mod notify;
 pub mod osc52;
