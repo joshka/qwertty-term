@@ -5,3 +5,8 @@ GOLDEN glyph f09f87a6f09f87ba 0 0 0 389 emoji 28 28 0 30
 GOLDEN glyph e29da4efb88f 0 0 0 338 emoji 28 28 0 30
 GOLDEN glyph f09f9690f09f8fbb 0 0 0 2053 emoji 28 28 0 30
 GOLDEN glyph f09f9880 0 0 0 2096 emoji 28 28 0 30
+GOLDEN glyph 65cc81 0 0 0 226 text 12 20 1 26
+GOLDEN glyph e0a495e0a4bf 0 0 0 7408 text 19 24 -1 30
+GOLDEN glyph e0a495e0a4bf 0 8 0 1399 text 18 17 -1 23
+GOLDEN glyph e0b881e0b989 0 0 0 2104 text 12 15 1 22
+GOLDEN glyph e0b881e0b989 0 15 0 2172 text 8 6 -8 34

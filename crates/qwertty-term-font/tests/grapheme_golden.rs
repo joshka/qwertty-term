@@ -1,11 +1,11 @@
-//! Emoji, most of several codepoints, compared with Ghostty's own shaper and rasterizer.
+//! Emoji, accents, Hindi and Thai, compared with Ghostty's own shaper and rasterizer.
 //!
 //! `data/grapheme_golden.txt` was written by a test added to Ghostty at
 //! `44d45fd82`: 24 px, the embedded font, then Apple Color Emoji. Each line has
 //! the text, the cell column, the shaped offset, the glyph id, the atlas, and the
 //! glyph's size and offset in pixels. A line may end with the glyph's pixels in
 //! hexadecimal. The checked-in file leaves them out, because they and the glyph
-//! ids depend on the version of Apple Color Emoji. To compare them too, set
+//! ids depend on the versions of the fonts in macOS. To compare them too, set
 //! `QWERTTY_GRAPHEME_GOLDEN` to a file written on the same Mac.
 
 #![cfg(all(target_os = "macos", not(feature = "freetype")))]
@@ -17,7 +17,7 @@ use qwertty_term_font::shaper::shape_clusters;
 use qwertty_term_font::{AtlasKind, CodepointResolver, Collection, Grid, Metrics, Style};
 
 #[test]
-fn emoji_match_ghostty() {
+fn glyphs_match_ghostty() {
     let local = std::env::var_os("QWERTTY_GRAPHEME_GOLDEN");
     let golden = match &local {
         Some(path) => std::fs::read_to_string(path).expect("golden file"),
@@ -110,6 +110,6 @@ fn emoji_match_ghostty() {
             }
         }
     }
-    assert!(compared >= 6, "only {compared} glyphs in the golden file");
+    assert!(compared >= 11, "only {compared} glyphs in the golden file");
     assert!(wrong.is_empty(), "\n{wrong}");
 }

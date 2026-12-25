@@ -20,11 +20,10 @@
 //! `has_codepoint` and loads only the winner, macOS only). Upstream keeps entries deferred
 //! and loads lazily in `getFaceFromEntry`; the eager-on-add reduction keeps the
 //! `get_face(index) -> &Face` contract simple while still exercising the
-//! deferred probe path. Size-adjustment of fallback faces (`ic_width` rescale)
-//! is a documented deferral.
+//! deferred probe path.
 
 use crate::presentation::PresentationMode;
-use crate::{Face, FaceError};
+use crate::{Face, FaceError, FaceMetrics};
 
 /// Discover a styled member of `family` by system font lookup. macOS uses
 /// CoreText discovery; Linux (and any `fontconfig`-feature build) uses
@@ -85,6 +84,55 @@ impl FontIndex {
     /// True if this is the special sprite index (upstream `Index.special()`).
     pub fn is_sprite(self) -> bool {
         matches!(self, FontIndex::Sprite)
+    }
+}
+
+/// Which measure of a fallback face to match with the primary face, so that text in
+/// both looks equally large (upstream `SizeAdjustment`, `Collection.zig:572`). A
+/// measure that the face doesn't have falls through to the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SizeAdjustment {
+    /// Keep the size of the face.
+    None,
+    /// The width of an ideograph.
+    IcWidth,
+    /// The height of a lowercase x.
+    ExHeight,
+    /// The height of a capital letter.
+    CapHeight,
+    /// The height of a line.
+    LineHeight,
+}
+
+impl SizeAdjustment {
+    /// What upstream uses for text (`font/main.zig:73`).
+    pub const FALLBACK: SizeAdjustment = SizeAdjustment::IcWidth;
+
+    /// The factor for the size of a face with the metrics `face`. Port of
+    /// `scaleFactor` (`Collection.zig:593`).
+    pub fn scale_factor(self, primary: &FaceMetrics, face: &FaceMetrics) -> f64 {
+        // The measures are compared in ems, so the sizes of the faces don't matter.
+        let ratio = |primary_px: f64, face_px: f64| {
+            (primary_px / primary.px_per_em) / (face_px / face.px_per_em)
+        };
+        // An estimate, which replaces a missing or invalid measure, isn't used.
+        match self {
+            SizeAdjustment::None => 1.0,
+            SizeAdjustment::IcWidth if face.ic_width == Some(face.ic_width()) => {
+                ratio(primary.ic_width(), face.ic_width())
+            }
+            SizeAdjustment::IcWidth | SizeAdjustment::ExHeight
+                if face.ex_height == Some(face.ex_height()) =>
+            {
+                ratio(primary.ex_height(), face.ex_height())
+            }
+            SizeAdjustment::IcWidth | SizeAdjustment::ExHeight | SizeAdjustment::CapHeight
+                if face.cap_height == Some(face.cap_height()) =>
+            {
+                ratio(primary.cap_height(), face.cap_height())
+            }
+            _ => ratio(primary.line_height(), face.line_height()),
+        }
     }
 }
 
@@ -162,13 +210,13 @@ impl Collection {
         // Complete the style table from the embedded variable fonts, mirroring
         // upstream's default-config `wght`-variation mechanism.
         let bold = Face::load_embedded_bold(size_px)?;
-        collection.add_fallback(Style::Bold, bold);
+        collection.add_text_fallback(Style::Bold, bold)?;
 
         let italic = Face::load_embedded_italic(size_px)?;
-        collection.add_fallback(Style::Italic, italic);
+        collection.add_text_fallback(Style::Italic, italic)?;
 
         let bold_italic = Face::load_embedded_bold_italic(size_px)?;
-        collection.add_fallback(Style::BoldItalic, bold_italic);
+        collection.add_text_fallback(Style::BoldItalic, bold_italic)?;
 
         let symbols = Face::load_embedded_symbols_nerd_font(size_px)?;
         collection.add_fallback(Style::Regular, symbols);
@@ -322,13 +370,13 @@ impl Collection {
         // These are fallback=true so they sit after the configured faces in each
         // style's priority list (SharedGridSet.zig:262-333).
         let embedded_bold = Face::load_embedded_bold(size_px)?;
-        collection.add_fallback(Style::Bold, embedded_bold);
+        collection.add_text_fallback(Style::Bold, embedded_bold)?;
 
         let embedded_italic = Face::load_embedded_italic(size_px)?;
-        collection.add_fallback(Style::Italic, embedded_italic);
+        collection.add_text_fallback(Style::Italic, embedded_italic)?;
 
         let embedded_bold_italic = Face::load_embedded_bold_italic(size_px)?;
-        collection.add_fallback(Style::BoldItalic, embedded_bold_italic);
+        collection.add_text_fallback(Style::BoldItalic, embedded_bold_italic)?;
 
         let symbols = Face::load_embedded_symbols_nerd_font(size_px)?;
         collection.add_fallback(Style::Regular, symbols);
@@ -364,6 +412,16 @@ impl Collection {
                 fallback: true,
             },
         )
+    }
+
+    /// Like [`Collection::add_fallback`], for a font with text: the face is resized to
+    /// look as large as the primary face. Symbols and emoji keep their size, as they
+    /// are fitted to the cell (`SharedGridSet.zig:332`).
+    pub fn add_text_fallback(&mut self, style: Style, face: Face) -> Result<FontIndex, FaceError> {
+        let primary = self.primary().face_metrics();
+        let factor = SizeAdjustment::FALLBACK.scale_factor(&primary, &face.face_metrics());
+        let size = self.primary().size_px() * factor;
+        Ok(self.add_fallback(style, face.resized(size)?))
     }
 
     fn push(&mut self, style: Style, entry: Entry) -> FontIndex {
@@ -510,6 +568,48 @@ mod tests {
             }
             .is_sprite()
         );
+    }
+
+    /// Text in a fallback font looks as large as in the primary font, whatever sizes the
+    /// fonts were loaded at (upstream "adjusted sizes", `Collection.zig:1271`).
+    #[test]
+    fn text_fallbacks_match_the_primary_face() {
+        let mut col = Collection::new(Face::load_embedded(30.0).expect("primary"));
+        let primary = col.primary().face_metrics();
+        let other = Face::load_embedded_italic(17.0).expect("fallback");
+        let index = col.add_text_fallback(Style::Regular, other).unwrap();
+        let fallback = col.get_face(index).unwrap().face_metrics();
+        assert!((primary.ex_height() - fallback.ex_height()).abs() < 0.5);
+    }
+
+    #[test]
+    fn a_missing_measure_falls_through_to_the_next() {
+        let metrics = |px_per_em: f64, ic, ex, cap| FaceMetrics {
+            px_per_em,
+            cell_width: 10.0,
+            ascent: 16.0,
+            descent: -4.0,
+            line_gap: 0.0,
+            underline_position: None,
+            underline_thickness: None,
+            strikethrough_position: None,
+            strikethrough_thickness: None,
+            cap_height: cap,
+            ex_height: ex,
+            ascii_height: None,
+            ic_width: ic,
+        };
+        let primary = metrics(20.0, Some(20.0), Some(10.0), Some(15.0));
+        let factor = |face: FaceMetrics| SizeAdjustment::IcWidth.scale_factor(&primary, &face);
+        assert_eq!(factor(metrics(20.0, Some(16.0), Some(5.0), None)), 1.25);
+        // The size of the face doesn't matter.
+        assert_eq!(factor(metrics(40.0, Some(32.0), Some(5.0), None)), 1.25);
+        assert_eq!(factor(metrics(20.0, None, Some(8.0), Some(5.0))), 1.25);
+        assert_eq!(factor(metrics(20.0, None, Some(-1.0), Some(12.0))), 1.25);
+        assert_eq!(factor(metrics(20.0, None, None, None)), 1.0);
+        let keep = SizeAdjustment::None;
+        let small = metrics(20.0, Some(16.0), None, None);
+        assert_eq!(keep.scale_factor(&primary, &small), 1.0);
     }
 
     /// A second face appended to the same style takes the next slot (priority
