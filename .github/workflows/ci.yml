@@ -211,10 +211,9 @@ jobs:
       - run: gh actions-lock --verify
 
   # Passes only if every job in `needs` did. Require this one check to make them all block merging.
-  # `linux-gtk` is not included yet: it runs on every PR but does not block merging.
   required:
     runs-on: ubuntu-slim
-    needs: [linux-core, macos-build, markdownlint, lockfile]
+    needs: [linux-core, macos-build, linux-gtk, markdownlint, lockfile]
     if: ${{ always() }}
     permissions: {}
     steps:
