@@ -509,6 +509,10 @@ impl Controller {
     /// only ever fires for the pane the user is looking at.
     pub fn encode_key_to_surface(&self, tab: TabId, surface: SurfaceId, raw: &RawKeyEvent) {
         let mut state = self.0.borrow_mut();
+        // The user is here, so the bell has done its job (upstream `keyDown`).
+        if let Some(t) = state.tabs.get(&tab) {
+            t.clear_bell();
+        }
         let cfg = state.input_config;
         let clear_on_typing = state.selection_clear_on_typing;
         let vt_kam_allowed = state.vt_kam_allowed;
@@ -565,6 +569,10 @@ impl Controller {
     /// text is user input, so it snaps this pane's viewport to the bottom.
     pub fn send_text_to_surface(&self, tab: TabId, surface: SurfaceId, text: &str) {
         let mut state = self.0.borrow_mut();
+        // The user is here, so the bell has done its job (upstream `keyDown`).
+        if let Some(t) = state.tabs.get(&tab) {
+            t.clear_bell();
+        }
         let clear_on_typing = state.selection_clear_on_typing;
         let vt_kam_allowed = state.vt_kam_allowed;
         let routed: Option<DisplaySource> = {

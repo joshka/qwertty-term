@@ -92,6 +92,38 @@ pub(super) fn make_window(
     window
 }
 
+/// Put a new window where it doesn't hide the window the user is on: a step down and to the right,
+/// or in the middle of the screen if there is none. AppKit starts over at the top when it runs out
+/// of screen. Upstream does this in `TerminalController.applyCascade`.
+pub(super) fn place_window(window: &NSWindow, previous: Option<&NSWindow>) {
+    let previous = previous.filter(|previous| {
+        previous.isVisible() && !previous.styleMask().contains(NSWindowStyleMask::FullScreen)
+    });
+    match previous {
+        Some(previous) => {
+            // From zero, a window stays where it is and only tells where the next one goes.
+            let next = previous.cascadeTopLeftFromPoint(NSPoint::new(0.0, 0.0));
+            window.cascadeTopLeftFromPoint(next);
+        }
+        None => window.center(),
+    }
+}
+
+/// Let macOS save and restore `window`, or not (`window-save-state`).
+pub(super) fn set_window_restorable(window: &NSWindow, restorable: bool) {
+    window.setRestorable(restorable);
+    if restorable {
+        // Give the window a stable identifier + name the app delegate as its
+        // restoration class so AppKit re-provides it on relaunch (the delegate
+        // hands back the launch window and refills content via the window
+        // delegate's `didDecodeRestorableState`). Content is encoded there.
+        window.setIdentifier(Some(&NSString::from_str(WINDOW_RESTORATION_IDENTIFIER)));
+        unsafe {
+            window.setRestorationClass(Some(<AppDelegate as objc2::ClassType>::class()));
+        }
+    }
+}
+
 /// Apply the `window-theme` appearance to `window`. `bg` is the terminal
 /// background (0–255 sRGB), used only for the `auto` luminosity decision.
 /// Mirrors upstream `NSAppearance+Extension.swift`:

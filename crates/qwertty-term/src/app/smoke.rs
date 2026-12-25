@@ -3481,9 +3481,20 @@ impl AppDelegate {
             ));
         }
 
+        // So does typing, since the window may have been focused all along.
+        controller.feed_surface_output(tab, surface, b"\x07");
+        controller.tick_once();
+        if !controller.tab_bell_ringing(tab) {
+            fail("a second BEL did not set the tab bell indicator".into());
+        }
+        controller.send_text_to_surface(tab, surface, "x");
+        if controller.tab_bell_ringing(tab) {
+            fail("typing did not clear the bell indicator".into());
+        }
+
         println!(
             "OK: bell smoke — a BEL set the tab's 🔔 title indicator (default \
-             bell-features attention+title), and refocusing the window cleared it."
+             bell-features attention+title), and refocusing the window or typing cleared it."
         );
         std::process::exit(0);
     }
@@ -4249,9 +4260,20 @@ impl AppDelegate {
             fail("NSQuitAlwaysKeepsWindows should be present and false for never".into());
         }
 
+        // 3. A reload reaches the window that is open.
+        controller.apply_config(&crate::config::Config {
+            window_save_state: Some("always".into()),
+            ..Default::default()
+        });
+        if controller.active_window_is_restorable() != Some(true) || !defaults.boolForKey(&key) {
+            fail("reloading with always should make the open window restorable".into());
+        }
+        // Leave no override behind.
+        controller.apply_config(&crate::config::Config::default());
+
         println!(
             "OK: savestate smoke — window-save-state=never marked the window non-restorable \
-             and set NSQuitAlwaysKeepsWindows=false."
+             and set NSQuitAlwaysKeepsWindows=false, and a reload changed both."
         );
         std::process::exit(0);
     }

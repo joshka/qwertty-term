@@ -55,6 +55,9 @@ additive.
   Linux. ([#346](https://github.com/joshka/qwertty-term/pull/346))
 - New tabs open in the current directory.
   ([#345](https://github.com/joshka/qwertty-term/pull/345))
+- `qwertty-term` (app): a new window opens next to the current one instead of
+  exactly on top of it, typing removes the bell mark, and reloading the config
+  applies `window-save-state` to open windows.
 - Links to local files are checked before they open, and a program can no longer
   set a directory on another host.
   ([#340](https://github.com/joshka/qwertty-term/pull/340))
