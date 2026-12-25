@@ -25,6 +25,17 @@ CRATE = Path(__file__).resolve().parent.parent / "crates/qwertty-term-vt-compat"
 
 # (file, old, new). Each `old` must occur, so an upstream change cannot silently drop a patch.
 PATCHES = [
+    # Say on docs.rs which crate this is.
+    (
+        "src/lib.rs",
+        "//! Idiomatic, safe Rust bindings for [`libghostty-vt`]",
+        "//! The API of [libghostty-rs](https://github.com/Uzaaft/libghostty-rs), running on\n"
+        "//! [`qwertty-term-vt`](https://docs.rs/qwertty-term-vt) instead of the C library. This is not an\n"
+        "//! official crate of either project. The rest of this documentation is that of libghostty-rs.\n"
+        "//!\n"
+        "//! Idiomatic, safe Rust bindings for [`libghostty-vt`]",
+    ),
+    ("src/lib.rs", "minimum supported Rust version is 1.96.", "minimum supported Rust version is 1.93."),
     ("src/lib.rs", "pub use libghostty_vt_sys as ffi;", "pub mod ffi;"),
     ("src/ffi/layouts.rs", "use crate::bindings::*;", "use crate::ffi::types::*;"),
     (

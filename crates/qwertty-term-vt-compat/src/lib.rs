@@ -1,3 +1,7 @@
+//! The API of [libghostty-rs](https://github.com/Uzaaft/libghostty-rs), running on
+//! [`qwertty-term-vt`](https://docs.rs/qwertty-term-vt) instead of the C library. This is not an
+//! official crate of either project. The rest of this documentation is that of libghostty-rs.
+//!
 //! Idiomatic, safe Rust bindings for [`libghostty-vt`](https://lib.ghostty.org/vt),
 //! a portable, high-performance C library for terminal emulation. It is
 //! [open source](https://github.com/ghostty-org/ghostty) and
@@ -14,7 +18,7 @@
 //!
 //! # Rust version
 //!
-//! The minimum supported Rust version is 1.96. Enabling `allocator_api`
+//! The minimum supported Rust version is 1.93. Enabling `allocator_api`
 //! requires Rust 1.100 or newer and adapts standard library allocators.
 //!
 //! # Sections

@@ -4,10 +4,8 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-rust-version = "1.96"
+rust-version = "1.93"
 description = "Drop-in stand-in for the libghostty-vt Rust bindings, running on the qwertty-term engine"
-# Not published until the maintainer decides to.
-publish = false
 
 [lib]
 # The import path this crate stands in for.

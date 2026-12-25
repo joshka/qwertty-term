@@ -1,0 +1,51 @@
+# qwertty-term-vt-compat
+
+The Rust API of [libghostty-rs](https://github.com/Uzaaft/libghostty-rs) (the `libghostty-vt`
+crate), running on [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt) instead of the
+libghostty-vt C library. It needs no Zig and no C library to build.
+
+It has the API for libghostty 1.1.0, from libghostty-rs at commit `2ebb50de`. This is not an
+official crate of Ghostty or libghostty-rs.
+
+## Usage
+
+The library keeps the name `libghostty_vt`, so code that uses libghostty-rs only needs another line
+in `Cargo.toml`:
+
+```toml
+[dependencies]
+libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5" }
+```
+
+```rust
+use libghostty_vt::Terminal;
+
+let mut terminal = Terminal::new(80, 24).unwrap();
+terminal.vt_write(b"Hello, \x1b[1;32mworld\x1b[0m!\r\n");
+```
+
+For new code, prefer [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt). It has the same
+features, with a native Rust API.
+
+## Features
+
+- `kitty-graphics` (default), `png`, `log`, `tracing` and `allocator_api` are those of
+  libghostty-rs.
+- `extra` adds what the engine can do and libghostty 1.1.0 has no API for. Code that uses it can't
+  switch back to libghostty-rs.
+- `link-dynamic` and `vendored` are accepted and do nothing.
+
+## Differences
+
+- `ghostty_type_json` is the only C function without an implementation.
+- Iterators don't use the allocator that you pass in.
+
+The tests of libghostty-rs run against this crate, and its output is compared with that of the
+original library.
+
+The minimum Rust version is 1.93, and 1.100 for `allocator_api`.
+
+## License
+
+MIT OR Apache-2.0. The safe API is copied from libghostty-rs, whose license is in
+`LICENSE-libghostty-rs`.
