@@ -308,8 +308,11 @@ fn resize_via_mailbox_visible_to_shell() {
     }))
     .unwrap();
 
-    // Let the 25ms coalesce timer fire and apply the resize.
-    pump_until(&mut writer, &rx, Duration::from_millis(200), |_| false);
+    // Take the message, let its 25ms coalesce timer run out, then apply the resize. Pumping for a
+    // fixed time isn't enough: on a machine that stalls, that can end before the timer is checked.
+    writer.drain(&rx);
+    std::thread::sleep(Duration::from_millis(30));
+    writer.tick_timers();
 
     // Ask the shell what size it sees (absolute path — login's PATH is
     // restricted and may not include /bin).
