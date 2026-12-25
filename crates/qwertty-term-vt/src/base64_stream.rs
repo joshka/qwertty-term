@@ -7,17 +7,43 @@
 use base64::Engine as _;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
-const fn engine(padding: DecodePaddingMode) -> GeneralPurpose {
-    GeneralPurpose::new(
-        &base64::alphabet::STANDARD,
-        GeneralPurposeConfig::new()
-            .with_decode_padding_mode(padding)
-            .with_decode_allow_trailing_bits(true),
-    )
+const fn config(padding: DecodePaddingMode) -> GeneralPurposeConfig {
+    GeneralPurposeConfig::new()
+        .with_decode_padding_mode(padding)
+        .with_decode_allow_trailing_bits(true)
 }
 
-const PADDED: GeneralPurpose = engine(DecodePaddingMode::RequireCanonical);
-const UNPADDED: GeneralPurpose = engine(DecodePaddingMode::RequireNone);
+const fn scalar(padding: DecodePaddingMode) -> GeneralPurpose {
+    GeneralPurpose::new(&base64::alphabet::STANDARD, config(padding))
+}
+
+const PADDED: GeneralPurpose = scalar(DecodePaddingMode::RequireCanonical);
+const UNPADDED: GeneralPurpose = scalar(DecodePaddingMode::RequireNone);
+const EITHER: GeneralPurpose = scalar(DecodePaddingMode::Indifferent);
+
+/// Decoders that use SIMD if the CPU has it. They treat invalid input exactly
+/// as the scalar ones do, because they leave everything unusual to those.
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+mod simd {
+    use super::{DecodePaddingMode, config};
+    use base64::Engine as _;
+    use base64::engine::Simd;
+    use std::sync::LazyLock;
+
+    /// Shorter input is not faster with SIMD.
+    pub(super) const MIN_LEN: usize = 64;
+
+    pub(super) static PADDED: LazyLock<Simd> =
+        LazyLock::new(|| Simd::standard(config(DecodePaddingMode::RequireCanonical)));
+    static EITHER: LazyLock<Simd> =
+        LazyLock::new(|| Simd::standard(config(DecodePaddingMode::Indifferent)));
+
+    /// Kept out of line so that short input doesn't pay for it.
+    #[inline(never)]
+    pub(super) fn decode_either(input: &[u8]) -> Option<Vec<u8>> {
+        EITHER.decode(input).ok()
+    }
+}
 
 /// The input is not valid base64. It does not say where, because the input may
 /// be private.
@@ -26,7 +52,9 @@ pub(crate) struct InvalidBase64;
 
 /// Decode input that must be padded.
 pub(crate) fn decode_strict(input: &[u8]) -> Option<Vec<u8>> {
-    PADDED.decode(input).ok()
+    let mut out = Vec::new();
+    decode_groups(input, &mut out).ok()?;
+    Some(out)
 }
 
 /// Decode input that may leave out its padding, but not only part of it.
@@ -36,6 +64,30 @@ pub(crate) fn decode_optional(input: &[u8]) -> Option<Vec<u8>> {
     } else {
         UNPADDED.decode(input).ok()
     }
+}
+
+/// Decode the payload of a Kitty graphics command as simdutf does. It may leave out its padding,
+/// but not only part of it, and whitespace is skipped. This removes the whitespace from `input`.
+///
+/// Port of `decode` in `src/simd/base64.zig`.
+pub(crate) fn decode_forgiving(input: &mut Vec<u8>) -> Option<Vec<u8>> {
+    fn decode(input: &[u8]) -> Option<Vec<u8>> {
+        if input.ends_with(b"=") && !input.len().is_multiple_of(4) {
+            return None;
+        }
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if input.len() >= simd::MIN_LEN {
+            return simd::decode_either(input);
+        }
+        EITHER.decode(input).ok()
+    }
+
+    // Whitespace is rare, so look for it only after an error.
+    decode(input).or_else(|| {
+        let len = input.len();
+        input.retain(|b| !b.is_ascii_whitespace());
+        (input.len() < len).then(|| decode(input)).flatten()
+    })
 }
 
 /// Decodes one payload that arrives in chunks split at any byte.
@@ -130,12 +182,93 @@ impl StreamDecoder {
 }
 
 fn decode_groups(groups: &[u8], out: &mut Vec<u8>) -> Result<(), InvalidBase64> {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if groups.len() >= simd::MIN_LEN {
+        let result = simd::PADDED.decode_vec(groups, out);
+        return result.map_err(|_| InvalidBase64);
+    }
     PADDED.decode_vec(groups, out).map_err(|_| InvalidBase64)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scalar(padding: DecodePaddingMode, input: &[u8]) -> Option<Vec<u8>> {
+        super::scalar(padding).decode(input).ok()
+    }
+
+    fn check(input: &[u8]) {
+        let padded = scalar(DecodePaddingMode::RequireCanonical, input);
+        assert_eq!(decode_strict(input), padded, "{input:?}");
+
+        let expected = match input.ends_with(b"=") {
+            true => padded.clone(),
+            false => scalar(DecodePaddingMode::RequireNone, input),
+        };
+        assert_eq!(decode_optional(input), expected, "{input:?}");
+
+        let mut text = input.to_vec();
+        text.retain(|b| !b.is_ascii_whitespace());
+        let partly_padded = text.ends_with(b"=") && !text.len().is_multiple_of(4);
+        let expected = (!partly_padded)
+            .then(|| scalar(DecodePaddingMode::Indifferent, &text))
+            .flatten();
+        assert_eq!(decode_forgiving(&mut input.to_vec()), expected, "{input:?}");
+    }
+
+    // SIMD decodes blocks of 16 or 32 characters, so try every length and
+    // position around those.
+    #[test]
+    fn decodes_as_without_simd() {
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut random = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 32) as usize % limit
+        };
+
+        for len in 0..=200 {
+            let text: Vec<u8> = (0..len).map(|_| ALPHABET[random(64)]).collect();
+            check(&text);
+            for padding in 1..=3.min(len) {
+                let mut text = text.clone();
+                text[len - padding..].fill(b'=');
+                check(&text);
+            }
+            // One wrong character, then two.
+            for at in 0..len {
+                let mut text = text.clone();
+                text[at] = random(256) as u8;
+                check(&text);
+                text[random(len)] = b"= \n\0-_\x80\xff"[random(8)];
+                check(&text);
+            }
+        }
+        for at in 0..100 {
+            for byte in 0..=255 {
+                let mut text = [b'/'; 100];
+                text[at] = byte;
+                check(&text);
+            }
+        }
+    }
+
+    #[test]
+    fn long_stream_split_anywhere() {
+        let data: Vec<u8> = (0..1_000_u32).map(|i| (i * 7 + i / 256) as u8).collect();
+        let text = base64::engine::general_purpose::STANDARD.encode(&data);
+        for size in 1..=150 {
+            let (mut s, mut out) = (StreamDecoder::default(), Vec::new());
+            for chunk in text.as_bytes().chunks(size) {
+                s.feed(chunk, &mut out).unwrap();
+            }
+            s.finish().unwrap();
+            assert_eq!(out, data, "chunks of {size}");
+        }
+    }
 
     fn feed(s: &mut StreamDecoder, input: &str) -> Result<String, InvalidBase64> {
         let mut out = Vec::new();

@@ -170,6 +170,7 @@ additive.
 ### Changed
 
 - `qwertty-term-vt`: control sequences, such as colors and cursor moves, are handled faster.
+- `qwertty-term-vt`: Kitty images sent as base64 are decoded faster, with SIMD where the CPU has it.
 - **Option now acts as Alt on U.S. keyboards**, as in Ghostty (`qwertty-term` on
   macOS). With the keyboard layouts U.S. and U.S. International, Option+B sends
   Alt+B to programs instead of typing `∫`, and Option+E no longer starts an
