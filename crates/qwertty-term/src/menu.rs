@@ -292,14 +292,14 @@ pub struct MenuState {
     /// Whether there are terminals, also if none has the focus.
     pub has_terminals: bool,
     pub shows_quick_terminal: bool,
+    /// Whether there is text in the selection clipboard.
+    pub can_paste_selection: bool,
 }
 
 /// What a pane and its tab can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PaneState {
     pub has_selection: bool,
-    /// Whether there is something in the selection clipboard.
-    pub can_paste_selection: bool,
     /// Whether a program such as an editor has the whole screen.
     pub is_alternate_screen: bool,
     /// Whether tmux draws this pane. Its text and its history are tmux's.
@@ -323,6 +323,7 @@ impl MenuState {
             | Action::Quit => true,
             Action::CloseAllWindows => self.has_terminals,
             Action::CloseSurface => self.pane.is_some() || self.is_other_window,
+            Action::PasteFromSelection => self.pane.is_some() && self.can_paste_selection,
             _ => self.pane.is_some_and(|pane| pane.is_enabled(action)),
         }
     }
@@ -342,7 +343,6 @@ impl PaneState {
         match action {
             Action::CopyToClipboard(_) | Action::SearchSelection => self.has_selection,
             Action::ScrollToSelection => self.has_selection && !self.is_tmux,
-            Action::PasteFromSelection => self.can_paste_selection,
             Action::ClearScreen => !self.is_tmux && !self.is_alternate_screen,
             Action::SelectAll
             | Action::Reset

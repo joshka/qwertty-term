@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use objc2::Message;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypeString};
-use objc2_foundation::{NSData, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 use objc2_uniform_type_identifiers::{UTType, UTTypeText};
 
 use qwertty_term_vt::clipboard::is_text_mime;
@@ -68,6 +68,14 @@ fn is_smoke(names: impl IntoIterator<Item = OsString>) -> bool {
 /// Read the clipboard's text, if any.
 pub fn read() -> Option<String> {
     read_text(&pasteboard())
+}
+
+/// Whether `pasteboard` has text, which can be empty. This doesn't copy the text, unlike
+/// [`read_text`].
+pub fn has_text(pasteboard: &NSPasteboard) -> bool {
+    // SAFETY: this is a constant of AppKit.
+    let types = NSArray::from_slice(&[unsafe { NSPasteboardTypeString }]);
+    pasteboard.availableTypeFromArray(&types).is_some()
 }
 
 /// Read the string contents of `pasteboard`, if any.
@@ -310,6 +318,7 @@ mod tests {
     #[test]
     fn text_and_other_types_round_trip() {
         let board = PrivatePasteboard::new();
+        assert!(!has_text(&board));
         let contents: [(&str, &[u8]); 4] = [
             ("text/plain", "café".as_bytes()),
             ("text/html", b"<b>caf\xc3\xa9</b>"),
@@ -322,6 +331,7 @@ mod tests {
         }
         assert_eq!(read_data(&board, "UTF8_STRING").unwrap(), "café".as_bytes());
         assert_eq!(read_data(&board, "image/gif"), None);
+        assert!(has_text(&board));
         assert_eq!(read_text(&board).as_deref(), Some("café"));
 
         let mimes = available_mimes(&board);

@@ -306,7 +306,7 @@ impl Controller {
 
     /// Set the check mark of `item`, and return whether it can be used.
     fn validate(&self, item: &NSMenuItem, action: &Action) -> bool {
-        let state = self.menu_state();
+        let state = self.menu_state(action);
         item.setState(if state.is_checked(action) {
             NSControlStateValueOn
         } else {
@@ -315,26 +315,28 @@ impl Controller {
         state.is_enabled(action)
     }
 
-    fn menu_state(&self) -> MenuState {
+    /// What the item for `action` needs to know.
+    fn menu_state(&self, action: &Action) -> MenuState {
         let target = self.menu_target();
         MenuState {
             pane: target.and_then(|(tab, surface)| self.pane_menu_state(tab, surface)),
             is_other_window: self.other_key_window().is_some(),
             has_terminals: !self.0.borrow().tabs.is_empty(),
             shows_quick_terminal: self.quick_terminal_visible(),
+            // This asks another process, and AppKit validates every item of a menu.
+            can_paste_selection: *action == Action::PasteFromSelection
+                && crate::clipboard::has_text(&crate::clipboard::selection_pasteboard()),
         }
     }
 
     fn pane_menu_state(&self, tab: TabId, surface: SurfaceId) -> Option<PaneState> {
         let tabs = self.tabs_of_window(tab);
-        let selection = crate::clipboard::read_text(&crate::clipboard::selection_pasteboard());
         let state = self.0.borrow();
         let bundle = state.tabs.get(&tab)?;
         let pane = bundle.surfaces.get(&surface)?;
         let engine = pane.engine();
         Some(PaneState {
             has_selection: engine.selection().is_some(),
-            can_paste_selection: selection.is_some_and(|text| !text.is_empty()),
             is_alternate_screen: engine.alt_screen_active(),
             is_tmux: pane.display_source().is_some(),
             is_searching: pane.search_is_active(),
@@ -470,6 +472,13 @@ pub(super) mod tests {
         choose("Hide Find Bar");
         assert!(!item("Hide Find Bar").isEnabled());
         sent();
+
+        // Paste Selection needs text in the selection clipboard, which is a private one in tests.
+        let selections = crate::clipboard::selection_pasteboard();
+        selections.clearContents();
+        assert!(!item("Paste Selection").isEnabled());
+        assert!(crate::clipboard::write_text(&selections, "text"));
+        assert!(item("Paste Selection").isEnabled());
 
         // A key that a pane didn't use isn't for the menu either.
         let window = view.window().unwrap();
