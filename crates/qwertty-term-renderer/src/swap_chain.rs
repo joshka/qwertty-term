@@ -137,14 +137,14 @@ impl<B: GpuBackend> FrameSlot<B> {
             1,
             None,
         )?;
-        // The color (emoji) atlas uses an `*_srgb` format so the GPU
-        // auto-linearizes texels on sample; the cell-text fragment shader's
-        // ATLAS_COLOR branch assumes it receives premultiplied *linear* colors.
-        // Matches upstream `initAtlasTexture` (`.bgra => .bgra8unorm_srgb`,
-        // Metal.zig ~ line 374). A non-srgb format double-encodes emoji.
+        // The color (emoji) atlas holds premultiplied, sRGB-encoded texels, so
+        // it must be sampled raw: an `*_srgb` format decodes as if they were
+        // straight-alpha and darkens translucent pixels. The shader's
+        // ATLAS_COLOR branch decodes them itself when blending is linear.
+        // Upstream `initAtlasTexture` (`.bgra => .bgra8unorm`).
         let color = backend.new_texture(
             TextureOptions {
-                format: TextureFormat::Bgra8UnormSrgb,
+                format: TextureFormat::Bgra8Unorm,
                 usage: TextureUsage::SHADER_READ,
             },
             1,

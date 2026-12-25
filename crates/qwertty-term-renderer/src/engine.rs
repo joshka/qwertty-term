@@ -1680,11 +1680,9 @@ impl<B: GpuBackend> Engine<B> {
         if slot.color.width() != size || slot.color.height() != size {
             slot.color = self.backend.new_texture(
                 crate::gpu::TextureOptions {
-                    // `*_srgb` so the GPU auto-linearizes on sample: the
-                    // ATLAS_COLOR shader branch assumes premultiplied *linear*
-                    // texels. Matches upstream `initAtlasTexture`
-                    // (`.bgra => .bgra8unorm_srgb`).
-                    format: crate::gpu::TextureFormat::Bgra8UnormSrgb,
+                    // Premultiplied sRGB-encoded texels, sampled raw. See
+                    // `FrameSlot::new`.
+                    format: crate::gpu::TextureFormat::Bgra8Unorm,
                     usage: crate::gpu::TextureUsage::SHADER_READ,
                 },
                 size,

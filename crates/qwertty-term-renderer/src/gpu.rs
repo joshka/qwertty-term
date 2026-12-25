@@ -321,7 +321,7 @@ pub trait GpuTexture {
 
 /// Texture pixel formats actually used by the renderer. Named after the
 /// Metal formats they map to; the set is exactly what upstream constructs:
-/// `initAtlasTexture` (`r8unorm`, `bgra8unorm_srgb`), `imageTextureOptions`
+/// `initAtlasTexture` (`r8unorm`, `bgra8unorm`), `imageTextureOptions`
 /// (`gray`/`rgba`/`bgra` × srgb), and render targets (`bgra8unorm[_srgb]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextureFormat {

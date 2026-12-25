@@ -61,6 +61,8 @@ additive.
   - Unicode Hex Input types emoji.
   - The app recognizes the numeric keypad, F13 to F20, Help and Menu. The keypad's
     Enter key now works.
+- Emoji no longer have dark edges. Their partly transparent pixels were drawn too
+  dark.
 - The last output of a program that exits straight away is no longer lost on
   Linux. ([#346](https://github.com/joshka/qwertty-term/pull/346))
 - An environment variable that isn't UTF-8 no longer crashes the app when a tab

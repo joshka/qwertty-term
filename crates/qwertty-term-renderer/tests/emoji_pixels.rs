@@ -279,6 +279,91 @@ fn emoji_pixels_offscreen_readback() {
     }
 }
 
+/// A color glyph's partly transparent pixels must be a plain source-over of the
+/// premultiplied atlas texel in the default (`native`, non-linear) blend mode.
+///
+/// The atlas holds premultiplied *sRGB-encoded* colors, so sampling it through
+/// an `*_srgb` texture decodes `encoded_color * alpha` as if it were a straight
+/// color, which darkens every translucent pixel: white at 50% alpha came out as
+/// about 0.34 instead of 0.5. Ghostty `7bcb8c479`.
+#[test]
+fn emoji_edges_are_source_over_of_the_atlas() {
+    let backend = match Metal::new() {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("SKIP: no Metal device ({e})");
+            return;
+        }
+    };
+    let text_face = Face::load_embedded(32.0).expect("embedded JetBrains Mono");
+    let metrics = Metrics::calc(text_face.face_metrics());
+    let (cw, ch) = (metrics.cell_width, metrics.cell_height);
+    let mut grid = make_grid(text_face);
+    let glyph = match grid.render_codepoint('😀' as u32) {
+        Ok(Some(g)) if g.atlas == qwertty_term_font::AtlasKind::Color && g.width > 0 => g,
+        other => {
+            eprintln!("SKIP: no color emoji face available ({other:?})");
+            return;
+        }
+    };
+
+    let term = Terminal::new(Options {
+        cols: 4,
+        rows: 1,
+        ..Default::default()
+    });
+    let mut stream = Stream::new(TerminalHandler::new(term));
+    stream.feed("😀".as_bytes());
+    let snapshot = FullSnapshot::capture(&stream.handler.terminal, 0);
+
+    let mut engine = Engine::with_backend(backend, cw, ch).expect("engine");
+    let opts = FrameOptions {
+        cursor_blink_visible: false,
+        default_bg: qwertty_term_vt::color::Rgb::new(0x40, 0x80, 0xc0),
+        ..FrameOptions::default()
+    };
+    engine.update_frame(&snapshot, &mut grid, opts);
+    engine.sync_atlas(&grid).expect("sync atlas");
+    let pixels = engine.draw_frame().expect("draw frame");
+    let (sw, sh) = engine.screen_size();
+
+    let atlas = grid.color_atlas();
+    // The shader converts the background to Display P3, so read it back from a
+    // blank cell rather than from the options.
+    let blank = (sw - 1) * 4;
+    let bg = &pixels[blank..blank + 3];
+    let (mut partial, mut worst) = (0, 0);
+    for gy in 0..glyph.height as i32 {
+        for gx in 0..glyph.width as i32 {
+            let x = glyph.offset_x + gx;
+            let y = ch as i32 - glyph.offset_y + gy;
+            if x < 0 || y < 0 || x >= sw as i32 || y >= sh as i32 {
+                continue;
+            }
+            let t = ((glyph.atlas_y as usize + gy as usize) * atlas.size() as usize
+                + glyph.atlas_x as usize
+                + gx as usize)
+                * 4;
+            let texel = &atlas.data()[t..t + 4];
+            let a = f32::from(texel[3]) / 255.0;
+            if texel[3] > 0 && texel[3] < 255 {
+                partial += 1;
+            }
+            let o = (y as usize * sw + x as usize) * 4;
+            for c in 0..3 {
+                let want = f32::from(texel[c]) + f32::from(bg[c]) * (1.0 - a);
+                let diff = (f32::from(pixels[o + c]) - want).abs();
+                worst = worst.max(diff.ceil() as i32);
+            }
+        }
+    }
+    assert!(partial > 20, "the glyph has antialiased edges: {partial}");
+    assert!(
+        worst <= 2,
+        "translucent pixels are off by up to {worst}/255"
+    );
+}
+
 /// Write the BGRA frame to `target/emoji-pixels.png` as an RGBA PNG (hand-rolled
 /// minimal encoder — no image-crate dependency). Returns the path on success.
 fn dump_png(frame: &Frame) -> Option<String> {
