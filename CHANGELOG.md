@@ -145,6 +145,14 @@ additive.
 
 ### Changed
 
+- **Option now acts as Alt on U.S. keyboards**, as in Ghostty (`qwertty-term` on
+  macOS). With the keyboard layouts U.S. and U.S. International, Option+B sends
+  Alt+B to programs instead of typing `∫`, and Option+E no longer starts an
+  accent. Other layouts, including ABC, stay as they were.
+  - To get the old behavior back, put `macos-option-as-alt = false` in the config.
+  - `true` makes Option act as Alt on every layout, and `"left"` or `"right"` only
+    that Option key.
+  - `+import-ghostty-config` imports the setting.
 - Shaders are compiled once instead of once per window and tab, the cache of
   shaped text no longer grows without limit, and the emoji font is found by its
   name.

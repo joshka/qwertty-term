@@ -152,6 +152,7 @@ const CONVERTED: &[&str] = &[
     "palette",
     "copy-on-select",
     "middle-click-action",
+    "macos-option-as-alt",
     "scrollback-limit",
     "selection-word-chars",
 ];
@@ -240,6 +241,14 @@ pub fn convert(contents: &str) -> String {
 
             "middle-click-action" => match value.as_str() {
                 "primary-paste" | "ignore" => {
+                    set_scalar(&key, format!("{key} = {}", toml_string(&value)));
+                }
+                _ => comments.push(format!("# unsupported value: {key} = {value}")),
+            },
+
+            "macos-option-as-alt" => match value.as_str() {
+                "true" | "false" => set_scalar(&key, format!("{key} = {value}")),
+                "left" | "right" => {
                     set_scalar(&key, format!("{key} = {}", toml_string(&value)));
                 }
                 _ => comments.push(format!("# unsupported value: {key} = {value}")),
@@ -407,6 +416,22 @@ keybind = shift+enter=text:\\x1b\\r
         assert!(toml.contains("): copy-on-select = primary"), "{toml}");
         let config = crate::config::parse(&toml).unwrap();
         assert!(!config.copy_on_select, "{toml}");
+    }
+
+    #[test]
+    fn macos_option_as_alt_values() {
+        use qwertty_term_input::key_mods::OptionAsAlt;
+        for (value, expected) in [
+            ("true", Some(OptionAsAlt::True)),
+            ("false", Some(OptionAsAlt::False)),
+            ("left", Some(OptionAsAlt::Left)),
+            ("right", Some(OptionAsAlt::Right)),
+            ("both", None),
+        ] {
+            let toml = convert(&format!("macos-option-as-alt = {value}\n"));
+            let config = crate::config::parse(&toml).unwrap();
+            assert_eq!(config.macos_option_as_alt(), expected, "{toml}");
+        }
     }
 
     #[test]

@@ -25,6 +25,7 @@ use objc2_app_kit::{
     NSCursor, NSEvent, NSEventModifierFlags, NSMenu, NSMenuItem, NSTextInputClient, NSTrackingArea,
     NSTrackingAreaOptions, NSView,
 };
+use objc2_core_foundation::{CFRetained, CFString, CFType};
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber, NSPoint, NSRange,
     NSRangePointer, NSRect, NSSize, NSString, NSUInteger, NSUserDefaults,
@@ -84,7 +85,7 @@ define_class!(
             // move (AppKit auto-reveals it). Cheap; gated on the config.
             self.maybe_hide_cursor_while_typing();
 
-            let raw = raw_from_nsevent(event, KeyKind::Down);
+            let mut raw = raw_from_nsevent(event, KeyKind::Down);
 
             // User `text:` keybinds intercept HERE, before `interpretKeyEvents`
             // and the encoder — the same "before the encoder" discipline the tab
@@ -106,21 +107,33 @@ define_class!(
                 return;
             }
 
-            let layout_before = {
+            // AppKit must not see an Option that acts as Alt, or it would type a character such as
+            // `∫` or start an accent. In all other cases it has to be the same event, which Korean
+            // input needs (upstream `keyDown`).
+            let without_option = self
+                .with_controller(|c| c.option_is_alt(&raw))
+                .unwrap_or(false)
+                .then(|| event_without_option(event))
+                .flatten();
+            if let Some(event) = &without_option {
+                raw.text = text_from_nsevent(event);
+            }
+
+            let input_source_before = {
                 let mut preedit = self.ivars().preedit.borrow_mut();
                 preedit.begin_key_event();
-                (!preedit.is_composing()).then(keyboard_layout_id)
+                (!preedit.is_composing()).then(input_source_id)
             };
 
             // SAFETY: standard NSResponder call on the main thread.
             unsafe {
-                let events = NSArray::from_slice(&[event]);
+                let events = NSArray::from_slice(&[without_option.as_deref().unwrap_or(event)]);
                 let _: () = msg_send![self, interpretKeyEvents: &*events];
             }
 
             let result = self.ivars().preedit.borrow_mut().end_key_event();
             // A key that switched the keyboard layout was for the input method.
-            if layout_before.is_some_and(|before| before != keyboard_layout_id()) {
+            if input_source_before.is_some_and(|before| before != input_source_id()) {
                 return;
             }
             let events = key_down_events(&raw, result);
@@ -838,27 +851,14 @@ fn raw_from_nsevent(event: &NSEvent, kind: KeyKind) -> RawKeyEvent {
     let flags: NSEventModifierFlags = event.modifierFlags();
     let raw_flags = flags.0 as u64;
 
-    let characters_with = |flags| {
-        event
-            .charactersByApplyingModifiers(flags)
-            .map(|s| s.to_string())
-            .unwrap_or_default()
-    };
-    let characters = (kind == KeyKind::Down)
-        .then(|| event.characters())
-        .flatten();
-    let text = match characters {
-        Some(characters) => text_of_characters(
-            &characters.to_string(),
-            flags.contains(NSEventModifierFlags::Option),
-            || characters_with(flags - NSEventModifierFlags::Control),
-        ),
-        None => String::new(),
+    let text = match kind {
+        KeyKind::Down => text_from_nsevent(event),
+        KeyKind::Up | KeyKind::Modifier => String::new(),
     };
     let unshifted_codepoint = if kind == KeyKind::Modifier {
         0
     } else {
-        let characters = characters_with(NSEventModifierFlags::empty());
+        let characters = characters_with(event, NSEventModifierFlags::empty());
         characters.chars().next().map_or(0, u32::from)
     };
 
@@ -879,6 +879,50 @@ fn raw_from_nsevent(event: &NSEvent, kind: KeyKind) -> RawKeyEvent {
         command_right: raw_flags & NX_DEVICERCMDKEYMASK != 0,
         text,
         unshifted_codepoint,
+    }
+}
+
+/// The characters of `event`'s key with other modifiers.
+fn characters_with(event: &NSEvent, flags: NSEventModifierFlags) -> String {
+    event
+        .charactersByApplyingModifiers(flags)
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+/// The text of a keyDown, if the input method doesn't use it.
+fn text_from_nsevent(event: &NSEvent) -> String {
+    let flags = event.modifierFlags();
+    event.characters().map_or_else(String::new, |characters| {
+        text_of_characters(
+            &characters.to_string(),
+            flags.contains(NSEventModifierFlags::Option),
+            || characters_with(event, flags - NSEventModifierFlags::Control),
+        )
+    })
+}
+
+/// The same keyDown as if Option weren't held. Port of the `translationEvent` of upstream's
+/// `keyDown`.
+fn event_without_option(event: &NSEvent) -> Option<Retained<NSEvent>> {
+    let flags = event.modifierFlags() - NSEventModifierFlags::Option;
+    let characters = NSString::from_str(&characters_with(event, flags));
+    let ignoring = event.charactersIgnoringModifiers().unwrap_or_default();
+    // SAFETY: the arguments have the types that this method declares, and its context is unused.
+    unsafe {
+        msg_send![
+            objc2::class!(NSEvent),
+            keyEventWithType: event.r#type(),
+            location: event.locationInWindow(),
+            modifierFlags: flags,
+            timestamp: event.timestamp(),
+            windowNumber: event.windowNumber(),
+            context: std::ptr::null::<AnyObject>(),
+            characters: &*characters,
+            charactersIgnoringModifiers: &*ignoring,
+            isARepeat: event.isARepeat(),
+            keyCode: event.keyCode(),
+        ]
     }
 }
 
@@ -957,24 +1001,37 @@ fn standard_edit_selector(event: &NSEvent) -> Option<Sel> {
     }
 }
 
-/// The current keyboard layout or input method. Port of `KeyboardLayout.id`.
-fn keyboard_layout_id() -> Option<String> {
-    use objc2_core_foundation::{CFRetained, CFString, CFType};
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    static kTISPropertyInputSourceID: *const CFString;
+    fn TISCopyCurrentKeyboardInputSource() -> *mut CFType;
+    fn TISCopyCurrentKeyboardLayoutInputSource() -> *mut CFType;
+    fn TISGetInputSourceProperty(source: *const CFType, key: *const CFString) -> *const CFString;
+}
 
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        static kTISPropertyInputSourceID: *const CFString;
-        fn TISCopyCurrentKeyboardInputSource() -> *mut CFType;
-        fn TISGetInputSourceProperty(
-            source: *const CFType,
-            key: *const CFString,
-        ) -> *const CFString;
-    }
+/// The ID of the current input method, or of the keyboard layout if there is none. Port of
+/// `KeyboardLayout.id`.
+fn input_source_id() -> Option<String> {
+    // SAFETY: views live on the main thread, as this function requires. It returns an object that
+    // the caller owns.
+    unsafe { id_of_input_source(TISCopyCurrentKeyboardInputSource()) }
+}
 
-    // SAFETY: the caller is on the main thread, as these functions require. The first returns an
-    // object that we own. The value of this property is a string that lives as long as the source.
+/// The ID of the current keyboard layout, also while an input method uses it. Port of
+/// `KeymapDarwin.sourceId`.
+pub(crate) fn keyboard_layout_id() -> Option<String> {
+    // SAFETY: as above. The controller lives on the main thread too.
+    unsafe { id_of_input_source(TISCopyCurrentKeyboardLayoutInputSource()) }
+}
+
+/// # Safety
+///
+/// Only on the main thread, with an input source that this may release, or null.
+unsafe fn id_of_input_source(source: *mut CFType) -> Option<String> {
+    // SAFETY: the caller guarantees the first. The value of this property is a string that lives
+    // as long as the source.
     unsafe {
-        let source = CFRetained::from_raw(NonNull::new(TISCopyCurrentKeyboardInputSource())?);
+        let source = CFRetained::from_raw(NonNull::new(source)?);
         let id = TISGetInputSourceProperty(&*source, kTISPropertyInputSourceID);
         id.as_ref().map(|id| id.to_string())
     }

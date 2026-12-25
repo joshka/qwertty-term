@@ -14,10 +14,13 @@
 //! the terminal engine each keystroke (`Engine::key_encode_options`), so a
 //! program that flips kitty flags or DECCKM mid-session encodes correctly. Only
 //! `macos-option-as-alt` stays a user-config knob (carried in [`InputConfig`]).
+//!
+//! When Option acts as Alt, the view hides it from AppKit, as upstream's `keyDown` does. So the
+//! text here is that of the key without Option, and only the modifiers still have it.
 
 use qwertty_term_input::key::{Action, KeyEvent};
 use qwertty_term_input::key_encode::{self, Options as EncodeOptions};
-use qwertty_term_input::key_mods::{Mods, OptionAsAlt};
+use qwertty_term_input::key_mods::{Layout, Mods, OptionAsAlt};
 
 use super::keymap::key_from_macos_keycode;
 
@@ -100,8 +103,7 @@ pub fn text_of_characters(
 ) -> String {
     let mut chars = characters.chars();
     match (chars.next(), chars.next()) {
-        // Text would use up Option, and Ctrl+Option+F would lose its Alt. Upstream avoids that
-        // because it treats Option as Alt on U.S. layouts, which we don't do yet.
+        // This Option isn't Alt, so text would use it up, and Ctrl+Option+F would lose its Alt.
         (Some('\0'..='\x1F'), None) if option => String::new(),
         (Some('\0'..='\x1F'), None) => key_event_text(&without_control()),
         // AppKit has private codepoints for function keys.
@@ -114,10 +116,22 @@ pub fn text_of_characters(
 /// options come live from the engine; only `macos-option-as-alt` lives here.
 #[derive(Debug, Clone, Copy)]
 pub struct InputConfig {
-    /// `macos-option-as-alt`. When `True`/`Left`/`Right`, a held Option key is
-    /// treated as Alt (stripped from text translation, ESC-prefixed / kitty
-    /// `alt` bit) instead of composing an accented character.
+    /// Which Option keys act as Alt instead of typing characters such as `∫`.
     pub option_as_alt: OptionAsAlt,
+}
+
+impl InputConfig {
+    /// `setting` is `macos-option-as-alt`. Without it, the keyboard layout with the ID that
+    /// `layout_id` returns decides (upstream `encodeKeyOpts`, `Surface.zig:3444`).
+    pub fn new(setting: Option<OptionAsAlt>, layout_id: impl FnOnce() -> Option<String>) -> Self {
+        let option_as_alt = setting.unwrap_or_else(|| {
+            layout_id()
+                .and_then(|id| Layout::map_apple_id(&id))
+                .unwrap_or_default()
+                .detect_option_as_alt()
+        });
+        InputConfig { option_as_alt }
+    }
 }
 
 impl Default for InputConfig {
@@ -185,17 +199,8 @@ pub fn build_key_event(raw: &RawKeyEvent, cfg: &InputConfig) -> KeyEvent {
     let mods = mods_from_raw(raw);
     let opt_alt = option_is_alt(raw, cfg);
 
-    // If Option is acting as Alt, the accent-composed text is suppressed; the
-    // encoder emits the base key ESC-prefixed / with the alt bit. Otherwise pass
-    // the composed text through.
-    let text = if opt_alt {
-        String::new()
-    } else {
-        raw.text.clone()
-    };
-
     // Consumed-mods heuristic, matching upstream `ghosttyKeyEvent`: control and
-    // command never contribute to text translation.
+    // command never contribute to text translation, and neither does an Option that is Alt.
     let mut consumed = mods;
     consumed.ctrl = false;
     consumed.super_ = false;
@@ -209,7 +214,7 @@ pub fn build_key_event(raw: &RawKeyEvent, cfg: &InputConfig) -> KeyEvent {
         mods,
         consumed_mods: consumed,
         composing: false,
-        utf8: text,
+        utf8: raw.text.clone(),
         unshifted_codepoint: raw.unshifted_codepoint,
     }
 }
@@ -218,7 +223,7 @@ pub fn build_key_event(raw: &RawKeyEvent, cfg: &InputConfig) -> KeyEvent {
 ///
 /// `encode_opts` carries the terminal's live kitty/DECCKM/etc. state
 /// (`Engine::key_encode_options`); `cfg` carries the user's option-as-alt knob,
-/// applied to `encode_opts.macos_option_as_alt` and to text suppression here.
+/// applied to `encode_opts.macos_option_as_alt`.
 ///
 /// Returns the bytes to write to the PTY. Empty means "nothing to send" (a bare
 /// modifier, a Cmd-key that is menu/binding territory, or a legacy-path
@@ -375,15 +380,65 @@ mod tests {
     }
 
     #[test]
-    fn option_as_alt_suppresses_composed_text() {
-        // option-e with option-as-alt=true → alt+e (not the composed accent).
-        let mut raw = raw_char(0x0E, "\u{00b4}", 'e');
-        raw.option = true;
-        let cfg = InputConfig {
-            option_as_alt: OptionAsAlt::True,
-        };
-        assert!(option_is_alt(&raw, &cfg));
-        let ev = build_key_event(&raw, &cfg);
-        assert!(ev.utf8.is_empty(), "composed accent text suppressed");
+    fn layout_decides_only_without_a_setting() {
+        let with_layout =
+            |id: Option<&str>| InputConfig::new(None, || id.map(str::to_string)).option_as_alt;
+        for id in [
+            "com.apple.keylayout.US",
+            "com.apple.keylayout.USInternational",
+        ] {
+            assert_eq!(with_layout(Some(id)), OptionAsAlt::True, "{id}");
+        }
+        // As upstream, which lists only the two above.
+        for id in [
+            "com.apple.keylayout.ABC",
+            "com.apple.keylayout.USExtended",
+            "com.apple.keylayout.German",
+            "com.apple.keylayout.UnicodeHexInput",
+        ] {
+            assert_eq!(with_layout(Some(id)), OptionAsAlt::False, "{id}");
+        }
+        assert_eq!(with_layout(None), OptionAsAlt::False);
+
+        for setting in [OptionAsAlt::False, OptionAsAlt::Left] {
+            let cfg = InputConfig::new(Some(setting), || panic!("the setting is enough"));
+            assert_eq!(cfg.option_as_alt, setting);
+        }
+    }
+
+    // The encoder has an Option key only on macOS.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_is_alt_on_the_chosen_side() {
+        use OptionAsAlt::*;
+        for (option_as_alt, left, right) in [
+            (False, false, false),
+            (True, true, true),
+            (Left, true, false),
+            (Right, false, true),
+        ] {
+            let cfg = InputConfig { option_as_alt };
+            for (option_right, expected) in [(false, left), (true, right)] {
+                // What AppKit types with and without Option.
+                let text = if expected { "b" } else { "\u{222b}" };
+                let mut raw = raw_char(0x0B, text, 'b');
+                raw.option = true;
+                raw.option_right = option_right;
+                assert_eq!(option_is_alt(&raw, &cfg), expected);
+
+                let legacy = EncodeOptions {
+                    alt_esc_prefix: true,
+                    ..EncodeOptions::default()
+                };
+                let (in_legacy, in_kitty) = if expected {
+                    ("\x1bb", "\x1b[98;3u")
+                } else {
+                    (text, text)
+                };
+                let encode = |opts| String::from_utf8(encode_raw(&raw, &cfg, opts)).unwrap();
+                assert_eq!(encode(legacy), in_legacy, "{option_as_alt:?}");
+                assert_eq!(encode(kitty_disambiguate()), in_kitty, "{option_as_alt:?}");
+            }
+        }
     }
 }

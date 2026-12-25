@@ -173,7 +173,7 @@ a status it's collapsed to one row.
 | --------------------- | ------------------------------------------------------------------------ |
 | `keybind`             | **key** (full [keybinds.md](keybinds.md) port; `text:` subset works now) |
 | `key-remap`           | **soon** (`RemapSet` already ported in `qwertty_term_input`, unwired)    |
-| `macos-option-as-alt` | **soon** (macOS; `Mods::translation` supports it)                        |
+| `macos-option-as-alt` | **key** (macOS)                                                          |
 
 ### Links, bell, notifications, misc
 
