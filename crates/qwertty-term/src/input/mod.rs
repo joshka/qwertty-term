@@ -5,11 +5,13 @@
 //! - [`translate`]: raw `NSEvent` data → `KeyEvent` → encoded PTY bytes, plus
 //!   option-as-alt handling.
 //! - [`preedit`]: the `NSTextInputClient` marked-text state machine.
+//! - [`surrogates`]: joins characters that Unicode Hex Input sends in two halves.
 //!
-//! All three are AppKit-free and unit-tested here; the macOS `NSView` that feeds
+//! All of them are AppKit-free and unit-tested here; the macOS `NSView` that feeds
 //! them lives in [`crate::view`].
 
 pub mod keymap;
 pub mod mouse;
 pub mod preedit;
+pub mod surrogates;
 pub mod translate;

@@ -369,7 +369,8 @@ and 93 upstream-verified macOS defaults (asserted exactly by a test). The real s
 table (`qwertty-term-gtk/src/app.rs:719`). The "all four bespoke key tables are retired"
 claim below is true of the **macOS app only**; Linux has since introduced a fifth.
 
-- [x] Kitty keyboard encoding, full legacy encoder, 117-entry macOS keymap, X11/Wayland keymap
+- [x] Kitty keyboard encoding, full legacy encoder, 117-entry macOS keymap (used by the app for
+      every key, numeric keypad, F13 to F20, Help and Menu included), X11/Wayland keymap
       for GTK. Missing on Linux: input methods and dead keys
 - [x] Bracketed paste, `macos-option-as-alt`
 - [x] Byte-emitting keybinds `text:` / `esc:` / `csi:` (e.g. shift+enter, the
@@ -524,7 +525,9 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
 
 ## Platform: macOS (`macos/Sources`, ~45% reimplemented natively in Rust)
 
-- [x] Native window/tabs/splits/menu/IME (NSTextInputClient), theme, selection
+- [x] Native window/tabs/splits/menu, theme, selection
+- [~] Input methods (`NSTextInputClient`), dead keys and Unicode Hex Input. Composing text isn't
+      drawn yet, and the list of candidates doesn't open at the cursor
 - [x] Retina, key-window activation
 - [~] `macos-option-as-alt` — the encoder logic is real (`key_mods.rs:194`), but there is **no
       config key**; `translate.rs:75` hardcodes `OptionAsAlt::False`, so users can't set it
