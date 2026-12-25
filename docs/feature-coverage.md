@@ -121,8 +121,8 @@ does not use them yet. Those lines say so.
       (`set_title_reporting`, off by default in the engine and the app),
       `enquiry-response` (`set_enquiry_response`), `osc-color-report-format`
       (`set_osc_color_report_format`), `image-storage-limit`
-      (`Engine::set_kitty_graphics_size_limit`, which delegates), `scrollback-limit`
-      (`Options::max_scrollback_bytes`, construction-only per upstream), `vt-kam-allowed`
+      (`Engine::set_kitty_graphics_size_limit`, which delegates), `scrollback-limit-bytes`
+      (old name `scrollback-limit`) and `-lines` (new panes only, per upstream), `vt-kam-allowed`
       (KAM mode 2 gates the key-input path in `encode_key_to_surface`/`send_text_to_surface`)
 
 ## Fonts & text shaping (`src/font`, ~70% macOS / ~55% Linux)

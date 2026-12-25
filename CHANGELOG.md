@@ -38,6 +38,9 @@ additive.
     In the panes of a `tmux -CC` session, only OSC 52 works.
   - Panes of a `tmux -CC` session get typed characters outside ASCII, and pastes
     of any length.
+  - `scrollback-limit-lines` limits scrollback in lines. `scrollback-limit-bytes` is
+    the new name of `scrollback-limit`, which still works. Both can be
+    `"unlimited"`.
   - `link-osc8` turns off links that programs mark with OSC 8.
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
   animations.

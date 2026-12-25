@@ -417,12 +417,19 @@ pub struct Config {
     /// Upstream `image-storage-limit` (`Config.zig:2398`).
     #[serde(rename = "image-storage-limit")]
     pub image_storage_limit: u32,
-    /// The maximum bytes of scrollback retained per terminal surface. Default
-    /// 10 MB (upstream `scrollback-limit`, `Config.zig:1387`). When the limit
-    /// is reached the oldest lines are pruned. Applied at surface construction;
-    /// a reload only affects new surfaces (matching upstream).
+    /// The most bytes of scrollback to keep in a pane, or `unlimited`. Default 10 MB. The oldest
+    /// lines go first. As in upstream, a reload only affects new panes. Read with
+    /// [`Config::scrollback_limits`].
+    #[serde(rename = "scrollback-limit-bytes")]
+    pub scrollback_limit_bytes: Option<ByteLimit>,
+    /// The old name of `scrollback-limit-bytes`, which counts if both are set. It isn't a serde
+    /// alias, because a config file and one that it includes can each use another name.
     #[serde(rename = "scrollback-limit")]
-    pub scrollback_limit: usize,
+    pub scrollback_limit: Option<ByteLimit>,
+    /// The most lines of scrollback to keep in a pane, or `unlimited` (the default). Only whole
+    /// pages are dropped, so somewhat more are kept. Whichever limit is reached first counts.
+    #[serde(rename = "scrollback-limit-lines")]
+    pub scrollback_limit_lines: Option<ByteLimit>,
     /// Allow the "KAM" mode (ANSI mode 2, `disable_keyboard`) to suppress
     /// keyboard input at the running program's request. Default **false**
     /// (upstream `vt-kam-allowed`, `Config.zig:2927`; the gate lives in
@@ -538,7 +545,9 @@ impl Default for Config {
             // 320 MB of image storage per screen (upstream `Config.zig:2398`).
             image_storage_limit: 320 * 1000 * 1000,
             // 10 MB of scrollback per surface (upstream `Config.zig:1387`).
-            scrollback_limit: 10_000_000,
+            scrollback_limit_bytes: None,
+            scrollback_limit: None,
+            scrollback_limit_lines: None,
             // KAM keyboard-disable is off by default (upstream `Config.zig:2927`).
             vt_kam_allowed: false,
         }
@@ -732,11 +741,15 @@ impl Config {
     /// The parsed `clipboard-write-limit-bytes` setting. `None` is unlimited.
     pub fn clipboard_write_limit_bytes(&self) -> Option<usize> {
         const DEFAULT: usize = 64 * 1024 * 1024;
-        match &self.clipboard_write_limit_bytes {
-            Some(ByteLimit::Bytes(bytes)) => Some(usize::try_from(*bytes).unwrap_or(usize::MAX)),
-            Some(ByteLimit::Named(name)) if name.trim() == "unlimited" => None,
-            // Don't take a misspelled `unlimited` for no limit.
-            Some(ByteLimit::Named(_)) | None => Some(DEFAULT),
+        limit_or(self.clipboard_write_limit_bytes.as_ref(), Some(DEFAULT))
+    }
+
+    /// How much scrollback a new pane keeps.
+    pub fn scrollback_limits(&self) -> ScrollbackLimits {
+        let bytes = self.scrollback_limit_bytes.as_ref();
+        ScrollbackLimits {
+            bytes: limit_or(bytes.or(self.scrollback_limit.as_ref()), Some(10_000_000)),
+            lines: limit_or(self.scrollback_limit_lines.as_ref(), None),
         }
     }
 
@@ -919,7 +932,24 @@ impl Config {
     }
 }
 
-/// A size limit: a number of bytes, or `unlimited`.
+/// How much scrollback to keep. `None` is unlimited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollbackLimits {
+    pub bytes: Option<usize>,
+    pub lines: Option<usize>,
+}
+
+/// The value of a limit setting, where `None` is unlimited.
+fn limit_or(setting: Option<&ByteLimit>, default: Option<usize>) -> Option<usize> {
+    match setting {
+        Some(ByteLimit::Bytes(n)) => Some(usize::try_from(*n).unwrap_or(usize::MAX)),
+        Some(ByteLimit::Named(name)) if name.trim() == "unlimited" => None,
+        // Don't take a misspelled `unlimited` for no limit.
+        Some(ByteLimit::Named(_)) | None => default,
+    }
+}
+
+/// A limit: a number (of bytes, or of lines for `scrollback-limit-lines`), or `unlimited`.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum ByteLimit {
@@ -1361,14 +1391,15 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # ENQ (0x05); empty = silent. osc-color-report-format is the OSC 4/10/11 color
 # reply form: none / 8-bit / 16-bit (default). image-storage-limit is the bytes
 # of image data (Kitty graphics) per screen (default 320MB; 0 disables images).
-# scrollback-limit is the bytes of scrollback per surface (default 10MB; only
-# affects new surfaces). vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard
+# scrollback-limit-bytes and scrollback-limit-lines limit the scrollback of each new
+# pane (default 10MB and "unlimited"; the first one reached counts). vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard
 # input at the program's request (default false).
 # title-report = false
 # enquiry-response = ""
 # osc-color-report-format = "16-bit"
 # image-storage-limit = 320000000
-# scrollback-limit = 10000000
+# scrollback-limit-bytes = 10000000
+# scrollback-limit-lines = "unlimited"
 # vt-kam-allowed = false
 "##;
 
@@ -1951,6 +1982,26 @@ mod tests {
     }
 
     #[test]
+    fn parses_scrollback_limits() {
+        for (toml, bytes, lines) in [
+            ("", Some(10_000_000), None),
+            ("scrollback-limit = 1234", Some(1234), None),
+            ("scrollback-limit-bytes = 0", Some(0), None),
+            ("scrollback-limit-bytes = \"unlimited\"", None, None),
+            ("scrollback-limit-lines = 567", Some(10_000_000), Some(567)),
+            (
+                "scrollback-limit = 1\nscrollback-limit-bytes = 2",
+                Some(2),
+                None,
+            ),
+            ("scrollback-limit-bytes = \"lots\"", Some(10_000_000), None),
+        ] {
+            let limits = parse(toml).unwrap().scrollback_limits();
+            assert_eq!(limits, ScrollbackLimits { bytes, lines }, "{toml:?}");
+        }
+    }
+
+    #[test]
     fn parses_clipboard_hardening_keys() {
         let config = parse(
             "clipboard-paste-protection = false\n\
@@ -2130,7 +2181,6 @@ mod tests {
         assert_eq!(c.enquiry_response_bytes(), b""); // Config.zig:3735
         assert_eq!(c.osc_color_report_format(), OscColorReportFormat::Bit16); // Config.zig:2919
         assert_eq!(c.image_storage_limit, 320 * 1000 * 1000); // Config.zig:2398
-        assert_eq!(c.scrollback_limit, 10_000_000); // Config.zig:1387
         assert!(!c.vt_kam_allowed); // Config.zig:2927
     }
 
@@ -2174,12 +2224,6 @@ mod tests {
                 .unwrap()
                 .image_storage_limit,
             1_048_576
-        );
-        assert_eq!(
-            parse("scrollback-limit = 500000\n")
-                .unwrap()
-                .scrollback_limit,
-            500_000
         );
         assert!(parse("vt-kam-allowed = true\n").unwrap().vt_kam_allowed);
     }

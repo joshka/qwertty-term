@@ -11,6 +11,7 @@
 //! the app doesn't path-depend on `qwertty-term-spike` (which pulls in eframe). The
 //! subset here is what R5 actually exercises.
 
+use crate::config::ScrollbackLimits;
 use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
 use qwertty_term_vt::clipboard::{
@@ -113,16 +114,20 @@ impl Engine {
     }
 
     /// Create a new engine with the given grid size, startup colors, and
-    /// scrollback byte limit. Used by the app to thread the `scrollback-limit`
-    /// config value (bytes of history per surface) into
-    /// [`Options::max_scrollback_bytes`] at construction — a reload only affects new
-    /// surfaces, matching upstream (`Config.zig:1387`).
-    pub fn with_options(cols: usize, rows: usize, colors: Colors, max_scrollback: usize) -> Self {
+    /// scrollback limits. A config reload only affects new surfaces, matching
+    /// upstream (`Config.zig:1387`).
+    pub fn with_options(
+        cols: usize,
+        rows: usize,
+        colors: Colors,
+        scrollback: ScrollbackLimits,
+    ) -> Self {
         let terminal = Terminal::new(Options {
             cols: clamp_dim(cols),
             rows: clamp_dim(rows),
             colors,
-            max_scrollback_bytes: Some(max_scrollback),
+            max_scrollback_bytes: scrollback.bytes,
+            max_scrollback_lines: scrollback.lines,
             ..Options::default()
         });
         Self::from_terminal(terminal)
@@ -1536,16 +1541,17 @@ mod tests {
 
     #[test]
     fn with_options_sets_scrollback_limit() {
-        // `max_scrollback_bytes` is a byte budget; a tiny limit prunes history fast,
-        // an ample one retains it. Push 50 rows over a 3-row grid.
+        // A tiny limit prunes history fast, an ample one retains it.
+        let limits = |bytes, lines| ScrollbackLimits { bytes, lines };
         let write_rows = |engine: &mut Engine| {
-            for i in 0..50 {
+            for i in 0..5000 {
                 engine.write(format!("line{i}\r\n").as_bytes());
             }
         };
-        let mut small = Engine::with_options(20, 3, Colors::default(), 0);
+        let mut small = Engine::with_options(20, 3, Colors::default(), limits(Some(0), None));
         write_rows(&mut small);
-        let mut ample = Engine::with_options(20, 3, Colors::default(), 10_000_000);
+        let mut ample =
+            Engine::with_options(20, 3, Colors::default(), limits(Some(10_000_000), None));
         write_rows(&mut ample);
         assert!(
             ample.scrollback_len() > small.scrollback_len(),
@@ -1554,6 +1560,11 @@ mod tests {
             small.scrollback_len()
         );
         assert_eq!(small.scrollback_len(), 0, "zero limit keeps no scrollback");
+
+        let mut few_lines = Engine::with_options(20, 3, Colors::default(), limits(None, Some(10)));
+        write_rows(&mut few_lines);
+        // Only whole pages are dropped, so more than ten lines stay.
+        assert!((10..ample.scrollback_len()).contains(&few_lines.scrollback_len()));
     }
 
     #[test]
