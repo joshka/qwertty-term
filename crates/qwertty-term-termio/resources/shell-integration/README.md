@@ -73,20 +73,24 @@ on the Fish startup process, see the
 ### Nushell
 
 For [Nushell](https://www.nushell.sh/), Ghostty prepends to the
-`XDG_DATA_DIRS` directory, making the `ghostty` module available through
+`XDG_DATA_DIRS` directory, making the `qwertty_term` module available through
 Nushell's vendor autoload mechanism. Ghostty then automatically imports
-the module using the `-e "use ghostty *"` flag when starting Nushell.
+the module using the `-e "use qwertty_term *"` flag when starting Nushell.
 
 Nushell provides many shell features itself, such as `title` and `cursor`,
 so our integration focuses on Ghostty-specific features like `sudo`,
 `ssh-env`, and `ssh-terminfo`.
 
 The shell integration is automatically enabled when running Nushell in Ghostty,
-but you can also load it manually is shell integration is disabled:
+but you can also load it manually if shell integration is disabled.
+
+Nushell only sources files whose path is known when it parses the script, so the
+`QWERTTY_TERM_RESOURCES_DIR` environment variable can't be used. Put the full path in your
+`config.nu` instead:
 
 ```nushell
-source $QWERTTY_TERM_RESOURCES_DIR/shell-integration/nushell/vendor/autoload/qwertty-term.nu
-use ghostty *
+source /path/to/resources/shell-integration/nushell/vendor/autoload/qwertty-term.nu
+use qwertty_term *
 ```
 
 ### Zsh

@@ -25,7 +25,7 @@
 //! * **fish / elvish**: `XDG_DATA_DIRS` ([`setup_xdg_data_dirs`]) — both
 //!   auto-load vendor config from data dirs; no argv rewrite needed.
 //! * **nushell**: `XDG_DATA_DIRS` (vendor autoload) plus an injected
-//!   `--execute 'use ghostty *'` ([`setup_nushell`]).
+//!   `--execute 'use qwertty_term *'` ([`setup_nushell`]).
 //!
 //! No `QWERTTY_TERM_SHELL_INTEGRATION_NO_*` variables exist at the pinned commit
 //! (verified against the full upstream tree) — feature toggling is entirely
@@ -382,8 +382,8 @@ fn setup_xdg_data_dirs(resource_dir: &str, env: &mut EnvMap) -> bool {
 
 /// Set up automatic Nushell shell integration: `XDG_DATA_DIRS` (vendor
 /// autoload of `nushell/vendor/autoload/qwertty-term.nu`) plus an injected
-/// `--execute 'use ghostty *'`. Port of `setupNushell`
-/// (`shell_integration.zig:755`).
+/// `--execute 'use qwertty_term *'`. Port of `setupNushell`
+/// (`shell_integration.zig:755`). The name is that of the module in our script.
 fn setup_nushell(command: &Command, resource_dir: &str, env: &mut EnvMap) -> Option<Command> {
     // Set XDG_DATA_DIRS even if the rest of setup later bails, so the plain
     // vendor-autoload module still loads.
@@ -396,7 +396,7 @@ fn setup_nushell(command: &Command, resource_dir: &str, env: &mut EnvMap) -> Opt
 
     let mut new_args: Vec<String> = Vec::new();
     new_args.push(iter.next()?);
-    new_args.push("--execute 'use ghostty *'".to_string());
+    new_args.push("--execute 'use qwertty_term *'".to_string());
 
     let mut iter = iter.peekable();
     while let Some(arg) = iter.next() {
@@ -921,7 +921,7 @@ mod tests {
             setup_nushell(&Command::Shell("nu".to_string()), res.path(), &mut env).unwrap();
         assert_eq!(
             command,
-            Command::Shell("nu --execute 'use ghostty *'".to_string())
+            Command::Shell("nu --execute 'use qwertty_term *'".to_string())
         );
         assert_eq!(
             env.get("QWERTTY_TERM_SHELL_INTEGRATION_XDG_DIR"),
