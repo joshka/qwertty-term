@@ -288,7 +288,7 @@ impl TmuxSession {
     /// returning the control-pty command bytes to write (ADR 006 slice 5d).
     ///
     /// A display-only tmux pane surface has no pty; its key encoder output
-    /// (`bytes`, UTF-8) is delivered to tmux as a `send-keys` control command on
+    /// (`bytes`) is delivered unchanged to tmux as a `send-keys` control command on
     /// the control pty — the same channel [`SessionUpdate::commands`] uses. The
     /// surface id is resolved to its pane id through the Reconciler's stable map;
     /// input for an unbound surface (or before steady state) yields no commands.

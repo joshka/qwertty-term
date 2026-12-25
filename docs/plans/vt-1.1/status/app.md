@@ -24,6 +24,8 @@ Done:
     `#[ignore]`d; those two were not run after the change.
 15. OSC 52 reads from the panes of a `tmux -CC` session, with the same prompt and rules. The reply
     goes through tmux's `send-keys`.
+16. Typing and pasting in `tmux -CC` panes. The pane gets every byte unchanged. Before, only ASCII
+    arrived, and tmux rejected a paste of about 10 KB or more.
 
 Known gaps in `tmux -CC` panes:
 
@@ -36,8 +38,6 @@ Known gaps in `tmux -CC` panes:
 - tmux is busy while it passes a large reply on: about a second for each megabyte of text.
 - OSC 5522 isn't supported. tmux tells programs so, and doesn't pass on that they turned on its
   paste events.
-- Typed characters outside ASCII don't arrive whole, because `send-keys -H` takes bytes and gets
-  code points. This is older than the clipboard work, and not fixed yet.
 
 ## Decisions to justify
 

@@ -93,8 +93,13 @@ const LIST_PANES_DELIM: u8 = b';';
 const TMUX_VERSION_VARS: &[Variable] = &[Variable::Version];
 const TMUX_VERSION_DELIM: u8 = b' ';
 
-/// What a [`Command::ClipboardReply`] prints last.
-const REPLY_SENT: &str = "clipboard-reply-sent";
+/// What a command with several responses prints last.
+const ALL_SENT: &str = "all-sent";
+/// The most bytes in one `send-keys`. tmux rejects a command with some thousands of arguments, and a
+/// short one costs it no more per byte.
+const MAX_KEYS: usize = 256;
+/// The most input that is sent to tmux before other commands get their turn.
+const MAX_INPUT: usize = 32 * MAX_KEYS;
 /// The most clipboard reads that wait at a time. Later ones get no answer.
 const MAX_CLIPBOARD_READS: usize = 16;
 
@@ -142,13 +147,12 @@ enum Command {
     PaneState,
     /// `display-message`: fetch the tmux server version.
     TmuxVersion,
-    /// `send-keys`: deliver keyboard input to a pane (ADR 006 slice 5d). The
-    /// `keys` are Unicode codepoints (from the app's key encoder, decoded from
-    /// its UTF-8 output) sent via `send-keys -H` so raw control bytes and
-    /// escape sequences pass through unmodified. Unlike the other commands this
-    /// is a *write*: its `%begin`/`%end` response carries no data we consume, it
-    /// only advances the command queue.
-    SendKeys { pane_id: usize, keys: Vec<u32> },
+    /// `send-keys`: deliver keyboard input to a pane (ADR 006 slice 5d), byte
+    /// for byte. Unlike the other commands this is a *write*: its
+    /// `%begin`/`%end` response carries no data we consume, it only advances
+    /// the command queue. Input longer than [`MAX_KEYS`] takes several
+    /// `send-keys`, so it ends with [`ALL_SENT`].
+    SendKeys { pane_id: usize, input: Private },
     /// `split-window`: split a tmux pane (ADR 006 slice 5e — tmux-aware native
     /// actions). A native Cmd-D / split keybind targeting a tmux-managed tab is
     /// redirected here instead of mutating the native `SplitTree`; the resulting
@@ -217,21 +221,30 @@ enum Command {
     /// keys to the other panes if `synchronize-panes` is on, and takes them for commands in copy
     /// mode. tmux itself checks this right before it sends them.
     ///
-    /// This has one response for each command that tmux runs, so it ends with [`REPLY_SENT`].
-    ClipboardReply { pane_id: usize, reply: Reply },
+    /// This has one response for each command that tmux runs, so it ends with [`ALL_SENT`].
+    ClipboardReply { pane_id: usize, reply: Private },
 }
 
-/// A reply with clipboard data. It is private, so `Debug` hides it.
+/// Input for a pane, such as a password or the clipboard. `Debug` hides it.
 #[derive(Clone, PartialEq, Eq)]
-struct Reply(Vec<u8>);
+struct Private(Vec<u8>);
 
-impl fmt::Debug for Reply {
+impl fmt::Debug for Private {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Reply({} bytes)", self.0.len())
+        write!(f, "Private({} bytes)", self.0.len())
     }
 }
 
 impl Command {
+    /// Whether tmux may respond more than once. The last response is [`ALL_SENT`].
+    fn has_many_responses(&self) -> bool {
+        match self {
+            Command::ClipboardReply { .. } => true,
+            Command::SendKeys { input, .. } => input.0.len() > MAX_KEYS,
+            _ => false,
+        }
+    }
+
     /// Format this command into the exact bytes to send to tmux, including the
     /// trailing newline. Port of `Command.formatCommand`.
     fn to_bytes(&self) -> Vec<u8> {
@@ -264,16 +277,20 @@ impl Command {
                 cmd.extend_from_slice(b"'\n");
                 cmd
             }
-            // `send-keys -t %<id> -H <hex codepoints…>`: each key is one
-            // hexadecimal Unicode codepoint. `-H` bypasses tmux key-name lookup
-            // so bytes like CR (`d`) / ESC (`1b`) and full escape sequences are
-            // delivered to the pane verbatim.
-            Command::SendKeys { pane_id, keys } => {
-                let mut cmd = format!("send-keys -t %{pane_id} -H");
-                for k in keys {
-                    cmd.push_str(&format!(" {k:x}"));
+            // `send-keys -t %<id> -H <hex bytes…>`: tmux writes each byte to the
+            // pane as it is, so it needs neither key names nor valid UTF-8.
+            Command::SendKeys { pane_id, input } => {
+                let mut cmd = String::new();
+                for keys in input.0.chunks(MAX_KEYS) {
+                    cmd.push_str(&format!("send-keys -t %{pane_id} -H"));
+                    for key in keys {
+                        cmd.push_str(&format!(" {key:x}"));
+                    }
+                    cmd.push('\n');
                 }
-                cmd.push('\n');
+                if self.has_many_responses() {
+                    cmd.push_str(&format!("display-message -p {ALL_SENT}\n"));
+                }
                 cmd.into_bytes()
             }
             // `split-window -t %<id> -h|-v [-b]`: split the target pane. `-h` is
@@ -328,7 +345,7 @@ impl Command {
                 }
                 format!(
                     "if-shell -F -t %{pane_id} '#{{||:#{{pane_in_mode}},#{{pane_synchronized}}}}' \
-                     '' '{}'\ndisplay-message -p {REPLY_SENT}\n",
+                     '' '{}'\ndisplay-message -p {ALL_SENT}\n",
                     keys.join(" ; ")
                 )
                 .into_bytes()
@@ -769,7 +786,7 @@ impl Viewer {
         if reply.is_empty() {
             return Vec::new();
         }
-        let reply = Reply(reply);
+        let reply = Private(reply);
         self.enqueue_write(Command::ClipboardReply { pane_id, reply })
     }
 
@@ -899,8 +916,9 @@ impl Viewer {
             Notification::Exit => return self.defunct(),
 
             Notification::BlockEnd(content) | Notification::BlockErr(content) => {
-                if let Some(Command::ClipboardReply { .. }) = self.command_queue.front()
-                    && trim_ascii_ws(&content) != REPLY_SENT.as_bytes()
+                let command = self.command_queue.front();
+                if command.is_some_and(Command::has_many_responses)
+                    && trim_ascii_ws(&content) != ALL_SENT.as_bytes()
                 {
                     // More responses follow.
                     return actions;
@@ -988,8 +1006,8 @@ impl Viewer {
     /// ADR 006 slice 5d: control mode has no pane pty, so input is delivered as
     /// a `send-keys` control command on the same control pty.
     ///
-    /// `bytes` is the app key encoder's output (UTF-8); it is decoded into
-    /// Unicode codepoints and sent via `send-keys -H`. The command is threaded
+    /// The pane gets `bytes` unchanged and in order, whether or not they are
+    /// UTF-8. Long input becomes several commands. Each command is threaded
     /// through the same in-flight command queue as every other control command
     /// so its `%begin`/`%end` reply correlates correctly (a stray reply would
     /// otherwise be mis-attributed to whatever command was in flight). When the
@@ -997,7 +1015,7 @@ impl Viewer {
     /// once the in-flight command completes.
     ///
     /// Returns an empty vec (no action) when not in steady state, the pane is
-    /// unknown, or `bytes` decodes to nothing.
+    /// unknown, or `bytes` is empty.
     pub fn send_keys(&mut self, pane_id: usize, bytes: &[u8]) -> Vec<Action> {
         if self.state != State::CommandQueue {
             return Vec::new();
@@ -1005,14 +1023,13 @@ impl Viewer {
         if !self.panes.iter().any(|p| p.id == pane_id) {
             return Vec::new();
         }
-        let keys: Vec<u32> = String::from_utf8_lossy(bytes)
-            .chars()
-            .map(|c| c as u32)
-            .collect();
-        if keys.is_empty() {
-            return Vec::new();
-        }
-        self.enqueue_write(Command::SendKeys { pane_id, keys })
+        bytes
+            .chunks(MAX_INPUT)
+            .flat_map(|input| {
+                let input = Private(input.to_vec());
+                self.enqueue_write(Command::SendKeys { pane_id, input })
+            })
+            .collect()
     }
 
     /// Split the tmux pane a native surface renders, in the given orientation
