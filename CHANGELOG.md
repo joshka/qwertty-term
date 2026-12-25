@@ -78,6 +78,9 @@ additive.
   - These shortcuts work: Cmd-K clears the screen, Cmd-A selects everything, Shift
     with an arrow key changes the selection, Cmd-J scrolls to it and Cmd-E searches
     for it. Cmd-Shift-Up and Cmd-Shift-Down jump between shell prompts.
+  - Cmd-Shift-W closes the window with all its tabs, Cmd-Option-Shift-W closes all
+    windows and Cmd-comma opens the config in the default text editor.
+  - Cmd-Option-W closes the whole tab. In a split it closed only one pane.
 - Emoji with a skin tone, joined emoji such as families, flags, and accents on
   fallback fonts draw completely. Everything after the first codepoint was lost.
 - A character that no font has shows as U+FFFD instead of a blank, as in Ghostty.
