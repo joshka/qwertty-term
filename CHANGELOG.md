@@ -124,6 +124,8 @@ additive.
   takes longer than a second, its pane is drawn anyway.
 - `qwertty-term` (app): the other windows and tabs no longer stop being drawn when the first
   window is closed, minimized or hidden.
+- Icons and other symbols shrink to one cell if there is text right after them,
+  as in Ghostty. They were drawn over the next character.
 
 ### Changed
 

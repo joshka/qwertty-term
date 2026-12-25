@@ -21,7 +21,7 @@ use std::collections::HashMap;
 
 use crate::atlas::{Atlas, Format, Region};
 use crate::collection::{FontIndex, Style};
-use crate::constraint::Constraint;
+use crate::constraint::{Constraint, is_symbol};
 use crate::metrics::Metrics;
 use crate::presentation::{Presentation, PresentationMode};
 use crate::raster::PixelFormat;
@@ -101,25 +101,25 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Which constraint to apply when rasterizing a glyph. Part of the glyph cache
-/// key (upstream keys `renderGlyph` by `opts`, which carries the constraint) so
-/// the same glyph rendered natural-size vs constrained caches separately.
+/// Which constraint to apply when rasterizing a glyph. Color glyphs always get the
+/// one for emoji.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum ConstraintKind {
-    /// No constraint for a text/outline glyph, but color (emoji) glyphs still
-    /// get the fixed emoji `.cover` constraint, over this many cells.
-    DefaultColorEmoji(u32),
-    /// The Nerd Fonts per-codepoint constraint for `cp` (Item 3). Applied to PUA
-    /// icon codepoints whose `nerd_font_constraints::get_constraint` is `Some`.
+    None,
+    /// [`Constraint::SYMBOL`].
+    Symbol,
+    /// The constraint of this codepoint in the Nerd Fonts table.
     Nerd(u32),
 }
 
-/// Key for the glyph render cache.
+/// Key for the glyph render cache. The same glyph can have several sizes, depending on
+/// the constraint and on the number of cells that it may cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphKey {
     index: FontIndex,
     glyph: u32,
     constraint: ConstraintKind,
+    constraint_width: u32,
 }
 
 /// The reduced shared font grid: resolver + grayscale/color atlases + caches.
@@ -310,7 +310,8 @@ impl Grid {
         self.render_glyph_with(
             index,
             glyph_index,
-            ConstraintKind::DefaultColorEmoji(EMOJI_CONSTRAINT_WIDTH),
+            ConstraintKind::None,
+            EMOJI_CONSTRAINT_WIDTH,
         )
     }
 
@@ -332,21 +333,23 @@ impl Grid {
         self.render_glyph_cell(index, glyph_index, cp, EMOJI_CONSTRAINT_WIDTH)
     }
 
-    /// [`Grid::render_glyph_nerd`] for an emoji that may cover `emoji_width`
-    /// cells (upstream `constraint_width`).
+    /// [`Grid::render_glyph_nerd`] for a glyph that may cover `constraint_width` cells.
+    /// This matters for icons, emoji and other symbols.
     pub fn render_glyph_cell(
         &mut self,
         index: FontIndex,
         glyph_index: u32,
         cp: u32,
-        emoji_width: u32,
+        constraint_width: u32,
     ) -> Result<CachedGlyph, Error> {
         let kind = if crate::nerd_font_constraints::get_constraint(cp).is_some() {
             ConstraintKind::Nerd(cp)
+        } else if is_symbol(cp) {
+            ConstraintKind::Symbol
         } else {
-            ConstraintKind::DefaultColorEmoji(emoji_width)
+            ConstraintKind::None
         };
-        self.render_glyph_with(index, glyph_index, kind)
+        self.render_glyph_with(index, glyph_index, kind, constraint_width)
     }
 
     fn render_glyph_with(
@@ -354,11 +357,13 @@ impl Grid {
         index: FontIndex,
         glyph_index: u32,
         constraint: ConstraintKind,
+        constraint_width: u32,
     ) -> Result<CachedGlyph, Error> {
         let key = GlyphKey {
             index,
             glyph: glyph_index,
             constraint,
+            constraint_width,
         };
         if let Some(g) = self.glyph_cache.get(&key) {
             return Ok(*g);
@@ -366,7 +371,9 @@ impl Grid {
 
         let glyph = match index {
             FontIndex::Sprite => self.render_sprite(glyph_index)?,
-            FontIndex::Face { .. } => self.render_face_glyph(index, glyph_index, constraint)?,
+            FontIndex::Face { .. } => {
+                self.render_face_glyph(index, glyph_index, constraint, constraint_width)?
+            }
         };
         self.glyph_cache.insert(key, glyph);
         Ok(glyph)
@@ -427,31 +434,28 @@ impl Grid {
         index: FontIndex,
         glyph_index: u32,
         constraint: ConstraintKind,
+        constraint_width: u32,
     ) -> Result<CachedGlyph, Error> {
         let face = self
             .resolver
             .collection()
             .get_face(index)
             .ok_or(Error::NoFace)?;
-        // Choose the constraint (upstream `renderer/generic.zig:3189` +
-        // `SharedGrid.renderGlyph`): a Nerd Fonts PUA icon codepoint gets its
-        // table constraint; otherwise a color (emoji) glyph gets the fixed
-        // emoji `.cover` constraint and text glyphs are only centered. `constraint_width`
-        // is 2 (emoji and multi-cell icons may span two cells; the constraint's
-        // own `max_constraint_width` clamps it back to 1 where required — the
-        // table sets `max_constraint_width = 1` for single-cell icons).
-        let is_color = face.has_color();
-        let (constraint, width) = match constraint {
-            ConstraintKind::Nerd(cp) => (
-                crate::nerd_font_constraints::get_constraint(cp).unwrap_or(Constraint::NONE),
-                EMOJI_CONSTRAINT_WIDTH,
-            ),
-            ConstraintKind::DefaultColorEmoji(width) if is_color => (Constraint::EMOJI, width),
+        // Upstream `renderer/generic.zig:3502`, and `SharedGrid.zig:458` for emoji.
+        let constraint = match constraint {
+            _ if face.has_color() => Constraint::EMOJI,
+            ConstraintKind::Nerd(cp) => {
+                crate::nerd_font_constraints::get_constraint(cp).unwrap_or(Constraint::NONE)
+            }
+            ConstraintKind::Symbol => Constraint::SYMBOL,
             // This still centers the glyph in the cell.
-            ConstraintKind::DefaultColorEmoji(width) => (Constraint::NONE, width),
+            ConstraintKind::None => Constraint::NONE,
         };
         let bmp = face
-            .rasterize_constrained(glyph_index, Some((constraint, &self.metrics, width)))
+            .rasterize_constrained(
+                glyph_index,
+                Some((constraint, &self.metrics, constraint_width)),
+            )
             .map_err(Error::Rasterize)?;
 
         // Route by pixel format: BGRA color glyphs → color atlas, alpha8 text

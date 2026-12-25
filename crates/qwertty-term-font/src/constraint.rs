@@ -125,6 +125,13 @@ impl Constraint {
         ..Constraint::NONE
     };
 
+    /// A symbol without a constraint of its own shrinks to its cells, and isn't moved
+    /// (`renderer/generic.zig:3505`).
+    pub const SYMBOL: Constraint = Constraint {
+        size: Size::Fit,
+        ..Constraint::NONE
+    };
+
     /// True if the constraint sizes or positions the glyph at all
     /// (`doesAnything`, Glyph.zig:172-176).
     pub fn does_anything(&self) -> bool {
@@ -329,6 +336,36 @@ impl Constraint {
             }
         }
     }
+}
+
+/// Returns true if the codepoint is a "symbol-like" character. Upstream defines
+/// this via a generated `symbols_table`; the reduced port covers the private
+/// use areas and the specific symbol blocks upstream's table enumerates (see
+/// `cell.zig isSymbol`). Symbol-like glyphs are allowed to extend to 2 cells
+/// wide when there's room (upstream `constraintWidth`).
+pub fn is_symbol(cp: u32) -> bool {
+    matches!(cp,
+        // Private use areas.
+        0xE000..=0xF8FF
+        | 0xF_0000..=0xF_FFFD
+        | 0x10_0000..=0x10_FFFD
+        // Arrows.
+        | 0x2190..=0x21FF
+        // Dingbats.
+        | 0x2700..=0x27BF
+        // Emoticons.
+        | 0x1F600..=0x1F64F
+        // Miscellaneous Symbols.
+        | 0x2600..=0x26FF
+        // Enclosed Alphanumerics.
+        | 0x2460..=0x24FF
+        // Enclosed Alphanumeric Supplement.
+        | 0x1F100..=0x1F1FF
+        // Miscellaneous Symbols and Pictographs.
+        | 0x1F300..=0x1F5FF
+        // Transport and Map Symbols.
+        | 0x1F680..=0x1F6FF
+    )
 }
 
 #[cfg(test)]

@@ -160,6 +160,8 @@ Linux is materially behind — emoji don't render and glyph constraints are a no
 - [x] CoreText face + fallback discovery, byte-backed named faces
 - [x] Fallback fonts are resized to match the main font, by the width of an ideograph or else the
       height of an x (Ghostty's `ic_width`), and glyphs are centered in the rounded cell width
+- [x] Icons and other symbols get two cells if a blank follows, and shrink to one otherwise (macOS;
+      FreeType doesn't fit glyphs to cells yet)
 - [ ] `font-feature` (OpenType features passthrough) — **the shaper does not support it**:
       `shaper.rs:198` calls `rustybuzz::shape(&self.face, &[], buf)` with features hardcoded
       empty. rustybuzz can do it; nothing is plumbed. (Was `[~] shaper supports, config
