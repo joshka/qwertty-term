@@ -21,7 +21,7 @@ the core is healthy, **not** that the app is shippable.
 
 - **actions lockfile**: `.github/workflows/actions.lock` matches the workflows. See
   [GitHub Actions maintenance](github-actions.md).
-- **required**: passes only when every other job except **Linux app** does.
+- **required**: passes only when every other job does.
 
 ## What CI does NOT cover
 
