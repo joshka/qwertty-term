@@ -129,23 +129,22 @@ impl MenuTarget {
         let tab = window.and_then(|window| self.ivars().controller.tab_of_window(&window));
         let Some(tab) = tab else { return };
 
-        // macOS can show the same menu again.
+        // macOS uses one menu for all tabs, and validates its items before this. An item from the
+        // last time would show the state of the tab that the menu was for then.
         let action = sel!(qwerttyCloseTabsToTheRight:);
-        let item = match index_of(action) {
-            Some(index) => menu.itemAtIndex(index as isize),
-            None => {
-                let item = new_item(self.mtm(), "Close Tabs to the Right", action, Some(self));
-                let close_tabs = Command::Action(Action::CloseTab(CloseTabMode::Right));
-                show_symbol(&item, symbol(&close_tabs));
-                menu.insertItem_atIndex(&item, close_others as isize + 1);
-                Some(item)
-            }
-        };
-        if let Some(item) = item {
-            item.setTag(tab.0 as isize);
-            // AppKit can have validated the items of this menu already.
-            item.setEnabled(self.ivars().controller.has_tabs_to_the_right(tab));
+        if let Some(old) = index_of(action) {
+            menu.removeItemAtIndex(old as isize);
         }
+        let item = new_item(self.mtm(), "Close Tabs to the Right", action, Some(self));
+        item.setTag(tab.0 as isize);
+        item.setEnabled(self.ivars().controller.has_tabs_to_the_right(tab));
+        let close_tabs = symbol(&Command::Action(Action::CloseTab(CloseTabMode::Right)));
+        show_symbol(&item, close_tabs);
+        // As upstream, for a menu in which all items that close have the same symbol.
+        if let Some(item) = menu.itemAtIndex(close_others as isize) {
+            show_symbol(&item, close_tabs);
+        }
+        menu.insertItem_atIndex(&item, close_others as isize + 1);
     }
 }
 
@@ -813,7 +812,12 @@ pub(super) mod tests {
                 ]
             );
         }
+        // AppKit validates the items before the menu opens, so an old item would show an old state.
+        let old = tab_menu.itemAtIndex(2).unwrap();
+        old.setTag(99);
+        open();
         let tab_item = tab_menu.itemAtIndex(2).unwrap();
+        assert_ne!(tab_item, old);
         assert_eq!(tab_item.tag(), tab.0 as isize);
         assert!(!tab_item.isEnabled());
         tab_menu.update();
