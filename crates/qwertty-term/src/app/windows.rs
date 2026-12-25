@@ -1,0 +1,498 @@
+//! Making and styling windows, and their delegates.
+
+use super::*;
+
+/// Apply `window-save-state` to the `NSQuitAlwaysKeepsWindows` standard user
+/// default that AppKit reads at quit to decide whether to persist/restore
+/// windows: `never` → false, `always` → true, `default` → remove the override
+/// (system setting applies). Port of upstream `AppDelegate`'s equivalent.
+pub(super) fn apply_window_save_state_default(state: crate::config::WindowSaveState) {
+    use crate::config::WindowSaveState as W;
+    let defaults = objc2_foundation::NSUserDefaults::standardUserDefaults();
+    let key = NSString::from_str("NSQuitAlwaysKeepsWindows");
+    match state {
+        W::Never => defaults.setBool_forKey(false, &key),
+        W::Always => defaults.setBool_forKey(true, &key),
+        W::Default => defaults.removeObjectForKey(&key),
+    }
+}
+
+/// Build the resize-overlay HUD label: a rounded, semi-transparent dark badge
+/// with centered white text, hidden until first shown. Non-interactive.
+pub(super) fn make_resize_overlay_field(
+    mtm: MainThreadMarker,
+) -> Retained<objc2_app_kit::NSTextField> {
+    let field = objc2_app_kit::NSTextField::new(mtm);
+    field.setEditable(false);
+    field.setSelectable(false);
+    field.setBezeled(false);
+    field.setBordered(false);
+    field.setDrawsBackground(true);
+    field.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
+        0.0, 0.0, 0.0, 0.72,
+    )));
+    field.setTextColor(Some(&NSColor::whiteColor()));
+    field.setAlignment(objc2_app_kit::NSTextAlignment::Center);
+    field.setHidden(true);
+    field.setWantsLayer(true);
+    if let Some(layer) = field.layer() {
+        layer.setCornerRadius(5.0);
+        layer.setMasksToBounds(true);
+    }
+    field
+}
+
+/// Build an `NSWindow` sized to the initial content, tabbing-enabled, hosting
+/// `content_view` (the tab's split container) as its content view. `tabbing_mode`
+/// comes from `window-show-tab-bar` (`Auto`→`.automatic`, `Always`→`.preferred`,
+/// `Never`→`.disallowed`).
+pub(super) fn make_window(
+    mtm: MainThreadMarker,
+    content_view: &NSView,
+    tabbing_mode: NSWindowTabbingMode,
+) -> Retained<NSWindow> {
+    let content = NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(INITIAL_WIDTH, INITIAL_HEIGHT),
+    );
+    let style = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
+
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            mtm.alloc(),
+            content,
+            style,
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+
+    unsafe {
+        window.setTitle(&NSString::from_str("qwertty-term"));
+        // Native tabbing: `.automatic` (the AppKit default) lets a lone window
+        // stay tab-bar-free, matching macOS convention (and real Ghostty) —
+        // the tab bar only appears once a window has 2+ tabs. This does not
+        // affect Cmd-T: `new_tab_in` always calls `addTabbedWindow:ordered:`
+        // explicitly (below), which groups windows into the same tabbed
+        // window regardless of `tabbingMode`; that mode only governs the
+        // *implicit* behavior AppKit applies to windows opened without an
+        // explicit group (e.g. Cmd-N's `new_window`). The default `.automatic`
+        // keeps a lone window tab-bar-free. `window-show-tab-bar = always`
+        // (`.preferred`) forces the tab bar always-on even for a single window
+        // (what used to be the unconditional default — the reported "empty dark
+        // strip" bug when it wasn't opt-in); `never` (`.disallowed`) suppresses
+        // native tabbing entirely so new tabs open as windows.
+        window.setTabbingMode(tabbing_mode);
+        window.setContentView(Some(content_view));
+        window.setReleasedWhenClosed(false);
+    }
+    window
+}
+
+/// Apply the `window-theme` appearance to `window`. `bg` is the terminal
+/// background (0–255 sRGB), used only for the `auto` luminosity decision.
+/// Mirrors upstream `NSAppearance+Extension.swift`:
+///
+/// - `Light` → aqua; `Dark` → darkAqua.
+/// - `Auto` → aqua when the background is light (luminance > 0.5), else darkAqua.
+/// - `System` / `Ghostty` → `None` (clear any override; follow the system).
+pub(super) fn apply_window_theme(
+    window: &NSWindow,
+    theme: crate::config::WindowTheme,
+    bg: (u8, u8, u8),
+) {
+    use crate::config::WindowTheme as T;
+    use objc2_app_kit::NSAppearance;
+    use objc2_app_kit::NSAppearanceCustomization;
+    use objc2_app_kit::NSAppearanceNameAqua;
+    use objc2_app_kit::NSAppearanceNameDarkAqua;
+
+    // Which built-in appearance to force, or `None` to follow the system.
+    // SAFETY: reading the framework's `NSAppearanceName` string statics.
+    let name = unsafe {
+        match theme {
+            T::Light => Some(NSAppearanceNameAqua),
+            T::Dark => Some(NSAppearanceNameDarkAqua),
+            T::Auto if background_is_light(bg) => Some(NSAppearanceNameAqua),
+            T::Auto => Some(NSAppearanceNameDarkAqua),
+            // `System` and (on macOS) `Ghostty` follow the system appearance.
+            T::System | T::Ghostty => None,
+        }
+    };
+    let appearance = name.and_then(NSAppearance::appearanceNamed);
+    window.setAppearance(appearance.as_deref());
+}
+
+/// Whether a background color reads as "light" — perceived luminance > 0.5,
+/// matching upstream `OSColor.isLightColor` / `.luminance`
+/// (`OSColor+Extension.swift`: `0.299r + 0.587g + 0.114b`).
+fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
+    let lum = 0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64;
+    lum / 255.0 > 0.5
+}
+
+/// Hide the three standard traffic-light window buttons (close/miniaturize/
+/// zoom) for `macos-window-buttons = hidden` (upstream
+/// `TerminalWindow.swift:570-573`).
+pub(super) fn hide_window_buttons(window: &NSWindow) {
+    use objc2_app_kit::NSWindowButton;
+    for button in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        if let Some(b) = window.standardWindowButton(button) {
+            b.setHidden(true);
+        }
+    }
+}
+
+/// The `NSPopUpMenuWindowLevel` — high enough to render over the menu bar and
+/// off-screen, which upstream found is the level a dropdown needs
+/// (`QuickTerminalController.swift:445`, `window.level = .popUpMenu`). The
+/// AppKit constant isn't surfaced by objc2, so use its documented raw value.
+pub(super) const POPUP_MENU_WINDOW_LEVEL: NSWindowLevel = 101;
+
+/// Build the borderless, key-capable window that hosts the quick-terminal
+/// surface. Borderless so it reads as a dropdown (no titlebar/controls);
+/// [`QuickTerminalWindow`] overrides `canBecomeKeyWindow` so typing works;
+/// `Resizable` in the mask so `setFrame` animates the size cleanly. Never
+/// added to a native tab group.
+pub(super) fn make_quick_terminal_window(
+    mtm: MainThreadMarker,
+    content_view: &NSView,
+) -> Retained<NSWindow> {
+    let content = NSRect::new(
+        NSPoint::new(0.0, 0.0),
+        NSSize::new(INITIAL_WIDTH, INITIAL_HEIGHT),
+    );
+    // Borderless + resizable/titled-less. A borderless window can still be
+    // resized programmatically via setFrame (needed for the slide animation).
+    let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::Resizable;
+
+    // `.set_ivars(())` converts the `Allocated` into the `PartialInit` receiver
+    // objc2 requires for a super-init of a defined class (the subclass has no
+    // ivars, so `()`).
+    let alloc = QuickTerminalWindow::alloc(mtm).set_ivars(());
+    // SAFETY: standard designated NSWindow initializer via the subclass.
+    let window: Retained<QuickTerminalWindow> = unsafe {
+        msg_send![
+            super(alloc),
+            initWithContentRect: content,
+            styleMask: style,
+            backing: NSBackingStoreType::Buffered,
+            defer: false
+        ]
+    };
+    let window: Retained<NSWindow> = window.into_super();
+    unsafe {
+        window.setReleasedWhenClosed(false);
+        // Never participates in native tabbing.
+        window.setTabbingMode(NSWindowTabbingMode::Disallowed);
+        window.setContentView(Some(content_view));
+    }
+    window
+}
+
+/// Slide `window` to `frame` and fade to `alpha` over `duration` seconds,
+/// ease-in (upstream `QuickTerminalController` animates at
+/// `quick-terminal-animation-duration` with `.easeIn`). If `completion` is
+/// given it runs on the main thread when the animation ends (used to
+/// `orderOut` the dropdown after it slides away). No controller borrow is held
+/// across this call — the completion re-enters AppKit safely.
+pub(super) fn run_window_slide(
+    window: &NSWindow,
+    frame: NSRect,
+    alpha: f64,
+    duration: f64,
+    completion: Option<Box<dyn Fn()>>,
+) {
+    let animator = window.animator();
+    let changes = block2::RcBlock::new(move |ctx: core::ptr::NonNull<NSAnimationContext>| {
+        // SAFETY: `ctx` is the live animation context AppKit passes in.
+        let ctx = unsafe { ctx.as_ref() };
+        ctx.setDuration(duration);
+        let ease_in = unsafe {
+            objc2_quartz_core::CAMediaTimingFunction::functionWithName(
+                objc2_quartz_core::kCAMediaTimingFunctionEaseIn,
+            )
+        };
+        ctx.setTimingFunction(Some(&ease_in));
+        // The animator proxy makes these property sets animate.
+        animator.setFrame_display(frame, true);
+        animator.setAlphaValue(alpha);
+    });
+    // The completion (if any) is already a `Box<dyn Fn()>`, whose `IntoBlock`
+    // `Dyn` is `dyn Fn()`, so `RcBlock::new` yields the `RcBlock<dyn Fn()>` the
+    // AppKit binding expects directly.
+    let completion_block = completion.map(block2::RcBlock::new);
+    NSAnimationContext::runAnimationGroup_completionHandler(&changes, completion_block.as_deref());
+}
+
+/// Set `window`'s background colour to `(r, g, b)` (0–255 sRGB), so any sub-cell
+/// remainder of the content area not covered by the terminal surface reads as
+/// terminal background rather than the default system chrome grey.
+pub(super) fn set_window_background(window: &NSWindow, (r, g, b): (u8, u8, u8)) {
+    let color = NSColor::colorWithSRGBRed_green_blue_alpha(
+        r as f64 / 255.0,
+        g as f64 / 255.0,
+        b as f64 / 255.0,
+        1.0,
+    );
+    window.setBackgroundColor(Some(&color));
+}
+
+/// Whether `window`'s background colour matches `(r, g, b)` (0–255 sRGB) within a
+/// 1/255 rounding tolerance. Used by the geometry smoke to confirm the window
+/// background was painted the terminal colour so any sub-cell remainder strip is
+/// seamless. Converts the window colour into the sRGB space first (a named/system
+/// colour has no direct components).
+pub(super) fn window_bg_matches(window: &NSWindow, (r, g, b): (u8, u8, u8)) -> bool {
+    let color = window.backgroundColor();
+    let Some(srgb) = color.colorUsingColorSpace(&objc2_app_kit::NSColorSpace::sRGBColorSpace())
+    else {
+        return false;
+    };
+    let cr = (srgb.redComponent() * 255.0).round() as i32;
+    let cg = (srgb.greenComponent() * 255.0).round() as i32;
+    let cb = (srgb.blueComponent() * 255.0).round() as i32;
+    (cr - r as i32).abs() <= 1 && (cg - g as i32).abs() <= 1 && (cb - b as i32).abs() <= 1
+}
+
+// ---------------------------------------------------------------------------
+// Per-window delegate: keep the controller's active tab in sync with the OS
+// ---------------------------------------------------------------------------
+
+/// Ivars for a per-window delegate: the controller and the tab this window
+/// hosts. When the OS makes this window key (tab switch, click, Cmd-`{`/`}`),
+/// [`WindowDelegate`] tells the controller which tab is now active, so
+/// menu-driven actions (Copy/Paste/New Tab/Close/font-size) target the tab the
+/// user is actually looking at rather than whichever tab was created last.
+pub struct WindowDelegateIvars {
+    controller: Controller,
+    tab: TabId,
+}
+
+define_class!(
+    // SAFETY: NSObject subclass implementing NSWindowDelegate; no unsafe Drop.
+    #[unsafe(super(NSObject))]
+    #[name = "QwerttyTermWindowDelegate"]
+    #[ivars = WindowDelegateIvars]
+    #[thread_kind = MainThreadOnly]
+    pub struct WindowDelegate;
+
+    unsafe impl NSObjectProtocol for WindowDelegate {}
+
+    unsafe impl NSWindowDelegate for WindowDelegate {
+        /// The window's close button (or Cmd-W routed to the window) was hit.
+        ///
+        /// Three cases (ADR 006 tmux lifecycle):
+        /// - **tmux-window tab** (gap 1): redirect the close to a tmux
+        ///   `kill-window` and **veto** the native close (`false`) — tmux owns
+        ///   the layout, so the native tab is removed by the resulting
+        ///   `%window-close` / `list-windows` reconcile, not here (I3).
+        /// - **tmux control tab** (gap 4): closing the `tmux -CC` host window
+        ///   ends the session; tear down its mirrored tmux tabs (so none are
+        ///   orphaned), then proceed with the close (the pty close detaches the
+        ///   client cleanly).
+        /// - **ordinary tab**: gate on `confirm-close-surface`. Returning
+        ///   `false` vetoes the close (the user cancelled); `true` proceeds.
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSObject) -> bool {
+            let ivars = self.ivars();
+            let controller = &ivars.controller;
+            let tab = ivars.tab;
+            // Gap 1: a tmux-window tab close becomes `kill-window`; veto the
+            // native close so the reconcile removes the tab.
+            if let Some((ctrl_tab, ctrl_surface, window_id)) = controller.tmux_window_tab(tab) {
+                controller.redirect_tmux_kill_window(
+                    DisplaySource {
+                        control_tab: ctrl_tab,
+                        control_surface: ctrl_surface,
+                    },
+                    window_id,
+                );
+                false
+            } else if controller.is_tmux_managed_tab(tab) {
+                // A tmux-window tab we could not resolve to a window id: veto the
+                // close instead of falling through to the window path below,
+                // which would show the close-*window* dialog and can tear down
+                // every mirrored tab.
+                false
+            } else {
+                // Gap 4: closing the control window ends the session — tear the
+                // mirrored tmux tabs down before the window goes.
+                if let Some(ctrl_surface) = controller.tmux_control_surface_of(tab) {
+                    controller.teardown_tmux_control(tab, ctrl_surface);
+                }
+                controller.confirm_close_window(tab)
+            }
+        }
+
+        /// The window (tab) became key: mark its tab active in the controller and
+        /// route focus-IN to its focused pane (per-pane mode-1004 reporting +
+        /// password poll). A focused-pane 1004 app sees `CSI I` on window focus.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            let ivars = self.ivars();
+            ivars.controller.set_active(ivars.tab);
+            ivars.controller.tab_window_focus(ivars.tab, true);
+        }
+
+        /// The window (tab) resigned key (another window/app took focus): route
+        /// focus-OUT to this tab's focused pane only (`CSI O` under mode 1004,
+        /// password poll off). The other panes are already unfocused. This is the
+        /// window half of upstream `Surface.focusCallback(false)`.
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            let ivars = self.ivars();
+            ivars.controller.tab_window_focus(ivars.tab, false);
+        }
+
+        /// The window resized: reflow the tab to the new view size (and
+        /// re-apply the layer's contentsScale). Without this the grid + surface
+        /// stay frozen at the initial content size while the view grows, so the
+        /// terminal fills only the initial corner of a resized window.
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            let ivars = self.ivars();
+            ivars.controller.resync_tab_geometry(ivars.tab);
+        }
+
+        /// The window's backing properties changed — most importantly the
+        /// backing-scale factor when the window moves between a Retina and a
+        /// non-Retina display. Re-resolve the scale and rebuild so the
+        /// device-pixel surface and the layer's contentsScale match the new
+        /// display (the cross-display half of the "blank window" bug).
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn window_did_change_backing_properties(&self, _notification: &NSNotification) {
+            let ivars = self.ivars();
+            ivars.controller.resync_tab_geometry(ivars.tab);
+        }
+
+        /// `window-save-state`: encode this window's restorable session (its
+        /// split tree + per-pane cwd) into the state coder. macOS calls this when
+        /// it snapshots restorable state (window-save-state must not be `never`,
+        /// which leaves the window non-restorable so this never fires).
+        #[unsafe(method(window:willEncodeRestorableState:))]
+        fn window_will_encode_restorable_state(&self, _window: &NSWindow, state: &NSCoder) {
+            let ivars = self.ivars();
+            ivars.controller.encode_session_into(state, ivars.tab);
+        }
+
+        /// `window-save-state`: decode a session previously encoded above and
+        /// rebuild its split content into this window's tab. Fires when macOS
+        /// hands a restored window its saved state on relaunch.
+        #[unsafe(method(window:didDecodeRestorableState:))]
+        fn window_did_decode_restorable_state(&self, _window: &NSWindow, state: &NSCoder) {
+            let ivars = self.ivars();
+            if let Some(session) = Controller::decode_session_from(state) {
+                ivars
+                    .controller
+                    .restore_content_into_tab(ivars.tab, &session);
+            }
+        }
+    }
+);
+
+impl WindowDelegate {
+    /// Create a window delegate bound to `controller` + `tab`.
+    pub(super) fn new(mtm: MainThreadMarker, controller: Controller, tab: TabId) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(WindowDelegateIvars { controller, tab });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Quick terminal (dropdown) — window subclass + delegate
+// ---------------------------------------------------------------------------
+
+define_class!(
+    // SAFETY: NSWindow subclass overriding only `canBecomeKeyWindow`/
+    // `canBecomeMainWindow` (a borderless window returns NO by default, which
+    // would keep keystrokes from ever reaching the dropdown). No ivars, no
+    // unsafe Drop.
+    #[unsafe(super(NSWindow))]
+    #[name = "QwerttyTermQuickTerminalWindow"]
+    #[thread_kind = MainThreadOnly]
+    pub struct QuickTerminalWindow;
+
+    impl QuickTerminalWindow {
+        /// A borderless window must opt in to key status, else the terminal
+        /// view never becomes first responder and no typing works.
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key_window(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main_window(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// Ivars for the quick-terminal window delegate: just the controller (the QT
+/// tab id is the fixed [`QUICK_TERMINAL_TAB`]).
+pub struct QuickTermDelegateIvars {
+    controller: Controller,
+}
+
+define_class!(
+    // SAFETY: NSObject subclass implementing NSWindowDelegate; no unsafe Drop.
+    #[unsafe(super(NSObject))]
+    #[name = "QwerttyTermQuickTermDelegate"]
+    #[ivars = QuickTermDelegateIvars]
+    #[thread_kind = MainThreadOnly]
+    pub struct QuickTermDelegate;
+
+    unsafe impl NSObjectProtocol for QuickTermDelegate {}
+
+    unsafe impl NSWindowDelegate for QuickTermDelegate {
+        /// The dropdown became key: route focus-IN to its surface (mode-1004
+        /// reporting + password poll), matching a normal tab's window. It is
+        /// deliberately NOT marked the *active* registry tab (the QT isn't in
+        /// the registry).
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            self.ivars()
+                .controller
+                .tab_window_focus(QUICK_TERMINAL_TAB, true);
+        }
+
+        /// The dropdown resigned key (focus moved elsewhere): route focus-OUT,
+        /// and — when `quick-terminal-autohide` is on — animate it back out of
+        /// view (upstream `quick-terminal-autohide`, default true on macOS).
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            let controller = self.ivars().controller.clone();
+            controller.tab_window_focus(QUICK_TERMINAL_TAB, false);
+            controller.quick_terminal_autohide_on_resign();
+        }
+
+        /// Reflow on resize / backing-scale change, same as a normal window.
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            self.ivars()
+                .controller
+                .resync_tab_geometry(QUICK_TERMINAL_TAB);
+        }
+
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn window_did_change_backing_properties(&self, _notification: &NSNotification) {
+            self.ivars()
+                .controller
+                .resync_tab_geometry(QUICK_TERMINAL_TAB);
+        }
+    }
+);
+
+impl QuickTermDelegate {
+    pub(super) fn new(mtm: MainThreadMarker, controller: Controller) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(QuickTermDelegateIvars { controller });
+        unsafe { msg_send![super(this), init] }
+    }
+}
