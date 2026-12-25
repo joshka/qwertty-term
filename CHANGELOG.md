@@ -107,6 +107,9 @@ additive.
 - Shells no longer get the `OSC7577_TOKEN` of a terminal that qwertty-term was
   started from. On Linux, they no longer inherit files that the app has open.
 - **Keyboard on macOS:**
+  - Text that an input method composes, for example in Japanese or Chinese, is drawn
+    at the cursor, and the list of candidates opens there. So are accents typed with
+    two keys.
   - Backspace on the last letter of a composition, for example in Japanese, no
     longer deletes the character before it too.
   - Option+Backspace deletes a word again in programs that use the Kitty keyboard

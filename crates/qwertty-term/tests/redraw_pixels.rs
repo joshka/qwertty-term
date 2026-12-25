@@ -12,7 +12,7 @@ use qwertty_term_font::coretext::Face;
 use qwertty_term_font::{CodepointResolver, Collection, Grid, Metrics};
 use qwertty_term_renderer::engine::{Engine as RenderEngine, FrameOptions};
 use qwertty_term_renderer::metal::Metal;
-use qwertty_term_renderer::snapshot::FullSnapshot;
+use qwertty_term_renderer::snapshot::{FullSnapshot, Preedit};
 use qwertty_term_renderer::sync_output::Hold;
 use qwertty_term_vt::color::Rgb;
 
@@ -85,6 +85,7 @@ impl Pane {
         if overlay.is_split && !overlay.focused {
             dim_window(&mut window, overlay.dim_colors);
         }
+        let snapshot = FullSnapshot::from_window(window).with_preedit(overlay.preedit.clone());
         let opts = FrameOptions {
             focused: overlay.focused,
             hovered_cell: overlay.hovered_cell,
@@ -92,8 +93,7 @@ impl Pane {
             force_full_rebuild: redraw == Redraw::Everything,
             ..FrameOptions::default()
         };
-        self.render
-            .update_frame(&FullSnapshot::from_window(window), &mut self.grid, opts);
+        self.render.update_frame(&snapshot, &mut self.grid, opts);
         self.render.sync_atlas(&self.grid).expect("sync atlas");
         self.pixels = self.render.draw_frame().expect("draw frame");
         self.shown.drawn(revision, overlay);
@@ -117,6 +117,7 @@ fn overlay() -> Overlay {
             default_bg_fallback: Rgb::new(0x18, 0x18, 0x18),
         },
         search: None,
+        preedit: None,
     }
 }
 
@@ -156,8 +157,9 @@ fn a_pane_drawn_only_when_needed_is_never_stale() {
         let kind = random(16);
         let (a, b, c) = (random(COLS), random(ROWS), random(output.len()));
         match kind {
-            // Nothing happens in a quarter of the frames.
-            0..4 => {}
+            // Nothing happens in many of the frames.
+            0..3 => {}
+            3 => overlay.preedit = Preedit::new(["", "n", "にほんご"][c % 3]),
             4..9 => {
                 lazy.engine.write(output[c]);
                 eager.engine.write(output[c]);
@@ -196,8 +198,8 @@ fn a_pane_drawn_only_when_needed_is_never_stale() {
                 lazy.shown.forget();
             }
         }
-        lazy.draw(overlay, &matches, false);
-        eager.draw(overlay, &matches, true);
+        lazy.draw(overlay.clone(), &matches, false);
+        eager.draw(overlay.clone(), &matches, true);
         assert!(lazy.pixels == eager.pixels, "step {step}, kind {kind}");
     }
     assert_eq!(eager.draws, 400);

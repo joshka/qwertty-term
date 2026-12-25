@@ -613,6 +613,7 @@ impl Surface {
                 .search
                 .is_active()
                 .then(|| (self.search.count(), self.search.current_index())),
+            preedit: self.view.preedit(),
         }
     }
 
@@ -681,7 +682,17 @@ impl Surface {
         if is_split && !focused {
             crate::selection::dim_window(&mut window, self.dim_colors);
         }
-        let snapshot = FullSnapshot::from_window(window);
+        let snapshot = FullSnapshot::from_window(window).with_preedit(overlay.preedit.clone());
+        // Without a cursor in view, the input method's window stays where it was.
+        if let Some(cursor) = snapshot.cursor() {
+            self.view.set_cursor_place(CursorPlace {
+                col: cursor.col,
+                row: cursor.row,
+                cols: snapshot.cols(),
+                cell_width: f64::from(self.font.cell_width) / self.scale,
+                cell_height: f64::from(self.font.cell_height) / self.scale,
+            });
+        }
         let render = self.render.as_mut().expect("checked above");
         // What the app adds to a frame marks no rows as changed in the terminal,
         // so the renderer has to be told to rebuild them all.

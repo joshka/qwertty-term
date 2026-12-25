@@ -6,6 +6,8 @@
 
 use std::time::{Duration, Instant};
 
+use qwertty_term_renderer::snapshot::Preedit;
+
 use crate::selection::{DimColors, MatchColors, SelectionColors};
 
 /// Two frames of a terminal with the same revision look the same.
@@ -19,7 +21,7 @@ pub struct Revision {
 
 /// Everything in a frame that doesn't come from the terminal. A new input to
 /// the drawing code belongs here, or its changes won't be seen.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Overlay {
     pub scrollback_offset: usize,
     pub focused: bool,
@@ -32,6 +34,8 @@ pub struct Overlay {
     /// How many search matches there are, and which one is the current one, if
     /// the search bar is open.
     pub search: Option<(usize, Option<usize>)>,
+    /// The text that an input method is composing.
+    pub preedit: Option<Preedit>,
 }
 
 /// What to do with the next frame.
@@ -125,6 +129,7 @@ mod tests {
                 default_bg_fallback: gray,
             },
             search: None,
+            preedit: None,
         }
     }
 
@@ -191,7 +196,7 @@ mod tests {
 
     #[test]
     fn every_change_of_the_overlay_draws_everything() {
-        let changes: [fn(&mut Overlay); 9] = [
+        let changes: [fn(&mut Overlay); 10] = [
             |o| o.scrollback_offset = 1,
             |o| o.focused = false,
             |o| o.is_split = true,
@@ -201,6 +206,7 @@ mod tests {
             |o| o.dim_colors.overlay_alpha = 0.5,
             |o| o.search = Some((0, None)),
             |o| o.search = Some((2, Some(1))),
+            |o| o.preedit = Preedit::new("か"),
         ];
         let engine = Engine::new(10, 2);
         for (i, change) in changes.iter().enumerate() {

@@ -14,6 +14,7 @@ use qwertty_term_vt::color::{Palette, Rgb};
 use qwertty_term_vt::page::size::CellCountInt;
 use qwertty_term_vt::snapshot::{SnapshotCell, SnapshotCursor};
 use qwertty_term_vt::terminal::Terminal;
+use qwertty_term_vt::unicode::codepoint_width;
 
 /// What changed since the last frame a renderer consumed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,9 +76,8 @@ pub struct PreeditCodepoint {
 }
 
 /// The pre-edit (IME composition) state. Port of `State.Preedit`
-/// (`src/renderer/State.zig`). No `qwertty-term-vt` producer wires this yet (see
-/// `docs/analysis/renderer-r0.md`); this type exists so the trait and a
-/// future input-layer chunk have a shape to fill in.
+/// (`src/renderer/State.zig`). The host makes it from the input method's text
+/// and adds it with [`FullSnapshot::with_preedit`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Preedit {
     pub codepoints: Vec<PreeditCodepoint>,
@@ -93,6 +93,23 @@ pub struct PreeditRange {
 }
 
 impl Preedit {
+    /// The text that an input method is composing, or `None` if there is nothing to draw. Port of
+    /// the conversion in `preeditCallback` (`Surface.zig`), which skips characters without a width.
+    pub fn new(text: &str) -> Option<Preedit> {
+        let codepoints: Vec<_> = text
+            .chars()
+            .map(u32::from)
+            .filter_map(|codepoint| {
+                let width = codepoint_width(codepoint);
+                (width > 0).then_some(PreeditCodepoint {
+                    codepoint,
+                    wide: width >= 2,
+                })
+            })
+            .collect();
+        (!codepoints.is_empty()).then_some(Preedit { codepoints })
+    }
+
     /// The width in cells of all codepoints in the preedit.
     pub fn width(&self) -> usize {
         self.codepoints
@@ -253,10 +270,8 @@ pub trait RenderSnapshot {
     /// The dynamic default background (OSC 11/111), if set.
     fn default_bg(&self) -> Option<Rgb>;
 
-    /// IME composition text to render over/near the cursor, if active.
-    /// Placeholder: no `qwertty-term-vt` producer wires this yet (see module
-    /// docs); implementations return `None` until an input-layer chunk
-    /// exists.
+    /// The text that an input method is composing, drawn at the cursor in place
+    /// of the cursor and the cells below it.
     fn preedit(&self) -> Option<&Preedit>;
 
     /// Kitty graphics placements visible this frame, already resolved to
@@ -303,9 +318,16 @@ pub struct FullSnapshot {
     /// The ids of all images the terminal still holds (R6 slice 3), for GPU
     /// texture eviction. Empty on the `from_window` path.
     kitty_live_ids: Vec<u32>,
+    preedit: Option<Preedit>,
 }
 
 impl FullSnapshot {
+    /// Draw `preedit` at the cursor. The terminal doesn't know about it, so a capture has none.
+    #[must_use]
+    pub fn with_preedit(self, preedit: Option<Preedit>) -> FullSnapshot {
+        FullSnapshot { preedit, ..self }
+    }
+
     /// Capture a full-copy snapshot of `terminal`'s currently visible
     /// window, `scrollback_offset` rows up from the bottom (0 = the live
     /// active area). Thin wrapper over `Terminal::snapshot_window`.
@@ -379,6 +401,7 @@ impl FullSnapshot {
             kitty_placements,
             kitty_images,
             kitty_live_ids,
+            preedit: None,
         }
     }
 }
@@ -450,8 +473,7 @@ impl RenderSnapshot for FullSnapshot {
     }
 
     fn preedit(&self) -> Option<&Preedit> {
-        // No producer wired yet; see module docs.
-        None
+        self.preedit.as_ref()
     }
 
     fn kitty_placements(&self) -> &[KittyPlacement] {
@@ -521,6 +543,19 @@ mod tests {
         assert_eq!(range.start, 2);
         assert_eq!(range.end, 3);
         assert_eq!(range.cp_offset, 0);
+    }
+
+    #[test]
+    fn preedit_from_text_skips_characters_without_a_width() {
+        assert_eq!(Preedit::new(""), None);
+        assert_eq!(Preedit::new("\u{301}"), None);
+        let p = Preedit::new("aか\u{3099}").unwrap();
+        let (a, ka) = ('a' as u32, 'か' as u32);
+        assert_eq!(
+            p.codepoints,
+            [(a, false), (ka, true)].map(|(codepoint, wide)| PreeditCodepoint { codepoint, wide })
+        );
+        assert_eq!(p.width(), 3);
     }
 
     #[test]

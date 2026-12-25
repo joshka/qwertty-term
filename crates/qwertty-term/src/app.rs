@@ -64,6 +64,7 @@ use crate::engine::Engine;
 use crate::font::{self, FontGrid};
 use crate::font_size::FontSize;
 use crate::geometry;
+use crate::input::preedit::CursorPlace;
 use crate::input::translate::{InputConfig, RawKeyEvent};
 use crate::program_clipboard::{
     Answer, ClipboardUse, Outcome, PaneRequest, Panes, ProgramClipboard, PromptId,
@@ -77,7 +78,7 @@ use crate::tabs::{self, TabId, TabRegistry};
 use crate::termio::{IoEvent, TabIo};
 use crate::view::TerminalView;
 use qwertty_term_renderer::engine::{Engine as RenderEngine, FrameOptions};
-use qwertty_term_renderer::snapshot::FullSnapshot;
+use qwertty_term_renderer::snapshot::{FullSnapshot, RenderSnapshot};
 use qwertty_term_renderer::sync_output;
 use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, ReadReply, ReadRequest, WriteReply, WriteRequest,

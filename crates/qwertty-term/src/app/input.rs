@@ -624,6 +624,20 @@ impl Controller {
         self.encode_key_to_surface(tab, surface, &RawKeyEvent::committed_text(text));
     }
 
+    /// Composing text counts as typing for `selection-clear-on-typing`, although nothing is sent
+    /// yet (upstream `preeditCallback`).
+    pub fn composing_in_surface(&self, tab: TabId, surface: SurfaceId) {
+        let mut state = self.0.borrow_mut();
+        let clear_on_typing = state.selection_clear_on_typing;
+        let tab = state.tabs.get_mut(&tab);
+        if let Some(s) = tab.and_then(|t| t.surfaces.get_mut(&surface))
+            && clear_on_typing
+        {
+            s.engine().clear_selection();
+            s.gesture.reset();
+        }
+    }
+
     /// The mouse left `surface`. A drag goes on outside of it.
     pub fn mouse_left(&self, tab: TabId, surface: SurfaceId) {
         let mut state = self.0.borrow_mut();
@@ -1553,6 +1567,36 @@ pub(super) mod tests {
         event.unwrap()
     }
 
+    /// The frame gets the composing text, and the input method the place of the cursor on the
+    /// screen. `view` is composing one wide character.
+    fn check_composing_text(controller: &Controller, tab: TabId, view: &TerminalView) {
+        let state = controller.0.borrow();
+        let overlay = state.tabs[&tab].surfaces[&view.surface()].overlay(true, false);
+        assert_eq!(overlay.preedit.map(|p| p.width()), Some(2));
+
+        let window = view.window().unwrap();
+        let pane = window.convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+        for row in [0, 3] {
+            view.set_cursor_place(CursorPlace {
+                col: 1,
+                row,
+                cols: 80,
+                cell_width: 10.0,
+                cell_height: 20.0,
+            });
+            let range = objc2_foundation::NSRange::new(0, 1);
+            let actual = std::ptr::null_mut::<objc2_foundation::NSRange>();
+            // SAFETY: this is the method of NSTextInputClient, and the pointer may be null.
+            let rect: NSRect =
+                unsafe { msg_send![view, firstRectForCharacterRange: range, actualRange: actual] };
+            assert_eq!(rect.size, NSSize::new(20.0, 20.0));
+            assert_eq!(rect.origin.x, pane.origin.x + 15.0);
+            // The screen has its origin at the bottom.
+            let top = pane.origin.y + pane.size.height;
+            assert_eq!(rect.origin.y + 20.0, top - 20.0 * row as f64);
+        }
+    }
+
     fn check_key_events() {
         const NONE: NSEventModifierFlags = NSEventModifierFlags::empty();
         const CTRL: NSEventModifierFlags = NSEventModifierFlags::Control;
@@ -1595,6 +1639,7 @@ pub(super) mod tests {
                 };
             };
             mark("\u{3042}");
+            check_composing_text(&controller, tab, &second);
             second.keyDown(&event(DOWN, NONE, "\x7f", 0x33));
             assert_eq!(sent(), []);
             mark("");
