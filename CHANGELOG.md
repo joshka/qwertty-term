@@ -70,6 +70,8 @@ additive.
   already did. Apple's own `/bin/bash` still needs the script loaded by hand.
 - New tabs open in the current directory.
   ([#345](https://github.com/joshka/qwertty-term/pull/345))
+- `qwertty-term` (app): a new tab in full screen can no longer end the app if
+  macOS loses track of the windows in the group.
 - `qwertty-term` (app): a new window opens next to the current one instead of
   exactly on top of it, typing removes the bell mark, and reloading the config
   applies `window-save-state` to open windows.

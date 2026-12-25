@@ -109,6 +109,33 @@ pub(super) fn place_window(window: &NSWindow, previous: Option<&NSWindow>) {
     }
 }
 
+/// Run `f`, and return whether AppKit got through it without throwing an exception. An exception
+/// that nobody catches ends the app.
+fn without_exception(what: &str, f: impl FnOnce()) -> bool {
+    let result = objc2::exception::catch(std::panic::AssertUnwindSafe(f));
+    if let Err(exception) = &result {
+        let reason = exception.as_ref().map(|e| e.to_string());
+        eprintln!(
+            "qwertty-term: {what} failed: {}",
+            reason.unwrap_or_default()
+        );
+    }
+    result.is_ok()
+}
+
+/// Add `window` as a tab next to `anchor`. If AppKit refuses, it stays a window of its own.
+pub(super) fn add_tab(anchor: &NSWindow, window: &NSWindow) {
+    without_exception("adding a tab", || {
+        anchor.addTabbedWindow_ordered(window, objc2_app_kit::NSWindowOrderingMode::Above);
+    });
+}
+
+/// Show a new window and make it key. AppKit can throw here while it selects a new tab, if it lost
+/// track of the windows of a group in full screen (upstream `showWindowSafely`).
+pub(super) fn show_window(window: &NSWindow) {
+    without_exception("showing a window", || window.makeKeyAndOrderFront(None));
+}
+
 /// Let macOS save and restore `window`, or not (`window-save-state`).
 pub(super) fn set_window_restorable(window: &NSWindow, restorable: bool) {
     window.setRestorable(restorable);
@@ -526,5 +553,21 @@ impl QuickTermDelegate {
     pub(super) fn new(mtm: MainThreadMarker, controller: Controller) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(QuickTermDelegateIvars { controller });
         unsafe { msg_send![super(this), init] }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_exception_does_not_end_the_app() {
+        let text = NSString::from_str("a");
+        let char_at = |index: usize| {
+            // SAFETY: the signature is right, and an index out of range throws.
+            let _: u16 = unsafe { msg_send![&text, characterAtIndex: index] };
+        };
+        assert!(without_exception("reading in range", || char_at(0)));
+        assert!(!without_exception("reading out of range", || char_at(9)));
     }
 }
