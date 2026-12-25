@@ -427,7 +427,7 @@ pub struct Config {
     /// Upstream `image-storage-limit` (`Config.zig:2398`).
     #[serde(rename = "image-storage-limit")]
     pub image_storage_limit: u32,
-    /// The most bytes of scrollback to keep in a pane, or `unlimited`. Default 10 MB. The oldest
+    /// The most bytes of scrollback to keep in a pane, or `unlimited`. Default 50 MB. The oldest
     /// lines go first. As in upstream, a reload only affects new panes. Read with
     /// [`Config::scrollback_limits`].
     #[serde(rename = "scrollback-limit-bytes")]
@@ -567,7 +567,7 @@ impl Default for Config {
             osc_color_report_format: None,
             // 320 MB of image storage per screen (upstream `Config.zig:2398`).
             image_storage_limit: 320 * 1000 * 1000,
-            // 10 MB of scrollback per surface (upstream `Config.zig:1387`).
+            // 50 MB of scrollback per surface (upstream `Config.zig:1394` at `44d45fd82`).
             scrollback_limit_bytes: None,
             scrollback_limit: None,
             scrollback_limit_lines: None,
@@ -773,7 +773,7 @@ impl Config {
     pub fn scrollback_limits(&self) -> ScrollbackLimits {
         let bytes = self.scrollback_limit_bytes.as_ref();
         ScrollbackLimits {
-            bytes: limit_or(bytes.or(self.scrollback_limit.as_ref()), Some(10_000_000)),
+            bytes: limit_or(bytes.or(self.scrollback_limit.as_ref()), Some(50_000_000)),
             lines: limit_or(self.scrollback_limit_lines.as_ref(), None),
         }
     }
@@ -1510,7 +1510,7 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # reply form: none / 8-bit / 16-bit (default). image-storage-limit is the bytes
 # of image data (Kitty graphics) per screen (default 320MB; 0 disables images).
 # scrollback-limit-bytes and scrollback-limit-lines limit the scrollback of each new
-# pane (default 10MB and "unlimited"; the first one reached counts).
+# pane (default 50MB and "unlimited"; the first one reached counts).
 # scrollback-compression compresses it while nothing happens in the pane, to use
 # less memory (default true).
 # vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard input at the program's
@@ -2189,17 +2189,17 @@ mod tests {
     #[test]
     fn parses_scrollback_limits() {
         for (toml, bytes, lines) in [
-            ("", Some(10_000_000), None),
+            ("", Some(50_000_000), None),
             ("scrollback-limit = 1234", Some(1234), None),
             ("scrollback-limit-bytes = 0", Some(0), None),
             ("scrollback-limit-bytes = \"unlimited\"", None, None),
-            ("scrollback-limit-lines = 567", Some(10_000_000), Some(567)),
+            ("scrollback-limit-lines = 567", Some(50_000_000), Some(567)),
             (
                 "scrollback-limit = 1\nscrollback-limit-bytes = 2",
                 Some(2),
                 None,
             ),
-            ("scrollback-limit-bytes = \"lots\"", Some(10_000_000), None),
+            ("scrollback-limit-bytes = \"lots\"", Some(50_000_000), None),
         ] {
             let limits = parse(toml).unwrap().scrollback_limits();
             assert_eq!(limits, ScrollbackLimits { bytes, lines }, "{toml:?}");
