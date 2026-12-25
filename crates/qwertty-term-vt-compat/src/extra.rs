@@ -3,6 +3,9 @@
 //! Nothing here exists in libghostty-rs, so a program that uses this module cannot switch back to it.
 //! That is why the module needs the `extra` Cargo feature.
 //!
+//! Events wait until you take them. Each kind has a list of up to 64 MiB, and then the oldest ones
+//! are dropped.
+//!
 //! # Drag and drop
 //!
 //! Programs ask for drops, and offer drags, with the [Kitty drag and drop protocol]. Turn on the
@@ -163,7 +166,7 @@ impl Terminal<'_> {
 
     /// Take what programs asked for about drops since the last call, oldest first.
     ///
-    /// Events are kept until they are taken, so take them after every write while drops are enabled.
+    /// Take them after every write while drops are enabled.
     #[must_use]
     pub fn take_drop_events(&mut self) -> Vec<dnd::DropEvent> {
         extra::extras(self).drop_events.take()
@@ -171,7 +174,7 @@ impl Terminal<'_> {
 
     /// Take what programs asked for about drags since the last call, oldest first.
     ///
-    /// Events are kept until they are taken, so take them after every write while drags are enabled.
+    /// Take them after every write while drags are enabled.
     #[must_use]
     pub fn take_drag_events(&mut self) -> Vec<dnd::DragEvent> {
         extra::extras(self).drag_events.take()
@@ -208,7 +211,7 @@ impl Terminal<'_> {
 
     /// Take the sequences that programs sent since the last call, oldest first.
     ///
-    /// They are kept until they are taken, so take them after every write while they are enabled.
+    /// Take them after every write while they are enabled.
     #[must_use]
     pub fn take_kitty_notifications(&mut self) -> Vec<notification::KittyDesktopNotification> {
         extra::extras(self).notification_events.take()
@@ -224,7 +227,8 @@ impl Terminal<'_> {
 
     /// Take what tmux said since the last call, oldest first.
     ///
-    /// Notifications are kept until they are taken, so take them after every write.
+    /// Take them after every write. If you don't, the oldest are dropped at some point, and a
+    /// [`tmux::Viewer`] that misses some shows the wrong thing.
     #[must_use]
     pub fn take_tmux_notifications(&mut self) -> Vec<tmux::Notification> {
         extra::extras(self).tmux_events.take()

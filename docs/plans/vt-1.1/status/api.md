@@ -127,7 +127,7 @@ Nothing outside this effort.
 - **The `extra` module** is this crate's own API. libghostty 1.1.0 and libghostty-rs have none for
   these features, so there is nothing to match. Events wait in a list instead of arriving in
   callbacks, because that needs no change to the copied callback code and no new `unsafe` callbacks.
-  A program that turns a feature on and never takes its events lets the list grow.
+  Each list holds up to 64 MiB, and then drops the oldest events.
 - **`lend_pane` puts a tmux pane's terminal in a handle for the length of one call**, so that the
   render state and every other reading function work on it. Whatever still refers to the pane at the
   end is released first. The pane goes back even if the caller panics. It is lent read-only, so it
