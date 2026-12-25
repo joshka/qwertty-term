@@ -760,6 +760,7 @@ impl Controller {
                     title_report: s.title_report,
                     enquiry_response: s.enquiry_response.clone(),
                     osc_color_report_format: s.osc_color_report_format,
+                    color_scheme: s.color_scheme(),
                     image_storage_limit: s.image_storage_limit,
                     clipboard: s.program_clipboard.engine_settings(),
                     scrollback_limit: s.scrollback_limit,

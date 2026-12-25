@@ -129,7 +129,7 @@ pub(super) fn apply_window_theme(
 /// Whether a background color reads as "light" — perceived luminance > 0.5,
 /// matching upstream `OSColor.isLightColor` / `.luminance`
 /// (`OSColor+Extension.swift`: `0.299r + 0.587g + 0.114b`).
-fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
+pub(super) fn background_is_light((r, g, b): (u8, u8, u8)) -> bool {
     let lum = 0.299 * r as f64 + 0.587 * g as f64 + 0.114 * b as f64;
     lum / 255.0 > 0.5
 }

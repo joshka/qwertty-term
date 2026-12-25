@@ -242,6 +242,8 @@ elsewhere):
 - [x] `split-divider` (implicit), search highlight colors
 - [x] `palette` per-index overrides (`N=color`, on top of theme; OSC 4 still wins; imports)
 - [~] `bold-color`, `cursor-opacity`, `faint-opacity` (some wired, some not)
+- [x] Light and dark reports (`CSI ? 996 n`, mode 2031): follow `window-theme`, then the
+      system. Not in the GTK app, and not in `tmux -CC` panes, where tmux answers
 - [x] `window-theme` (`auto`/`system`/`light`/`dark`): maps to each window's
       `NSAppearance` (`auto` picks light/dark by terminal-background luminance,
       matching upstream `NSAppearance+Extension.swift`); live on reload; `ghostty`

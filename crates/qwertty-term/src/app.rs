@@ -87,6 +87,7 @@ macro_rules! tmux_trace {
     };
 }
 
+mod appearance;
 mod clipboard;
 mod input;
 mod render;
@@ -729,6 +730,8 @@ pub struct ControllerState {
     /// `NSAppearance` (light/dark, `auto` by background luminosity, or `None`
     /// to follow the system).
     window_theme: crate::config::WindowTheme,
+    /// Whether the system is in light or dark mode, for `window-theme = system`.
+    system_color_scheme: qwertty_term_vt::stream::ColorScheme,
     /// Whether to answer the `CSI 21 t` window-title report query
     /// (`title-report`, default false). Applied to every surface's vt handler
     /// on build + reload (the engine defaults it on for lib parity).
@@ -776,6 +779,8 @@ struct VtToggles {
     title_report: bool,
     enquiry_response: Vec<u8>,
     osc_color_report_format: qwertty_term_vt::stream::OscColorReportFormat,
+    /// Light or dark, for programs that ask.
+    color_scheme: qwertty_term_vt::stream::ColorScheme,
     image_storage_limit: usize,
     /// What programs may ask of the clipboard, and the most bytes in one write.
     clipboard: (ClipboardAccess, Option<usize>),
@@ -790,6 +795,7 @@ impl VtToggles {
         engine.set_title_reporting(self.title_report);
         engine.set_enquiry_response(&self.enquiry_response);
         engine.set_osc_color_report_format(self.osc_color_report_format);
+        engine.set_color_scheme(self.color_scheme);
         engine.set_kitty_graphics_size_limit(self.image_storage_limit);
         let (access, write_limit) = self.clipboard;
         engine.set_clipboard_access(access, write_limit);
@@ -1021,6 +1027,7 @@ impl Controller {
             macos_window_shadow: config.macos_window_shadow,
             macos_window_buttons: config.macos_window_buttons(),
             window_theme: config.window_theme(),
+            system_color_scheme: qwertty_term_vt::stream::ColorScheme::Light,
             title_report: config.title_report,
             enquiry_response: config.enquiry_response_bytes().to_vec(),
             osc_color_report_format: config.osc_color_report_format(),
@@ -1702,6 +1709,7 @@ impl Controller {
             title_report: state.title_report,
             enquiry_response: state.enquiry_response.clone(),
             osc_color_report_format: state.osc_color_report_format,
+            color_scheme: state.color_scheme(),
             image_storage_limit: state.image_storage_limit,
             clipboard: state.program_clipboard.engine_settings(),
             scrollback_limit: state.scrollback_limit,
@@ -1721,10 +1729,16 @@ impl Controller {
                 surface.selection_colors = selection_colors;
                 surface.link_osc8 = config.link_osc8;
                 surface.metric_modifiers = metric_modifiers.clone();
-                {
+                let scheme_report = {
                     let (mut engine, _recovered) = lock_or_recover(&surface.engine);
                     engine.set_colors(startup_colors.clone());
                     vt_toggles.apply(&mut engine);
+                    engine.color_scheme_report()
+                };
+                // Any color may have changed, so programs hear about it even if the scheme is the
+                // same (`Termio.zig:514`).
+                if let Some(report) = scheme_report {
+                    surface.send_pty(report);
                 }
                 // A control surface's tmux panes render their own Viewer-owned
                 // terminals, not this engine — recolor those too, or a theme
@@ -2977,6 +2991,8 @@ define_class!(
             let menu = build_menu(mtm, self);
             app.setMainMenu(Some(&menu));
 
+            self.follow_appearance(&app);
+
             // First window.
             self.ivars().controller.new_window();
 
@@ -3177,6 +3193,25 @@ define_class!(
             if let Some(action) = MenuAction::from_tag(tag) {
                 self.ivars().controller.handle_action(action);
             }
+        }
+
+        /// The system switched between light and dark. AppKit can call this while the app is in the
+        /// middle of something else, so the work waits for the run loop.
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn observe_value(
+            &self,
+            _key_path: Option<&NSString>,
+            _object: Option<&AnyObject>,
+            _change: Option<&AnyObject>,
+            _context: *mut std::ffi::c_void,
+        ) {
+            self.schedule_selector(0.0, sel!(qwerttyAppearanceChanged:));
+        }
+
+        #[unsafe(method(qwerttyAppearanceChanged:))]
+        fn appearance_changed(&self, _timer: &AnyObject) {
+            let app = NSApplication::sharedApplication(self.mtm());
+            self.ivars().controller.update_system_color_scheme(&app);
         }
 
         /// Pace-timer callback (fallback): pump + render every tab.
