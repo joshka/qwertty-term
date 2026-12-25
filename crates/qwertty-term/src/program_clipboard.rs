@@ -20,13 +20,13 @@
 #![cfg(target_os = "macos")]
 
 use std::collections::HashMap;
-use std::ops::DerefMut;
 use std::time::{Duration, Instant};
 
 use objc2::rc::Retained;
 use objc2_app_kit::NSPasteboard;
 use qwertty_term_vt::clipboard::{
-    ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, WriteReply, WriteRequest,
+    ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, ReadRequest, WriteReply,
+    WriteRequest,
 };
 
 use crate::clipboard::{available_mimes, read_data, writable, write_data};
@@ -61,8 +61,27 @@ impl Quiet {
 
 /// The panes that programs run in.
 pub trait Panes {
-    /// The engine of a pane, or `None` if the pane is closed or has crashed.
-    fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>>;
+    /// Whether a pane is open and has not crashed.
+    fn is_open(&self, tab: TabId, surface: SurfaceId) -> bool;
+
+    /// Whether an answer would still reach the program that asked.
+    fn is_current(&self, tab: TabId, surface: SurfaceId, request: &ClipboardRequest) -> bool;
+
+    fn answer_read(
+        &mut self,
+        tab: TabId,
+        surface: SurfaceId,
+        request: ReadRequest,
+        reply: ReadReply<'_>,
+    );
+
+    fn answer_write(
+        &mut self,
+        tab: TabId,
+        surface: SurfaceId,
+        request: WriteRequest,
+        reply: WriteReply,
+    );
 
     /// The title that the program in a pane has set.
     fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String>;
@@ -78,33 +97,22 @@ pub struct ClipboardUse {
     surface: SurfaceId,
     /// Whose denials count: this pane, or for a tmux pane the one that runs `tmux -CC`.
     source: (TabId, SurfaceId),
-    kind: Kind,
-}
-
-enum Kind {
-    Program {
-        request: ClipboardRequest,
-        /// For a read, the wanted data by MIME type, and the types there are.
-        contents: Vec<(String, Vec<u8>)>,
-        available: Vec<String>,
-    },
-    /// Text that a program in a tmux pane copied. tmux hears no answer.
-    TmuxWrite(String),
+    request: ClipboardRequest,
+    /// For a read, the wanted data by MIME type, and the types there are.
+    contents: Vec<(String, Vec<u8>)>,
+    available: Vec<String>,
 }
 
 impl ClipboardUse {
     pub fn action(&self) -> Action {
-        match &self.kind {
-            Kind::Program {
-                request: ClipboardRequest::Read(_),
-                ..
-            } => Action::Read,
-            _ => Action::Write,
+        match &self.request {
+            ClipboardRequest::Read(_) => Action::Read,
+            ClipboardRequest::Write(_) => Action::Write,
         }
     }
 
     pub fn is_tmux(&self) -> bool {
-        matches!(self.kind, Kind::TmuxWrite(_))
+        self.source != (self.tab, self.surface)
     }
 
     /// The pane that asks, as the prompt describes it.
@@ -123,49 +131,35 @@ impl ClipboardUse {
     }
 
     fn needs_permission(&self) -> bool {
-        match &self.kind {
-            Kind::Program { request, .. } => match request {
-                ClipboardRequest::Read(read) => read.needs_permission(),
-                ClipboardRequest::Write(write) => write.needs_permission(),
-            },
-            Kind::TmuxWrite(_) => true,
+        match &self.request {
+            ClipboardRequest::Read(read) => read.needs_permission(),
+            ClipboardRequest::Write(write) => write.needs_permission(),
         }
     }
 
     /// Whether the prompt may offer not to ask again for this program.
     pub fn can_remember(&self) -> bool {
-        match &self.kind {
-            Kind::Program { request, .. } => match request {
-                ClipboardRequest::Read(read) => read.can_remember(),
-                ClipboardRequest::Write(write) => write.can_remember(),
-            },
-            Kind::TmuxWrite(_) => false,
+        match &self.request {
+            ClipboardRequest::Read(read) => read.can_remember(),
+            ClipboardRequest::Write(write) => write.can_remember(),
         }
     }
 
     /// What the program would get or write, as `(MIME type, data)`.
     pub fn contents(&self) -> Vec<(&str, &[u8])> {
-        match &self.kind {
-            Kind::Program {
-                request: ClipboardRequest::Write(write),
-                ..
-            } => usable(write),
-            Kind::Program { contents, .. } => contents
+        match &self.request {
+            ClipboardRequest::Read(_) => self
+                .contents
                 .iter()
                 .map(|(mime, data)| (mime.as_str(), data.as_slice()))
                 .collect(),
-            Kind::TmuxWrite(text) if text.is_empty() => Vec::new(),
-            Kind::TmuxWrite(text) => vec![("text/plain", text.as_bytes())],
+            ClipboardRequest::Write(write) => usable(write),
         }
     }
 
     /// Whether the program that asked is still there.
     fn is_current(&self, panes: &impl Panes) -> bool {
-        let engine = panes.engine(self.tab, self.surface);
-        engine.is_some_and(|engine| match &self.kind {
-            Kind::Program { request, .. } => engine.is_clipboard_request_current(request),
-            Kind::TmuxWrite(_) => true,
-        })
+        panes.is_current(self.tab, self.surface, &self.request)
     }
 }
 
@@ -245,7 +239,7 @@ impl ProgramClipboard {
     /// Forget the denials of panes that are gone, because a new pane may get the same id.
     pub fn forget_closed_panes(&mut self, panes: &impl Panes) {
         self.quiet
-            .retain(|(tab, surface), _| panes.engine(*tab, *surface).is_some());
+            .retain(|(tab, surface), _| panes.is_open(*tab, *surface));
     }
 
     /// What engines may ask for, and the most bytes in one write. They refuse the rest themselves.
@@ -270,12 +264,14 @@ impl ProgramClipboard {
         engine.wants_paste_events() && engine.paste_event(&available_mimes(&self.pasteboard))
     }
 
-    /// Carry out what a program asked, refuse it, or return the prompt to show for it.
+    /// Carry out what a program asked, refuse it, or return the prompt to show for it. `source` is
+    /// the pane itself, or for a tmux pane the one that runs `tmux -CC`.
     pub fn request(
         &mut self,
-        panes: &impl Panes,
+        panes: &mut impl Panes,
         tab: TabId,
         surface: SurfaceId,
+        source: (TabId, SurfaceId),
         request: ClipboardRequest,
         now: Instant,
     ) -> Option<PromptId> {
@@ -293,18 +289,16 @@ impl ProgramClipboard {
         };
         // macOS has only the one clipboard.
         if location != Location::Standard || is_unusable {
-            let mut engine = panes.engine(tab, surface)?;
             match request {
                 ClipboardRequest::Read(read) => {
-                    engine.answer_clipboard_read(read, ReadReply::Unsupported);
+                    panes.answer_read(tab, surface, read, ReadReply::Unsupported);
                 }
                 ClipboardRequest::Write(write) => {
-                    engine.answer_clipboard_write(write, WriteReply::Unsupported);
+                    panes.answer_write(tab, surface, write, WriteReply::Unsupported);
                 }
             }
             return None;
         }
-        let source = (tab, surface);
         let (mut contents, mut available) = (Vec::new(), Vec::new());
         if let ClipboardRequest::Read(read) = &request {
             // Leave the clipboard alone for a program that is refused anyway.
@@ -319,36 +313,13 @@ impl ProgramClipboard {
                 available = available_mimes(&self.pasteboard);
             }
         }
-        let kind = Kind::Program {
-            request,
-            contents,
-            available,
-        };
         let wanted = ClipboardUse {
             tab,
             surface,
             source,
-            kind,
-        };
-        self.decide(panes, wanted, now)
-    }
-
-    /// As [`request`](Self::request), for text that a program in a tmux pane copied. `control` is the
-    /// pane that runs `tmux -CC`.
-    pub fn tmux_copy(
-        &mut self,
-        panes: &impl Panes,
-        tab: TabId,
-        surface: SurfaceId,
-        control: (TabId, SurfaceId),
-        text: String,
-        now: Instant,
-    ) -> Option<PromptId> {
-        let wanted = ClipboardUse {
-            tab,
-            surface,
-            source: control,
-            kind: Kind::TmuxWrite(text),
+            request,
+            contents,
+            available,
         };
         self.decide(panes, wanted, now)
     }
@@ -365,7 +336,7 @@ impl ProgramClipboard {
 
     fn decide(
         &mut self,
-        panes: &impl Panes,
+        panes: &mut impl Panes,
         wanted: ClipboardUse,
         now: Instant,
     ) -> Option<PromptId> {
@@ -400,7 +371,7 @@ impl ProgramClipboard {
 
     /// Whether a prompt should stay open. Call this often while it is. It closes when time is up,
     /// when the program is gone or when the config says `deny`.
-    pub fn keep_prompt_open(&mut self, panes: &impl Panes, id: PromptId, now: Instant) -> bool {
+    pub fn keep_prompt_open(&mut self, panes: &mut impl Panes, id: PromptId, now: Instant) -> bool {
         let Some(prompt) = self.prompt.as_ref().filter(|prompt| prompt.id == id) else {
             return false;
         };
@@ -413,12 +384,12 @@ impl ProgramClipboard {
     }
 
     /// Carry out the user's answer. Does nothing if the prompt has closed by now.
-    pub fn answer(&mut self, panes: &impl Panes, id: PromptId, answer: Answer, now: Instant) {
+    pub fn answer(&mut self, panes: &mut impl Panes, id: PromptId, answer: Answer, now: Instant) {
         if let Some(prompt) = self.prompt.take_if(|prompt| prompt.id == id) {
             let source = prompt.wanted.source;
             match answer {
                 // `forget_closed_panes` has already run for a pane that is gone.
-                Answer::Deny if panes.engine(source.0, source.1).is_none() => {}
+                Answer::Deny if !panes.is_open(source.0, source.1) => {}
                 Answer::Deny => {
                     let first = Quiet {
                         denials: 0,
@@ -435,7 +406,7 @@ impl ProgramClipboard {
     }
 
     /// Do what a program asked, or refuse it, and tell the program.
-    fn finish(&self, panes: &impl Panes, wanted: ClipboardUse, answer: Answer) {
+    fn finish(&self, panes: &mut impl Panes, wanted: ClipboardUse, answer: Answer) {
         if !wanted.is_current(panes) {
             return;
         }
@@ -447,21 +418,18 @@ impl ProgramClipboard {
         let written = action == Action::Write
             && answer != Answer::Deny
             && write_data(&self.pasteboard, &wanted.contents());
-        let Kind::Program {
+        let ClipboardUse {
+            tab,
+            surface,
             request,
             contents,
             available,
-        } = wanted.kind
-        else {
-            return;
-        };
-        let Some(mut engine) = panes.engine(wanted.tab, wanted.surface) else {
-            return;
-        };
+            ..
+        } = wanted;
         match request {
             ClipboardRequest::Read(read) => {
                 let Answer::Allow { remember } = answer else {
-                    engine.answer_clipboard_read(read, ReadReply::Denied);
+                    panes.answer_read(tab, surface, read, ReadReply::Denied);
                     return;
                 };
                 let contents: Vec<_> = contents
@@ -477,7 +445,7 @@ impl ProgramClipboard {
                     available: &available,
                     remember,
                 };
-                engine.answer_clipboard_read(read, reply);
+                panes.answer_read(tab, surface, read, reply);
             }
             ClipboardRequest::Write(write) => {
                 let reply = match answer {
@@ -485,7 +453,7 @@ impl ProgramClipboard {
                     Answer::Allow { remember } if written => WriteReply::Success { remember },
                     Answer::Allow { .. } => WriteReply::IoError,
                 };
-                engine.answer_clipboard_write(write, reply);
+                panes.answer_write(tab, surface, write, reply);
             }
         }
     }
@@ -517,12 +485,39 @@ mod tests {
     type Engines = HashMap<(TabId, SurfaceId), RefCell<Engine>>;
 
     impl Panes for Engines {
-        fn engine(&self, tab: TabId, surface: SurfaceId) -> Option<impl DerefMut<Target = Engine>> {
-            self.get(&(tab, surface)).map(RefCell::borrow_mut)
+        fn is_open(&self, tab: TabId, surface: SurfaceId) -> bool {
+            self.contains_key(&(tab, surface))
+        }
+
+        fn is_current(&self, tab: TabId, surface: SurfaceId, request: &ClipboardRequest) -> bool {
+            self.get(&(tab, surface))
+                .is_some_and(|engine| engine.borrow().is_clipboard_request_current(request))
+        }
+
+        fn answer_read(
+            &mut self,
+            tab: TabId,
+            surface: SurfaceId,
+            request: ReadRequest,
+            reply: ReadReply<'_>,
+        ) {
+            let mut engine = self[&(tab, surface)].borrow_mut();
+            engine.answer_clipboard_read(request, reply);
+        }
+
+        fn answer_write(
+            &mut self,
+            tab: TabId,
+            surface: SurfaceId,
+            request: WriteRequest,
+            reply: WriteReply,
+        ) {
+            let mut engine = self[&(tab, surface)].borrow_mut();
+            engine.answer_clipboard_write(request, reply);
         }
 
         fn title(&self, tab: TabId, surface: SurfaceId) -> Option<String> {
-            self.engine(tab, surface)?.title()
+            self.get(&(tab, surface))?.borrow().title()
         }
 
         /// The first pane has the focus.
@@ -583,6 +578,16 @@ mod tests {
         }
 
         fn output_in(&mut self, pane: (TabId, SurfaceId), output: &str) -> Vec<PromptId> {
+            self.output_from(pane, pane, output)
+        }
+
+        /// As [`output_in`](Self::output_in), for a tmux pane if `source` is another pane.
+        fn output_from(
+            &mut self,
+            pane: (TabId, SurfaceId),
+            source: (TabId, SurfaceId),
+            output: &str,
+        ) -> Vec<PromptId> {
             self.panes[&pane].borrow_mut().write(output.as_bytes());
             let requests = self.panes[&pane].borrow_mut().take_clipboard_requests();
             let (tab, surface) = pane;
@@ -590,7 +595,7 @@ mod tests {
                 .into_iter()
                 .filter_map(|r| {
                     let clipboard = &mut self.clipboard;
-                    clipboard.request(&self.panes, tab, surface, r, self.now)
+                    clipboard.request(&mut self.panes, tab, surface, source, r, self.now)
                 })
                 .collect()
         }
@@ -612,11 +617,12 @@ mod tests {
         }
 
         fn keep_open(&mut self, id: PromptId) -> bool {
-            self.clipboard.keep_prompt_open(&self.panes, id, self.now)
+            self.clipboard
+                .keep_prompt_open(&mut self.panes, id, self.now)
         }
 
         fn answer(&mut self, id: PromptId, answer: Answer) {
-            self.clipboard.answer(&self.panes, id, answer, self.now);
+            self.clipboard.answer(&mut self.panes, id, answer, self.now);
         }
 
         /// What the program was sent since the last call.
@@ -766,18 +772,21 @@ mod tests {
     fn all_panes_of_a_tmux_session_count_as_one() {
         let mut app = App::new("clipboard-write = \"ask\"");
         let control = (OTHER_TAB, PANE);
-        let now = app.now;
-        let copy = |app: &mut App, pane: SurfaceId, control: (TabId, SurfaceId)| {
-            let text = "text".to_string();
-            app.clipboard
-                .tmux_copy(&app.panes, TAB, pane, control, text, now)
-        };
-        let prompt = copy(&mut app, PANE, control).unwrap();
-        app.answer(prompt, Answer::Deny);
-        assert_eq!(copy(&mut app, OTHER_PANE, control), None);
-        assert_eq!(app.output_in(control, OSC_5522), []);
+        let copy = "\x1b]52;c;aGVsbG8=\x07";
+        for request in [copy, OSC_52] {
+            app.now += MAX_QUIET_TIME;
+            let prompts = app.output_from((TAB, PANE), control, request);
+            app.answer(prompts[0], Answer::Deny);
+            for request in [copy, OSC_52] {
+                let prompts = app.output_from((TAB, OTHER_PANE), control, request);
+                assert_eq!(prompts, []);
+            }
+            assert!(!app.replies_in((TAB, OTHER_PANE)).contains(SECRET));
+            assert_eq!(app.output_in(control, OSC_5522), []);
+        }
         // Another session isn't affected.
-        assert!(copy(&mut app, OTHER_PANE, (OTHER_TAB, OTHER_PANE)).is_some());
+        let other = (OTHER_TAB, OTHER_PANE);
+        assert_eq!(app.output_from((TAB, OTHER_PANE), other, copy).len(), 1);
     }
 
     #[test]
@@ -1159,28 +1168,26 @@ mod tests {
     }
 
     #[test]
-    fn a_tmux_pane_can_copy() {
-        let mut app = App::new("");
-        let now = app.now;
-        let copy = |app: &mut App, text: &str| {
-            let text = text.to_string();
-            app.clipboard
-                .tmux_copy(&app.panes, TAB, PANE, (OTHER_TAB, PANE), text, now)
-        };
-        assert_eq!(copy(&mut app, "one"), None);
-        assert_eq!(app.text().as_deref(), Some("one"));
+    fn a_tmux_pane_follows_the_same_rules() {
+        let mut app = App::new("clipboard-write = \"ask\"");
+        let (pane, control) = ((TAB, OTHER_PANE), (OTHER_TAB, PANE));
+        let prompts = app.output_from(pane, control, "\x1b]52;c;aGVsbG8=\x07");
+        assert!(app.clipboard.prompt(prompts[0]).unwrap().is_tmux());
+        app.answer(prompts[0], ALLOW);
+        assert_eq!(app.text().as_deref(), Some("hello"));
 
-        app.reload("clipboard-write = \"ask\"");
-        let prompt = copy(&mut app, "two").unwrap();
-        assert!(app.clipboard.prompt(prompt).unwrap().is_tmux());
-        // Another one is dropped.
-        assert_eq!(copy(&mut app, "three"), None);
-        app.answer(prompt, ALLOW);
-        assert_eq!(app.text().as_deref(), Some("two"));
-
-        app.reload("clipboard-write = \"deny\"");
-        assert_eq!(copy(&mut app, "four"), None);
-        assert_eq!(app.text().as_deref(), Some("two"));
+        write_data(&app.board, &[("text/plain", b"secret")]);
+        for (answer, reply) in [(Answer::Deny, ""), (ALLOW, SECRET)] {
+            let prompts = app.output_from(pane, control, OSC_52);
+            assert_eq!(app.replies_in(pane), "", "sent before the answer");
+            app.answer(prompts[0], answer);
+            assert_eq!(app.replies_in(pane), format!("\x1b]52;c;{reply}\x07"));
+            app.now += QUIET_TIME;
+        }
+        app.reload("clipboard-read = \"deny\"");
+        assert_eq!(app.output_from(pane, control, OSC_52), []);
+        assert!(!app.replies_in(pane).contains(SECRET));
+        assert_eq!(app.replies_in(control), "");
     }
 
     #[test]

@@ -45,6 +45,7 @@
 
 use std::time::Instant;
 
+use qwertty_term_vt::clipboard::{ClipboardRequest, ReadReply, ReadRequest};
 use qwertty_term_vt::terminal::{Colors, Terminal};
 use qwertty_term_vt::tmux::Notification;
 
@@ -205,12 +206,37 @@ impl TmuxSession {
         self.viewer.set_cell_size(width, height);
     }
 
-    /// Take the last text that a program in a pane copied with OSC 52, and the pane's surface. It
-    /// isn't in [`SessionUpdate`], which can be printed.
-    pub fn take_clipboard(&mut self) -> Option<(SurfaceId, String)> {
-        let (pane_id, kind, data) = self.viewer.take_clipboard()?;
-        let surface = self.reconciler.surface_of_pane(pane_id)?;
-        Some((surface, crate::osc52::text(kind, &data)?))
+    /// Take what programs in panes asked of the clipboard since the last call, and the panes'
+    /// surfaces. It isn't in [`SessionUpdate`], which can be printed.
+    pub fn take_clipboard_requests(&mut self) -> Vec<(SurfaceId, ClipboardRequest)> {
+        let requests = self.viewer.take_clipboard_requests().into_iter();
+        requests
+            .filter_map(|(pane, request)| Some((self.reconciler.surface_of_pane(pane)?, request)))
+            .collect()
+    }
+
+    /// Whether an answer would still reach the program that asked.
+    pub fn is_clipboard_request_current(
+        &self,
+        surface: SurfaceId,
+        request: &ClipboardRequest,
+    ) -> bool {
+        let pane = self.reconciler.pane_of_surface(surface);
+        pane.is_some_and(|pane| self.viewer.is_clipboard_request_current(pane, request))
+    }
+
+    /// Reply to a read, once the user or the config allows it. Returns the control-pty bytes to
+    /// write.
+    pub fn answer_clipboard_read(
+        &mut self,
+        surface: SurfaceId,
+        request: ReadRequest,
+        reply: ReadReply<'_>,
+    ) -> Vec<Vec<u8>> {
+        let Some(pane) = self.reconciler.pane_of_surface(surface) else {
+            return Vec::new();
+        };
+        commands_of(self.viewer.answer_clipboard_read(pane, request, reply))
     }
 
     /// Get a pane ready to be drawn with cells of this size, and move its running Kitty

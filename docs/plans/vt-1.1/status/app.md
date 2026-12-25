@@ -22,9 +22,22 @@ Done:
 14. Tests and smokes use a private pasteboard, never the user's (`clipboard::pasteboard`). The
     search and clear-copy smokes used to replace the user's clipboard. All windowed smokes are still
     `#[ignore]`d; those two were not run after the change.
+15. OSC 52 reads from the panes of a `tmux -CC` session, with the same prompt and rules. The reply
+    goes through tmux's `send-keys`.
 
-Next: whether programs in `tmux -CC` panes may read the clipboard and use OSC 5522 is Josh's
-decision. For now they can only copy with OSC 52.
+Known gaps in `tmux -CC` panes:
+
+- A read gets no answer if tmux or another client could answer too, because a program must not get
+  two replies. That is when `set-clipboard` is `on` and `get-clipboard` isn't `off` (before tmux
+  3.7, whenever `set-clipboard` is `on`), or when another client in control mode is connected to the
+  server, in any session.
+- The reply is dropped if the pane is in copy mode or synchronized with others when the user
+  answers. tmux would run it as commands, or send it to the other panes too.
+- tmux is busy while it passes a large reply on: about a second for each megabyte of text.
+- OSC 5522 isn't supported. tmux tells programs so, and doesn't pass on that they turned on its
+  paste events.
+- Typed characters outside ASCII don't arrive whole, because `send-keys -H` takes bytes and gets
+  code points. This is older than the clipboard work, and not fixed yet.
 
 ## Decisions to justify
 
