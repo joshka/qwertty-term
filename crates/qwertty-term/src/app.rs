@@ -365,9 +365,7 @@ struct Tab {
     _window_delegate: Retained<WindowDelegate>,
     /// Next surface id to mint within this tab.
     next_surface: u64,
-    /// When this tab was created — the 500ms title-fallback grace period is
-    /// measured from here (upstream `SurfaceView_AppKit.swift:286-291`: a
-    /// timer shows the ghost emoji if no OSC title arrives within 0.5s).
+    /// When this tab was created. The size overlay doesn't show just after it.
     created: std::time::Instant,
     /// The window title last applied, so the per-tick title poll only calls
     /// `setTitle` on a real change (upstream coalesces rapid changes with a
@@ -533,20 +531,14 @@ impl Tab {
     /// title — with native tabs, the window title is also the tab's label.
     ///
     /// Title semantics mirror upstream's macOS surface view: the title is
-    /// whatever OSC 0/2 set; if none arrives within a 500ms grace period the
-    /// ghost emoji is shown (`SurfaceView_AppKit.swift:286-291` — with shell
-    /// integration the shell sets a real title almost immediately, so the
-    /// ghost only shows for bare shells). During the grace period the app
-    /// name holds the spot (a macOS window needs *some* title before first
-    /// draw). `setTitle` is only called when the computed title actually
-    /// changes (see [`Tab::last_title`]).
+    /// whatever OSC 0/2 set. Without one it is the name of the app, where
+    /// upstream shows a ghost, its mascot. `setTitle` is only called when the
+    /// computed title actually changes (see [`Tab::last_title`]).
     fn update_window_title(&self, password: bool, forced: Option<&str>) {
         let osc_title = self.focused_surface().and_then(|s| s.engine().title());
-        let grace_elapsed = self.created.elapsed() >= std::time::Duration::from_millis(500);
         let title = compose_window_title(
             forced,
             osc_title.as_deref(),
-            grace_elapsed,
             self.bell_ringing.get(),
             password,
         );
@@ -876,29 +868,24 @@ pub struct Controller(Rc<RefCell<ControllerState>>);
 /// (`crates/spike/src/window/mod.rs`).
 /// Compose the window/tab title string. A configured `title` (`forced`)
 /// overrides the program-set `osc_title` entirely (upstream `title` semantics:
-/// OSC 0/2 changes are ignored while it is set). With neither, the ghost-emoji
-/// fallback holds the spot once the 500ms startup grace has elapsed, else the
-/// app name. The bell prefix (`bell-features = title`) and password-lock suffix
+/// OSC 0/2 changes are ignored while it is set). With neither, it is the
+/// name of the app. The bell prefix (`bell-features = title`) and password-lock suffix
 /// are applied on top of whichever base was chosen.
 fn compose_window_title(
     forced: Option<&str>,
     osc_title: Option<&str>,
-    grace_elapsed: bool,
     bell: bool,
     password: bool,
 ) -> String {
     let base = forced
         .or(osc_title)
         .filter(|t| !t.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if grace_elapsed {
-                "👻".to_string()
-            } else {
-                "qwertty-term".to_string()
-            }
-        });
-    let base = if bell { format!("🔔 {base}") } else { base };
+        .unwrap_or("qwertty-term");
+    let base = if bell {
+        format!("🔔 {base}")
+    } else {
+        base.to_string()
+    };
     if password {
         format!("{base} 🔒")
     } else {
@@ -3765,29 +3752,25 @@ mod tests {
 
         // A configured `title` wins over the program's OSC title.
         assert_eq!(
-            compose_window_title(Some("Build"), Some("vim"), true, false, false),
+            compose_window_title(Some("Build"), Some("vim"), false, false),
             "Build"
         );
         // Without a forced title, the OSC title is used.
+        assert_eq!(compose_window_title(None, Some("vim"), false, false), "vim");
+        // Neither: the app's name.
         assert_eq!(
-            compose_window_title(None, Some("vim"), true, false, false),
-            "vim"
-        );
-        // Neither, after the grace → ghost; before the grace → app name.
-        assert_eq!(compose_window_title(None, None, true, false, false), "👻");
-        assert_eq!(
-            compose_window_title(None, None, false, false, false),
+            compose_window_title(None, None, false, false),
             "qwertty-term"
         );
         // Bell prefix + password suffix decorate the chosen base (even a forced one).
         assert_eq!(
-            compose_window_title(Some("Build"), None, true, true, true),
+            compose_window_title(Some("Build"), None, true, true),
             "🔔 Build 🔒"
         );
         // An empty OSC title is ignored (falls through to the fallback).
         assert_eq!(
-            compose_window_title(None, Some(""), true, false, false),
-            "👻"
+            compose_window_title(None, Some(""), false, false),
+            "qwertty-term"
         );
     }
 
