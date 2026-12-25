@@ -143,6 +143,7 @@ pub struct Options<'a> {
 }
 
 /// A compiled render pipeline. Port of `Pipeline` (`state: MTLRenderPipelineState`).
+#[derive(Clone)]
 pub struct Pipeline {
     state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
 }

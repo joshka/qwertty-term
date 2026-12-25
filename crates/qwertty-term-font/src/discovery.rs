@@ -244,6 +244,17 @@ pub fn discover_family(family: &str, size_px: f64) -> Option<Face> {
     discover(&desc).into_iter().next()?.load(size_px).ok()
 }
 
+/// Load the font whose family is exactly `family`, or `None` if there is none.
+/// Port of `CoreText.discoverExactFamily` (Ghostty `afc79b8cc`): this avoids the
+/// system-wide matching of [`discover`], which takes milliseconds.
+pub fn load_exact_family(family: &str, size_px: f64) -> Option<Face> {
+    // SAFETY: a null matrix means identity.
+    let font = unsafe { CTFont::with_name(&CFString::from_str(family), size_px, std::ptr::null()) };
+    // CoreText returns a substitute if the font isn't installed.
+    let face = Face::from_ct_font_at_size(&font, size_px).ok()?;
+    (face.family_name() == family).then_some(face)
+}
+
 /// Discover a fallback face for `desc`, honoring the codepoint-search paths
 /// (`CoreText.discoverFallback`, discovery.zig:385-447).
 ///
@@ -535,6 +546,18 @@ fn ascii_contains_ignore_case(haystack: &str, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A hit is the same font as full discovery finds, and a miss is not
+    /// answered with a substitute.
+    #[test]
+    fn exact_family_hits_and_misses() {
+        let name = |f: Option<Face>| f.map(|f| f.family_name());
+        let emoji = "Apple Color Emoji";
+        let exact = load_exact_family(emoji, 16.0);
+        assert_eq!(exact.as_ref().map(Face::size_px), Some(16.0));
+        assert_eq!(name(exact), name(discover_family(emoji, 16.0)));
+        assert_eq!(name(load_exact_family("No Such Font Family", 16.0)), None);
+    }
 
     // --- Ported from discovery.zig inline tests ---
     // (The backend-neutral `descriptor hash` tests moved to `descriptor.rs`

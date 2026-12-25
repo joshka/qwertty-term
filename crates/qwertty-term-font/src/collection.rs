@@ -194,7 +194,10 @@ impl Collection {
     /// on macOS, where it ships with the OS).
     #[cfg(all(target_os = "macos", not(feature = "freetype")))]
     fn add_apple_emoji_fallback(&mut self, size_px: f64) {
-        if let Some(face) = crate::discovery::discover_family("Apple Color Emoji", size_px) {
+        const FAMILY: &str = "Apple Color Emoji";
+        let face = crate::discovery::load_exact_family(FAMILY, size_px)
+            .or_else(|| crate::discovery::discover_family(FAMILY, size_px));
+        if let Some(face) = face {
             self.add_fallback(Style::Regular, face);
         }
     }

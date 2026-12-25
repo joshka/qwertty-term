@@ -102,6 +102,9 @@ additive.
 
 ### Changed
 
+- Shaders are compiled once instead of once per window and tab, the cache of
+  shaped text no longer grows without limit, and the emoji font is found by its
+  name.
 - **Breaking:** dependencies that appear in public signatures moved to new
   major versions:
   - `qwertty-term-renderer`: `OpenGL::from_glow` and
