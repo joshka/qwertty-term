@@ -2716,10 +2716,14 @@ mod tests {
         assert_eq!(
             crate::keybind::resolve_text_bytes(
                 &set,
-                qwertty_term_input::key::Key::Enter,
-                crate::tabkeys::TabMods {
-                    shift: true,
-                    ..Default::default()
+                crate::keybind::Chord {
+                    key: qwertty_term_input::key::Key::Enter,
+                    mods: crate::tabkeys::TabMods {
+                        shift: true,
+                        ..Default::default()
+                    },
+                    typed: Some('\r'),
+                    unshifted: Some('\r'),
                 }
             ),
             Some(b"\x1b\r".to_vec())

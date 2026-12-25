@@ -53,7 +53,7 @@ impl Controller {
     /// [`Controller::set_active`], so the registry's active pointer resyncs
     /// through the same path a manual tab-bar click uses (no separate
     /// bookkeeping to drift).
-    /// Resolve a chord (physical key + mods) against the keybind [`Set`] and, if
+    /// Resolve a chord against the keybind [`Set`] and, if
     /// it maps to a tab/split/search action this seam handles, perform it.
     /// Returns `true` if the chord was consumed. This is the unified replacement
     /// for the bespoke `tabkeys`/`splitkeys`/`searchkeys` resolve tables: the
@@ -63,15 +63,14 @@ impl Controller {
         &self,
         tab: TabId,
         surface: SurfaceId,
-        key: qwertty_term_input::key::Key,
-        mods: crate::tabkeys::TabMods,
+        chord: crate::keybind::Chord,
     ) -> bool {
         // Resolve under a short immutable borrow, then dispatch (the handlers
         // take their own borrows). A plain binding yields one action; a `chain=`
         // binding yields several, run in order.
         let actions = {
             let state = self.0.borrow();
-            crate::keybind::resolve_actions(&state.keybinds, key, mods)
+            crate::keybind::resolve_actions(&state.keybinds, chord)
         };
         match actions.as_slice() {
             [] => false,
@@ -90,7 +89,7 @@ impl Controller {
         }
     }
 
-    /// Resolve `key`+`mods` against the keybind set while the search field is
+    /// Resolve `chord` against the keybind set while the search field is
     /// being edited, performing **only** the search-navigation chords (start /
     /// next / previous / end) and reporting whether one fired.
     ///
@@ -101,19 +100,14 @@ impl Controller {
     /// text box (its own copy/paste, and the user's system Ctrl-emacs bindings).
     /// `end_search` keeps its self-gate on an open search so a stray Escape is a
     /// no-op rather than a false consume.
-    pub fn handle_search_field_chord(
-        &self,
-        tab: TabId,
-        key: qwertty_term_input::key::Key,
-        mods: crate::tabkeys::TabMods,
-    ) -> bool {
+    pub fn handle_search_field_chord(&self, tab: TabId, chord: crate::keybind::Chord) -> bool {
         use crate::searchkeys::SearchAction;
         use qwertty_term_input::binding::Action as A;
         use qwertty_term_input::binding::action::NavigateSearch;
 
         let actions = {
             let state = self.0.borrow();
-            crate::keybind::resolve_actions(&state.keybinds, key, mods)
+            crate::keybind::resolve_actions(&state.keybinds, chord)
         };
         // Only a single, exact search chord is honoured while typing.
         match actions.as_slice() {
@@ -395,8 +389,7 @@ impl Controller {
         &self,
         tab: TabId,
         surface: SurfaceId,
-        key: qwertty_term_input::key::Key,
-        mods: crate::tabkeys::TabMods,
+        chord: crate::keybind::Chord,
     ) -> bool {
         use crate::keybind::SeqStep;
 
@@ -405,7 +398,7 @@ impl Controller {
             let state = self.0.borrow();
             let path = state.key_sequence.as_deref().unwrap_or(&[]);
             (
-                crate::keybind::sequence_step(&state.keybinds, path, key, mods),
+                crate::keybind::sequence_step(&state.keybinds, path, chord),
                 state.key_sequence.is_some(),
             )
         };
@@ -523,7 +516,7 @@ impl Controller {
         true
     }
 
-    /// If the user has a `text:` keybind for `key`+`mods`, send its literal
+    /// If the user has a `text:` keybind for `chord`, send its literal
     /// bytes to `surface`'s pty and return `true` (consuming the key so it never
     /// reaches the encoder). Returns `false` if no binding matches, so the caller
     /// proceeds to normal encoding.
@@ -539,11 +532,10 @@ impl Controller {
         &self,
         tab: TabId,
         surface: SurfaceId,
-        key: qwertty_term_input::key::Key,
-        mods: crate::tabkeys::TabMods,
+        chord: crate::keybind::Chord,
     ) -> bool {
         let mut state = self.0.borrow_mut();
-        let Some(bytes) = crate::keybind::resolve_text_bytes(&state.keybinds, key, mods) else {
+        let Some(bytes) = crate::keybind::resolve_text_bytes(&state.keybinds, chord) else {
             return false;
         };
         if let Some(s) = state
