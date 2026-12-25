@@ -44,8 +44,10 @@ pub(super) struct Surface {
     pub(super) rect: crate::splits::Rect,
     /// Last reported mouse cell (motion dedup for mouse reporting).
     pub(super) last_mouse_cell: Option<(i64, i64)>,
-    /// Whether a mouse button is currently held (for out-of-viewport motion).
-    pub(super) mouse_button_down: bool,
+    /// The mouse buttons that went down in this pane and are still down.
+    pub(super) held_buttons: crate::input::mouse::HeldButtons,
+    /// Where the mouse is, in device pixels from the top left, or `None` outside the pane.
+    pub(super) pointer: Option<(f32, f32)>,
     /// The viewport cell the mouse is currently over (`None` when outside the
     /// grid). Drives the OSC8 hyperlink hover underline (R7): passed to the
     /// renderer via `FrameOptions.hovered_cell`, which underlines every cell of
@@ -904,7 +906,8 @@ impl Controller {
             scale,
             rect: crate::splits::Rect::new(0.0, 0.0, 0.0, 0.0),
             last_mouse_cell: None,
-            mouse_button_down: false,
+            held_buttons: Default::default(),
+            pointer: None,
             hovered_cell: None,
             link_osc8,
             gesture: crate::gesture::SelectionGesture::new(),

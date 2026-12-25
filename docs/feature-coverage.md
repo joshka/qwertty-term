@@ -442,6 +442,9 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] Reporting (5 formats), wheel → scrollback / alternate-scroll ladder. The GTK app does this
       for the vertical wheel only; it reports no buttons, movement or horizontal scrolling yet
 - [x] `mouse-scroll-multiplier`, shift-to-select over reporting
+- [x] Reports of movement without a button (mode 1003), of drags with every button, and of the
+      side buttons; the wheel is reported at the mouse
+- [ ] A pointer shape for links, and the shapes that programs ask for (OSC 22)
 - [x] `context-menu` (right-click menu): Copy (on selection)/Paste/Split ×4/Close,
       per-pane; `right-click-action` (context-menu/paste/copy/copy-or-paste/ignore)
 - [x] `mouse-hide-while-typing` (hide on keystroke, reveal on move)

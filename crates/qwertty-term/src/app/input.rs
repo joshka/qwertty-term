@@ -3,6 +3,18 @@
 use super::close::CloseScope;
 use super::*;
 
+/// Whether the mouse is for selecting text and opening links, not for the program: if the program
+/// didn't ask for it, or while Shift is down, unless the program gets that too (`mouse-shift-capture`
+/// and XTSHIFTESCAPE).
+fn mouse_is_ours(
+    engine: &Engine,
+    shift_capture: crate::config::MouseShiftCapture,
+    mods: qwertty_term_input::key_mods::Mods,
+) -> bool {
+    !engine.mouse_reporting()
+        || (mods.shift && !shift_capture.captures(engine.mouse_shift_capture()))
+}
+
 /// Open the config file in the default text editor, as upstream's app does.
 fn open_config() {
     let Some(path) = crate::config::path_to_edit() else {
@@ -604,6 +616,45 @@ impl Controller {
         self.encode_key_to_surface(tab, surface, &RawKeyEvent::committed_text(text));
     }
 
+    /// The mouse left `surface`. A drag goes on outside of it.
+    pub fn mouse_left(&self, tab: TabId, surface: SurfaceId) {
+        let mut state = self.0.borrow_mut();
+        let tab = state.tabs.get_mut(&tab);
+        if let Some(s) = tab.and_then(|t| t.surfaces.get_mut(&surface)) {
+            s.pointer = None;
+            s.hovered_cell = None;
+        }
+    }
+
+    /// Update the link under the mouse, after a movement or when a modifier key changes. Links
+    /// react to Command alone (upstream `linkAtPos`, `Surface.zig:4507`).
+    pub fn hover_links(
+        &self,
+        tab: TabId,
+        surface: SurfaceId,
+        mods: qwertty_term_input::key_mods::Mods,
+    ) {
+        use qwertty_term_input::mouse::Button;
+        let mut state = self.0.borrow_mut();
+        let shift_capture = state.mouse_shift_capture;
+        let tab = state.tabs.get_mut(&tab);
+        let Some(s) = tab.and_then(|t| t.surfaces.get_mut(&surface)) else {
+            return;
+        };
+        let is_active = {
+            let engine = s.engine();
+            // Shift only counts as a modifier if it isn't what takes the mouse from the program.
+            let shift = mods.shift && !engine.mouse_reporting();
+            mouse_is_ours(&engine, shift_capture, mods)
+                && mods.super_
+                && !(mods.ctrl || mods.alt || shift)
+        };
+        let cell = s.pointer.and_then(|(x, y)| s.cell_at(x, y));
+        // A click that moves on to another cell isn't for the link.
+        let is_drag = s.held_buttons.contains(Button::Left) && cell != s.hovered_cell;
+        s.hovered_cell = cell.filter(|_| is_active && !is_drag);
+    }
+
     /// Handle a mouse event on a **display-only tmux pane** (ADR 006 slice 5d):
     /// drive left-button selection directly on the Viewer's pane `Terminal`,
     /// since this surface's own engine is empty. Returns `true` if `surface` is
@@ -621,7 +672,6 @@ impl Controller {
         mods: qwertty_term_input::key_mods::Mods,
         x: f32,
         y: f32,
-        pressed: Option<bool>,
         copy_on_select: bool,
     ) -> bool {
         use qwertty_term_input::mouse::{Action, Button};
@@ -649,16 +699,13 @@ impl Controller {
                 .get_mut(&tab)
                 .and_then(|t| t.surfaces.get_mut(&surface))?;
             let src = s.display_source()?; // ordinary pane — not handled here.
-            if let Some(p) = pressed {
-                s.mouse_button_down = p;
-            }
             Some((
                 src,
                 s.cols,
                 s.rows,
                 s.font.cell_width,
                 s.font.cell_height,
-                s.mouse_button_down,
+                s.held_buttons.any(),
             ))
         })() else {
             return false;
@@ -740,9 +787,6 @@ impl Controller {
             let Some(src) = s.display_source() else {
                 return false; // ordinary pane — not handled here.
             };
-            if let Some(p) = pressed {
-                s.mouse_button_down = p;
-            }
             // Only the left button drives selection; still consume every other
             // button/event on a display pane (no pty to report to; hover/links
             // use the empty engine) so the normal path is fully bypassed.
@@ -757,7 +801,7 @@ impl Controller {
                     Op::Clear
                 }
                 Action::Motion => {
-                    if !s.mouse_button_down {
+                    if !s.held_buttons.contains(Button::Left) {
                         return true;
                     }
                     match s.pane_sel_anchor {
@@ -825,29 +869,40 @@ impl Controller {
         mods: qwertty_term_input::key_mods::Mods,
         x: f32,
         y: f32,
-        pressed: Option<bool>,
     ) {
-        let (copy_on_select, mouse_interval, mouse_shift_capture) = {
+        use qwertty_term_input::mouse::{Action, Button};
+
+        let (copy_on_select, mouse_interval) = {
             let s = self.0.borrow();
-            (s.copy_on_select, s.mouse_interval, s.mouse_shift_capture)
+            (s.copy_on_select, s.mouse_interval)
+        };
+        let button = {
+            let mut state = self.0.borrow_mut();
+            let Some(s) = state
+                .tabs
+                .get_mut(&tab)
+                .and_then(|t| t.surfaces.get_mut(&surface))
+            else {
+                return;
+            };
+            s.pointer = Some((x, y));
+            s.held_buttons.update(action, button);
+            match action {
+                Action::Motion => s.held_buttons.first(),
+                _ => button,
+            }
         };
         // A display-only tmux pane routes selection to the Viewer's pane
         // terminal (its own engine is empty); handle it there and bypass the
         // normal engine-selection / mouse-reporting path below.
-        if self.tmux_pane_mouse(
-            tab,
-            surface,
-            action,
-            button,
-            mods,
-            x,
-            y,
-            pressed,
-            copy_on_select,
-        ) {
+        if self.tmux_pane_mouse(tab, surface, action, button, mods, x, y, copy_on_select) {
             return;
         }
+        if action == Action::Motion {
+            self.hover_links(tab, surface, mods);
+        }
         let mut state = self.0.borrow_mut();
+        let shift_capture = state.mouse_shift_capture;
         let Some(s) = state
             .tabs
             .get_mut(&tab)
@@ -855,18 +910,11 @@ impl Controller {
         else {
             return;
         };
-        if let Some(p) = pressed {
-            s.mouse_button_down = p;
-        }
-
-        // R7: track which cell the mouse is over so the renderer can underline
-        // a hovered OSC8 link. On any motion, update `hovered_cell` (`None` when
-        // outside the grid); the render pace tick reads it and forces a rebuild
-        // when it changes. Independent of mouse reporting / selection.
-        if action == qwertty_term_input::mouse::Action::Motion {
-            let hovered = s.cell_at(x, y);
-            s.hovered_cell = hovered;
-        }
+        let (event_mode, format, links_active) = {
+            let engine = s.engine();
+            let links_active = mouse_is_ours(&engine, shift_capture, mods);
+            (engine.mouse_event(), engine.mouse_format(), links_active)
+        };
 
         // R7 slice 3: cmd+click opens the link under the pointer (OSC8 or a
         // regex-detected URL) and consumes the event, so it doesn't also start a
@@ -874,6 +922,7 @@ impl Controller {
         if action == qwertty_term_input::mouse::Action::Press
             && button == Some(qwertty_term_input::mouse::Button::Left)
             && mods.super_
+            && links_active
             && let Some((col, row)) = s.cell_at(x, y)
         {
             let url = {
@@ -884,7 +933,7 @@ impl Controller {
             if let Some(url) = url {
                 // An alert can swallow the button's release, and it runs its own event loop, which
                 // can re-enter the controller. So forget the press and drop the borrow first.
-                s.mouse_button_down = false;
+                s.held_buttons = Default::default();
                 let mtm = state.mtm;
                 drop(state);
                 self.open_link(&url, mtm);
@@ -892,44 +941,32 @@ impl Controller {
             }
         }
 
-        if button == Some(qwertty_term_input::mouse::Button::Left) {
-            let reporting_active =
-                s.engine().mouse_event() != qwertty_term_input::mouse_encode::MouseEvent::None;
-            // Shift overrides mouse reporting for selection, unless
-            // `mouse-shift-capture` (combined with the program's XTSHIFTESCAPE
-            // request) lets the program capture shift instead (upstream
-            // `Surface.zig:3788-3790` + `mouseShiftCapture`).
-            let shift_captured = mouse_shift_capture.captures(s.engine().mouse_shift_capture());
-            let selection_allowed = !reporting_active || (mods.shift && !shift_captured);
-            if selection_allowed {
-                match action {
-                    qwertty_term_input::mouse::Action::Press => {
-                        s.selection_press(mods, x, y, mouse_interval);
-                    }
-                    qwertty_term_input::mouse::Action::Motion => {
-                        if s.mouse_button_down {
-                            // Rectangle select: option held (macOS —
-                            // `surface_mouse.zig:121-126`).
-                            s.selection_drag(x, y, mods.alt);
-                        }
-                    }
-                    qwertty_term_input::mouse::Action::Release => {
-                        s.selection_release(x, y, copy_on_select);
-                    }
-                }
-            } else if action == qwertty_term_input::mouse::Action::Press {
-                // Mouse reporting captured the press: the program owns the
-                // pointer, so clear the selection and the click sequence
-                // (upstream `Surface.zig:3908-3915`).
-                s.engine().clear_selection();
-                s.gesture.reset();
+        // Shift keeps the mouse from the program, so that text can be selected, but a movement
+        // without a button is always reported (upstream `Surface.zig:4840`, `:4125`).
+        let is_ours = links_active && (action != Action::Motion || s.held_buttons.any());
+        let is_reported =
+            event_mode != qwertty_term_input::mouse_encode::MouseEvent::None && !is_ours;
+        if s.held_buttons.contains(Button::Left) || button == Some(Button::Left) {
+            match action {
+                Action::Press if button != Some(Button::Left) || is_reported => {}
+                Action::Press => s.selection_press(mods, x, y, mouse_interval),
+                Action::Motion if is_reported => {}
+                // Rectangle select: option held (macOS — `surface_mouse.zig:121-126`).
+                Action::Motion => s.selection_drag(x, y, mods.alt),
+                Action::Release if button != Some(Button::Left) => {}
+                Action::Release => s.selection_release(x, y, copy_on_select),
             }
         }
+        if !is_reported {
+            return;
+        }
+        if action != Action::Motion {
+            // The program has the mouse, so drop the selection and the click sequence (upstream
+            // `Surface.zig:4130`).
+            s.engine().clear_selection();
+            s.gesture.reset();
+        }
 
-        let (event_mode, format) = {
-            let engine = s.engine();
-            (engine.mouse_event(), engine.mouse_format())
-        };
         let ctx = crate::input::mouse::MouseContext {
             event_mode,
             format,
@@ -937,7 +974,7 @@ impl Controller {
             screen_height: (s.rows * s.font.cell_height as usize) as f64,
             cell_width: s.font.cell_width as f64,
             cell_height: s.font.cell_height as f64,
-            any_button_pressed: s.mouse_button_down,
+            any_button_pressed: s.held_buttons.any(),
         };
         let bytes =
             crate::input::mouse::encode(action, button, mods, x, y, &ctx, &mut s.last_mouse_cell);
@@ -1046,17 +1083,17 @@ impl Controller {
             .unwrap_or(false)
     }
 
-    /// Whether `surface` in `tab` has mouse reporting active — when it does, a
-    /// right-click belongs to the program, so we suppress the context menu
-    /// (matching upstream `mouseCaptured`).
-    pub fn surface_reporting_active(&self, tab: TabId, surface: SurfaceId) -> bool {
+    /// Whether a click in `surface` with `mods` goes to the program. If so, there is no context
+    /// menu or other action of the app.
+    pub fn surface_reporting_active(
+        &self,
+        tab: TabId,
+        surface: SurfaceId,
+        mods: qwertty_term_input::key_mods::Mods,
+    ) -> bool {
         let state = self.0.borrow();
-        state
-            .tabs
-            .get(&tab)
-            .and_then(|t| t.surfaces.get(&surface))
-            .map(|s| s.engine().mouse_event() != qwertty_term_input::mouse_encode::MouseEvent::None)
-            .unwrap_or(false)
+        let pane = state.tabs.get(&tab).and_then(|t| t.surfaces.get(&surface));
+        pane.is_some_and(|s| !mouse_is_ours(&s.engine(), state.mouse_shift_capture, mods))
     }
 
     /// Perform a context-menu [`ContextAction`](crate::context_menu::ContextAction)
@@ -1118,7 +1155,7 @@ impl Controller {
 #[cfg(test)]
 pub(super) mod tests {
     use objc2::rc::autoreleasepool;
-    use objc2_app_kit::NSEventType;
+    use objc2_app_kit::{NSEvent, NSEventType};
 
     use super::*;
 
@@ -1251,6 +1288,167 @@ pub(super) mod tests {
         }
         before_main
     };
+
+    /// Real mouse events, to the reports that a program gets.
+    fn check_mouse(controller: &Controller, tab: TabId, view: &TerminalView) {
+        use NSEventType as T;
+        const NONE: NSEventModifierFlags = NSEventModifierFlags::empty();
+        const SHIFT: NSEventModifierFlags = NSEventModifierFlags::Shift;
+        const COMMAND: NSEventModifierFlags = NSEventModifierFlags::Command;
+
+        let feed = |bytes: &[u8]| controller.feed_surface_output(tab, SurfaceId(1), bytes);
+        let with_pane = |f: &dyn Fn(&mut Surface)| {
+            let mut state = controller.0.borrow_mut();
+            f(state
+                .tabs
+                .get_mut(&tab)
+                .unwrap()
+                .surfaces
+                .get_mut(&SurfaceId(1))
+                .unwrap());
+        };
+        // A mouse event in the middle of a cell.
+        let mouse = |kind: NSEventType, flags, button: u32, (col, row): (f64, f64)| {
+            let cell = Cell::new((0.0, 0.0));
+            with_pane(&|s| cell.set((f64::from(s.font.cell_width), f64::from(s.font.cell_height))));
+            let scale = view.window().unwrap().backingScaleFactor();
+            let point = NSPoint::new(
+                (col + 0.5) * cell.get().0 / scale,
+                (row + 0.5) * cell.get().1 / scale,
+            );
+            mouse_event(view, kind, flags, button, point)
+        };
+        let reports = || {
+            let all = sent();
+            assert!(all.iter().all(|(pane, _)| *pane == 1), "{all:?}");
+            all.into_iter()
+                .map(|(_, text)| text.replace("\x1b[<", ""))
+                .collect::<Vec<_>>()
+        };
+        let selection = || {
+            let text = RefCell::new(None);
+            with_pane(&|s| *text.borrow_mut() = s.engine().selection_string());
+            text.into_inner()
+        };
+        with_pane(&|s| s.search_close());
+
+        // Programs that ask for all movement get it, once for each cell.
+        feed(b"\x1bcone two\x1b[?1003h\x1b[?1006h");
+        view.mouseMoved(&mouse(T::MouseMoved, NONE, 0, (2.0, 1.0)));
+        view.mouseMoved(&mouse(T::MouseMoved, NONE, 0, (2.0, 1.0)));
+        view.mouseMoved(&mouse(T::MouseMoved, NONE, 0, (3.0, 1.0)));
+        assert_eq!(reports(), ["35;3;2M", "35;4;2M"]);
+
+        // Drags with every button, and the buttons on the side of a mouse.
+        view.rightMouseDown(&mouse(T::RightMouseDown, NONE, 1, (0.0, 0.0)));
+        view.rightMouseDragged(&mouse(T::RightMouseDragged, NONE, 1, (1.0, 0.0)));
+        view.rightMouseUp(&mouse(T::RightMouseUp, NONE, 1, (1.0, 0.0)));
+        assert_eq!(reports(), ["2;1;1M", "34;2;1M", "2;2;1m"]);
+        view.otherMouseDown(&mouse(T::OtherMouseDown, NONE, 2, (0.0, 0.0)));
+        view.otherMouseDragged(&mouse(T::OtherMouseDragged, NONE, 2, (1.0, 0.0)));
+        view.otherMouseUp(&mouse(T::OtherMouseUp, NONE, 2, (1.0, 0.0)));
+        assert_eq!(reports(), ["1;1;1M", "33;2;1M", "1;2;1m"]);
+        view.otherMouseDown(&mouse(T::OtherMouseDown, NONE, 3, (0.0, 0.0)));
+        view.otherMouseUp(&mouse(T::OtherMouseUp, NONE, 3, (0.0, 0.0)));
+        assert_eq!(reports(), ["128;1;1M", "128;1;1m"]);
+
+        // Letting go of one of two buttons.
+        view.mouseDown(&mouse(T::LeftMouseDown, NONE, 0, (0.0, 0.0)));
+        view.rightMouseDown(&mouse(T::RightMouseDown, NONE, 1, (0.0, 0.0)));
+        view.rightMouseUp(&mouse(T::RightMouseUp, NONE, 1, (0.0, 0.0)));
+        reports();
+        view.mouseDragged(&mouse(T::LeftMouseDragged, NONE, 0, (1.0, 0.0)));
+        view.mouseUp(&mouse(T::LeftMouseUp, NONE, 0, (1.0, 0.0)));
+        assert_eq!(reports(), ["32;2;1M", "0;2;1m"]);
+
+        // Shift selects text, and the program doesn't hear of it.
+        view.mouseDown(&mouse(T::LeftMouseDown, SHIFT, 0, (0.0, 0.0)));
+        view.mouseDragged(&mouse(T::LeftMouseDragged, SHIFT, 0, (3.0, 0.0)));
+        view.mouseUp(&mouse(T::LeftMouseUp, SHIFT, 0, (3.0, 0.0)));
+        assert_eq!(selection().unwrap().trim_end(), "one");
+        assert_eq!(reports(), [""; 0]);
+
+        // Neither does Shift with a right click, which opens the menu.
+        let right_click = |flags| mouse(T::RightMouseDown, flags, 1, (0.0, 0.0));
+        assert!(view.menuForEvent(&right_click(NONE)).is_none());
+        assert!(view.menuForEvent(&right_click(SHIFT)).is_some());
+        assert_eq!(reports(), [""; 0]);
+
+        // The wheel is reported where the mouse is.
+        view.mouseMoved(&mouse(T::MouseMoved, NONE, 0, (5.0, 2.0)));
+        reports();
+        with_pane(&|s| s.report_wheel(true, Default::default()));
+        assert_eq!(reports(), ["64;6;3M"]);
+
+        // A link is under the mouse only with Command, also if that comes after the movement.
+        let hovered = || {
+            let cell = Cell::new(None);
+            with_pane(&|s| cell.set(s.hovered_cell));
+            cell.get()
+        };
+        feed(b"\x1b[?1003l");
+        view.mouseMoved(&mouse(T::MouseMoved, NONE, 0, (2.0, 0.0)));
+        assert_eq!(hovered(), None);
+        view.flagsChanged(&event(T::FlagsChanged, COMMAND, "", 0x37));
+        assert_eq!(hovered(), Some((2, 0)));
+        view.flagsChanged(&event(T::FlagsChanged, NONE, "", 0x37));
+        assert_eq!(hovered(), None);
+        view.mouseMoved(&mouse(T::MouseMoved, COMMAND, 0, (3.0, 0.0)));
+        assert_eq!(hovered(), Some((3, 0)));
+        view.mouseExited(&mouse(T::MouseMoved, COMMAND, 0, (3.0, 0.0)));
+        assert_eq!(hovered(), None);
+        view.flagsChanged(&event(T::FlagsChanged, COMMAND, "", 0x37));
+        assert_eq!(hovered(), None);
+        view.flagsChanged(&event(T::FlagsChanged, NONE, "", 0x37));
+        sent();
+    }
+
+    /// Core Graphics' event, for `msg_send!`.
+    #[repr(C)]
+    struct CGEvent([u8; 0]);
+
+    // SAFETY: this is how Objective-C describes a pointer to one.
+    unsafe impl objc2::RefEncode for CGEvent {
+        const ENCODING_REF: objc2::Encoding =
+            objc2::Encoding::Pointer(&objc2::Encoding::Struct("__CGEvent", &[]));
+    }
+
+    /// A mouse event at `point` in `view`, counted from its top left. `button` is AppKit's number.
+    fn mouse_event(
+        view: &TerminalView,
+        kind: NSEventType,
+        flags: NSEventModifierFlags,
+        button: u32,
+        point: NSPoint,
+    ) -> Retained<NSEvent> {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        unsafe extern "C" {
+            fn CGEventCreateMouseEvent(
+                source: *const std::ffi::c_void,
+                kind: u32,
+                at: NSPoint,
+                button: u32,
+            ) -> *mut std::ffi::c_void;
+            fn CGEventSetFlags(event: *mut std::ffi::c_void, flags: u64);
+            fn CFRelease(object: *mut std::ffi::c_void);
+        }
+
+        // Without a window, an event's place in the window is its place on the screen, which Core
+        // Graphics counts from the top.
+        let mut at = view.convertPoint_toView(point, None);
+        let screens = objc2_app_kit::NSScreen::screens(view.mtm());
+        at.y = screens.objectAtIndex(0).frame().size.height - at.y;
+        // SAFETY: these are the documented signatures. The event isn't posted, only made, and
+        // `NSEvent` keeps its own reference.
+        let event: Option<Retained<NSEvent>> = unsafe {
+            let raw = CGEventCreateMouseEvent(std::ptr::null(), kind.0 as u32, at, button);
+            CGEventSetFlags(raw, flags.0 as u64);
+            let event = msg_send![objc2::class!(NSEvent), eventWithCGEvent: raw.cast::<CGEvent>()];
+            CFRelease(raw);
+            event
+        };
+        event.unwrap()
+    }
 
     fn check_key_events() {
         const NONE: NSEventModifierFlags = NSEventModifierFlags::empty();
@@ -1410,6 +1608,8 @@ pub(super) mod tests {
             assert_eq!(pane.search_match_count(), 1);
             assert_eq!(pane.search_overlay.as_ref().unwrap().needle(), "cat");
             drop(state);
+
+            check_mouse(&controller, tab, &second);
 
             // Command+Option+W closes the tab with both panes, and Command+Shift+W the window. Both
             // ask first.

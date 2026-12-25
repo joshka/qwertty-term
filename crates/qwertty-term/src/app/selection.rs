@@ -195,7 +195,11 @@ impl Surface {
     /// row now under it). Driven by the ~60Hz pace tick, mirroring upstream's
     /// ~15ms `selection_scroll` io timer (`SelectionGesture.autoscrollTick`).
     pub(super) fn selection_autoscroll_tick(&mut self) {
-        if !self.mouse_button_down || self.is_dead() {
+        if !self
+            .held_buttons
+            .contains(qwertty_term_input::mouse::Button::Left)
+            || self.is_dead()
+        {
             return;
         }
         let Some((xpos, ypos, rectangle)) = self.gesture.last_drag() else {
@@ -256,7 +260,7 @@ impl Surface {
 
     /// Close the search bar: hide the overlay (returning focus to the terminal),
     /// clear the match state, and snap back to the live viewport.
-    fn search_close(&mut self) {
+    pub(super) fn search_close(&mut self) {
         if let Some(overlay) = &self.search_overlay {
             overlay.close();
         }
@@ -446,7 +450,7 @@ impl Surface {
     /// Emit one xterm wheel button-4 (up) / button-5 (down) press report,
     /// re-using the existing mouse encode path so the bytes are byte-identical
     /// to a direct wheel report. A no-op if reporting produced nothing.
-    fn report_wheel(&mut self, up: bool, mods: qwertty_term_input::key_mods::Mods) {
+    pub(super) fn report_wheel(&mut self, up: bool, mods: qwertty_term_input::key_mods::Mods) {
         use qwertty_term_input::mouse::{Action, Button};
         let button = if up { Button::Four } else { Button::Five };
         let (event_mode, format) = {
@@ -460,19 +464,16 @@ impl Surface {
             screen_height: (self.rows * self.font.cell_height as usize) as f64,
             cell_width: self.font.cell_width as f64,
             cell_height: self.font.cell_height as f64,
-            any_button_pressed: self.mouse_button_down,
+            any_button_pressed: self.held_buttons.any(),
         };
-        // Wheel reports are a press at the current pointer cell. We don't track
-        // a live pointer position on the wheel path (upstream reads the OS
-        // cursor pos); report at the top-left cell (0,0), which the common SGR
-        // decoders accept. Wheel buttons carry no motion, so the cell is
-        // informational only for scroll.
+        // The wheel is a button that is pressed where the mouse is.
+        let (x, y) = self.pointer.unwrap_or_default();
         let bytes = crate::input::mouse::encode(
             Action::Press,
             Some(button),
             mods,
-            0.0,
-            0.0,
+            x,
+            y,
             &ctx,
             &mut self.last_mouse_cell,
         );

@@ -81,6 +81,14 @@ additive.
   - Cmd-Shift-W closes the window with all its tabs, Cmd-Option-Shift-W closes all
     windows and Cmd-comma opens the config in the default text editor.
   - Cmd-Option-W closes the whole tab. In a split it closed only one pane.
+- **Mouse on macOS:**
+  - Programs that ask for it hear of movement without a button, of drags with the
+    right and middle button, and of the buttons on the side of a mouse.
+  - The wheel is reported where the mouse is. It was always the top left corner.
+  - Shift with a click or a drag selects text without the program seeing it too.
+  - Links are underlined when the mouse is over them with Cmd held.
+  - While a program uses the mouse, Cmd-click goes to the program, as in Ghostty.
+    Cmd-Shift-click opens the link.
 - Emoji with a skin tone, joined emoji such as families, flags, and accents on
   fallback fonts draw completely. Everything after the first codepoint was lost.
 - A character that no font has shows as U+FFFD instead of a blank, as in Ghostty.

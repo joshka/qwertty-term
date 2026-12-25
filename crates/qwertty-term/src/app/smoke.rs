@@ -4203,7 +4203,7 @@ impl AppDelegate {
                 super_,
                 ..Default::default()
             };
-            for (action, pressed) in [(Action::Press, true), (Action::Release, false)] {
+            for action in [Action::Press, Action::Release] {
                 controller.mouse_to_surface(
                     tab,
                     original,
@@ -4212,7 +4212,6 @@ impl AppDelegate {
                     mods,
                     1.0,
                     1.0,
-                    Some(pressed),
                 );
             }
         };
