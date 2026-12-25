@@ -22,6 +22,24 @@ themes and `tmux -CC`. [Feature coverage][coverage] lists what is missing.
 
 You need macOS 13 or later.
 
+### With Homebrew
+
+For Macs with Apple silicon:
+
+```sh
+brew install --cask joshka/tap/qwertty-term
+```
+
+The app isn't notarized by Apple, so macOS blocks it the first time. To allow it:
+
+1. Open qwertty-term, and close the warning.
+2. In System Settings > Privacy & Security, scroll down and click Open Anyway.
+
+`brew upgrade --cask qwertty-term` updates it. Quit and reopen the app afterwards. If you installed
+it with `cargo xtask install` before, remove that app first.
+
+### From source
+
 From a [checkout](https://github.com/joshka/qwertty-term), this builds `qwertty-term.app` and puts it
 in the Applications folder. It takes a few minutes, and needs Rust and the Xcode command line tools.
 
@@ -54,7 +72,7 @@ cargo xtask install
   tccutil reset All net.joshka.qwertty-term
   ```
 
-The app is for the Mac that built it. It isn't notarized, so other Macs refuse to open it.
+An app built like this is for the Mac that built it. It isn't notarized, so other Macs block it.
 
 `cargo install qwertty-term` installs the last release as a plain program, without the app bundle.
 

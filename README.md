@@ -32,7 +32,16 @@ Measured on 2026-12-25 on an M2 Max ([details](docs/benchmarks/2026-12-25.md)):
 
 ## Try the app
 
-You need macOS 13 or later, Rust and the Xcode command line tools.
+On a Mac with Apple silicon and macOS 13 or later, install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask joshka/tap/qwertty-term
+```
+
+The app isn't notarized, so macOS blocks it the first time. Open it, close the warning, then click
+Open Anyway in System Settings > Privacy & Security.
+
+Or build it, on any Mac with macOS 13 or later, Rust and the Xcode command line tools:
 
 ```sh
 git clone https://github.com/joshka/qwertty-term
