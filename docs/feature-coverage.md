@@ -369,7 +369,8 @@ and 93 upstream-verified macOS defaults (asserted exactly by a test). The real s
 table (`qwertty-term-gtk/src/app.rs:719`). The "all four bespoke key tables are retired"
 claim below is true of the **macOS app only**; Linux has since introduced a fifth.
 
-- [x] Kitty keyboard encoding, full legacy encoder, 117-entry macOS keymap
+- [x] Kitty keyboard encoding, full legacy encoder, 117-entry macOS keymap, X11/Wayland keymap
+      for GTK. Missing on Linux: input methods and dead keys
 - [x] Bracketed paste, `macos-option-as-alt`
 - [x] Byte-emitting keybinds `text:` / `esc:` / `csi:` (e.g. shift+enter, the
       default `alt+left`=esc:b word-motion) — dispatched through the ported
@@ -420,7 +421,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 
 ## Mouse
 
-- [x] Reporting (5 formats), wheel → scrollback / alternate-scroll ladder
+- [x] Reporting (5 formats), wheel → scrollback / alternate-scroll ladder. The GTK app does this
+      for the vertical wheel only; it reports no buttons, movement or horizontal scrolling yet
 - [x] `mouse-scroll-multiplier`, shift-to-select over reporting
 - [x] `context-menu` (right-click menu): Copy (on selection)/Paste/Split ×4/Close,
       per-pane; `right-click-action` (context-menu/paste/copy/copy-or-paste/ignore)

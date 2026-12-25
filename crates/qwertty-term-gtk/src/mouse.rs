@@ -13,11 +13,20 @@
 //!
 //! - [`describe_paste`]: what to show before an unsafe paste.
 //!
+//! - [`Wheel`]: the scroll position, and what the wheel does.
+//!
 //! Paste encoding and safety (multiline / smuggled end sequence) reuse
 //! [`qwertty_term::paste`] directly; the selection gestures reuse
 //! [`qwertty_term::gesture`]; the menu model reuses
 //! [`qwertty_term::context_menu`]. This module adds only the two mappings those
 //! shared crates don't provide.
+
+use qwertty_term::engine::Engine;
+use qwertty_term::input::mouse::MouseContext;
+use qwertty_term::scroll::{ScrollMultiplier, WheelOutcome, WheelState, decide};
+use qwertty_term_input::key_mods::Mods;
+use qwertty_term_input::mouse::{Action, Button};
+use qwertty_term_input::mouse_encode::MouseEvent;
 
 /// Map a GLArea pixel coordinate to a grid cell `(col, row)`, clamped into the
 /// `cols` × `rows` grid. `cell_w`/`cell_h` are the cell metrics in the same
@@ -77,9 +86,180 @@ pub fn describe_paste(text: &str) -> String {
     out
 }
 
+/// Where a tab is scrolled to, and what is left of the last wheel movement.
+#[derive(Default)]
+pub struct Wheel {
+    state: WheelState,
+    /// How many rows above the bottom the view is.
+    offset: usize,
+    last_cell: Option<(i64, i64)>,
+}
+
+/// One wheel movement.
+pub struct WheelEvent {
+    /// Ticks of a wheel, or pixels of a touchpad. Positive is up.
+    pub distance: f64,
+    /// Whether it is from a touchpad.
+    pub precise: bool,
+    pub mods: Mods,
+    /// Where the pointer is, in pixels.
+    pub position: (f64, f64),
+    /// The size of a cell in pixels.
+    pub cell: (usize, usize),
+}
+
+impl Wheel {
+    /// How many rows above the bottom the view is.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+
+    /// Go back to the bottom, as typing and pasting do.
+    pub fn reset(&mut self) {
+        self.state = WheelState::default();
+        self.offset = 0;
+    }
+
+    /// Keep showing the same rows after the history went from `before` rows to `after`.
+    pub fn history_changed(&mut self, before: usize, after: usize) {
+        if self.offset > 0 {
+            self.offset = (self.offset + after.saturating_sub(before)).min(after);
+        }
+    }
+
+    /// Scroll, or return the bytes for a program that handles the wheel itself. Port of
+    /// `scrollCallback` (`Surface.zig:3678` at `44d45fd82`), without horizontal scrolling.
+    pub fn scroll(&mut self, engine: &mut Engine, event: &WheelEvent) -> Vec<u8> {
+        let (width, height) = (event.cell.0 as f64, event.cell.1 as f64);
+        let speed = ScrollMultiplier::default();
+        // `row_delta` rounds ticks up to whole ones, which is only right on macOS. So turn them
+        // into pixels here.
+        let pixels = if event.precise {
+            event.distance
+        } else {
+            event.distance * height * speed.discrete
+        };
+        let rows = self.state.row_delta(pixels, true, height, speed);
+        let mode = engine.mouse_event();
+        let outcome = decide(
+            rows,
+            mode != MouseEvent::None,
+            engine.alt_screen_active(),
+            engine.mouse_alternate_scroll(),
+        );
+        match outcome {
+            WheelOutcome::None => Vec::new(),
+            WheelOutcome::Viewport { rows_up } => {
+                let to = self.offset.saturating_add_signed(rows_up);
+                self.offset = to.min(engine.scrollback_len());
+                Vec::new()
+            }
+            WheelOutcome::AltScrollKeys { count, up } => {
+                engine.clear_selection();
+                let key: &[u8] = match (engine.key_encode_options().cursor_key_application, up) {
+                    (true, true) => b"\x1bOA",
+                    (true, false) => b"\x1bOB",
+                    (false, true) => b"\x1b[A",
+                    (false, false) => b"\x1b[B",
+                };
+                key.repeat(count)
+            }
+            WheelOutcome::Report { count, up } => {
+                engine.clear_selection();
+                let context = MouseContext {
+                    event_mode: mode,
+                    format: engine.mouse_format(),
+                    screen_width: engine.cols() as f64 * width,
+                    screen_height: engine.rows() as f64 * height,
+                    cell_width: width,
+                    cell_height: height,
+                    any_button_pressed: false,
+                };
+                let button = if up { Button::Four } else { Button::Five };
+                let mut report = || {
+                    qwertty_term::input::mouse::encode(
+                        Action::Press,
+                        Some(button),
+                        event.mods,
+                        event.position.0 as f32,
+                        event.position.1 as f32,
+                        &context,
+                        &mut self.last_cell,
+                    )
+                };
+                (0..count).flat_map(|_| report()).collect()
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wheel(distance: f64) -> WheelEvent {
+        WheelEvent {
+            distance,
+            precise: false,
+            mods: Mods::default(),
+            position: (25.0, 45.0),
+            cell: (10, 20),
+        }
+    }
+
+    #[test]
+    fn wheel_scrolls_through_the_history() {
+        let mut engine = Engine::new(20, 5);
+        engine.write("line\r\n".repeat(20).as_bytes());
+        let history = engine.scrollback_len();
+        let mut state = Wheel::default();
+        assert!(state.scroll(&mut engine, &wheel(1.0)).is_empty());
+        assert_eq!(state.offset(), 3);
+        // A high-resolution wheel sends parts of a tick, which add up.
+        for _ in 0..6 {
+            state.scroll(&mut engine, &wheel(-0.125));
+        }
+        assert_eq!(state.offset(), 1);
+        state.scroll(&mut engine, &wheel(100.0));
+        assert_eq!(state.offset(), history);
+        state.scroll(&mut engine, &wheel(-100.0));
+        assert_eq!(state.offset(), 0);
+    }
+
+    #[test]
+    fn view_stays_in_place_when_output_arrives() {
+        let mut state = Wheel::default();
+        state.history_changed(10, 15);
+        assert_eq!(state.offset(), 0);
+        state.offset = 4;
+        state.history_changed(15, 18);
+        assert_eq!(state.offset(), 7);
+        // The alternate screen has no history.
+        state.history_changed(18, 0);
+        assert_eq!(state.offset(), 0);
+    }
+
+    #[test]
+    fn wheel_goes_to_the_program_that_wants_it() {
+        let mut engine = Engine::new(20, 5);
+        let mut state = Wheel::default();
+        engine.write(b"\x1b[?1049h");
+        assert_eq!(
+            state.scroll(&mut engine, &wheel(1.0)),
+            b"\x1b[A\x1b[A\x1b[A"
+        );
+        engine.write(b"\x1b[?1h");
+        assert_eq!(
+            state.scroll(&mut engine, &wheel(-1.0)),
+            b"\x1bOB\x1bOB\x1bOB"
+        );
+        engine.write(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(
+            state.scroll(&mut engine, &wheel(1.0)),
+            b"\x1b[<64;3;3M".repeat(3)
+        );
+        assert_eq!(state.offset(), 0);
+    }
 
     // ---- pixel_to_cell ----------------------------------------------------
 

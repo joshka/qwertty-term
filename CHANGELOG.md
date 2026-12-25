@@ -65,6 +65,8 @@ additive.
 - On Linux, programs in hidden tabs get answers from the terminal, and can no
   longer fill memory with output. Closing a tab or window asks first if a program
   is running, and closing it ends the program.
+- On Linux, every keyboard layout types its characters, keys follow the modes that
+  a program sets, and the mouse wheel scrolls.
 
 ### Changed
 
