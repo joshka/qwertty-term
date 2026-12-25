@@ -32,10 +32,9 @@ enum Kind {
 }
 
 /// Ghostty keys whose value maps directly onto a real qwertty-term `Config`
-/// field. `keybind` and `copy-on-select` are handled specially (see `convert`)
-/// and are intentionally absent here. Keep this in sync with the `Config` struct
-/// in `config.rs`; the `every_supported_key_is_a_real_config_field` test fails
-/// if an entry names a field that doesn't exist.
+/// field. The keys in [`CONVERTED`] are intentionally absent here. Keep this in
+/// sync with the `Config` struct in `config.rs`; tests fail if an entry names a
+/// field that doesn't exist, or if a field is in none of the tables.
 const SUPPORTED: &[(&str, Kind)] = &[
     // Fonts & text
     ("font-family", Kind::Str),
@@ -64,6 +63,9 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("selection-foreground", Kind::Str),
     // Mouse & clipboard
     ("mouse-hide-while-typing", Kind::Bool),
+    ("focus-follows-mouse", Kind::Bool),
+    ("mouse-shift-capture", Kind::Str),
+    ("click-repeat-interval", Kind::Num),
     ("link-osc8", Kind::Bool),
     ("clipboard-read", Kind::Str),
     ("clipboard-write", Kind::Str),
@@ -74,6 +76,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("right-click-action", Kind::Str),
     // Selection
     ("selection-clear-on-typing", Kind::Bool),
+    ("selection-clear-on-copy", Kind::Bool),
     // Splits
     ("unfocused-split-opacity", Kind::Num),
     ("unfocused-split-fill", Kind::Str),
@@ -87,6 +90,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("desktop-notifications", Kind::Bool),
     ("notify-on-command-finish", Kind::Str),
     ("notify-on-command-finish-action", Kind::Str),
+    ("progress-style", Kind::Bool),
     // Confirm-close / resize overlay
     ("confirm-close-surface", Kind::Str),
     ("resize-overlay", Kind::Str),
@@ -98,6 +102,20 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("window-height", Kind::Num),
     ("window-position-x", Kind::Num),
     ("window-position-y", Kind::Num),
+    ("window-save-state", Kind::Str),
+    ("window-subtitle", Kind::Str),
+    ("window-new-tab-position", Kind::Str),
+    ("window-show-tab-bar", Kind::Str),
+    ("window-step-resize", Kind::Bool),
+    ("window-theme", Kind::Str),
+    ("macos-window-shadow", Kind::Bool),
+    ("macos-window-buttons", Kind::Str),
+    // Terminal
+    ("title-report", Kind::Bool),
+    ("enquiry-response", Kind::Str),
+    ("osc-color-report-format", Kind::Str),
+    ("image-storage-limit", Kind::Num),
+    ("vt-kam-allowed", Kind::Bool),
 ];
 
 /// Real qwertty-term fields whose Ghostty value *format* differs from ours, so a
@@ -121,6 +139,23 @@ const NEEDS_MANUAL: &[(&str, &str)] = &[
         "qwertty-term expects a plain number, not a Ghostty duration string (e.g. `250ms`)",
     ),
 ];
+
+/// Fields that `convert` handles itself, because their values need some work.
+#[cfg(test)]
+const CONVERTED: &[&str] = &[
+    "keybind",
+    "palette",
+    "copy-on-select",
+    "middle-click-action",
+    "scrollback-limit",
+    "selection-word-chars",
+];
+
+/// Decode the escapes that Ghostty allows in `selection-word-chars`, which are those of a Zig
+/// string. `None` if one is malformed.
+fn unescape(value: &str) -> Option<String> {
+    String::from_utf8(crate::keybind::unescape_text(value).ok()?).ok()
+}
 
 /// Parse Ghostty's `key = value` line syntax into ordered `(key, value)` pairs.
 /// Blank lines and `#` comments are skipped; a fully double-quoted value has its
@@ -181,17 +216,49 @@ pub fn convert(contents: &str) -> String {
             // entry syntax; only the array framing/quoting changes).
             "palette" => palettes.push(value),
 
-            // `copy-on-select` is a tri-state enum upstream (`false`/`true`/
-            // `clipboard`); our field is a bool, so `clipboard`/`true` → true
-            // (issue #22 tracks widening it to the enum to preserve `clipboard`).
-            "copy-on-select" => {
-                let on = matches!(value.as_str(), "clipboard" | "true");
-                set_scalar("copy-on-select", format!("copy-on-select = {on}"));
-            }
+            // Our `copy-on-select` is on or off, and copies to the system clipboard. `true` and
+            // `primary` name Ghostty's own selection clipboard on macOS. `true` still becomes
+            // `true`, but someone who wrote `primary` doesn't want the system clipboard changed.
+            "copy-on-select" => match value.as_str() {
+                "true" | "clipboard" | "both" => set_scalar(&key, format!("{key} = true")),
+                "false" | "none" => set_scalar(&key, format!("{key} = false")),
+                "primary" => comments.push(format!(
+                    "# needs manual conversion (`true` copies to the system clipboard, and there \
+                     is no other one yet): {key} = {value}"
+                )),
+                _ => comments.push(format!("# unsupported value: {key} = {value}")),
+            },
+
+            "middle-click-action" => match value.as_str() {
+                "primary-paste" | "ignore" => {
+                    set_scalar(&key, format!("{key} = {}", toml_string(&value)));
+                }
+                _ => comments.push(format!("# unsupported value: {key} = {value}")),
+            },
+
+            // Ghostty has renamed `scrollback-limit`, and still accepts the old name.
+            "scrollback-limit" | "scrollback-limit-bytes" => match value.parse::<usize>() {
+                Ok(bytes) => {
+                    set_scalar("scrollback-limit", format!("scrollback-limit = {bytes}"));
+                }
+                Err(_) => comments.push(format!(
+                    "# unsupported value (not a number of bytes): {key} = {value}"
+                )),
+            },
+
+            "selection-word-chars" => match unescape(&value) {
+                Some(chars) => set_scalar(&key, format!("{key} = {}", toml_string(&chars))),
+                None => comments.push(format!("# unsupported value: {key} = {value}")),
+            },
 
             other if supported.contains_key(other) => match supported[other] {
                 Kind::Str => set_scalar(other, format!("{other} = {}", toml_string(&value))),
-                Kind::Bool => set_scalar(other, format!("{other} = {}", value == "true")),
+                Kind::Bool if matches!(value.as_str(), "true" | "false") => {
+                    set_scalar(other, format!("{other} = {value}"));
+                }
+                Kind::Bool => comments.push(format!(
+                    "# unsupported value (not true or false): {other} = {value}"
+                )),
                 Kind::Limit if value == "unlimited" => {
                     set_scalar(other, format!("{other} = \"unlimited\""));
                 }
@@ -324,6 +391,60 @@ keybind = shift+enter=text:\\x1b\\r
     }
 
     #[test]
+    fn copy_on_select_values() {
+        for (value, expected) in [
+            ("true", "copy-on-select = true"),
+            ("clipboard", "copy-on-select = true"),
+            ("both", "copy-on-select = true"),
+            ("false", "copy-on-select = false"),
+            ("none", "copy-on-select = false"),
+        ] {
+            let toml = convert(&format!("copy-on-select = {value}\n"));
+            assert!(toml.lines().any(|line| line == expected), "{toml}");
+        }
+        let toml = convert("copy-on-select = primary\n");
+        assert!(toml.contains("): copy-on-select = primary"), "{toml}");
+        let config = crate::config::parse(&toml).unwrap();
+        assert!(!config.copy_on_select, "{toml}");
+    }
+
+    #[test]
+    fn scrollback_limit_has_two_names() {
+        for key in ["scrollback-limit", "scrollback-limit-bytes"] {
+            let config = crate::config::parse(&convert(&format!("{key} = 1234\n"))).unwrap();
+            assert_eq!(config.scrollback_limit, 1234);
+        }
+        let toml = convert("scrollback-limit-bytes = unlimited\n");
+        assert!(
+            toml.contains("): scrollback-limit-bytes = unlimited"),
+            "{toml}"
+        );
+    }
+
+    #[test]
+    fn selection_word_chars_are_unescaped() {
+        let toml = convert(r#"selection-word-chars = " \t'\"\\\x7c\u{2502}é""#);
+        let config = crate::config::parse(&toml).unwrap();
+        assert_eq!(
+            config.selection_word_chars.as_deref(),
+            Some(" \t'\"\\|\u{2502}é")
+        );
+        for bad in [r"\q", r"\x4", r"\u{zz}", r"\u{110000}", r"a\"] {
+            assert_eq!(unescape(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn values_we_cannot_use_become_comments() {
+        let toml = convert("middle-click-action = clipboard-paste\nfocus-follows-mouse = maybe\n");
+        assert!(
+            toml.contains("): focus-follows-mouse = maybe")
+                && toml.contains("# unsupported value: middle-click-action = clipboard-paste"),
+            "{toml}"
+        );
+    }
+
+    #[test]
     fn format_mismatched_keys_become_manual_comments() {
         let toml = convert("mouse-scroll-multiplier = 3.0\nresize-overlay-duration = 4s\n");
         assert!(
@@ -400,7 +521,7 @@ keybind = shift+enter=text:\\x1b\\r
             .iter()
             .map(|(k, _)| *k)
             .chain(NEEDS_MANUAL.iter().map(|(k, _)| *k))
-            .chain(std::iter::once("copy-on-select"));
+            .chain(CONVERTED.iter().copied().filter(|key| *key != "keybind"));
         for key in keys {
             let rejects_a_wrong_type = ["[]", "false"]
                 .iter()
@@ -410,6 +531,52 @@ keybind = shift+enter=text:\\x1b\\r
                 "`{key}` is not a real Config field — the import table has \
                  drifted from config.rs"
             );
+        }
+    }
+
+    /// The names of the fields of [`crate::config::Config`], as serde sees them.
+    fn config_fields() -> &'static [&'static str] {
+        struct Fields<'a>(&'a mut &'static [&'static str]);
+        impl<'de> serde::Deserializer<'de> for Fields<'_> {
+            type Error = serde::de::value::Error;
+            fn deserialize_struct<V: serde::de::Visitor<'de>>(
+                self,
+                _name: &'static str,
+                fields: &'static [&'static str],
+                _visitor: V,
+            ) -> Result<V::Value, Self::Error> {
+                *self.0 = fields;
+                Err(serde::de::Error::custom("only the names are wanted"))
+            }
+            fn deserialize_any<V: serde::de::Visitor<'de>>(
+                self,
+                _visitor: V,
+            ) -> Result<V::Value, Self::Error> {
+                unreachable!("Config is a struct")
+            }
+            serde::forward_to_deserialize_any! {
+                bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 char str string bytes byte_buf option
+                unit unit_struct newtype_struct seq tuple tuple_struct map enum identifier
+                ignored_any
+            }
+        }
+        let mut fields: &[&str] = &[];
+        let result =
+            <crate::config::Config as serde::Deserialize>::deserialize(Fields(&mut fields));
+        assert!(result.is_err());
+        fields
+    }
+
+    /// The other direction: a new setting must be added to one of the tables.
+    #[test]
+    fn every_config_field_can_be_imported() {
+        let fields = config_fields();
+        assert!(fields.contains(&"font-size"), "{fields:?}");
+        for field in fields {
+            let known = SUPPORTED.iter().any(|(key, _)| key == field)
+                || NEEDS_MANUAL.iter().any(|(key, _)| key == field)
+                || CONVERTED.contains(field);
+            assert!(known, "`{field}` is missing from the import tables");
         }
     }
 }
