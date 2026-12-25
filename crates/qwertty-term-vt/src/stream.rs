@@ -2540,6 +2540,27 @@ impl TerminalHandler {
         std::mem::take(&mut self.output)
     }
 
+    /// Discard what is waiting for [`take_output`](Self::take_output),
+    /// [`take_command_boundaries`](Self::take_command_boundaries),
+    /// [`take_tmux_notifications`](Self::take_tmux_notifications) and
+    /// [`take_clipboard`](Self::take_clipboard). An embedder that uses callbacks instead can call
+    /// this after each write, so that nothing accumulates. It is cheap if nothing is waiting.
+    #[inline]
+    pub fn discard_pending(&mut self) {
+        if !self.output.is_empty() {
+            self.output = Vec::new();
+        }
+        if !self.pending_command_boundaries.is_empty() {
+            self.pending_command_boundaries = Vec::new();
+        }
+        if !self.pending_tmux.is_empty() {
+            self.pending_tmux = Vec::new();
+        }
+        if self.pending_clipboard.is_some() {
+            self.pending_clipboard = None;
+        }
+    }
+
     /// Drain the most recent OSC 52 clipboard write request, if any. Returns
     /// `(kind, raw_data)` where `raw_data` is the still-base64-encoded OSC
     /// body (empty string means "clear the clipboard"), matching upstream's

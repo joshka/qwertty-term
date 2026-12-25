@@ -8,6 +8,7 @@ use qwertty_term_vt::kitty::image::{DecodedPng, Error as ImageError, PngDecoder}
 use qwertty_term_vt::log::{Level, Log, LogSink};
 use qwertty_term_vt::random::{self, EntropyUnavailable};
 use std::io::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, PoisonError, RwLock};
 
 #[derive(Clone, Copy)]
@@ -31,13 +32,18 @@ static HOOKS: RwLock<Hooks> = RwLock::new(Hooks {
     random_secure: None,
 });
 
+/// Whether `HOOKS.decode_png` is set. Every write asks, and small writes notice the cost of a lock.
+static DECODES_PNG: AtomicBool = AtomicBool::new(false);
+
 fn hooks() -> Hooks {
     *HOOKS.read().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The engine's decoder for the installed hook, if there is one.
 pub(super) fn png_decoder() -> Option<PngDecoder> {
-    hooks().decode_png.map(|_| decode_png as PngDecoder)
+    DECODES_PNG
+        .load(Ordering::Acquire)
+        .then_some(decode_png as PngDecoder)
 }
 
 /// The log of every terminal, which sends messages to the installed hook. Some messages are sent
@@ -204,7 +210,10 @@ pub unsafe extern "C" fn ghostty_sys_set(
         match option {
             SysOption::INVALID => return Result::INVALID_VALUE,
             SysOption::USERDATA => hooks.userdata = value.cast_mut(),
-            SysOption::DECODE_PNG => hooks.decode_png = core::mem::transmute(value),
+            SysOption::DECODE_PNG => {
+                hooks.decode_png = core::mem::transmute(value);
+                DECODES_PNG.store(hooks.decode_png.is_some(), Ordering::Release);
+            }
             SysOption::LOG => hooks.log = core::mem::transmute(value),
             SysOption::RANDOM_SECURE => {
                 hooks.random_secure = core::mem::transmute(value);
