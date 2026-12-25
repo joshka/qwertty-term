@@ -155,6 +155,9 @@ additive.
   name.
 - `qwertty-term` (app): a pane is drawn only when something in it has changed, and
   hidden tabs, windows and panes free the GPU memory of their frames.
+- **`qwertty-term` (app): a new pane keeps 50 MB of scrollback instead of 10 MB,** as in
+  Ghostty. That is about five times as many lines. Idle panes compress it. Use
+  `scrollback-limit-bytes = 10000000` to go back.
 - Text in a fallback font, such as Chinese, Japanese or Hindi, is resized to match
   the main font, and on macOS all text is centered in its cell, as in Ghostty.
 - **Breaking:** dependencies that appear in public signatures moved to new
