@@ -908,11 +908,8 @@ fn copy_selection(area: &gtk::GLArea, shared: &Shared) {
     display.primary_clipboard().set_text(&text);
 }
 
-/// Read a clipboard asynchronously and write the (bracketed-paste-aware) bytes
-/// to the pty. `primary` selects the PRIMARY selection (middle-click paste)
-/// rather than the regular CLIPBOARD. Honors the terminal's bracketed-paste
-/// mode via [`crate::mouse::encode_paste`]. Port of upstream's paste path
-/// (`Surface.zig` reads the clipboard then frames the data for bracketed paste).
+/// Read a clipboard asynchronously and paste its text. `primary` selects the PRIMARY selection
+/// (middle-click paste) rather than the regular CLIPBOARD.
 fn paste_clipboard(area: &gtk::GLArea, shared: &Rc<Shared>, primary: bool) {
     let display = area.display();
     let clipboard = if primary {
@@ -923,24 +920,80 @@ fn paste_clipboard(area: &gtk::GLArea, shared: &Rc<Shared>, primary: bool) {
     let shared = Rc::clone(shared);
     let area = area.clone();
     clipboard.read_text_async(gio::Cancellable::NONE, move |res| {
-        let Ok(Some(text)) = res else {
-            return;
-        };
-        let bracketed = shared
-            .surface
-            .borrow()
-            .as_ref()
-            .map(|s| s.engine().bracketed_paste())
-            .unwrap_or(false);
-        let bytes = crate::mouse::encode_paste(text.as_str(), bracketed);
-        if bytes.is_empty() {
-            return;
+        if let Ok(Some(text)) = res {
+            paste_text(&area, &shared, text.as_str());
         }
-        if let Some(pty) = shared.pty.borrow().as_ref() {
-            pty.write(&bytes);
-        }
-        area.queue_render();
     });
+}
+
+/// Paste `text`, asking first if that could run commands. Port of `completeClipboardPaste`
+/// (`Surface.zig:6323` at `44d45fd82`), with the default settings, since this app reads no config.
+fn paste_text(area: &gtk::GLArea, shared: &Rc<Shared>, text: &str) {
+    use qwertty_term::paste::{PasteProtection, is_unsafe};
+    if text.is_empty() {
+        return;
+    }
+    if !is_unsafe(text, bracketed_paste(shared), PasteProtection::default()) {
+        write_paste(area, shared, text);
+        return;
+    }
+    let message = crate::mouse::describe_paste(text);
+    let (paste_area, shared, text) = (area.clone(), Rc::clone(shared), text.to_owned());
+    confirm(area, "Paste this text?", &message, "Paste", move |yes| {
+        if yes {
+            write_paste(&paste_area, &shared, &text);
+        }
+    });
+}
+
+fn write_paste(area: &gtk::GLArea, shared: &Shared, text: &str) {
+    // The program can change the mode while the user decides, so read it now.
+    let bytes = qwertty_term::paste::encode(text, bracketed_paste(shared));
+    if let Some(pty) = shared.pty.borrow().as_ref() {
+        pty.write(&bytes);
+    }
+    area.queue_render();
+}
+
+fn bracketed_paste(shared: &Shared) -> bool {
+    let surface = shared.surface.borrow();
+    surface
+        .as_ref()
+        .is_some_and(|s| s.engine().bracketed_paste())
+}
+
+/// Ask a question in a dialog over the window of `widget`, and pass on whether the user chose
+/// `accept`. Cancel is the default button, and closing the dialog also means no.
+///
+/// `gtk::MessageDialog` because its replacements need GTK 4.10 or libadwaita 1.2.
+fn confirm(
+    widget: &impl IsA<gtk::Widget>,
+    title: &str,
+    message: &str,
+    accept: &str,
+    answer: impl FnOnce(bool) + 'static,
+) {
+    let window = widget.root().and_downcast::<gtk::Window>();
+    let dialog = gtk::MessageDialog::new(
+        window.as_ref(),
+        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
+        gtk::MessageType::Question,
+        gtk::ButtonsType::None,
+        title,
+    );
+    dialog.set_secondary_text(Some(message));
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    dialog.add_button(accept, gtk::ResponseType::Accept);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let answer = std::cell::Cell::new(Some(answer));
+    dialog.connect_response(move |dialog, response| {
+        // Destroying the dialog can respond a second time.
+        if let Some(answer) = answer.take() {
+            dialog.destroy();
+            answer(response == gtk::ResponseType::Accept);
+        }
+    });
+    dialog.present();
 }
 
 /// Attach the mouse controllers to the GLArea: left-button click+drag for text
@@ -2188,6 +2241,108 @@ pub fn run_tab_lifecycle_smoke() -> TabLifecycleOutcome {
     // still holds an `Rc` clone (it lives as long as `app`), so `Rc::into_inner`
     // would see >1 strong ref. The same pattern the other smoke runners use.
     outcome.borrow().clone()
+}
+
+/// The confirmation dialog that is open, if there is one.
+fn open_dialog() -> Option<gtk::MessageDialog> {
+    let windows = gtk::Window::toplevels();
+    (0..windows.n_items()).find_map(|i| {
+        let dialog = windows.item(i).and_downcast::<gtk::MessageDialog>()?;
+        dialog.is_visible().then_some(dialog)
+    })
+}
+
+/// Wait until `condition` holds, for 5 seconds at most. Returns whether it does.
+async fn eventually(mut condition: impl FnMut() -> bool) -> bool {
+    for _ in 0..250 {
+        if condition() {
+            return true;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    condition()
+}
+
+/// Whether the screen of a tab contains `text`.
+fn shows(shared: &Shared, text: &str) -> bool {
+    let surface = shared.surface.borrow();
+    surface
+        .as_ref()
+        .is_some_and(|s| s.engine().plain_string().contains(text))
+}
+
+/// Open the real window with one tab, and run `steps` in it. Returns what went wrong, or an empty
+/// string.
+fn run_steps<F>(steps: impl Fn(WindowParts, Rc<Shared>) -> F + 'static) -> String
+where
+    F: std::future::Future<Output = Result<(), String>> + 'static,
+{
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    let problem = Rc::new(RefCell::new("the steps did not finish".to_string()));
+    {
+        let problem = problem.clone();
+        app.connect_activate(move |app| {
+            let parts = build_window_parts(app);
+            parts.window.present();
+            let shared = add_tab(app, &parts.tab_view, None);
+            let steps = steps(parts, shared.clone());
+            let (app, problem) = (app.clone(), problem.clone());
+            glib::spawn_future_local(async move {
+                let ready = eventually(|| shared.pty.borrow().is_some()).await;
+                *problem.borrow_mut() = if ready {
+                    steps.await.err().unwrap_or_default()
+                } else {
+                    "the first tab did not start".to_string()
+                };
+                app.quit();
+            });
+        });
+    }
+    {
+        // A backstop, so that a run can't hang.
+        let app = app.downgrade();
+        glib::timeout_add_local_once(Duration::from_secs(60), move || {
+            if let Some(app) = app.upgrade() {
+                app.quit();
+            }
+        });
+    }
+    app.run_with_args::<&str>(&[]);
+    problem.borrow().clone()
+}
+
+/// Check that an unsafe paste asks first, and that a safe one doesn't. Returns what went wrong, or
+/// an empty string.
+pub fn run_paste_smoke() -> String {
+    run_steps(|parts, shared| async move {
+        let area = active_area(&parts.tab_view).ok_or("no tab")?;
+        paste_text(&area, &shared, "echo sa''fe");
+        if open_dialog().is_some() {
+            return Err("a safe paste asked first".into());
+        }
+        if !eventually(|| shows(&shared, "echo sa''fe")).await {
+            return Err("a safe paste did not arrive".into());
+        }
+        for (response, runs) in [
+            (gtk::ResponseType::Cancel, false),
+            (gtk::ResponseType::Accept, true),
+        ] {
+            paste_text(&area, &shared, "\necho un''safe\n");
+            let dialog = open_dialog().ok_or("an unsafe paste did not ask")?;
+            glib::timeout_future(Duration::from_millis(500)).await;
+            if shows(&shared, "un''safe") {
+                return Err("an unsafe paste did not wait for the answer".into());
+            }
+            dialog.response(response);
+            if open_dialog().is_some() {
+                return Err("the dialog stayed open".into());
+            }
+            if runs && !eventually(|| shows(&shared, "unsafe")).await {
+                return Err("an accepted paste did not arrive".into());
+            }
+        }
+        Ok(())
+    })
 }
 
 /// Depth-first search of a widget subtree for the first descendant that

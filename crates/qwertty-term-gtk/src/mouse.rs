@@ -1,7 +1,7 @@
 //! The platform-free half of mouse selection + clipboard paste, factored out of
 //! the GTK event handlers so it unit-tests without a running GTK/Xvfb loop.
 //!
-//! Two pure functions live here:
+//! The pure functions here are:
 //!
 //! - [`pixel_to_cell`]: GLArea pixel → grid `(col, row)`. The GTK gesture
 //!   handlers translate a pointer position into a cell here, then hand the cell
@@ -11,24 +11,13 @@
 //!   `mouseButtonCallback` compute `x / cell_width`, `y / cell_height`); this
 //!   host has no window padding yet, so it is a bare floor+clamp.
 //!
-//! - [`encode_paste`]: clipboard text → the exact bytes to write to the pty,
-//!   honoring bracketed-paste mode (`ESC [ 200 ~` … `ESC [ 201 ~` when the
-//!   running program enabled it — the terminal's `bracketed_paste()` mode).
-//!   Port of upstream's paste framing in `Surface.zig` (`paste` /
-//!   `completeClipboardRequest` wrap the data in the bracketed sequence when
-//!   `modes.get(.bracketed_paste)` is set).
+//! - [`describe_paste`]: what to show before an unsafe paste.
 //!
-//! Paste *safety* (multiline / smuggled-end-sequence classification) reuses
+//! Paste encoding and safety (multiline / smuggled end sequence) reuse
 //! [`qwertty_term::paste`] directly; the selection gestures reuse
 //! [`qwertty_term::gesture`]; the menu model reuses
 //! [`qwertty_term::context_menu`]. This module adds only the two mappings those
 //! shared crates don't provide.
-
-/// Bracketed-paste start/end framing (DEC mode 2004). Data pasted while the
-/// running program has bracketed paste on is wrapped in these so the program
-/// can tell pasted bytes from typed ones.
-const BRACKET_START: &[u8] = b"\x1b[200~";
-const BRACKET_END: &[u8] = b"\x1b[201~";
 
 /// Map a GLArea pixel coordinate to a grid cell `(col, row)`, clamped into the
 /// `cols` × `rows` grid. `cell_w`/`cell_h` are the cell metrics in the same
@@ -58,25 +47,33 @@ pub fn pixel_to_cell(
     )
 }
 
-/// Encode clipboard `text` into the bytes to write to the pty. When `bracketed`
-/// (the terminal has DEC mode 2004 on), the payload is framed with the
-/// bracketed-paste start/end sequences; otherwise the raw UTF-8 bytes are sent
-/// as-is. Port of upstream's paste framing (`Surface.zig` wraps the data in
-/// `ESC [ 200 ~` … `ESC [ 201 ~` iff `bracketed_paste` is set).
-///
-/// Safety classification (whether a multiline / end-sequence-smuggling paste
-/// should be confirmed first) is a separate concern handled by
-/// [`qwertty_term::paste::is_unsafe`]; this function performs the transport
-/// encoding only.
-pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
-    let body = text.as_bytes();
-    if !bracketed {
-        return body.to_vec();
+/// What to tell the user before an unsafe paste: the number of lines, and the start of the text
+/// with its control characters made visible.
+pub fn describe_paste(text: &str) -> String {
+    const LINES: usize = 5;
+    const COLUMNS: usize = 80;
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let count = text.lines().count();
+    let mut out = match count {
+        1 => "Pasting it may run commands.".to_string(),
+        _ => format!("It has {count} lines. Pasting it may run commands."),
+    };
+    out.push('\n');
+    for line in text.lines().take(LINES) {
+        out.push('\n');
+        out.extend(line.chars().take(COLUMNS).map(|c| match c {
+            '\t' => ' ',
+            '\0'..='\x1f' => char::from_u32(0x2400 + c as u32).unwrap_or(' '),
+            '\x7f'..='\u{9f}' => '\u{2421}',
+            c => c,
+        }));
+        if line.chars().nth(COLUMNS).is_some() {
+            out.push('\u{2026}');
+        }
     }
-    let mut out = Vec::with_capacity(body.len() + BRACKET_START.len() + BRACKET_END.len());
-    out.extend_from_slice(BRACKET_START);
-    out.extend_from_slice(body);
-    out.extend_from_slice(BRACKET_END);
+    if count > LINES {
+        out.push_str("\n\u{2026}");
+    }
     out
 }
 
@@ -131,27 +128,28 @@ mod tests {
         assert_eq!(engine.selection_string(), None);
     }
 
-    // ---- paste encoding ---------------------------------------------------
+    // ---- paste ------------------------------------------------------------
 
     #[test]
-    fn encode_paste_plain_is_raw_bytes() {
-        assert_eq!(encode_paste("ls -la", false), b"ls -la".to_vec());
-        assert_eq!(encode_paste("", false), Vec::<u8>::new());
-    }
-
-    #[test]
-    fn encode_paste_bracketed_wraps_payload() {
-        let out = encode_paste("ls -la", true);
-        assert_eq!(out, b"\x1b[200~ls -la\x1b[201~".to_vec());
-        // Empty text still emits the frame (matches upstream: the program sees
-        // an empty bracketed paste rather than nothing).
-        assert_eq!(encode_paste("", true), b"\x1b[200~\x1b[201~".to_vec());
+    fn paste_description_shows_what_is_hidden() {
+        assert_eq!(
+            describe_paste("ls\x1b[201~\rrm -rf x\r\n"),
+            "It has 2 lines. Pasting it may run commands.\n\nls\u{241b}[201~\nrm -rf x"
+        );
+        assert_eq!(
+            describe_paste("x\x1b[201~"),
+            "Pasting it may run commands.\n\nx\u{241b}[201~"
+        );
+        let long = describe_paste(&"y".repeat(100).replace('y', "yes\n"));
+        assert!(long.starts_with("It has 100 lines."));
+        assert_eq!(long.lines().count(), 2 + 5 + 1);
+        assert!(describe_paste(&"z".repeat(500)).ends_with("z\u{2026}"));
     }
 
     /// Prove the encoded paste bytes actually traverse the pty write side — the
     /// transport end of the copy/paste path, exercised against a real pty the
     /// same way the keyboard round-trip test does. The exact *bracketed* framing
-    /// is asserted deterministically above by [`encode_paste_bracketed_wraps_payload`];
+    /// is asserted by the tests of [`qwertty_term::paste`];
     /// here we send the plain (unbracketed) encoding of a printable payload and
     /// read it back through the pty's line-discipline echo, so the assertion
     /// isn't confused by control-byte (`^[`) echo rendering.
@@ -181,7 +179,7 @@ mod tests {
         });
 
         // Non-bracketed paste of a printable payload → raw bytes on the pty.
-        let payload = encode_paste("echo hi", false);
+        let payload = qwertty_term::paste::encode("echo hi", false);
         assert_eq!(payload, b"echo hi".to_vec());
         writer.write_all(&payload).expect("write to pty");
         writer.flush().ok();

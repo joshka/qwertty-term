@@ -71,3 +71,9 @@ qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
 # headless text smoke drives the vt Terminal directly, so this is only exercised
 # by an interactive launch (`run`), not by validation.
 qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
+
+# For the tests of the modules that need no GTK, which run everywhere.
+[target.'cfg(all(unix, not(target_os = "linux")))'.dev-dependencies]
+qwertty-term = { version = "0.4.0", path = "../qwertty-term" }
+qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
+qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
