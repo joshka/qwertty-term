@@ -43,6 +43,44 @@ cargo install qwertty-term      # or: cargo run -p qwertty-term --release  (from
 qwertty-term
 ```
 
+### As a Mac app
+
+From a checkout, this builds `qwertty-term.app` and puts it in the Applications folder. It takes a
+few minutes, and needs Rust and the Xcode command line tools.
+
+```sh
+cargo xtask install
+```
+
+- **Update:** pull, run the same command again, then quit and reopen the app.
+- **Options:** `--dir ~/Applications` installs it for you alone, and `--profile release` builds
+  faster, for a larger and slightly slower app.
+- **Permissions:** macOS asks once before programs in the terminal use the camera, your Documents
+  folder and so on. By default the app isn't signed with a certificate, so macOS asks again after
+  each update. To avoid that, sign with one of your own, for example the "Apple Development" one
+  that Xcode makes. `security find-identity -v -p codesigning` lists them.
+
+  ```sh
+  cargo xtask install --sign "Apple Development: you@example.com (ABCDE12345)"
+  ```
+
+  The first time, macOS asks whether `codesign` may use the key: choose Always Allow. Use the same
+  certificate for each update.
+- **Messages:** warnings, for example about the config, go nowhere when Finder starts the app. To see
+  them, run `/Applications/qwertty-term.app/Contents/MacOS/qwertty-term` in another terminal.
+- **Remove:** quit the app and move it from the Applications folder to the Trash. To remove its
+  settings and permissions too:
+
+  ```sh
+  rm -r ~/.config/qwertty-term
+  defaults delete net.joshka.qwertty-term
+  tccutil reset All net.joshka.qwertty-term
+  ```
+
+The app is for the Mac that built it. It isn't notarized, so other Macs refuse to open it.
+
+### Configuration
+
 Config lives at `~/.config/qwertty-term/config.toml`. Import an existing Ghostty config with
 `qwertty-term +import-ghostty-config`.
 

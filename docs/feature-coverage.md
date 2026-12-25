@@ -378,7 +378,14 @@ reusable, but the *placement* half won't transfer — it assumes AppKit's Y-up
 
 - [x] Spawn `$SHELL`, inherit env/cwd; command override seam (**`QWERTTY_TERM_COMMAND`** —
       the doc previously named `GHOSTTY_RS_COMMAND`, which no longer exists). Started from the
-      desktop, the GTK app takes the account's shell instead, as upstream does
+      desktop, the account's shell instead, as upstream does. On macOS it is a login shell
+- [x] Started from Finder or the Dock (`launch.rs`): shells start in the home directory, and get a
+      `LANG` for the language and region in System Settings. Upstream's `LANGUAGE` isn't needed,
+      since the app has no translations
+- [x] macOS app bundle for the Mac that builds it (`cargo xtask install`). Missing: a notarized one
+      to download, and what upstream's offers to other apps (services, opening folders and scripts,
+      AppleScript)
+- [x] Clicking the app's icon with no window open opens one
 - [x] Variables meant for the parent terminal's programs (`VTE_VERSION`, `OSC7577_TOKEN`) and
       files the app has open don't reach the shell (on macOS, `login` closes the files)
 - [x] cwd inheritance (OSC 7)

@@ -71,6 +71,9 @@ additive.
   - Programs can ask whether the terminal is light or dark, and be told when it
     changes (mode 2031).
   - The app has an icon.
+  - `cargo xtask install`, in a checkout, builds the app and puts it in the
+    Applications folder. The README of `qwertty-term` says how to update and remove it.
+  - Clicking the app's icon in the Dock opens a window if there is none.
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
   animations. The app has an icon and a desktop file, in `assets/linux`.
 - **`qwertty-term-vt-compat`** is a new crate with the API of libghostty-rs on this
@@ -145,6 +148,8 @@ additive.
   `Config::env_os` for such variables.
 - `qwertty-term` (app): bash, fish, Nushell and Elvish get shell integration, as zsh
   already did. Apple's own `/bin/bash` still needs the script loaded by hand.
+- `qwertty-term` (app): shells are login shells, as in Ghostty, so they read files such as
+  `~/.zprofile`. Started from Finder, the app opens them in the home directory and sets `LANG`.
 - New tabs open in the current directory.
   ([#345](https://github.com/joshka/qwertty-term/pull/345))
 - `qwertty-term` (app): a new tab in full screen can no longer end the app if
