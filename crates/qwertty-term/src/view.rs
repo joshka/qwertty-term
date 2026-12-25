@@ -312,28 +312,32 @@ define_class!(
         fn right_mouse_down(&self, event: &NSEvent) {
             let (tab, surface) = (self.ivars().tab, self.ivars().surface);
             // When the program is capturing the mouse, a right-click belongs to
-            // it — report it and skip any app-side action (AppKit already got a
-            // nil from `menuForEvent:` so no menu shows).
+            // it — report it and skip any app-side action.
             let reporting = self.is_for_program(event);
             if reporting {
                 self.route_mouse(event, MouseKind::Down);
                 return;
             }
+            // AppKit shows the menu, but only from its own version of this method,
+            // which asks `menuForEvent:` for it.
+            let action = self.with_controller(|c| c.right_click_action());
+            if action.unwrap_or_default() == crate::context_menu::RightClickAction::ContextMenu {
+                // SAFETY: the superclass has this method, with the same signature.
+                let _: () = unsafe { msg_send![super(self), rightMouseDown: event] };
+                return;
+            }
             // Focus this pane, then run the direct right-click action
-            // (paste/copy/copy-or-paste). The `context-menu` case never reaches
-            // here — `menuForEvent:` returns a menu and AppKit shows it instead;
-            // `ignore` is a no-op.
+            // (paste/copy/copy-or-paste). `ignore` is a no-op.
             self.with_controller(|c| {
                 c.focus_surface_in_tab(tab, surface);
                 c.right_click_direct(tab, surface);
             });
         }
 
-        /// AppKit asks for the context menu on right-click (and ctrl+left-click).
+        /// AppKit asks for the context menu in its `rightMouseDown:`, and before a
+        /// ctrl+left-click, which it then doesn't send if there is a menu.
         /// Return the pane's menu only when `right-click-action = context-menu`
-        /// and the program isn't capturing the mouse; otherwise nil so the
-        /// normal right-mouse path runs. Building a non-nil menu makes AppKit
-        /// display it and suppress `rightMouseDown:`.
+        /// and the program isn't capturing the mouse.
         #[unsafe(method_id(menuForEvent:))]
         fn menu_for_event(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
             use crate::context_menu::RightClickAction;
