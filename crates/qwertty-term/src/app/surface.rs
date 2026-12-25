@@ -673,7 +673,8 @@ impl Surface {
         // Only emit the 1004 report if the program asked for it. `engine()`
         // degrades a poisoned lock to a dead surface (and returns), so re-check.
         let reporting = self.engine().focus_reporting();
-        if self.is_dead() || !reporting {
+        // While `tmux -CC` runs, this would end up in front of its next command.
+        if self.is_dead() || !reporting || self.tmux.is_some() {
             return;
         }
         // CSI I = focus in, CSI O = focus out (xterm mode 1004).
