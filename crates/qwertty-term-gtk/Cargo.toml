@@ -43,8 +43,8 @@ path = "src/main.rs"
 # baseline but made a too-old driver fail opaquely inside GTK; the version gate
 # now lives in `app.rs`'s realize handler, mirroring upstream (OpenGL.zig:141-148).
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = { package = "gtk4", version = "0.9", features = ["v4_6"] }
-adw = { package = "libadwaita", version = "0.7" }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_6"] }
+adw = { package = "libadwaita", version = "0.9" }
 glow.workspace = true
 libloading = "0.9"
 # The platform-free half of the macOS app: the terminal `Engine` wrapper (vt

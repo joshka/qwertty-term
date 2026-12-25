@@ -2231,7 +2231,7 @@ pub fn run() -> std::process::ExitCode {
     // Empty arg list: our own flags (e.g. `--smoke`) are handled before this and
     // must not be parsed by GTK.
     let code = app.run_with_args::<&str>(&[]);
-    if code.value() == 0 {
+    if code == glib::ExitCode::SUCCESS {
         std::process::ExitCode::SUCCESS
     } else {
         std::process::ExitCode::FAILURE
