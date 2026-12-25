@@ -35,12 +35,10 @@ impl Budget {
 }
 
 /// Build native pages for one wire page, oldest first. This is one page unless
-/// it has more cells than a style or link can count references to. Upstream
-/// never writes such a page, but accepts it and lets the count overflow.
+/// it has more cells than a style or link can count references to.
 ///
-/// The pages are `cols` wide, whatever the wire page is. Upstream keeps its
-/// width, but its renderer asserts that the widths match (render.zig:1208), and
-/// other readers index past the end of a narrower page.
+/// The pages are `cols` wide, whatever the wire page is. Every
+/// reader can then rely on one width.
 ///
 /// `fill` leaves room for new rows in the last page (PageList.fillPooled).
 pub(in crate::saved_state) fn native(

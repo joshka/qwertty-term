@@ -11,7 +11,8 @@ Status legend: `—` not started · `WIP` · `done`
 The engine, `qwertty-term-vt`, matches libghostty-vt 1.1.0 (tag `vt-1.1.0`, `58deb5fb9`).
 [#347](https://github.com/joshka/qwertty-term/pull/347) (the rest of libghostty 1.1.0) finished
 that work. What was compared, and the few differences that remain, are in
-`docs/plans/vt-1.1/status/proof.md`. The other crates are ports of `2da015cd6`, with later fixes.
+`docs/plans/vt-1.1/status/proof.md`. The other crates are ports of `2da015cd6`,
+with most of the later fixes up to `44d45fd82` (see `docs/upstream/drift.md`).
 
 | Subsystem        | State                                                                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |

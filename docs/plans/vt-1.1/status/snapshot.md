@@ -38,18 +38,15 @@ Nothing. Allocator failures are not tested.
 ## Decisions to justify
 
 - **Restored pages take the terminal's width.** Rows are padded or cut like a resize without reflow.
-  1.1.0 keeps the width of each page in the snapshot, but its renderer asserts that they match
-  (`render.zig:1208`) and other readers index past the end of a narrow page. Safe Rust must not do
-  that. 1.1.0 itself only writes another width if a resize runs out of memory halfway. What differs:
+  1.1.0 keeps the width of each page in the snapshot. It only writes another width if a resize runs
+  out of memory halfway. Here every reader can rely on one width. What differs:
   text past the terminal's width is lost, a narrow row that wraps gets blanks before the next row,
   and a snapshot taken after such a restore has the new widths. Decoding a snapshot and encoding it
   again still gives the same bytes. Undo: `native` in `grid/restore.rs`, after making every reader
   in the crate use the width of the page.
 - **A page with more than 65,534 cells becomes several pages,** at restore and when a resize packs
-  rows into a large page. Reference counts for styles and links are 16 bits wide, and 1.1.0 lets them
-  overflow. The pages are added all or none, but use more bytes of the scrollback limit. Undo:
-  `Capacity::limit_rows`. A terminal over 49,000 columns wide can still overflow them without a
-  snapshot, as in 1.1.0.
+  rows into a large page. Reference counts for styles and links are 16 bits wide. The pages
+  are added all or none, but use more bytes of the scrollback limit. Undo: `Capacity::limit_rows`.
 - **Restored pages may own 256 MiB, plus what the snapshot's rows pay for.** Otherwise a few KB can
   declare over 1 GB of nearly empty pages. 1.1.0 has no such limit. A row pays for its own cells up
   to 512 columns, plus 64 bytes for each stored cell and 192 for the row. So history of any length
@@ -72,8 +69,6 @@ Nothing. Allocator failures are not tested.
 - **A row of 65,535 cells that all share one style or link is rejected** with `LimitExceeded` in the
   active area, and dropped with older rows in history. The 16-bit count has no room for the cursor.
 - **Reflow drops the style and link of a background-colour cell,** and the colour if the cell is part
-  of a wide character. Terminal output never makes such a cell, but a snapshot can. 1.1.0 copies the
-  IDs without counting them (`PageList.zig:2425`), so they later refer to nothing, and it can
-  separate the halves of a wide character. Undo: `write_cell` in `pagelist/reflow.rs`, by copying
-  everything properly.
+  of a wide character. Terminal output never makes such a cell, but a snapshot can.
+  Undo: `write_cell` in `pagelist/reflow.rs`, by copying everything properly.
 - **Page counts and page boundaries are not compared.** Rows, resolved styles and links are.

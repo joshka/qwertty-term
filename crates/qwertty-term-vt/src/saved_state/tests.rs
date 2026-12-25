@@ -690,7 +690,6 @@ mod after_restore {
         assert_eq!(State::decode(&bytes).unwrap().encode().unwrap(), bytes);
     }
 
-    /// Terminal output never makes such a cell, but a snapshot can.
     #[test]
     fn styled_background_cells_survive_a_reflow() {
         let link = crate::page::hyperlink::LinkKey::Implicit(1, b"https://example.com".to_vec());

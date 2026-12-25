@@ -177,8 +177,8 @@ fn fingerprint_detects_node_generation_changes() {
     assert!(!fingerprint.update(pages));
 }
 
-/// Not upstream, which keeps matches on freed pages here: the search also reads the pages that the
-/// viewport's rows wrap from and onto, so it has to notice when those change.
+/// Not upstream: the search also reads the pages that the viewport's rows wrap from and onto, so it
+/// watches those too.
 #[test]
 fn a_changed_page_next_to_the_viewport_is_searched_again() {
     let mut t = Terminal::new(TermOptions {

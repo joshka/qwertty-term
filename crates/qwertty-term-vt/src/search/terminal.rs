@@ -165,7 +165,7 @@ impl TerminalSearch {
     /// Keep feeding a complete search, since this is how it learns about changes. `active_dirty`
     /// says that the active area may have changed since the last feed. When in doubt, pass true.
     ///
-    /// As upstream, [`viewport_matches`](Self::viewport_matches) can miss text that was written in
+    /// [`viewport_matches`](Self::viewport_matches) can miss text that was written in
     /// the active area and then scrolled out of it between two feeds, while the viewport stayed
     /// where it was. Feeding after every write avoids that.
     pub fn feed(&mut self, t: &mut Terminal, active_dirty: bool) {
