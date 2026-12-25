@@ -24,7 +24,7 @@ const REPLY_LIMIT: usize = 1024 * 1024;
 #[derive(Default)]
 struct Output {
     state: Mutex<OutputState>,
-    /// Signalled when there is room again, or no more output is wanted.
+    /// Signalled when there is room again, or output isn't kept any more.
     room: Condvar,
 }
 
@@ -33,8 +33,10 @@ struct OutputState {
     bytes: Vec<u8>,
     /// The program has exited, or closed the terminal.
     ended: bool,
-    /// The tab is gone, so the reader should stop.
+    /// The tab is gone, so output isn't kept any more.
     closed: bool,
+    /// The shell is gone too, so the reader should stop.
+    stopped: bool,
 }
 
 impl Output {
@@ -49,10 +51,14 @@ impl Output {
                 .room
                 .wait_while(self.lock(), |s| s.bytes.len() >= OUTPUT_LIMIT && !s.closed)
                 .unwrap_or_else(PoisonError::into_inner);
-            if state.closed {
+            if state.stopped {
                 return;
             }
-            state.bytes.extend_from_slice(&chunk[..n]);
+            // Go on reading while the shell stops. On macOS, a program can't exit until what it
+            // wrote has been read.
+            if !state.closed {
+                state.bytes.extend_from_slice(&chunk[..n]);
+            }
         }
         self.lock().ended = true;
     }
@@ -223,8 +229,14 @@ impl Pty {
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        self.output.lock().closed = true;
+        {
+            let mut state = self.output.lock();
+            state.closed = true;
+            state.bytes = Vec::new();
+        }
         self.output.room.notify_one();
+        self.subprocess.stop();
+        self.output.lock().stopped = true;
     }
 }
 
@@ -288,6 +300,22 @@ mod tests {
         assert!(pty.output.lock().bytes.len() < OUTPUT_LIMIT + 16 * 1024);
         let text = collect_until(&pty, "end");
         assert_eq!(text.matches('x').count(), 3_000_000);
+    }
+
+    /// After the tab closes, output is still read, so that the shell can exit, but not kept.
+    #[test]
+    fn output_is_read_until_the_shell_stops() {
+        let output = Output::default();
+        output.lock().closed = true;
+        let mut source = &[b'x'; 100_000][..];
+        output.read_from(&mut source);
+        assert!(source.is_empty());
+        assert!(output.lock().bytes.is_empty());
+
+        output.lock().stopped = true;
+        let mut source = &[b'x'; 100_000][..];
+        output.read_from(&mut source);
+        assert!(!source.is_empty());
     }
 
     /// Input and output that are both larger than any buffer don't block each other, as when
