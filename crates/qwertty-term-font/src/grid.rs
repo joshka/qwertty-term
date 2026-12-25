@@ -444,11 +444,9 @@ impl Grid {
             match constraint {
                 ConstraintKind::Nerd(cp) => crate::nerd_font_constraints::get_constraint(cp)
                     .map(|c| (c, &self.metrics, EMOJI_CONSTRAINT_WIDTH)),
-                ConstraintKind::DefaultColorEmoji(width) if is_color => Some((
-                    crate::constraint::Constraint::EMOJI,
-                    &self.metrics,
-                    width,
-                )),
+                ConstraintKind::DefaultColorEmoji(width) if is_color => {
+                    Some((crate::constraint::Constraint::EMOJI, &self.metrics, width))
+                }
                 ConstraintKind::DefaultColorEmoji(_) => None,
             };
         let bmp = face

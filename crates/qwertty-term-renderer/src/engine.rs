@@ -666,13 +666,8 @@ impl<B: GpuBackend> Engine<B> {
         while x < cols && x < row.len() {
             let cell = &row[x];
 
-            // Spacer tail of a wide glyph: no bg fill, no decoration (the lead
-            // cell painted it). Advance one.
-            if cell.is_spacer() {
-                x += 1;
-                continue;
-            }
-
+            // The spacer tail of a wide glyph has the glyph's style, and gets its
+            // background and decorations like any other cell.
             let style = &cell.style;
             let (fg, bg, bg_alpha) =
                 resolve_colors(style, cell.ch as u32, palette, default_fg, default_bg);
@@ -863,16 +858,7 @@ impl<B: GpuBackend> Engine<B> {
                 run_end += 1;
             }
 
-            self.emit_text_run(
-                y,
-                run_start,
-                index,
-                clusters,
-                grid,
-                fg,
-                alpha,
-                row,
-            );
+            self.emit_text_run(y, run_start, index, clusters, grid, fg, alpha, row);
 
             x = run_end;
         }
@@ -974,7 +960,11 @@ impl<B: GpuBackend> Engine<B> {
                     .map_or(0, |c| if c.ch == '\0' { 0 } else { c.ch as u32 })
             };
             let emoji_width = cells::constraint_width(
-                if row.get(cx).is_some_and(|c| c.is_wide()) { 2 } else { 1 },
+                if row.get(cx).is_some_and(|c| c.is_wide()) {
+                    2
+                } else {
+                    1
+                },
                 cp_here,
                 ch_at(cx.checked_sub(1)),
                 ch_at(Some(cx + 1)),

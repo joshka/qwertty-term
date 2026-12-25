@@ -25,8 +25,8 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 
 use objc2_core_foundation::{
-    CFAttributedString, CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, CFURL,
-    CFURLPathStyle, CGFloat, CGPoint, CGRect, CGSize,
+    CFAttributedString, CFData, CFDictionary, CFMutableDictionary, CFNumber, CFRange, CFRetained,
+    CFString, CFType, CFURL, CFURLPathStyle, CGFloat, CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
     CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo, CGTextDrawingMode,
@@ -38,7 +38,7 @@ use objc2_core_text::{
     kCTTypesetterOptionForcedEmbeddingLevel,
 };
 
-use crate::constraint::{Constraint, GlyphSize};
+use crate::constraint::{Constraint, GlyphSize, Size};
 use crate::embedded;
 use crate::metrics::{FaceMetrics, Metrics};
 
@@ -142,6 +142,8 @@ struct ColorState {
     /// (`sbix` | `COLR` | `CBDT` | `SVG `). Upstream treats such presence as
     /// "every glyph is color" (coretext.zig:909-959).
     color_table: bool,
+    /// True if the color glyphs are bitmaps.
+    sbix: bool,
 }
 
 impl Face {
@@ -269,11 +271,12 @@ impl Face {
         // SAFETY: font is a valid CTFont.
         let traits = unsafe { self.font.symbolic_traits() };
         self.color = if traits.contains(CTFontSymbolicTraits::TraitColorGlyphs) {
-            let color_table = has_table(&self.font, b"sbix")
+            let sbix = has_table(&self.font, b"sbix");
+            let color_table = sbix
                 || has_table(&self.font, b"COLR")
                 || has_table(&self.font, b"CBDT")
                 || has_table(&self.font, b"SVG ");
-            Some(ColorState { color_table })
+            Some(ColorState { color_table, sbix })
         } else {
             None
         };
@@ -409,11 +412,12 @@ impl Face {
         // SAFETY: font is a valid CTFont.
         let traits = unsafe { font.symbolic_traits() };
         let color = if traits.contains(CTFontSymbolicTraits::TraitColorGlyphs) {
-            let color_table = has_table(&font, b"sbix")
+            let sbix = has_table(&font, b"sbix");
+            let color_table = sbix
                 || has_table(&font, b"COLR")
                 || has_table(&font, b"CBDT")
                 || has_table(&font, b"SVG ");
-            Some(ColorState { color_table })
+            Some(ColorState { color_table, sbix })
         } else {
             None
         };
@@ -631,8 +635,7 @@ impl Face {
                     continue;
                 }
                 let status = run.status();
-                non_ltr |=
-                    status.intersects(CTRunStatus::NonMonotonic | CTRunStatus::RightToLeft);
+                non_ltr |= status.intersects(CTRunStatus::NonMonotonic | CTRunStatus::RightToLeft);
                 let all = CFRange {
                     location: 0,
                     length: 0,
@@ -773,15 +776,43 @@ impl Face {
                     metrics,
                     constraint_width,
                 );
+                let GlyphSize {
+                    mut width,
+                    mut height,
+                    mut x,
+                    mut y,
+                } = constrained;
+                let cell_width = f64::from(metrics.cell_width);
+                let cell_height = f64::from(metrics.cell_height);
+
+                // Center in the pixel-rounded cell. A stretched glyph already
+                // uses the rounded width (coretext.zig:363-380).
+                if c.size != Size::Stretch {
+                    let dx = (cell_width - metrics.face_width) / 2.0;
+                    x += dx;
+                    if dx < 0.0 {
+                        x -= dx.trunc();
+                    }
+                }
+
+                // Bitmap glyphs always cover whole pixels, so align them to the
+                // pixel grid (coretext.zig:382-390).
+                if is_color && self.color.as_ref().is_some_and(|c| c.sbix) {
+                    width = cell_width - (cell_width - width - x).round() - x.round();
+                    height = cell_height - (cell_height - height - y).round() - y.round();
+                    x = x.round();
+                    y = y.round();
+                }
+
                 // Undo the baseline fold to get back a CoreGraphics-space y
                 // origin for canvas sizing (the +Y-up space `rect` lives in).
                 (
-                    constrained.width,
-                    constrained.height,
-                    constrained.x,
-                    constrained.y - cell_baseline,
-                    constrained.width / rect.size.width,
-                    constrained.height / rect.size.height,
+                    width,
+                    height,
+                    x,
+                    y - cell_baseline,
+                    width / rect.size.width,
+                    height / rect.size.height,
                 )
             }
             // No (or no-op) constraint: natural size, identity scale.

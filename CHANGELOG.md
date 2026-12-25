@@ -64,6 +64,9 @@ additive.
 - Emoji with a skin tone, joined emoji such as families, flags, and accents on
   fallback fonts draw completely. Everything after the first codepoint was lost.
 - A character that no font has shows as U+FFFD instead of a blank, as in Ghostty.
+- The background and underline of a wide character cover both of its cells.
+- Emoji are centered in their cells and aligned to whole pixels, which makes them
+  sharper.
 - Emoji no longer have dark edges. Their partly transparent pixels were drawn too
   dark.
 - The last output of a program that exits straight away is no longer lost on

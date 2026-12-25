@@ -49,7 +49,11 @@ impl Screen {
         })));
         // Hide the cursor, so that only the text can differ.
         stream.feed(b"\x1b[?25l");
-        stream.feed(if clusters { b"\x1b[?2027h" } else { b"\x1b[?2027l" });
+        stream.feed(if clusters {
+            b"\x1b[?2027h"
+        } else {
+            b"\x1b[?2027l"
+        });
         stream.feed(text.as_bytes());
         let snapshot = FullSnapshot::capture(&stream.handler.terminal, 0);
         self.engine
@@ -93,17 +97,20 @@ fn every_part_of_a_cell_is_drawn() {
     }
 }
 
-/// The run cache must tell apart the same codepoints in one cell and in several.
+/// Without mode 2027 the parts of a joined emoji are in separate cells. As in
+/// Ghostty they are shaped together, and the joiners still connect them.
 #[test]
-fn clustering_changes_what_is_drawn() {
+fn joiners_connect_emoji_in_separate_cells() {
     let Some(mut screen) = Screen::new() else {
         return;
     };
     let family = "👨‍👩‍👧";
     let separate = screen.draw(family, false);
     let together = screen.draw(family, true);
-    assert!(screen.has_ink_from(&separate, 2));
-    assert!(!screen.has_ink_from(&together, 2));
+    assert!(separate == together);
+    // Without joiners, each has its own cells.
+    let apart = screen.draw("👨👩👧", false);
+    assert!(screen.has_ink_from(&apart, 4));
 }
 
 /// Upstream draws U+FFFD for a cell that no font can draw.
@@ -116,4 +123,26 @@ fn an_undrawable_cell_shows_the_replacement_character() {
     let missing = screen.draw("e\u{10FFFD}\u{301}", true);
     let blank = screen.draw("e", true);
     assert!(missing != blank);
+}
+
+/// The background and the underline of a wide character span both of its cells.
+#[test]
+fn wide_cells_are_filled_and_underlined_across_both_columns() {
+    let Some(mut screen) = Screen::new() else {
+        return;
+    };
+    let pixels = screen.draw("\x1b[44;4m\u{3000}\x1b[m", true);
+    let (w, _) = screen.engine.screen_size();
+    let cell_w = screen.grid.metrics().cell_width as usize;
+    let column = |x: usize| -> Vec<&[u8]> {
+        pixels
+            .chunks_exact(w * 4)
+            .map(|row| &row[x * 4..x * 4 + 4])
+            .collect()
+    };
+    // The character is a wide space, so there is only background and underline.
+    let (left, right) = (column(0), column(2 * cell_w - 1));
+    assert_ne!(left[0], column(2 * cell_w)[0], "the background is filled");
+    assert!(left.iter().any(|p| *p != left[0]), "there is an underline");
+    assert!(left == right, "both halves look the same");
 }

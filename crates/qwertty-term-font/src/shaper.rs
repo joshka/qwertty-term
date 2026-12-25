@@ -59,7 +59,6 @@ impl ShapeFace for crate::coretext::Face {
     fn wght(&self) -> Option<f32> {
         crate::coretext::Face::wght(self)
     }
-    #[cfg(not(feature = "freetype"))]
     fn shape_native(&self, clusters: &[(char, u32)]) -> Option<Vec<ShapedCell>> {
         self.shape_coretext(clusters)
     }

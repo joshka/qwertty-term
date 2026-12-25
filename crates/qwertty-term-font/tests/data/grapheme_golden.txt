@@ -1,0 +1,7 @@
+GOLDEN cell 14 32 7
+GOLDEN glyph f09f918df09f8fbd 0 0 0 1139 emoji 28 28 0 30
+GOLDEN glyph f09f91a8e2808df09f91a9e2808df09f91a7 0 0 0 1544 emoji 28 28 0 30
+GOLDEN glyph f09f87a6f09f87ba 0 0 0 389 emoji 28 28 0 30
+GOLDEN glyph e29da4efb88f 0 0 0 338 emoji 28 28 0 30
+GOLDEN glyph f09f9690f09f8fbb 0 0 0 2053 emoji 28 28 0 30
+GOLDEN glyph f09f9880 0 0 0 2096 emoji 28 28 0 30
