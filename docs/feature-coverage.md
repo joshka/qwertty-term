@@ -469,7 +469,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] Vendored bash/zsh/fish/elvish/Nushell scripts (renamed for qwertty-term, sha256 manifest).
       The bash script and `bash-preexec` 0.7.0 match upstream `44d45fd82`
 - [x] OSC 133 prompt marks, OSC 7 cwd, bar-cursor-at-prompt
-- [x] `shell-integration` auto-detect + injection (ZDOTDIR indirection)
+- [x] `shell-integration` auto-detect + injection for zsh, bash, fish, Nushell and Elvish; no setting
+      to choose a shell or turn it off
 - [~] `shell-integration-features` granular toggles — parsed and emitted into
       `GHOSTTY_SHELL_FEATURES` (`shell_integration.rs:60-90,250`), but **not exposed as a
       config key**: `termio.rs:130` hardcodes upstream defaults, so the toggles are

@@ -56,6 +56,8 @@ additive.
 - An environment variable that isn't UTF-8 no longer crashes the app when a tab
   opens. Programs get it unchanged. `qwertty-term-termio` has a new
   `Config::env_os` for such variables.
+- `qwertty-term` (app): bash, fish, Nushell and Elvish get shell integration, as zsh
+  already did. Apple's own `/bin/bash` still needs the script loaded by hand.
 - New tabs open in the current directory.
   ([#345](https://github.com/joshka/qwertty-term/pull/345))
 - Links to local files are checked before they open, and a program can no longer
