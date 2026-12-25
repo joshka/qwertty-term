@@ -1,285 +1,744 @@
-//! Menu actions: a platform-independent action model + dispatch, and (macOS)
-//! the `NSMenu` construction that maps menu items and Cmd-key equivalents onto
-//! it.
+//! What is in the menus, and when an item can be used.
 //!
-//! The *actions* and the mapping from a key-equivalent (Cmd + a character) to an
-//! action are pure data, unit-tested here without AppKit. The macOS
-//! `build_menu` / selector wiring lives in [`crate::app`]; it routes every menu
-//! item and `performKeyEquivalent` hit through [`MenuAction`] so there is a
-//! single, testable definition of what each command does.
+//! This is only data, so that it can be tested without AppKit. `crate::app::menus` turns it into
+//! an `NSMenu`. An item runs the same [`Action`] as a shortcut from the config, and shows the
+//! shortcut that the config has for it.
 
-/// A menu command. Every menu item and every Cmd-key equivalent resolves to one
-/// of these; the app's controller executes it against the active window/tab.
+use qwertty_term_input::binding::action::{
+    CloseTabMode, CopyToClipboard, NavigateSearch, ResizeSplit, SplitDirection,
+    SplitFocusDirection, SplitResizeDirection,
+};
+use qwertty_term_input::binding::{Action, Set, Trigger, TriggerKey};
+use qwertty_term_input::key::Key;
+
+use crate::tabkeys::TabMods;
+
+/// The name of the app in its menus.
+const APP: &str = "qwertty-term";
+
+/// A command that macOS performs. It has no action in the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuAction {
-    /// New window (Cmd-N).
-    NewWindow,
-    /// New tab in the frontmost window (Cmd-T). Inherits the active tab's pwd.
-    NewTab,
-    /// Close the frontmost tab (Cmd-W). Closes the window when it's the last
-    /// tab.
-    CloseTab,
-    /// Copy the active tab's current selection to the clipboard (Cmd-C).
-    /// No-op if there is no selection.
-    Copy,
-    /// Paste the clipboard into the active tab's PTY (Cmd-V), bracketed if the
-    /// program enabled bracketed paste.
-    Paste,
-    /// Paste the selection clipboard, which `copy-on-select` fills (Cmd-Shift-V).
-    PasteSelection,
-    /// Increase font size (Cmd-+/Cmd-=).
-    FontSizeUp,
-    /// Decrease font size (Cmd--).
-    FontSizeDown,
-    /// Reset font size to the configured default (Cmd-0).
-    FontSizeReset,
-    /// Show the next tab (Window menu; standard macOS Cmd-Shift-]). Wraps.
-    ShowNextTab,
-    /// Show the previous tab (Window menu; standard macOS Cmd-Shift-[). Wraps.
-    ShowPreviousTab,
-    /// Toggle the quick-terminal dropdown (Cmd-`). In-app scope; a true global
-    /// hotkey (works when another app is frontmost) needs accessibility perms —
-    /// see `docs/adr/0002-quick-terminal-global-hotkey.md`.
-    ToggleQuickTerminal,
-    /// Quit the application (Cmd-Q).
-    Quit,
+pub enum SystemCommand {
+    About,
+    Hide,
+    HideOthers,
+    ShowAll,
+    Minimize,
+    ZoomWindow,
+    BringAllToFront,
+    Help,
 }
 
-impl MenuAction {
-    /// All actions, in menu-construction order. Drives both the NSMenu build and
-    /// the completeness test that every action has a key equivalent.
-    pub const ALL: [MenuAction; 13] = [
-        MenuAction::NewWindow,
-        MenuAction::NewTab,
-        MenuAction::CloseTab,
-        MenuAction::Copy,
-        MenuAction::Paste,
-        MenuAction::PasteSelection,
-        MenuAction::FontSizeUp,
-        MenuAction::FontSizeDown,
-        MenuAction::FontSizeReset,
-        MenuAction::ToggleQuickTerminal,
-        MenuAction::ShowNextTab,
-        MenuAction::ShowPreviousTab,
-        MenuAction::Quit,
-    ];
-
-    /// The human-readable menu-item title.
-    pub fn title(self) -> &'static str {
-        match self {
-            MenuAction::NewWindow => "New Window",
-            MenuAction::NewTab => "New Tab",
-            MenuAction::CloseTab => "Close Tab",
-            MenuAction::Copy => "Copy",
-            MenuAction::Paste => "Paste",
-            MenuAction::PasteSelection => "Paste Selection",
-            MenuAction::FontSizeUp => "Increase Font Size",
-            MenuAction::FontSizeDown => "Decrease Font Size",
-            MenuAction::FontSizeReset => "Reset Font Size",
-            MenuAction::ShowNextTab => "Show Next Tab",
-            MenuAction::ShowPreviousTab => "Show Previous Tab",
-            MenuAction::ToggleQuickTerminal => "Toggle Quick Terminal",
-            MenuAction::Quit => "Quit qwertty-term",
-        }
-    }
-
-    /// The Cmd-key equivalent character for this action (the menu uses Command
-    /// as the modifier for all of them). Lowercase; AppKit adds Shift display as
-    /// needed. `+` and `=` both map to FontSizeUp via [`MenuAction::for_key`].
-    pub fn key_equivalent(self) -> char {
-        match self {
-            MenuAction::NewWindow => 'n',
-            MenuAction::NewTab => 't',
-            MenuAction::CloseTab => 'w',
-            MenuAction::Copy => 'c',
-            MenuAction::Paste | MenuAction::PasteSelection => 'v',
-            MenuAction::FontSizeUp => '=', // Cmd-= is Cmd-+ without Shift
-            MenuAction::FontSizeDown => '-',
-            MenuAction::FontSizeReset => '0',
-            // Standard macOS tab-cycling equivalents (Cmd-Shift-] / Cmd-Shift-[).
-            MenuAction::ShowNextTab => ']',
-            MenuAction::ShowPreviousTab => '[',
-            // Cmd-` for the dropdown (the common dropdown-terminal chord).
-            MenuAction::ToggleQuickTerminal => '`',
-            MenuAction::Quit => 'q',
-        }
-    }
-
-    /// Whether this action's key equivalent includes Shift (in addition to the
-    /// Command modifier every menu item carries). The tab-cycling items use the
-    /// standard macOS Cmd-Shift-]/[ equivalents, and Paste Selection is Cmd-Shift-V;
-    /// everything else is plain Cmd.
-    pub fn key_equivalent_shift(self) -> bool {
-        matches!(
-            self,
-            MenuAction::PasteSelection | MenuAction::ShowNextTab | MenuAction::ShowPreviousTab
-        )
-    }
-
-    /// Which top-level menu this action belongs under (App / Shell / Edit /
-    /// View / Window). Drives the NSMenu grouping.
-    pub fn menu(self) -> TopMenu {
-        match self {
-            MenuAction::Quit => TopMenu::App,
-            MenuAction::NewWindow | MenuAction::NewTab | MenuAction::CloseTab => TopMenu::Shell,
-            MenuAction::Copy | MenuAction::Paste | MenuAction::PasteSelection => TopMenu::Edit,
-            MenuAction::FontSizeUp
-            | MenuAction::FontSizeDown
-            | MenuAction::FontSizeReset
-            | MenuAction::ToggleQuickTerminal => TopMenu::View,
-            MenuAction::ShowNextTab | MenuAction::ShowPreviousTab => TopMenu::Window,
-        }
-    }
-
-    /// Resolve a Cmd-key press (the character AppKit reports, lowercased) to an
-    /// action, or `None` if unbound. Handles the `+`/`=` synonym for
-    /// FontSizeUp.
-    pub fn for_key(ch: char) -> Option<MenuAction> {
-        let ch = ch.to_ascii_lowercase();
-        match ch {
-            'n' => Some(MenuAction::NewWindow),
-            't' => Some(MenuAction::NewTab),
-            'w' => Some(MenuAction::CloseTab),
-            'c' => Some(MenuAction::Copy),
-            'v' => Some(MenuAction::Paste),
-            '=' | '+' => Some(MenuAction::FontSizeUp),
-            '-' => Some(MenuAction::FontSizeDown),
-            '0' => Some(MenuAction::FontSizeReset),
-            '`' => Some(MenuAction::ToggleQuickTerminal),
-            'q' => Some(MenuAction::Quit),
-            // ShowNextTab / ShowPreviousTab / PasteSelection are Cmd-Shift chords, resolved
-            // as shortcuts, not with this Cmd-only map.
-            _ => None,
-        }
-    }
-
-    /// A stable integer tag, used to round-trip an action through an NSMenuItem's
-    /// `tag` so a single Objective-C action selector can recover which command
-    /// fired.
-    pub fn tag(self) -> isize {
-        match self {
-            MenuAction::NewWindow => 1,
-            MenuAction::NewTab => 2,
-            MenuAction::CloseTab => 3,
-            MenuAction::Copy => 4,
-            MenuAction::Paste => 5,
-            MenuAction::PasteSelection => 13,
-            MenuAction::FontSizeUp => 6,
-            MenuAction::FontSizeDown => 7,
-            MenuAction::FontSizeReset => 8,
-            MenuAction::ShowNextTab => 10,
-            MenuAction::ShowPreviousTab => 11,
-            MenuAction::ToggleQuickTerminal => 12,
-            MenuAction::Quit => 9,
-        }
-    }
-
-    /// Recover an action from its [`MenuAction::tag`].
-    pub fn from_tag(tag: isize) -> Option<MenuAction> {
-        MenuAction::ALL.into_iter().find(|a| a.tag() == tag)
+impl SystemCommand {
+    /// The shortcut that Mac users expect. The user's own shortcuts come first.
+    pub fn shortcut(self) -> Option<Shortcut> {
+        let command = TabMods {
+            super_: true,
+            ..TabMods::default()
+        };
+        let (key, mods) = match self {
+            SystemCommand::Hide => ('h', command),
+            SystemCommand::HideOthers => (
+                'h',
+                TabMods {
+                    alt: true,
+                    ..command
+                },
+            ),
+            SystemCommand::Minimize => ('m', command),
+            _ => return None,
+        };
+        Some(Shortcut {
+            key,
+            mods,
+            is_physical: false,
+        })
     }
 }
 
-/// A top-level menu bar entry.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    /// The action of a shortcut.
+    Action(Action),
+    System(SystemCommand),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Entry {
+    Item(String, Command),
+    Separator,
+    Submenu(&'static str, Vec<Entry>),
+}
+
+/// What macOS adds to a menu, if anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TopMenu {
-    App,
-    Shell,
-    Edit,
-    View,
-    /// The macOS Window menu — hosts the tab-cycling items (Show Next/Previous
-    /// Tab), matching where real Ghostty's menu places them.
-    Window,
+pub enum Role {
+    /// The list of open windows.
+    Windows,
+    /// A field that searches all menus.
+    Help,
+    Other,
 }
 
-impl TopMenu {
-    /// The five top-level menus in bar order.
-    pub const ALL: [TopMenu; 5] = [
-        TopMenu::App,
-        TopMenu::Shell,
-        TopMenu::Edit,
-        TopMenu::View,
-        TopMenu::Window,
-    ];
+#[derive(Debug, Clone, PartialEq)]
+pub struct Menu {
+    pub title: &'static str,
+    pub role: Role,
+    pub entries: Vec<Entry>,
+}
 
-    pub fn title(self) -> &'static str {
-        match self {
-            TopMenu::App => "qwertty-term",
-            TopMenu::Shell => "Shell",
-            TopMenu::Edit => "Edit",
-            TopMenu::View => "View",
-            TopMenu::Window => "Window",
+fn item(title: &str, action: Action) -> Entry {
+    Entry::Item(title.to_string(), Command::Action(action))
+}
+
+fn system(title: impl Into<String>, command: SystemCommand) -> Entry {
+    Entry::Item(title.into(), Command::System(command))
+}
+
+/// The menu bar. It has the items of upstream's `MainMenu.xib` that the app can do, and others for
+/// actions that upstream has only as shortcuts.
+pub fn menu_bar() -> Vec<Menu> {
+    use Entry::{Separator, Submenu};
+    let resize = |direction| {
+        Action::ResizeSplit(ResizeSplit {
+            direction,
+            amount: 10,
+        })
+    };
+    let menu = |title, entries| Menu {
+        title,
+        role: Role::Other,
+        entries,
+    };
+
+    vec![
+        menu(
+            APP,
+            vec![
+                system(format!("About {APP}"), SystemCommand::About),
+                Separator,
+                item("Settings…", Action::OpenConfig),
+                item("Reload Configuration", Action::ReloadConfig),
+                Separator,
+                system(format!("Hide {APP}"), SystemCommand::Hide),
+                system("Hide Others", SystemCommand::HideOthers),
+                system("Show All", SystemCommand::ShowAll),
+                Separator,
+                Entry::Item(format!("Quit {APP}"), Command::Action(Action::Quit)),
+            ],
+        ),
+        menu(
+            "Shell",
+            vec![
+                item("New Window", Action::NewWindow),
+                item("New Tab", Action::NewTab),
+                Separator,
+                item("Split Right", Action::NewSplit(SplitDirection::Right)),
+                item("Split Left", Action::NewSplit(SplitDirection::Left)),
+                item("Split Down", Action::NewSplit(SplitDirection::Down)),
+                item("Split Up", Action::NewSplit(SplitDirection::Up)),
+                Separator,
+                item("Close", Action::CloseSurface),
+                item("Close Tab", Action::CloseTab(CloseTabMode::This)),
+                item("Close Other Tabs", Action::CloseTab(CloseTabMode::Other)),
+                item(
+                    "Close Tabs to the Right",
+                    Action::CloseTab(CloseTabMode::Right),
+                ),
+                item("Close Window", Action::CloseWindow),
+                item("Close All Windows", Action::CloseAllWindows),
+            ],
+        ),
+        menu(
+            "Edit",
+            vec![
+                item("Copy", Action::CopyToClipboard(CopyToClipboard::DEFAULT)),
+                item("Paste", Action::PasteFromClipboard),
+                item("Paste Selection", Action::PasteFromSelection),
+                item("Select All", Action::SelectAll),
+                Separator,
+                Submenu(
+                    "Find",
+                    vec![
+                        item("Find…", Action::StartSearch),
+                        item("Find Next", Action::NavigateSearch(NavigateSearch::Next)),
+                        item(
+                            "Find Previous",
+                            Action::NavigateSearch(NavigateSearch::Previous),
+                        ),
+                        Separator,
+                        item("Hide Find Bar", Action::EndSearch),
+                        Separator,
+                        item("Use Selection for Find", Action::SearchSelection),
+                        item("Jump to Selection", Action::ScrollToSelection),
+                    ],
+                ),
+                Separator,
+                item("Clear Screen", Action::ClearScreen),
+                item("Reset Terminal", Action::Reset),
+            ],
+        ),
+        menu(
+            "View",
+            vec![
+                item("Reset Font Size", Action::ResetFontSize),
+                item("Increase Font Size", Action::IncreaseFontSize(1.0)),
+                item("Decrease Font Size", Action::DecreaseFontSize(1.0)),
+                Separator,
+                item("Scroll to Top", Action::ScrollToTop),
+                item("Scroll to Bottom", Action::ScrollToBottom),
+                item("Scroll Page Up", Action::ScrollPageUp),
+                item("Scroll Page Down", Action::ScrollPageDown),
+                Separator,
+                item("Previous Prompt", Action::JumpToPrompt(-1)),
+                item("Next Prompt", Action::JumpToPrompt(1)),
+                Separator,
+                item("Quick Terminal", Action::ToggleQuickTerminal),
+                Separator,
+                item("Enter Full Screen", Action::ToggleFullscreen),
+            ],
+        ),
+        Menu {
+            title: "Window",
+            role: Role::Windows,
+            entries: vec![
+                system("Minimize", SystemCommand::Minimize),
+                system("Zoom", SystemCommand::ZoomWindow),
+                Separator,
+                item("Show Previous Tab", Action::PreviousTab),
+                item("Show Next Tab", Action::NextTab),
+                item("Move Tab to New Window", Action::MoveTabToNewWindow),
+                Separator,
+                item("Zoom Split", Action::ToggleSplitZoom),
+                item(
+                    "Select Previous Split",
+                    Action::GotoSplit(SplitFocusDirection::Previous),
+                ),
+                item(
+                    "Select Next Split",
+                    Action::GotoSplit(SplitFocusDirection::Next),
+                ),
+                Submenu(
+                    "Select Split",
+                    vec![
+                        item(
+                            "Select Split Above",
+                            Action::GotoSplit(SplitFocusDirection::Up),
+                        ),
+                        item(
+                            "Select Split Below",
+                            Action::GotoSplit(SplitFocusDirection::Down),
+                        ),
+                        item(
+                            "Select Split Left",
+                            Action::GotoSplit(SplitFocusDirection::Left),
+                        ),
+                        item(
+                            "Select Split Right",
+                            Action::GotoSplit(SplitFocusDirection::Right),
+                        ),
+                    ],
+                ),
+                Submenu(
+                    "Resize Split",
+                    vec![
+                        item("Equalize Splits", Action::EqualizeSplits),
+                        Separator,
+                        item("Move Divider Up", resize(SplitResizeDirection::Up)),
+                        item("Move Divider Down", resize(SplitResizeDirection::Down)),
+                        item("Move Divider Left", resize(SplitResizeDirection::Left)),
+                        item("Move Divider Right", resize(SplitResizeDirection::Right)),
+                    ],
+                ),
+                Separator,
+                system("Bring All to Front", SystemCommand::BringAllToFront),
+            ],
+        },
+        Menu {
+            title: "Help",
+            role: Role::Help,
+            entries: vec![system(format!("{APP} Help"), SystemCommand::Help)],
+        },
+    ]
+}
+
+/// The commands of the menu bar in order. An `NSMenuItem` has the place of its command here, plus
+/// one, as its tag.
+pub fn commands() -> Vec<Command> {
+    fn collect(entries: Vec<Entry>, commands: &mut Vec<Command>) {
+        for entry in entries {
+            match entry {
+                Entry::Item(_, command) => commands.push(command),
+                Entry::Separator => {}
+                Entry::Submenu(_, entries) => collect(entries, commands),
+            }
         }
     }
+    let mut commands = Vec::new();
+    for menu in menu_bar() {
+        collect(menu.entries, &mut commands);
+    }
+    commands
+}
+
+/// What decides which items can be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MenuState {
+    /// The pane that the items act on. There is none if another window has the focus, such as the
+    /// About window.
+    pub pane: Option<PaneState>,
+    /// Whether a window that isn't a terminal has the focus.
+    pub is_other_window: bool,
+    /// Whether there are terminals, also if none has the focus.
+    pub has_terminals: bool,
+    pub shows_quick_terminal: bool,
+    /// Whether there is text in the selection clipboard.
+    pub can_paste_selection: bool,
+}
+
+/// What a pane and its tab can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PaneState {
+    pub has_selection: bool,
+    /// Whether a program such as an editor has the whole screen.
+    pub is_alternate_screen: bool,
+    /// Whether tmux draws this pane. Its text and its history are tmux's.
+    pub is_tmux: bool,
+    pub is_searching: bool,
+    pub is_split: bool,
+    pub is_zoomed: bool,
+    pub has_other_tabs: bool,
+    pub has_tabs_to_the_right: bool,
+}
+
+impl MenuState {
+    /// Whether `action` would do something now.
+    pub fn is_enabled(&self, action: &Action) -> bool {
+        match action {
+            Action::NewWindow
+            | Action::NewTab
+            | Action::OpenConfig
+            | Action::ReloadConfig
+            | Action::ToggleQuickTerminal
+            | Action::Quit => true,
+            Action::CloseAllWindows => self.has_terminals,
+            Action::CloseSurface => self.pane.is_some() || self.is_other_window,
+            Action::PasteFromSelection => self.pane.is_some() && self.can_paste_selection,
+            _ => self.pane.is_some_and(|pane| pane.is_enabled(action)),
+        }
+    }
+
+    /// Whether the item for `action` has a check mark.
+    pub fn is_checked(&self, action: &Action) -> bool {
+        match action {
+            Action::ToggleQuickTerminal => self.shows_quick_terminal,
+            Action::ToggleSplitZoom => self.pane.is_some_and(|pane| pane.is_zoomed),
+            _ => false,
+        }
+    }
+}
+
+impl PaneState {
+    fn is_enabled(&self, action: &Action) -> bool {
+        match action {
+            Action::CopyToClipboard(_) | Action::SearchSelection => self.has_selection,
+            Action::ScrollToSelection => self.has_selection && !self.is_tmux,
+            Action::ClearScreen => !self.is_tmux && !self.is_alternate_screen,
+            Action::SelectAll
+            | Action::Reset
+            | Action::StartSearch
+            | Action::JumpToPrompt(_)
+            | Action::ScrollToTop
+            | Action::ScrollToBottom
+            | Action::ScrollPageUp
+            | Action::ScrollPageDown => !self.is_tmux,
+            Action::NavigateSearch(_) | Action::EndSearch => self.is_searching,
+            Action::GotoSplit(_)
+            | Action::ResizeSplit(_)
+            | Action::EqualizeSplits
+            | Action::ToggleSplitZoom => self.is_split,
+            Action::CloseTab(CloseTabMode::Other) => self.has_other_tabs,
+            Action::CloseTab(CloseTabMode::Right) => self.has_tabs_to_the_right,
+            _ => true,
+        }
+    }
+}
+
+/// A shortcut as a menu shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    /// A character, or AppKit's code for a key such as an arrow.
+    pub key: char,
+    pub mods: TabMods,
+    /// Whether `key` is what the keyboard layout has at a certain place, so that macOS must not
+    /// translate it again.
+    pub is_physical: bool,
+}
+
+impl Shortcut {
+    /// The shortcut for `action` in the config, and the last one if there are several. Shortcuts
+    /// that a menu can't show don't count, and ones without Command, Control or Option come last:
+    /// `escape` also hides the find bar, but looks odd in a menu.
+    ///
+    /// `typed` returns the character that the keyboard layout has on a key.
+    pub fn for_action(
+        set: &Set,
+        action: &Action,
+        typed: impl Fn(Key) -> Option<char>,
+    ) -> Option<Shortcut> {
+        let mut shortcuts = set
+            .triggers(|bound| is_same_command(bound, action))
+            .filter_map(|trigger| Shortcut::from_trigger(trigger, &typed));
+        let first = shortcuts.next()?;
+        let has_modifier = |s: &Shortcut| s.mods.super_ || s.mods.ctrl || s.mods.alt;
+        if has_modifier(&first) {
+            return Some(first);
+        }
+        Some(shortcuts.find(has_modifier).unwrap_or(first))
+    }
+
+    fn from_trigger(trigger: Trigger, typed: impl Fn(Key) -> Option<char>) -> Option<Shortcut> {
+        let (key, is_physical) = match trigger.key {
+            TriggerKey::Unicode(codepoint) => (char::from_u32(codepoint)?, false),
+            TriggerKey::Physical(key) => match special_key(key) {
+                Some(key) => (key, false),
+                None => (typed(key)?, true),
+            },
+            TriggerKey::CatchAll => return None,
+        };
+        // A menu takes an uppercase letter to mean Shift.
+        let key = key.to_lowercase().next()?;
+        let mods = trigger.mods;
+        Some(Shortcut {
+            key,
+            mods: TabMods {
+                shift: mods.shift,
+                ctrl: mods.ctrl,
+                alt: mods.alt,
+                super_: mods.super_,
+            },
+            is_physical,
+        })
+    }
+
+    /// Whether the config uses this shortcut for something.
+    pub fn is_taken(self, set: &Set) -> bool {
+        let trigger = |key| Trigger {
+            key,
+            mods: crate::keybind::to_mods(self.mods),
+        };
+        let unicode = trigger(TriggerKey::Unicode(u32::from(self.key)));
+        set.get(unicode).is_some()
+            || set.get_chained(unicode).is_some()
+            || set.get_leader(unicode).is_some()
+    }
+}
+
+/// Whether two actions belong to the same menu item. The app ignores the details that differ.
+fn is_same_command(a: &Action, b: &Action) -> bool {
+    match (a, b) {
+        (Action::CopyToClipboard(_), Action::CopyToClipboard(_))
+        | (Action::IncreaseFontSize(_), Action::IncreaseFontSize(_))
+        | (Action::DecreaseFontSize(_), Action::DecreaseFontSize(_)) => true,
+        (Action::ResizeSplit(a), Action::ResizeSplit(b)) => a.direction == b.direction,
+        _ => a == b,
+    }
+}
+
+/// How AppKit writes a key that types no character of its own (`NSUpArrowFunctionKey` and so on).
+fn special_key(key: Key) -> Option<char> {
+    Some(match key {
+        Key::ArrowUp => '\u{f700}',
+        Key::ArrowDown => '\u{f701}',
+        Key::ArrowLeft => '\u{f702}',
+        Key::ArrowRight => '\u{f703}',
+        Key::F1 => '\u{f704}',
+        Key::F2 => '\u{f705}',
+        Key::F3 => '\u{f706}',
+        Key::F4 => '\u{f707}',
+        Key::F5 => '\u{f708}',
+        Key::F6 => '\u{f709}',
+        Key::F7 => '\u{f70a}',
+        Key::F8 => '\u{f70b}',
+        Key::F9 => '\u{f70c}',
+        Key::F10 => '\u{f70d}',
+        Key::F11 => '\u{f70e}',
+        Key::F12 => '\u{f70f}',
+        Key::F13 => '\u{f710}',
+        Key::F14 => '\u{f711}',
+        Key::F15 => '\u{f712}',
+        Key::F16 => '\u{f713}',
+        Key::F17 => '\u{f714}',
+        Key::F18 => '\u{f715}',
+        Key::F19 => '\u{f716}',
+        Key::F20 => '\u{f717}',
+        Key::Delete => '\u{f728}',
+        Key::Home => '\u{f729}',
+        Key::End => '\u{f72b}',
+        Key::PageUp => '\u{f72c}',
+        Key::PageDown => '\u{f72d}',
+        Key::Backspace => '\u{8}',
+        Key::Tab => '\t',
+        Key::Enter => '\r',
+        Key::Escape => '\u{1b}',
+        Key::Space => ' ',
+        _ => return None,
+    })
+}
+
+/// Whether a text field uses the keys of these shortcuts to move its cursor. They must reach it
+/// while the user types in the find bar.
+pub fn moves_the_cursor_in_text(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::JumpToPrompt(_)
+            | Action::ScrollToTop
+            | Action::ScrollToBottom
+            | Action::ScrollPageUp
+            | Action::ScrollPageDown
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn actions() -> Vec<Action> {
+        let action = |command| match command {
+            Command::Action(action) => Some(action),
+            Command::System(_) => None,
+        };
+        commands().into_iter().filter_map(action).collect()
+    }
+
+    /// The titles of the items that can be used, of those that need something.
+    fn enabled(state: MenuState) -> Vec<Action> {
+        let always = MenuState {
+            pane: Some(PaneState::default()),
+            ..MenuState::default()
+        };
+        let mut actions = actions();
+        actions.retain(|action| state.is_enabled(action) && !always.is_enabled(action));
+        actions
+    }
+
     #[test]
-    fn every_cmd_action_has_a_key_equivalent_that_round_trips() {
-        for action in MenuAction::ALL {
-            // Cmd-Shift chords are resolved as shortcuts, not with the Cmd-only
-            // `for_key` map; skip them here.
-            if action.key_equivalent_shift() {
-                continue;
+    fn no_command_is_there_twice() {
+        let commands = commands();
+        for (i, command) in commands.iter().enumerate() {
+            assert!(!commands[..i].contains(command), "{command:?}");
+        }
+    }
+
+    #[test]
+    fn no_text_names_another_app() {
+        fn check(entries: &[Entry]) {
+            for entry in entries {
+                match entry {
+                    Entry::Item(title, _) => {
+                        assert!(!title.to_lowercase().contains("ghostty"), "{title}");
+                    }
+                    Entry::Separator => {}
+                    Entry::Submenu(_, entries) => check(entries),
+                }
             }
-            let ch = action.key_equivalent();
-            // for_key must resolve the equivalent back to the same action
-            // (FontSizeUp's '=' is its canonical equivalent).
+        }
+        for menu in menu_bar() {
+            check(&menu.entries);
+        }
+    }
+
+    #[test]
+    fn items_need_what_they_act_on() {
+        let with = |pane| MenuState {
+            pane: Some(pane),
+            has_terminals: true,
+            ..MenuState::default()
+        };
+        let none = PaneState::default();
+        assert_eq!(enabled(with(none)), [Action::CloseAllWindows]);
+        let selection = PaneState {
+            has_selection: true,
+            ..none
+        };
+        assert_eq!(
+            enabled(with(selection)),
+            [
+                Action::CloseAllWindows,
+                Action::CopyToClipboard(CopyToClipboard::Mixed),
+                Action::SearchSelection,
+                Action::ScrollToSelection,
+            ]
+        );
+        let tabs = PaneState {
+            has_other_tabs: true,
+            ..none
+        };
+        assert_eq!(
+            enabled(with(tabs)),
+            [
+                Action::CloseTab(CloseTabMode::Other),
+                Action::CloseAllWindows
+            ]
+        );
+        let searching = PaneState {
+            is_searching: true,
+            ..none
+        };
+        assert_eq!(enabled(with(searching)).len(), 1 + 3);
+        let split = PaneState {
+            is_split: true,
+            ..none
+        };
+        assert_eq!(enabled(with(split)).len(), 1 + 12);
+    }
+
+    #[test]
+    fn an_editor_keeps_its_screen() {
+        let state = |pane| MenuState {
+            pane: Some(pane),
+            ..MenuState::default()
+        };
+        let editor = PaneState {
+            is_alternate_screen: true,
+            ..PaneState::default()
+        };
+        assert!(state(PaneState::default()).is_enabled(&Action::ClearScreen));
+        assert!(!state(editor).is_enabled(&Action::ClearScreen));
+    }
+
+    #[test]
+    fn another_window_has_no_pane() {
+        let state = MenuState {
+            is_other_window: true,
+            has_terminals: true,
+            ..MenuState::default()
+        };
+        let mut actions = actions();
+        actions.retain(|action| state.is_enabled(action));
+        assert_eq!(
+            actions,
+            [
+                Action::OpenConfig,
+                Action::ReloadConfig,
+                Action::Quit,
+                Action::NewWindow,
+                Action::NewTab,
+                Action::CloseSurface,
+                Action::CloseAllWindows,
+                Action::ToggleQuickTerminal,
+            ]
+        );
+        assert!(!MenuState::default().is_enabled(&Action::CloseSurface));
+    }
+
+    #[test]
+    fn check_marks_show_what_is_on() {
+        let mut state = MenuState::default();
+        assert!(!actions().iter().any(|action| state.is_checked(action)));
+        state.shows_quick_terminal = true;
+        state.pane = Some(PaneState {
+            is_zoomed: true,
+            ..PaneState::default()
+        });
+        let mut checked = actions();
+        checked.retain(|action| state.is_checked(action));
+        assert_eq!(
+            checked,
+            [Action::ToggleQuickTerminal, Action::ToggleSplitZoom]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    mod shortcuts {
+        use super::*;
+        use crate::keybind::build_set;
+
+        /// The shortcut for `action` as text, on a keyboard whose Z key types W.
+        fn shown(config: &[&str], action: Action) -> String {
+            let config: Vec<String> = config.iter().map(|entry| entry.to_string()).collect();
+            let typed = |key| (key == Key::KeyZ).then_some('w');
+            Shortcut::for_action(&build_set(&config), &action, typed).map_or_else(String::new, text)
+        }
+
+        fn text(shortcut: Shortcut) -> String {
+            let mods = shortcut.mods;
+            let mut text = String::new();
+            for (is_held, symbol) in [
+                (mods.ctrl, '⌃'),
+                (mods.alt, '⌥'),
+                (mods.shift, '⇧'),
+                (mods.super_, '⌘'),
+            ] {
+                text.extend(is_held.then_some(symbol));
+            }
+            text.push(match shortcut.key {
+                '\u{f700}' => '↑',
+                '\u{f701}' => '↓',
+                '\r' => '↩',
+                '\t' => '⇥',
+                key => key,
+            });
+            text
+        }
+
+        #[test]
+        fn defaults() {
+            for (action, expected) in [
+                (Action::NewWindow, "⌘n"),
+                (Action::CloseSurface, "⌘w"),
+                (Action::CloseTab(CloseTabMode::This), "⌥⌘w"),
+                (Action::CloseTab(CloseTabMode::Other), ""),
+                (Action::CopyToClipboard(CopyToClipboard::Mixed), "⌘c"),
+                (Action::PasteFromClipboard, "⌘v"),
+                (Action::PasteFromSelection, "⇧⌘v"),
+                (Action::ClearScreen, "⌘k"),
+                (Action::EndSearch, "⇧⌘f"),
+                (Action::NextTab, "⇧⌘]"),
+                (Action::JumpToPrompt(-1), "⌘↑"),
+                (Action::ToggleSplitZoom, "⇧⌘↩"),
+                (Action::ToggleFullscreen, "⌃⌘f"),
+                (Action::ToggleQuickTerminal, "⌘`"),
+                (Action::Quit, "⌘q"),
+            ] {
+                assert_eq!(shown(&[], action.clone()), expected, "{action:?}");
+            }
+        }
+
+        #[test]
+        fn the_config_decides() {
+            // Another shortcut, one without a menu's modifiers, and one that sends text.
+            assert_eq!(shown(&["ctrl+n=new_window"], Action::NewWindow), "⌃n");
+            assert_eq!(shown(&["f5=new_window"], Action::NewWindow), "⌘n");
+            assert_eq!(shown(&["cmd+n=text:x"], Action::NewWindow), "");
+            // The other default shows if the last one is gone.
+            assert_eq!(shown(&["cmd+shift+]=unbind"], Action::NextTab), "⌃⇥");
             assert_eq!(
-                MenuAction::for_key(ch),
-                Some(action),
-                "{action:?} key '{ch}' did not round-trip"
+                shown(&["cmd+`=unbind"], Action::ToggleQuickTerminal),
+                "",
+                "the app's own default is no exception"
             );
+            // Performable ones count too.
+            let copy = Action::CopyToClipboard(CopyToClipboard::Mixed);
+            let config = ["performable:ctrl+shift+c=copy_to_clipboard:plain"];
+            assert_eq!(shown(&config, copy), "⌃⇧c");
+            // Sequences and chains aren't shortcuts of one item.
+            assert_eq!(shown(&["cmd+n>x=new_tab"], Action::NewWindow), "");
+            let chain = ["cmd+n=new_window", "chain=new_tab"];
+            assert_eq!(shown(&chain, Action::NewWindow), "");
         }
-    }
 
-    #[test]
-    fn tab_cycling_items_live_under_window_menu_with_bracket_equivalents() {
-        assert_eq!(MenuAction::ShowNextTab.menu(), TopMenu::Window);
-        assert_eq!(MenuAction::ShowPreviousTab.menu(), TopMenu::Window);
-        assert_eq!(MenuAction::ShowNextTab.key_equivalent(), ']');
-        assert_eq!(MenuAction::ShowPreviousTab.key_equivalent(), '[');
-        assert!(MenuAction::ShowNextTab.key_equivalent_shift());
-        assert!(MenuAction::ShowPreviousTab.key_equivalent_shift());
-    }
-
-    #[test]
-    fn tags_round_trip_and_are_unique() {
-        let mut seen = std::collections::HashSet::new();
-        for action in MenuAction::ALL {
-            assert!(seen.insert(action.tag()), "duplicate tag for {action:?}");
-            assert_eq!(MenuAction::from_tag(action.tag()), Some(action));
+        #[test]
+        fn a_physical_key_shows_what_the_layout_has_there() {
+            assert_eq!(shown(&["ctrl+key_z=reset"], Action::Reset), "⌃w");
+            assert_eq!(shown(&["ctrl+key_y=reset"], Action::Reset), "");
         }
-        assert_eq!(MenuAction::from_tag(999), None);
-    }
 
-    #[test]
-    fn plus_and_equals_both_increase_font_size() {
-        assert_eq!(MenuAction::for_key('+'), Some(MenuAction::FontSizeUp));
-        assert_eq!(MenuAction::for_key('='), Some(MenuAction::FontSizeUp));
-    }
-
-    #[test]
-    fn key_matching_is_case_insensitive() {
-        assert_eq!(MenuAction::for_key('N'), Some(MenuAction::NewWindow));
-        assert_eq!(MenuAction::for_key('Q'), Some(MenuAction::Quit));
-    }
-
-    #[test]
-    fn unbound_key_is_none() {
-        assert_eq!(MenuAction::for_key('z'), None);
-    }
-
-    #[test]
-    fn actions_are_grouped_under_all_four_menus() {
-        for menu in TopMenu::ALL {
-            assert!(
-                MenuAction::ALL.iter().any(|a| a.menu() == menu),
-                "{menu:?} has no actions"
-            );
+        #[test]
+        fn the_users_shortcuts_come_before_those_of_macos() {
+            let hide = SystemCommand::Hide.shortcut().unwrap();
+            assert!(!hide.is_taken(&build_set(&[])));
+            assert!(hide.is_taken(&build_set(&["cmd+h=text:x".to_string()])));
         }
     }
 }

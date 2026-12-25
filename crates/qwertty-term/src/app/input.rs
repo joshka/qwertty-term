@@ -1,6 +1,5 @@
 //! Keys, shortcuts and the mouse.
 
-use super::close::CloseScope;
 use super::*;
 
 /// Whether the mouse is for selecting text and opening links, not for the program: if the program
@@ -264,37 +263,33 @@ impl Controller {
             // actions works and paste-protection is preserved. The
             // `CopyToClipboard` mode param is ignored (plain text).
             A::CopyToClipboard(_) => {
-                self.copy_selection_from_active();
+                self.copy_focused_selection(tab);
                 true
             }
             A::PasteFromClipboard => {
-                self.paste_into_active();
+                self.paste_into_focused(tab);
                 true
             }
-            A::PasteFromSelection => self.paste_selection_into_active(),
+            A::PasteFromSelection => self.paste_selection_into_focused(tab),
 
             // Font size (default `cmd+=`/`cmd+-`/`cmd+0`). Our font-size model
             // steps by a fixed increment, so the upstream point delta folds to a
             // single step up/down.
             A::IncreaseFontSize(_) => {
-                self.font_size_active(FontStep::Up);
+                self.step_font_size(tab, FontStep::Up);
                 true
             }
             A::DecreaseFontSize(_) => {
-                self.font_size_active(FontStep::Down);
+                self.step_font_size(tab, FontStep::Down);
                 true
             }
             A::ResetFontSize => {
-                self.font_size_active(FontStep::Reset);
+                self.step_font_size(tab, FontStep::Reset);
                 true
             }
 
             // Window / tab lifecycle. `CloseSurface` closes the focused pane, which in a tmux pane
             // is a `kill-pane`.
-            A::NewWindow => {
-                self.new_window();
-                true
-            }
             A::NewTab => {
                 self.new_tab_in(tab);
                 true
@@ -318,10 +313,6 @@ impl Controller {
             }
             A::CloseAllWindows => {
                 self.close_confirmed(tab, CloseScope::AllWindows);
-                true
-            }
-            A::ToggleQuickTerminal => {
-                self.toggle_quick_terminal();
                 true
             }
             A::ToggleFullscreen => {
@@ -350,28 +341,34 @@ impl Controller {
                 true
             }
 
-            // Open the config in the default text editor (default `cmd+,`), or re-read it from disk
-            // and re-apply the runtime-safe settings
-            // (default `cmd+shift+,`).
-            A::OpenConfig => {
-                open_config();
-                true
-            }
-            A::ReloadConfig => {
-                self.reload_config();
-                true
-            }
-            A::SetWindowTheme(theme) => {
-                self.set_window_theme(*theme);
-                true
-            }
             A::MoveTabToNewWindow => self.move_tab_to_new_window(tab),
 
-            // Everything else (menu actions, byte actions, inactive end_search,
-            // unhandled) falls through so the menu / keyDown-encoder path handles
-            // it.
-            _ => false,
+            // Anything else that isn't done here, such as `end_search` without a search, falls
+            // through to the program.
+            _ => self.perform_app_action(action),
         }
+    }
+
+    /// Do an action that needs no tab. Returns whether `action` is one.
+    pub(super) fn perform_app_action(&self, action: &qwertty_term_input::binding::Action) -> bool {
+        use qwertty_term_input::binding::Action as A;
+        match action {
+            A::NewWindow => {
+                self.new_window();
+            }
+            A::ToggleQuickTerminal => self.toggle_quick_terminal(),
+            // The default text editor opens the config.
+            A::OpenConfig => open_config(),
+            // Only the settings that can change while the app runs.
+            A::ReloadConfig => self.reload_config(),
+            A::SetWindowTheme(theme) => self.set_window_theme(*theme),
+            A::Quit => {
+                let mtm = self.0.borrow().mtm;
+                NSApplication::sharedApplication(mtm).terminate(None);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// Feed a key to the leader-key sequence state machine (`ctrl+a>c`-style
@@ -437,9 +434,8 @@ impl Controller {
 
     /// Dispatch an action resolved from a completed leader sequence: byte actions
     /// (`text:`/`esc:`/`csi:`) write their bytes to the focused surface's pty;
-    /// chord actions go through [`Self::perform_keybind_chord`]. Menu-scoped
-    /// actions are not dispatched from here yet (they return `false`).
-    fn dispatch_keybind_action(
+    /// chord actions go through [`Self::perform_keybind_chord`].
+    pub(super) fn dispatch_keybind_action(
         &self,
         tab: TabId,
         surface: SurfaceId,
@@ -1075,6 +1071,29 @@ impl Controller {
         self.0.borrow().mouse_hide_while_typing
     }
 
+    /// The focused pane of `tab`.
+    fn focused_surface_of(&self, tab: TabId) -> Option<SurfaceId> {
+        self.0.borrow().tabs.get(&tab).map(|t| t.tree.focused())
+    }
+
+    fn copy_focused_selection(&self, tab: TabId) {
+        if let Some(surface) = self.focused_surface_of(tab) {
+            self.copy_surface_selection(tab, surface);
+        }
+    }
+
+    fn paste_into_focused(&self, tab: TabId) {
+        if let Some(surface) = self.focused_surface_of(tab) {
+            self.paste_into_surface(tab, surface);
+        }
+    }
+
+    /// Returns whether there was something to paste.
+    fn paste_selection_into_focused(&self, tab: TabId) -> bool {
+        self.focused_surface_of(tab)
+            .is_some_and(|surface| self.paste_selection_into_surface(tab, surface))
+    }
+
     /// Whether `surface` in `tab` currently has a text selection (gates the
     /// context menu's Copy item).
     pub fn surface_has_selection(&self, tab: TabId, surface: SurfaceId) -> bool {
@@ -1173,14 +1192,14 @@ pub(super) mod tests {
     }
 
     /// What was sent since the last call, as text, for each pane.
-    fn sent() -> Vec<(u64, String)> {
+    pub(in crate::app) fn sent() -> Vec<(u64, String)> {
         SENT.take()
             .into_iter()
             .map(|(surface, bytes)| (surface.0, String::from_utf8(bytes).unwrap()))
             .collect()
     }
 
-    fn event(
+    pub(in crate::app) fn event(
         kind: NSEventType,
         flags: NSEventModifierFlags,
         characters: &str,
@@ -1741,6 +1760,7 @@ pub(super) mod tests {
             assert_eq!(search(), (0, None));
 
             check_mouse(&controller, tab, &second);
+            super::super::menus::tests::check(&controller, tab, &second);
 
             // Command+Option+W closes the tab with both panes, and Command+Shift+W the window. Both
             // ask first.

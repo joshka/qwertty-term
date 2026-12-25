@@ -74,6 +74,11 @@ impl Chord {
 /// (last-wins), which the `Set` handles.
 pub fn build_set(entries: &[String]) -> Set {
     let mut set = qwertty_term_input::binding::default_set();
+    // Upstream has no default for the quick terminal.
+    if cfg!(target_os = "macos") {
+        set.parse_and_put("cmd+`=toggle_quick_terminal")
+            .expect("a valid default");
+    }
     for entry in entries {
         if let Err(reason) = set.parse_and_put(entry) {
             eprintln!("qwertty-term: ignoring keybind '{entry}': {reason:?}");
@@ -185,7 +190,7 @@ pub fn resolve_actions(set: &Set, chord: Chord) -> Vec<Action> {
 
 /// The four AppKit-free bindable modifiers, already in `mods.binding()` form (no
 /// locks/sides), as the `Set`'s forward map expects.
-fn to_mods(mods: TabMods) -> Mods {
+pub(crate) fn to_mods(mods: TabMods) -> Mods {
     Mods {
         shift: mods.shift,
         ctrl: mods.ctrl,

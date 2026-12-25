@@ -292,7 +292,11 @@ elsewhere):
       `Titled|Closable|Miniaturizable|Resizable` (`app.rs:5799`)
 - [x] Native fullscreen (`toggleFullScreen:`)
 - [ ] Non-native fullscreen (`macos-non-native-fullscreen`) — no such path exists
-- [x] Menu bar (basic), key-window activation
+- [x] Menu bar (`menu.rs`, `app/menus.rs`): every item runs the action of a shortcut, shows the
+      shortcut from the config also after a reload, and is gray while it can't do anything.
+      Upstream's items for features that are missing here are left out: command palette, titles,
+      read-only, inspector, undo, secure input, float on top, default size, updates
+- [x] Key-window activation
 - [x] `window-height`/`-width`/`-position-x`/`-position-y` (initial geometry: cells → first
       window; note upstream's position is two keys, not one)
 - [x] `title` (fixed window/tab title override; forces over OSC 0/2, live on reload; imports)
@@ -402,7 +406,7 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       `Binding.zig` `Set` (`crate::keybind::build_set` / `resolve_text_bytes`)
 - [x] Font-size + clipboard keybind actions (`increase`/`decrease`/`reset_font_size`,
       `copy_to_clipboard`/`paste_from_clipboard`) dispatched through the `Set` (rebindable;
-      default cmd shortcuts still also fire via their menu items). Font-size folds the
+      the menu bar runs the same actions). Font-size folds the
       point delta to a fixed step; copy is plain-text (no primary selection on macOS)
 - [~] `Binding.zig` port in `qwertty-term-input::binding`: trigger/action/flags model
       + parse layer (10-rule `Trigger::parse`, 85-action enum + `Action::parse`, flag
@@ -419,14 +423,13 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       macOS split/search/tab chords are now upstream's exact defaults. Scroll, font-size,
       clipboard, and window/tab-lifecycle (`new_window`/`new_tab`/`close_surface`/
       `close_tab`/`toggle_quick_terminal`/`toggle_fullscreen`) action categories are now
-      dispatched too (e.g. the default ctrl+Enter → fullscreen, a non-menu bind, now works),
+      dispatched too (e.g. the default cmd+Enter → fullscreen),
       plus the `write_*_file` family and the actions on the terminal below. Remaining: the
-      other actions listed below + `performable` menu fallthrough.
+      other actions listed below.
 - [~] `Binding.zig` runtime: **leader-key sequences** (`ctrl+a>c`) **and `chain=`
       multi-action bindings dispatched** (`handle_key_sequence` + `resolve_actions`
       over the `Set`'s `Leader`/`Leaf`/`LeafChained` storage). Remaining: sequence
-      idle-timeout + flush-on-abort, key tables, `global` binds, `performable`
-      fallthrough.
+      idle-timeout + flush-on-abort, key tables, `global` binds.
 - [x] Scroll keybind actions: `scroll_to_top`/`_to_bottom`/`_page_up`/`_page_down`/
       `_page_lines`/`_page_fractional` move the focused pane's scrollback viewport
       (default Cmd/Shift + Home/End/PageUp/PageDown); `config-reload` wired

@@ -64,7 +64,6 @@ use crate::font::{self, FontGrid};
 use crate::font_size::FontSize;
 use crate::geometry;
 use crate::input::translate::{InputConfig, RawKeyEvent};
-use crate::menu::{MenuAction, TopMenu};
 use crate::program_clipboard::{Answer, ClipboardUse, Panes, ProgramClipboard, PromptId};
 use crate::redraw::{self, Overlay, Redraw, Revision};
 use crate::selection::{ScreenRange, SelectionColors, tint_selection};
@@ -94,6 +93,7 @@ mod appearance;
 mod clipboard;
 mod close;
 mod input;
+mod menus;
 mod quit;
 mod render;
 mod selection;
@@ -104,6 +104,8 @@ mod tmux;
 mod windows;
 
 use clipboard::{ClipboardEvents, SelectionCopy, url_at_cell};
+use close::CloseScope;
+use menus::MainMenu;
 use render::on_screen;
 use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};
@@ -1777,6 +1779,9 @@ impl Controller {
             }
         }
 
+        drop(state);
+        self.sync_menu_shortcuts();
+
         eprintln!(
             "qwertty-term: config reloaded (keybinds, copy-on-select, scroll-multiplier, \
              theme/colors; fonts still need a restart until wired)"
@@ -1830,50 +1835,6 @@ impl Controller {
             self.redirect_tmux_action(src, surface, TmuxNativeAction::SelectPane);
         }
     }
-
-    /// Dispatch a resolved [`MenuAction`] against the active tab / app.
-    pub fn handle_action(&self, action: MenuAction) {
-        match action {
-            MenuAction::NewWindow => {
-                self.new_window();
-            }
-            MenuAction::NewTab => {
-                if let Some(active) = self.active_tab() {
-                    self.new_tab_in(active);
-                } else {
-                    self.new_window();
-                }
-            }
-            MenuAction::CloseTab => {
-                if let Some(active) = self.active_tab() {
-                    self.close_tab_confirmed(active);
-                }
-            }
-            MenuAction::Copy => self.copy_selection_from_active(),
-            MenuAction::Paste => self.paste_into_active(),
-            MenuAction::PasteSelection => {
-                self.paste_selection_into_active();
-            }
-            MenuAction::FontSizeUp => self.font_size_active(FontStep::Up),
-            MenuAction::FontSizeDown => self.font_size_active(FontStep::Down),
-            MenuAction::FontSizeReset => self.font_size_active(FontStep::Reset),
-            MenuAction::ShowNextTab => {
-                self.handle_tab_action(TabAction::NextTab);
-            }
-            MenuAction::ShowPreviousTab => {
-                self.handle_tab_action(TabAction::PreviousTab);
-            }
-            MenuAction::ToggleQuickTerminal => {
-                self.toggle_quick_terminal();
-            }
-            MenuAction::Quit => {
-                let mtm = self.0.borrow().mtm;
-                NSApplication::sharedApplication(mtm).terminate(None);
-            }
-        }
-    }
-
-    // -- right-click / mouse behaviors ------------------------------------
 
     /// Whether the app should quit after the last window/surface closes
     /// (`quit-after-last-window-closed`).
@@ -2037,12 +1998,11 @@ impl Controller {
         )
     }
 
-    /// Apply a font-size step to *every* pane in the active tab and rebuild
+    /// Apply a font-size step to *every* pane in `tab` and rebuild
     /// their grids. Font size is a tab-wide setting (all panes share the
     /// configured size), so a step applies to all of them, then re-lay-out so
     /// the changed cell metrics re-fit each pane's grid.
-    fn font_size_active(&self, step: FontStep) {
-        let Some(tab) = self.active_tab() else { return };
+    fn step_font_size(&self, tab: TabId, step: FontStep) {
         let controller_ptr: *const Controller = self;
         let mut state = self.0.borrow_mut();
         let family = state.font_family.clone();
@@ -3004,8 +2964,8 @@ pub struct DelegateIvars {
 }
 
 define_class!(
-    // SAFETY: NSObject subclass; implements NSApplicationDelegate + a menu action
-    // selector. No unsafe Drop.
+    // SAFETY: NSObject subclass; implements NSApplicationDelegate.
+    // No unsafe Drop.
     #[unsafe(super(NSObject))]
     #[name = "QwerttyTermAppDelegate"]
     #[ivars = DelegateIvars]
@@ -3021,8 +2981,9 @@ define_class!(
             let app = NSApplication::sharedApplication(mtm);
 
             // Menu bar.
-            let menu = build_menu(mtm, self);
+            let menu = MainMenu::new(mtm, self.ivars().controller.clone());
             app.setMainMenu(Some(&menu));
+            menu.register(&app);
 
             self.follow_appearance(&app);
 
@@ -3228,16 +3189,6 @@ define_class!(
     }
 
     impl AppDelegate {
-        /// Menu-item / key-equivalent action: recover the [`MenuAction`] from the
-        /// sender's tag and dispatch it.
-        #[unsafe(method(ghosttyMenuAction:))]
-        fn menu_action(&self, sender: &AnyObject) {
-            let tag: isize = unsafe { msg_send![sender, tag] };
-            if let Some(action) = MenuAction::from_tag(tag) {
-                self.ivars().controller.handle_action(action);
-            }
-        }
-
         /// The system switched between light and dark. AppKit can call this while the app is in the
         /// middle of something else, so the work waits for the run loop.
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
@@ -3588,51 +3539,6 @@ impl AppDelegate {
     fn mtm(&self) -> MainThreadMarker {
         MainThreadMarker::from(self)
     }
-}
-
-/// Build the full menu bar (App / Shell / Edit / View) from [`MenuAction`],
-/// wiring each item's Cmd-key equivalent + target/action to the delegate.
-fn build_menu(mtm: MainThreadMarker, target: &AppDelegate) -> Retained<NSMenu> {
-    let main = NSMenu::new(mtm);
-
-    for top in TopMenu::ALL {
-        let item = NSMenuItem::new(mtm);
-        let submenu = NSMenu::new(mtm);
-        submenu.setTitle(&NSString::from_str(top.title()));
-
-        for action in MenuAction::ALL {
-            if action.menu() != top {
-                continue;
-            }
-            let title = NSString::from_str(action.title());
-            let key = NSString::from_str(&action.key_equivalent().to_string());
-            let menu_item = unsafe {
-                NSMenuItem::initWithTitle_action_keyEquivalent(
-                    mtm.alloc(),
-                    &title,
-                    Some(sel!(ghosttyMenuAction:)),
-                    &key,
-                )
-            };
-            unsafe {
-                menu_item.setTag(action.tag());
-                menu_item.setTarget(Some(target));
-                // Every item carries Command; the tab-cycling items add Shift
-                // (standard macOS Cmd-Shift-]/[ ).
-                let mut mask = NSEventModifierFlags::Command;
-                if action.key_equivalent_shift() {
-                    mask |= NSEventModifierFlags::Shift;
-                }
-                menu_item.setKeyEquivalentModifierMask(mask);
-            }
-            submenu.addItem(&menu_item);
-        }
-
-        item.setSubmenu(Some(&submenu));
-        main.addItem(&item);
-    }
-
-    main
 }
 
 /// Run the app: build the controller + delegate, set the activation policy, and

@@ -137,6 +137,8 @@ enum Value {
 pub struct Set {
     forward: HashMap<SetKey, Value>,
     reverse: Vec<(Action, Trigger)>,
+    /// The triggers that were put as leaves, oldest first. Some may have been removed since.
+    order: Vec<Trigger>,
     chain_parent: Option<Vec<Trigger>>,
 }
 
@@ -170,6 +172,8 @@ impl Set {
             self.reverse.retain(|(_, t)| *t != trigger);
         }
 
+        self.order.retain(|other| SetKey(*other) != key);
+        self.order.push(trigger);
         self.forward.insert(
             key,
             Value::Leaf(Bound {
@@ -225,6 +229,17 @@ impl Set {
             .iter()
             .find(|(a, _)| a == action)
             .map(|(_, t)| *t)
+    }
+
+    /// The triggers whose action `matches`, the last one bound first. Unlike
+    /// [`Set::get_trigger`], this includes performable bindings: a menu that shows them must not
+    /// run their action if a key press didn't. Sequences and chains are left out.
+    pub fn triggers(&self, matches: impl Fn(&Action) -> bool) -> impl Iterator<Item = Trigger> {
+        self.order
+            .iter()
+            .rev()
+            .copied()
+            .filter(move |&trigger| self.get(trigger).is_some_and(|b| matches(&b.action)))
     }
 
     /// Remove a trigger's entry. Returns the leaf binding if the trigger held
@@ -604,6 +619,28 @@ mod tests {
         );
         // Unknown action → None.
         assert_eq!(set.get_trigger(&Action::Quit), None);
+    }
+
+    #[test]
+    fn triggers_lists_the_newest_first() {
+        let mut set = Set::new();
+        for binding in [
+            "ctrl+a=new_tab",
+            "performable:ctrl+b=new_tab",
+            "ctrl+c=new_tab",
+            "ctrl+d=new_window",
+            "ctrl+e=new_tab",
+            "ctrl+a=new_tab",
+            "ctrl+c=unbind",
+            "ctrl+e>x=new_tab",
+        ] {
+            set.parse_and_put(binding).unwrap();
+        }
+        let triggers: Vec<_> = set.triggers(|action| *action == Action::NewTab).collect();
+        assert_eq!(
+            triggers,
+            ["ctrl+a", "ctrl+b"].map(|trigger| Trigger::parse(trigger).unwrap())
+        );
     }
 
     /// Port of the intent of `performable exclusion` (Binding.zig test 4065):
