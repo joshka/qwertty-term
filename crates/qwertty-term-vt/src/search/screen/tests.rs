@@ -291,8 +291,8 @@ fn select_after_partial_history_erase() {
 
     let end = Point::history(0, u32::from(first_rows) - 1);
     t.pages().erase_history(Some(end));
-    // SAFETY: the pin is still tracked.
-    assert!(unsafe { (*search.selected.as_ref().unwrap().highlight.start).garbage });
+    let selected = &search.selected.as_ref().unwrap().highlight;
+    assert!(selected.untracked(t.pages()).unwrap().start.garbage);
     assert!(!search.select(t.screen(), Select::Next));
     assert!(search.selected.is_none());
 }
@@ -484,8 +484,7 @@ fn incremental_matches_fresh() {
         assert_eq!(t.matches(&search), t.matches(&fresh), "step {step}");
         fresh.deinit(t.screen());
         if let Some(m) = &search.selected {
-            // SAFETY: the pins are tracked by this screen.
-            let start = unsafe { *m.highlight.start };
+            let start = m.highlight.untracked(t.pages()).unwrap().start;
             let hl = search.selected_match().unwrap();
             assert!(hl.start_pin().eql(start), "step {step}");
         }

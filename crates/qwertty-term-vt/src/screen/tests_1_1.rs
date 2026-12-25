@@ -371,7 +371,7 @@ fn cursor_scroll_region_up_moves_selection() {
     )));
     s.cursor_absolute(0, 2);
     s.cursor_scroll_region_up(2);
-    let sel = s.selection.as_ref().unwrap();
+    let sel = s.selection().unwrap();
     assert_eq!(sel_active_pt(&s, sel.start()), (0, 0));
     assert_eq!(sel_active_pt(&s, sel.end()), (4, 0));
     assert_eq!(s.dump_string(Tag::Viewport, false), SHIFTED);

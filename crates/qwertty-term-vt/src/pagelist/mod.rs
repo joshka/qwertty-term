@@ -26,6 +26,8 @@
 //! whole surface `unsafe`.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use std::sync::Arc;
+
 use crate::page::size::CellCountInt;
 use crate::page::{Capacity, Cell as PageCell, Page, Row};
 use crate::point::{Coordinate, Point, Tag};
@@ -36,6 +38,7 @@ mod iter;
 mod pin;
 mod reflow;
 mod resize;
+mod tracked;
 
 pub use iter::{CellIterator, Chunk, Direction, PageIterator, RowIterator};
 pub use ops::{Cell, IncreaseCapacity, Scroll, Scrollbar};
@@ -43,6 +46,7 @@ pub(crate) use pin::Overflow;
 pub use pin::{CellSubset, Pin};
 pub(crate) use resize::{BlankExtent, ResizeBlank};
 pub use resize::{Resize, ResizeCursor, SplitError};
+pub use tracked::TrackedPin;
 
 /// The number of nodes/pages to preheat pools with. Port of `page_preheat = 4`.
 const PAGE_PREHEAT: usize = 4;
@@ -378,6 +382,7 @@ pub struct PageList {
     /// Tracked pins, kept up to date across mutations. Stored as raw owning
     /// pointers (allocated from the pool); order is insertion order.
     tracked_pins: Vec<*mut Pin>,
+    released: Arc<tracked::Released>,
 
     pub(crate) viewport: Viewport,
     pub(crate) viewport_pin: *mut Pin,
@@ -535,6 +540,7 @@ impl PageList {
             min_max_size: min_max,
             total_rows: rows as usize,
             tracked_pins,
+            released: Arc::default(),
             viewport: Viewport::Active,
             viewport_pin,
             viewport_pin_row_offset: None,

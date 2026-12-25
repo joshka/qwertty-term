@@ -32,6 +32,8 @@ impl Default for Resize {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitError {
     OutOfSpace,
+    /// The pin is not in the list. Not upstream, which requires a valid pin.
+    InvalidPin,
 }
 
 /// Cursor info for resize. Port of `Resize.Cursor`.
@@ -39,8 +41,14 @@ pub enum SplitError {
 pub struct ResizeCursor {
     pub x: CellCountInt,
     pub y: CellCountInt,
-    /// Optional pre-existing tracked pin at the cursor.
-    pub pin: Option<*mut Pin>,
+    /// Optional pre-existing tracked pin at the cursor. This must be a pin of the list.
+    pub(crate) pin: Option<*mut Pin>,
+}
+
+impl ResizeCursor {
+    pub fn new(x: CellCountInt, y: CellCountInt) -> Self {
+        Self { x, y, pin: None }
+    }
 }
 
 /// Portion of the old prompt to omit while reflowing.
@@ -72,6 +80,8 @@ impl PageList {
         pull_scrollback: bool,
         blank: Option<ResizeBlank>,
     ) {
+        // A resize keeps blank rows that have a tracked pin.
+        self.free_released();
         self.compression.restart();
         self.invalidate_viewport_offset();
         if let Some(cols) = opts.cols.filter(|&cols| cols != self.cols) {
@@ -790,7 +800,7 @@ impl PageList {
     /// Split `p.node` at `p`: rows at and after `p.y` move to a new page. Port of
     /// `split`. Returns Err(OutOfSpace) if the page is a single row.
     pub fn split(&mut self, p: Pin) -> Result<(), SplitError> {
-        debug_assert!(self.pin_is_valid(p));
+        let p = self.find_pin(p).ok_or(SplitError::InvalidPin)?;
         let original_node = p.node;
         unsafe {
             if (*original_node).data.size.rows <= 1 {
@@ -976,6 +986,7 @@ impl PageList {
             min_max_size: self.min_max_size,
             total_rows,
             tracked_pins,
+            released: Default::default(),
             viewport: Viewport::Active,
             viewport_pin,
             viewport_pin_row_offset: None,
@@ -1435,7 +1446,8 @@ mod tests {
             let mut s = PageList::init(5, 5, None);
             let node = s.first_node();
             let serial = unsafe { (*node).serial() };
-            let old = s.get_cell(Point::active(0, 4)).unwrap();
+            // SAFETY: splitting and trimming keep the first page in the list.
+            let old = unsafe { s.get_cell(Point::active(0, 4)).unwrap().detach() };
             unsafe {
                 (*node).data.dirty = true;
                 (*old.row).mark_written();

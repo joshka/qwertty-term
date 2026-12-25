@@ -46,9 +46,7 @@ impl State {
     pub(super) unsafe fn release(this: *mut Self) {
         // SAFETY: Upheld by the caller.
         unsafe {
-            if let Some(t) = terminal_ref((*this).terminal) {
-                (*this).gesture.reset(t);
-            }
+            (*this).gesture.reset();
             Self::detach(this);
         }
     }
@@ -68,9 +66,6 @@ unsafe fn release(gesture: SelectionGesture) {
         };
         if let Some(w) = wrapper(s.terminal) {
             w.gestures.borrow_mut().remove(&gesture.cast());
-        }
-        if let Some(t) = terminal_ref(s.terminal) {
-            s.gesture.reset(t);
         }
         s.gesture = Gesture::new();
         s.terminal = core::ptr::null_mut();

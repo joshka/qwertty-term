@@ -5,7 +5,7 @@
 use super::support::fill;
 use super::terminal::{Wrapper, terminal_ref, wrapper};
 use super::*;
-use qwertty_term_vt::pagelist::{PageList, Pin};
+use qwertty_term_vt::pagelist::{PageList, Pin, TrackedPin};
 use qwertty_term_vt::point::{Coordinate, Point as EnginePoint, Tag};
 use qwertty_term_vt::terminal::ScreenKey;
 
@@ -204,7 +204,7 @@ pub(super) struct Tracked {
     key: ScreenKey,
     /// Differs from the screen's own count when the screen has been replaced, and the pin freed.
     generation: usize,
-    pin: *mut Pin,
+    pin: TrackedPin,
 }
 
 impl Tracked {
@@ -218,7 +218,7 @@ impl Tracked {
             terminal,
             key,
             generation: t.screens.generation(key),
-            pin: t.screen_mut().pages.track_pin(pin),
+            pin: t.screen_mut().pages.track(pin)?,
         })
     }
 
@@ -242,24 +242,10 @@ impl Tracked {
     ///
     /// As [`Tracked::pages`].
     unsafe fn pin(&self) -> Option<(&mut PageList, Pin)> {
-        // SAFETY: The page list keeps tracked pins alive.
-        unsafe {
-            let pages = self.pages()?;
-            let pin = *self.pin;
-            (!pin.garbage).then_some((pages, pin))
-        }
-    }
-
-    /// Stop tracking.
-    ///
-    /// # Safety
-    ///
-    /// As [`Tracked::pages`].
-    pub(super) unsafe fn untrack(&self) {
         // SAFETY: Upheld by the caller.
-        if let Some(pages) = unsafe { self.pages() } {
-            pages.untrack_pin(self.pin);
-        }
+        let pages = unsafe { self.pages()? };
+        let pin = pages.resolve(&self.pin)?;
+        (!pin.garbage).then_some((pages, pin))
     }
 
     /// Detach a reference that outlives its terminal.
@@ -302,7 +288,6 @@ pub unsafe extern "C" fn ghostty_tracked_grid_ref_free(ref_: TrackedGridRef) {
         if let Some(w) = wrapper(tracked.terminal) {
             w.tracked.borrow_mut().remove(&ref_.cast());
         }
-        tracked.untrack();
         support::free_handle::<Tracked, _>(ref_);
     }
 }
@@ -349,7 +334,6 @@ pub unsafe extern "C" fn ghostty_tracked_grid_ref_set(
         let Some(next) = Tracked::new(terminal, w, point) else {
             return Result::INVALID_VALUE;
         };
-        tracked.untrack();
         *tracked = next;
     }
     Result::SUCCESS

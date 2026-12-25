@@ -469,7 +469,7 @@ fn clone_clamps_clipped_selection_to_mixed_width_pages() {
         false,
     )));
     let linear = s.clone(Point::screen(0, 0), Some(Point::screen(0, 1)));
-    let end = linear.selection.unwrap().end();
+    let end = linear.selection().unwrap().end();
     assert!(linear.pages.pin_is_valid(end));
     assert_eq!(end.x, 1);
 
@@ -480,7 +480,7 @@ fn clone_clamps_clipped_selection_to_mixed_width_pages() {
         true,
     )));
     let rect = s.clone(Point::screen(0, 1), None);
-    let start = rect.selection.unwrap().start();
+    let start = rect.selection().unwrap().start();
     assert!(rect.pages.pin_is_valid(start));
     assert_eq!(start.x, 1);
 }
@@ -1499,7 +1499,7 @@ fn scrolling_moves_selection() {
     s.cursor_down_scroll();
 
     {
-        let sel = s.selection.unwrap();
+        let sel = s.selection().unwrap();
         assert_eq!(sel_active_pt(&s, sel.start()), (0, 0));
         assert_eq!(sel_active_pt(&s, sel.end()), (cols - 1, 0));
     }
@@ -1508,7 +1508,7 @@ fn scrolling_moves_selection() {
     // Scrolling to the bottom does nothing.
     s.scroll(Scroll::Active);
     {
-        let sel = s.selection.unwrap();
+        let sel = s.selection().unwrap();
         assert_eq!(sel_active_pt(&s, sel.start()), (0, 0));
         assert_eq!(sel_active_pt(&s, sel.end()), (cols - 1, 0));
     }
@@ -1530,7 +1530,7 @@ fn clone_contains_full_selection() {
     )));
 
     let s2 = s.clone(Point::active(0, 0), None);
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (0, 1));
     assert_eq!(sel_active_pt(&s2, sel.end()), (s2.pages.cols() - 1, 1));
 }
@@ -1548,7 +1548,7 @@ fn clone_contains_none_of_selection() {
     )));
 
     let s2 = s.clone(Point::active(0, 1), None);
-    assert!(s2.selection.is_none());
+    assert!(s2.selection().is_none());
 }
 
 // Port of `test "Screen: clone contains selection start cutoff"`.
@@ -1564,7 +1564,7 @@ fn clone_contains_selection_start_cutoff() {
     )));
 
     let s2 = s.clone(Point::active(0, 1), None);
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (0, 0));
     assert_eq!(sel_active_pt(&s2, sel.end()), (s2.pages.cols() - 1, 0));
 }
@@ -1581,7 +1581,7 @@ fn clone_contains_selection_end_cutoff() {
     )));
 
     let s2 = s.clone(Point::active(0, 0), Some(Point::active(0, 1)));
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (0, 1));
     assert_eq!(sel_active_pt(&s2, sel.end()), (s2.pages.cols() - 1, 2));
 }
@@ -1598,7 +1598,7 @@ fn clone_contains_selection_end_cutoff_reversed() {
     )));
 
     let s2 = s.clone(Point::active(0, 0), Some(Point::active(0, 1)));
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (0, 1));
     assert_eq!(sel_active_pt(&s2, sel.end()), (s2.pages.cols() - 1, 2));
 }
@@ -1615,7 +1615,7 @@ fn clone_contains_subset_of_selection() {
     )));
 
     let s2 = s.clone(Point::active(0, 1), Some(Point::active(0, 2)));
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (0, 0));
     assert_eq!(sel_active_pt(&s2, sel.end()), (s2.pages.cols() - 1, 3));
 }
@@ -1632,7 +1632,7 @@ fn clone_contains_subset_of_rectangle_selection() {
     )));
 
     let s2 = s.clone(Point::active(0, 1), Some(Point::active(0, 2)));
-    let sel = s2.selection.unwrap();
+    let sel = s2.selection().unwrap();
     assert_eq!(sel_active_pt(&s2, sel.start()), (1, 0));
     assert_eq!(sel_active_pt(&s2, sel.end()), (3, 3));
 }
@@ -1645,7 +1645,7 @@ fn select_untracked() {
     let mut s = init(10, 10, 0);
     s.test_write_string("ABC  DEF\n 123\n456");
 
-    assert!(s.selection.is_none());
+    assert!(s.selection().is_none());
     let tracked = s.pages.count_tracked_pins();
     s.select(Some(Selection::init(
         sel_pin(&s, Point::active(0, 0)),
@@ -1695,13 +1695,13 @@ fn reselecting_tracked_selection_preserves_pins() {
 
     // Re-select the current tracked selection by value. Before the fix this
     // freed the shared pins, so the next access dereferenced stale pool slots.
-    let current = s.selection.unwrap();
+    let current = s.selection().unwrap();
     s.select(Some(current));
 
     // No pin was leaked or freed, and the selection is still valid/forward.
     assert_eq!(s.pages.count_tracked_pins(), tracked);
     assert_eq!(
-        s.selection.unwrap().order(&s.pages),
+        s.selection().unwrap().order(&s.pages),
         crate::screen::selection::Order::Forward
     );
 }

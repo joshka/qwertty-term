@@ -69,11 +69,11 @@ pub struct Cursor {
     pub semantic_content_clear_eol: bool,
 
     /// The tracked pin locating the cursor. Raw pointer to a PageList-owned pin.
-    pub page_pin: *mut Pin,
+    pub(crate) page_pin: *mut Pin,
     /// Cached row pointer derived from `page_pin`.
-    pub page_row: *mut Row,
+    pub(crate) page_row: *mut Row,
     /// Cached cell pointer derived from `page_pin`.
-    pub page_cell: *mut Cell,
+    pub(crate) page_cell: *mut Cell,
 }
 
 impl Cursor {

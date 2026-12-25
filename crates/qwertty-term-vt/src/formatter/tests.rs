@@ -518,12 +518,8 @@ fn selection_off_screen_formats_as_no_content() {
     let mut t = feed(5, 3, b"line1");
     let nothing = format_everywhere(&t, Content::None);
     let valid = t.screen().pages.pin(Point::active(1, 0)).unwrap();
-    let mut other = feed(5, 3, b"other");
+    let other = feed(5, 3, b"other");
     let foreign = other.screen().pages.pin(Point::active(1, 0)).unwrap();
-    let foreign_tracked =
-        Selection::init(foreign, foreign, false).track(&mut other.screen_mut().pages);
-    let released = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
-    released.deinit(&mut t.screen_mut().pages);
     let check = |t: &Terminal| {
         for pin in [
             Pin::default(),
@@ -538,18 +534,17 @@ fn selection_off_screen_formats_as_no_content() {
                 }
             }
         }
-        for sel in [foreign_tracked, released] {
-            assert_eq!(format_everywhere(t, Content::Selection(sel)), nothing);
-        }
     };
     check(&t);
-    // Now the pages and the pins of `other` are gone too.
+    // Now the pages of `other` are gone too.
     drop(other);
     check(&t);
 
-    let tracked = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
+    let sel = Selection::init(valid, valid, false);
+    t.screen_mut().select(Some(sel));
+    let sel = t.screen().selection().unwrap();
     assert!(
-        format_everywhere(&t, Content::Selection(tracked))
+        format_everywhere(&t, Content::Selection(sel))
             .iter()
             .all(|out| out.contains('i'))
     );

@@ -17,15 +17,11 @@
 //! bottom-right in screen order). Rectangle shape is the *consumer's* interpretation of the
 //! two endpoints; this module never encodes shape.
 //!
-//! # Unsafe boundary
-//!
-//! Like the pagelist module, some methods take/hold raw `*mut Node`/`*mut Pin` handles that
-//! were vended by the same [`PageList`]; the contracts are documented per-method, so
-//! `clippy::not_unsafe_ptr_arg_deref` is allowed module-wide (see `pagelist/mod.rs`).
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
+//! Highlights can be kept for as long as you like. The page list checks their pins before it
+//! follows them.
 
 use crate::page::size::CellCountInt;
-use crate::pagelist::{Direction, PageList, Pin};
+use crate::pagelist::{Direction, PageList, Pin, TrackedPin};
 
 // `Node` is pagelist-private (`pub(crate)`); reachable within the crate for the flattened form.
 use crate::pagelist::Node;
@@ -44,13 +40,13 @@ pub struct Untracked {
 }
 
 impl Untracked {
-    /// Promote to a [`Tracked`] highlight by tracking both pins. Port of `Untracked.track`.
-    ///
-    /// The Zig version threads `Allocator.Error`; the Rust pin-tracking model is
-    /// infallible-alloc (matching the PageList port), so this cannot fail and returns
-    /// `Tracked` directly rather than `Allocator.Error!Tracked`.
-    pub fn track(&self, pages: &mut PageList) -> Tracked {
-        Tracked::init(pages, self.start, self.end)
+    /// Promote to a [`Tracked`] highlight by tracking both pins, or `None` if one is not in
+    /// `pages`. Port of `Untracked.track`.
+    pub fn track(&self, pages: &mut PageList) -> Option<Tracked> {
+        Some(Tracked {
+            start: pages.track(self.start)?,
+            end: pages.track(self.end)?,
+        })
     }
 
     /// Endpoint-wise pin equality. Port of `Untracked.eql`.
@@ -62,51 +58,22 @@ impl Untracked {
 /// A tracked highlight stores its area as tracked pins within a [`PageList`].
 ///
 /// Tracked pins stay valid as the terminal state changes, so tracked highlights have more
-/// operations available — at the cost of tracking overhead. If you are sure the terminal state
-/// won't change, use [`Tracked::init_assume`] over already-tracked pins to skip that overhead.
+/// operations available — at the cost of tracking overhead. Dropping it stops the tracking.
 ///
-/// Port of `highlight.Tracked`. In Zig these are `*Pin`; here they are the raw `*mut Pin`
-/// handles vended by [`PageList::track_pin`].
-#[derive(Debug, Clone, Copy)]
+/// Port of `highlight.Tracked`.
+#[derive(Debug)]
 pub struct Tracked {
-    pub start: *mut Pin,
-    pub end: *mut Pin,
+    pub start: TrackedPin,
+    pub end: TrackedPin,
 }
 
 impl Tracked {
-    /// Track both endpoints. Port of `Tracked.init`.
-    ///
-    /// Zig's `errdefer`-untrack-on-failure is moot here: `track_pin` is infallible in the
-    /// Rust model, so there is no partial-failure path to unwind.
-    pub fn init(pages: &mut PageList, start: Pin, end: Pin) -> Tracked {
-        let start_tracked = pages.track_pin(start);
-        let end_tracked = pages.track_pin(end);
-        Tracked {
-            start: start_tracked,
-            end: end_tracked,
-        }
-    }
-
-    /// Wrap already-tracked pins without tracking them. Port of `Tracked.initAssume`.
-    ///
-    /// Do not call [`Tracked::deinit`] on a highlight created this way — the pins are owned
-    /// elsewhere.
-    ///
-    /// # Safety
-    /// `start`/`end` must be live tracked pins for the intended [`PageList`], or the caller
-    /// must guarantee the terminal state won't change while this highlight is used.
-    pub unsafe fn init_assume(start: *mut Pin, end: *mut Pin) -> Tracked {
-        Tracked { start, end }
-    }
-
-    /// Untrack both endpoints. Port of `Tracked.deinit`.
-    ///
-    /// # Safety
-    /// The pins must have been tracked by `pages` (i.e. produced by [`Tracked::init`], not
-    /// [`Tracked::init_assume`]).
-    pub unsafe fn deinit(self, pages: &mut PageList) {
-        pages.untrack_pin(self.start);
-        pages.untrack_pin(self.end);
+    /// Where the highlight is now, or `None` if `pages` is not the list that tracks it.
+    pub fn untracked(&self, pages: &PageList) -> Option<Untracked> {
+        Some(Untracked {
+            start: pages.resolve(&self.start)?,
+            end: pages.resolve(&self.end)?,
+        })
     }
 }
 

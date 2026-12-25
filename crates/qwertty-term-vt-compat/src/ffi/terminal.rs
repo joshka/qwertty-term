@@ -90,7 +90,6 @@ impl Wrapper {
         // by the caller.
         unsafe {
             for tracked in self.tracked.take() {
-                (*tracked).untrack();
                 Tracked::detach(tracked);
             }
             for search in self.searches.take() {
@@ -772,7 +771,7 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             }
             // The functions that take this handle look up the images themselves.
             D::KITTY_GRAPHICS => put::<KittyGraphics>(out, terminal.cast()),
-            D::SELECTION => maybe(out, t.screen().selection.as_ref().map(selection_c)),
+            D::SELECTION => maybe(out, t.screen().selection().as_ref().map(selection_c)),
             D::SCROLLBACK_MAX_BYTES | D::SCROLLBACK_MAX_LINES => {
                 let primary = t.screens.get(ScreenKey::Primary);
                 let max = primary.map(|s| match data {

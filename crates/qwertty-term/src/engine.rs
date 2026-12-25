@@ -573,9 +573,8 @@ impl Engine {
         self.terminal().screen().pages.pin(point)
     }
 
-    /// Set (replace) the engine's selection. `None` clears it. Builds an
-    /// untracked selection from `start`/`end` pins and lets `Screen::select`
-    /// track it (matches upstream's `select` contract).
+    /// Set (replace) the engine's selection. `Screen::select` tracks it from
+    /// here on, so it follows the text.
     pub fn select(&mut self, start: Pin, end: Pin, rectangle: bool) {
         let sel = Selection::init(start, end, rectangle);
         self.terminal_mut().screen_mut().select(Some(sel));
@@ -589,7 +588,7 @@ impl Engine {
     /// The current selection's pins (start, end, rectangle), if any is set.
     /// Used by the render path to compute which cells to tint.
     pub fn selection(&self) -> Option<(Pin, Pin, bool)> {
-        let sel = self.terminal().screen().selection.as_ref()?;
+        let sel = self.terminal().screen().selection()?;
         Some((sel.start(), sel.end(), sel.rectangle))
     }
 
@@ -633,8 +632,8 @@ impl Engine {
     /// trimming (`trim`), so the copy path can honor
     /// `clipboard-trim-trailing-spaces`.
     pub fn selection_string_opt(&self, trim: bool) -> Option<String> {
-        let sel = self.terminal().screen().selection.as_ref()?;
-        Some(self.terminal().screen().selection_string(sel, trim))
+        let sel = self.terminal().screen().selection()?;
+        Some(self.terminal().screen().selection_string(&sel, trim))
     }
 
     // -- shortcuts ---------------------------------------------------------
@@ -693,10 +692,10 @@ impl Engine {
     /// end is on now. `None` if nothing is selected.
     pub fn adjust_selection(&mut self, adjustment: Adjustment) -> Option<usize> {
         let screen = self.terminal_mut().screen_mut();
-        let selection = screen.selection.as_mut()?;
+        let mut selection = screen.selection()?;
         selection.adjust(&screen.pages, adjustment);
         let end = selection.end();
-        screen.dirty.selection = true;
+        screen.select(Some(selection));
         let end = screen.pages.point_from_pin(Tag::Screen, end)?;
         Some(end.coord().y as usize)
     }

@@ -1,6 +1,8 @@
 //! Core mutating operations: grow, scroll, erase, clone, page create/destroy,
 //! capacity increase (port of the corresponding PageList methods).
 
+use std::marker::PhantomData;
+
 use super::iter::Direction;
 use super::pin::{Overflow, Pin};
 use super::{Node, PageList, Viewport, std_size};
@@ -51,12 +53,25 @@ pub enum Scroll {
     Row(usize),
     DeltaRow(isize),
     DeltaPrompt(isize),
+    /// Does nothing if the pin is not in the list.
     Pin(Pin),
 }
 
-/// A cell reference. Port of `PageList.Cell`.
+/// A cell reference, valid until the page list changes. Port of `PageList.Cell`.
+///
+/// ```compile_fail,E0502
+/// use qwertty_term_vt::pagelist::PageList;
+/// use qwertty_term_vt::point::Point;
+///
+/// let mut pages = PageList::init(80, 24, None);
+/// let cell = pages.get_cell(Point::active(0, 0)).unwrap();
+/// pages.grow();
+/// cell.page_cell();
+/// ```
 #[derive(Clone, Copy)]
-pub struct Cell {
+pub struct Cell<'t> {
+    /// Keeps the list from changing or going away while the pointers below are in use.
+    pub(crate) pages: PhantomData<&'t PageList>,
     pub(crate) node: *mut Node,
     pub(crate) row: *mut crate::page::Row,
     pub(crate) cell: *mut crate::page::Cell,
@@ -64,7 +79,19 @@ pub struct Cell {
     pub col_idx: CellCountInt,
 }
 
-impl Cell {
+impl Cell<'_> {
+    /// For tests that change the list and then look at the same cell.
+    ///
+    /// # Safety
+    /// The page must stay in the list while the result is in use.
+    #[cfg(test)]
+    pub(crate) unsafe fn detach(self) -> Cell<'static> {
+        Cell {
+            pages: PhantomData,
+            ..self
+        }
+    }
+
     /// Dirty state. Port of `Cell.isDirty`.
     pub fn is_dirty(&self) -> bool {
         unsafe {
@@ -204,6 +231,7 @@ impl PageList {
             }
         }
 
+        self.free_released();
         let cap = self.grow_capacity();
 
         // Prune path.
@@ -453,6 +481,10 @@ impl PageList {
             Scroll::Active => self.viewport = Viewport::Active,
             Scroll::Top => self.viewport = Viewport::Top,
             Scroll::Pin(p) => {
+                // The pin may come from anywhere, and the viewport follows it from here on.
+                let Some(p) = self.find_pin(p) else {
+                    return;
+                };
                 if self.pin_is_active(p) {
                     self.viewport = Viewport::Active;
                 } else if self.pin_is_top(p) {
@@ -709,10 +741,11 @@ impl PageList {
     // ---- getCell / dirty helpers ----
 
     /// The cell at `pt`, or None if out of bounds. Port of `getCell`.
-    pub fn get_cell(&self, pt: Point) -> Option<Cell> {
+    pub fn get_cell(&self, pt: Point) -> Option<Cell<'_>> {
         let p = self.pin(pt)?;
         let (row, cell) = unsafe { (*p.node).data.get_row_and_cell(p.x as usize, p.y as usize) };
         Some(Cell {
+            pages: PhantomData,
             node: p.node,
             row,
             cell,

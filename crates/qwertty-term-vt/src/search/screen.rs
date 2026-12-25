@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::highlight::{Flattened, Tracked, Untracked};
+use crate::highlight::{Flattened, Tracked};
 use crate::page::size::CellCountInt;
 use crate::pagelist::{Node, PageList, Pin};
 use crate::point::Tag;
@@ -119,7 +119,7 @@ impl ScreenSearch {
 
     fn release_pins(&mut self, pages: &mut PageList) {
         self.drop_history(pages);
-        self.deselect(pages);
+        self.selected = None;
     }
 
     /// True if the search was made for `screen`, so that its pins are safe to follow.
@@ -265,7 +265,7 @@ impl ScreenSearch {
             keep
         });
         if removed_selected {
-            self.deselect(pages);
+            self.selected = None;
         } else if let Some(m) = &mut self.selected {
             m.index -= removed_before;
         }
@@ -285,14 +285,7 @@ impl ScreenSearch {
             .get(index)
             .is_some_and(|hl| is_live(hl, |node| serial_of(pages, node)));
         if !valid {
-            self.deselect(pages);
-        }
-    }
-
-    fn deselect(&mut self, pages: &mut PageList) {
-        if let Some(m) = self.selected.take() {
-            // SAFETY: `belongs_to` was checked, so these pins are tracked by `pages`.
-            unsafe { m.highlight.deinit(pages) };
+            self.selected = None;
         }
     }
 
@@ -315,13 +308,13 @@ impl ScreenSearch {
         self.validate_selected_history(pages);
 
         // The selected match scrolled out of the history. Select the oldest one at the end.
-        // SAFETY: `reset_if_changed` made sure that `pages` owns the search's pins.
         let select_oldest = self
             .selected
             .as_ref()
-            .is_some_and(|m| unsafe { (*m.highlight.start).garbage || (*m.highlight.end).garbage });
+            .and_then(|m| m.highlight.untracked(pages))
+            .is_some_and(|hl| hl.start.garbage || hl.end.garbage);
         if select_oldest {
-            self.deselect(pages);
+            self.selected = None;
         }
 
         match self.active.update(pages) {
@@ -363,16 +356,12 @@ impl ScreenSearch {
             if old_index >= old_active_len {
                 m.index = m.index - old_active_len + new_len;
             } else {
-                // SAFETY: `pages` owns the pins.
-                let (start, end) = unsafe { (*m.highlight.start, *m.highlight.end) };
-                let same = |hl: &Flattened| {
-                    let Untracked { start: s, end: e } = hl.untracked();
-                    s.eql(start) && e.eql(end)
-                };
+                let old = m.highlight.untracked(pages);
+                let same = |hl: &Flattened| old.is_some_and(|old| hl.untracked().eql(old));
                 match self.active_results.iter().position(same) {
                     Some(i) => m.index = new_len - 1 - i,
                     None => {
-                        self.deselect(pages);
+                        self.selected = None;
                         self.reselect(screen, Select::Next);
                     }
                 }
@@ -456,7 +445,7 @@ impl ScreenSearch {
         // Only results on live pages can be tracked.
         self.prune_history(pages);
         let Some(last) = self.matches_len().checked_sub(1) else {
-            self.deselect(pages);
+            self.selected = None;
             return false;
         };
         let index = match (self.selected_index(), to) {
@@ -470,8 +459,10 @@ impl ScreenSearch {
         let Some(hl) = self.match_at(index) else {
             return false;
         };
-        let highlight = hl.untracked().track(pages);
-        self.deselect(pages);
+        let Some(highlight) = hl.untracked().track(pages) else {
+            return false;
+        };
+        self.selected = None;
         self.selected = Some(SelectedMatch { index, highlight });
         true
     }

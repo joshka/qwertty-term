@@ -838,7 +838,7 @@ impl Terminal {
     /// `(tl_x, tl_y, br_x, br_y, rectangle)`, or `None` when nothing is
     /// selected. The tint pass consumes this pin-free geometry.
     pub fn selection_screen_rect(&self) -> Option<(usize, usize, usize, usize, bool)> {
-        let sel = self.screen().selection.as_ref()?;
+        let sel = self.screen().selection()?;
         let pages = &self.screen().pages;
         let tl = pages
             .point_from_pin(Tag::Screen, sel.top_left(pages))?
@@ -859,8 +859,8 @@ impl Terminal {
     /// when nothing is selected. Walks the pagelist, so it can reach into
     /// scrollback above the rendered window.
     pub fn selection_text(&self, trim: bool) -> Option<String> {
-        let sel = self.screen().selection.as_ref()?;
-        Some(self.screen().selection_string(sel, trim))
+        let sel = self.screen().selection()?;
+        Some(self.screen().selection_string(&sel, trim))
     }
 
     /// Build an owned [`SnapshotWindow`] of just the rows needed to render a

@@ -17,6 +17,7 @@ pub mod csi;
 pub mod dcs;
 pub mod dnd;
 pub mod formatter;
+pub mod grid_ref;
 pub mod highlight;
 #[doc(hidden)]
 pub mod inspect;
