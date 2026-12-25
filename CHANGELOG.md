@@ -58,6 +58,8 @@ additive.
   ([#340](https://github.com/joshka/qwertty-term/pull/340))
 - Scrollback keeps as many rows as libghostty 1.1.0 does.
   ([#344](https://github.com/joshka/qwertty-term/pull/344))
+- On Linux, pasted text is cleaned of control characters, and the app asks before
+  it pastes text that could run a command.
 
 ### Changed
 

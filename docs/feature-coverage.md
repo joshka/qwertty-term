@@ -439,7 +439,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       edge viewport autoscroll — `SelectionGesture.zig` port, selection smoke)
 - [x] `clipboard-paste-protection`/`-bracketed-safe` (confirm unsafe/multiline
       pastes), control characters in pasted text become spaces,
-      `clipboard-trim-trailing-spaces`, `selection-clear-on-typing`
+      `clipboard-trim-trailing-spaces`, `selection-clear-on-typing`. The GTK app also cleans
+      pasted text and always asks about unsafe text; it has no settings for this yet
 - [x] `selection-word-chars` (per-config word-boundary set) + `click-repeat-interval`
       (double/triple-click window) — parsed to codepoints/`Duration` and threaded into the
       gesture layer's `selection_press`/`selection_drag` + click interval (#30, wordchars smoke)

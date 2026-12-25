@@ -27,9 +27,12 @@
 
 #[cfg(target_os = "linux")]
 mod app;
-#[cfg(target_os = "linux")]
+// These need no GTK, so their tests also run on macOS.
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod input;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod mouse;
 #[cfg(target_os = "linux")]
 mod surface;
@@ -37,6 +40,6 @@ mod surface;
 #[cfg(target_os = "linux")]
 pub use app::{
     CLEAR_COLOR, HeaderbarOutcome, ResizeSmokeOutcome, SmokeOutcome, TabLifecycleOutcome,
-    TextSmokeOutcome, run, run_headerbar_smoke, run_resize_smoke, run_smoke,
+    TextSmokeOutcome, run, run_headerbar_smoke, run_paste_smoke, run_resize_smoke, run_smoke,
     run_tab_lifecycle_smoke, run_text_smoke,
 };
