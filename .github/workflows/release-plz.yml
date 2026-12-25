@@ -54,6 +54,11 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+      # Cargo compiles each crate before publishing it, and `qwertty-term-gtk` needs these.
+      - name: Install GTK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev
       - name: Mint a crates.io token (Trusted Publishing)
         uses: rust-lang/crates-io-auth-action@v1.0.6
         id: auth

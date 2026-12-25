@@ -27,7 +27,7 @@ path = "src/main.rs"
 # All GTK/GL deps are Linux-gated so the workspace still resolves and builds on
 # macOS (the deps are simply absent there). Versions per ADR 005 / the GTK plan;
 # `glow` and `libloading` already ride in the workspace lockfile via the
-# renderer's OpenGL backend (slice 1), so only `gtk4`/`libadwaita`/`epoxy` are
+# renderer's OpenGL backend (slice 1), so only `gtk4`/`libadwaita` are
 # newly fetched. libadwaita stays featureless at the 1.0 baseline (Debian
 # bookworm ships 1.2) — no `AdwToolbarView`/`AdwAboutWindow`.
 #
@@ -46,7 +46,6 @@ path = "src/main.rs"
 gtk = { package = "gtk4", version = "0.9", features = ["v4_6"] }
 adw = { package = "libadwaita", version = "0.7" }
 glow.workspace = true
-epoxy = "0.1"
 libloading = "0.9"
 # The platform-free half of the macOS app: the terminal `Engine` wrapper (vt
 # `Terminal` + selection API), the selection-gesture state machine, the CPU-side
