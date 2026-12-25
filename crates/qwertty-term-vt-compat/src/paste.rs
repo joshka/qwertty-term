@@ -40,7 +40,7 @@
 //! and a refused or failed paste writes nothing at all.
 //!
 //! ```rust
-//! use libghostty_vt::{
+//! use qwertty_term_vt_compat::{
 //!     Error, Terminal,
 //!     effect,
 //!     paste::Options,
@@ -86,7 +86,7 @@
 //! ## Safety check
 //!
 //! ```rust
-//! use libghostty_vt::paste;
+//! use qwertty_term_vt_compat::paste;
 //!
 //! let safe_data = "hello world";
 //! let unsafe_data = "rm -rf /\n";
@@ -103,7 +103,7 @@
 //! ## Encoding
 //!
 //! ```rust
-//! use libghostty_vt::paste;
+//! use qwertty_term_vt_compat::paste;
 //!
 //! let mut data = *b"hello\nworld";
 //! let mut buf = [0u8; 64];

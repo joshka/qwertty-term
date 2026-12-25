@@ -4,7 +4,8 @@
 The compat crate is libghostty-rs's own safe source on top of a Rust `ffi` module that stands in
 for the C library. This script refreshes the copied half from a pinned commit:
 
-- `src/**` and `tests/**` come from `crates/libghostty-vt`, unchanged except for PATCHES.
+- `src/**` and `tests/**` come from `crates/libghostty-vt`, unchanged except for PATCHES and the
+  name of the crate.
 - `src/ffi/types.rs` is `bindings.rs` without its `extern "C"` blocks and C comments.
 - `src/ffi/layouts.rs` is the generated layout check, unchanged.
 - `src/ffi/signatures.rs` is generated from the removed blocks. It fails to compile unless
@@ -42,6 +43,12 @@ PATCHES = [
         "src/lib.rs",
         "pub mod error;\n",
         "pub mod error;\n#[cfg(feature = \"extra\")]\npub mod extra;\n",
+    ),
+    # Log messages come from the engine.
+    (
+        "src/sys/log.rs",
+        'TRACING_TARGET: &str = "qwertty_term_vt_compat::ghostty"',
+        'TRACING_TARGET: &str = "qwertty_term_vt"',
     ),
     # `Infallible` only coerces like `!` on toolchains newer than the one CI pins.
     ("src/error.rs", "        nope\n", "        match nope {}\n"),
@@ -100,6 +107,8 @@ PATCHES = [
     ),
 ]
 SKIP_FN = re.compile(r"ghostty_wasm_")
+# Paths in examples and tests.
+CRATE_PATH = re.compile(rb"\blibghostty_vt::")
 
 
 def main() -> int:
@@ -118,7 +127,7 @@ def main() -> int:
     for path in git("ls-tree", "-r", "--name-only", COMMIT, prefix).decode().splitlines():
         rel = path.removeprefix(prefix)
         if rel.startswith(("src/", "tests/")) or rel == "build.rs":
-            out[rel] = show(path)
+            out[rel] = CRATE_PATH.sub(b"qwertty_term_vt_compat::", show(path))
     out["LICENSE-libghostty-rs"] = show("LICENSE")
     out["src/ffi/layouts.rs"] = show("crates/libghostty-vt-sys/src/layouts.rs")
     out["src/ffi/types.rs"], out["src/ffi/signatures.rs"] = split_bindings(

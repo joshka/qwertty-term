@@ -13,7 +13,7 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::{error::Error, sgr};
+//! use qwertty_term_vt_compat::{error::Error, sgr};
 //!
 //! fn basic_example() -> Result<(), Error> {
 //!     // Create parser

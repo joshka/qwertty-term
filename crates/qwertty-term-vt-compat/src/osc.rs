@@ -13,8 +13,8 @@
 //! # Example
 //!
 //! ```rust
-//! # use libghostty_vt::error::Error;
-//! use libghostty_vt::osc;
+//! # use qwertty_term_vt_compat::error::Error;
+//! use qwertty_term_vt_compat::osc;
 //!
 //! # fn main() -> Result<(), Error> {
 //! let mut parser = osc::Parser::new()?;
@@ -119,7 +119,7 @@ impl<'alloc> Parser<'alloc> {
     /// contained. This matches xterm.
     ///
     /// ```rust
-    /// use libghostty_vt::osc::{CommandType, Parser};
+    /// use qwertty_term_vt_compat::osc::{CommandType, Parser};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut parser = Parser::new()?;
@@ -204,7 +204,7 @@ pub mod keys {
                     /// # Example
                     ///
                     /// ```rust
-                    /// use libghostty_vt::osc;
+                    /// use qwertty_term_vt_compat::osc;
                     ///
                     /// let mut parser = osc::Parser::new().unwrap();
                     ///
@@ -343,7 +343,7 @@ impl<'p> Command<'p, '_> {
 /// Type of an OSC command.
 ///
 /// ```rust
-/// use libghostty_vt::osc::{CommandType, Parser};
+/// use qwertty_term_vt_compat::osc::{CommandType, Parser};
 ///
 /// // Feed the bytes between `ESC ]` and the terminator, here ST (`ESC \`).
 /// fn parse<'p>(parser: &'p mut Parser<'_>, body: &[u8]) -> CommandType<'p> {
@@ -381,7 +381,7 @@ pub enum CommandType<'p> {
     /// A window title change (OSC 0 or OSC 2).
     ///
     /// ```rust
-    /// use libghostty_vt::osc::{CommandType, Parser};
+    /// use qwertty_term_vt_compat::osc::{CommandType, Parser};
     ///
     /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
     /// let mut parser = Parser::new()?;

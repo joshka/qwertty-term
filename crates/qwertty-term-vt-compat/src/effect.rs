@@ -13,8 +13,8 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::{effect, Terminal};
-//! # use libghostty_vt::error::Error;
+//! use qwertty_term_vt_compat::{effect, Terminal};
+//! # use qwertty_term_vt_compat::error::Error;
 //!
 //! struct Handler;
 //! impl effect::OnBell for Handler {
@@ -454,8 +454,8 @@ effects! {
     /// leaves the tertiary unit ID at zero:
     ///
     /// ```rust
-    /// # use libghostty_vt::{error::Error, Terminal};
-    /// use libghostty_vt::effect::*;
+    /// # use qwertty_term_vt_compat::{error::Error, Terminal};
+    /// use qwertty_term_vt_compat::effect::*;
     ///
     /// struct Handler;
     /// impl OnDeviceAttributes for Handler {
@@ -657,7 +657,7 @@ effects! {
     /// ```rust
     /// use std::cell::RefCell;
     /// use std::collections::HashMap;
-    /// use libghostty_vt::{Terminal, effect};
+    /// use qwertty_term_vt_compat::{Terminal, effect};
     ///
     /// #[derive(Default)]
     /// struct Handler {
@@ -859,7 +859,7 @@ effects! {
     ///
     /// ```rust
     /// use std::num::NonZeroU16;
-    /// use libghostty_vt::{effect, Terminal};
+    /// use qwertty_term_vt_compat::{effect, Terminal};
     ///
     /// #[derive(Default)]
     /// struct Handler {

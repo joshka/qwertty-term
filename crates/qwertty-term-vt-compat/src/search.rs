@@ -29,7 +29,7 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::{
+//! use qwertty_term_vt_compat::{
 //!     Terminal,
 //!     error::Error,
 //!     point::Space,
@@ -634,7 +634,7 @@ impl MatchBuffer {
 /// A match cannot outlive its terminal:
 ///
 /// ```compile_fail,E0505
-/// use libghostty_vt::{Terminal, search::{Search, MatchBuffer}};
+/// use qwertty_term_vt_compat::{Terminal, search::{Search, MatchBuffer}};
 /// let mut terminal = Terminal::new(8, 2).unwrap();
 /// let mut search = Search::new(&mut terminal).unwrap();
 /// let mut storage = MatchBuffer::new();
@@ -647,7 +647,7 @@ impl MatchBuffer {
 /// Reusing the storage cannot overwrite a match that is still in use:
 ///
 /// ```compile_fail,E0499
-/// use libghostty_vt::{Terminal, search::{Search, MatchBuffer}};
+/// use qwertty_term_vt_compat::{Terminal, search::{Search, MatchBuffer}};
 /// let mut terminal = Terminal::new(8, 2).unwrap();
 /// let mut search = Search::new(&mut terminal).unwrap();
 /// let mut storage = MatchBuffer::new();

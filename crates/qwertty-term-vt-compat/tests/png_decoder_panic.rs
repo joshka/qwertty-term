@@ -6,7 +6,7 @@
 // These call into libghostty, which Miri cannot execute.
 #![cfg(all(feature = "kitty-graphics", feature = "png", not(miri)))]
 
-use libghostty_vt::{Terminal, effect, sys};
+use qwertty_term_vt_compat::{Terminal, effect, sys};
 
 /// Transmit a base64-encoded PNG as image 1 and return the terminal's reply.
 fn transmit_png(base64: &str) -> String {

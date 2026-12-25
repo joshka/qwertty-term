@@ -392,14 +392,14 @@ impl Terminal<'_> {
     /// # Example
     ///
     /// ```no_run
-    /// use libghostty_vt::{
+    /// use qwertty_term_vt_compat::{
     ///     Error,
     ///     Terminal,
     ///     point::{Point, Coordinate},
     ///     grid_ref::GridRef,
     ///     selection::{Selection, SelectWordBetween},
     /// };
-    /// # fn main() -> libghostty_vt::error::Result<()> {
+    /// # fn main() -> qwertty_term_vt_compat::error::Result<()> {
     /// # let terminal = Terminal::new(80, 24).unwrap();
     ///
     /// // Double-click-and-drag style selection. Suppose the user double-clicks

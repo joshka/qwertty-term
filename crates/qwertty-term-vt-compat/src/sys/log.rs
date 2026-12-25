@@ -22,7 +22,7 @@ pub trait Logger: Sync + 'static {
 /// Can be passed directly to `sys::LOGGER.install()`:
 ///
 /// ```
-/// use libghostty_vt::sys;
+/// use qwertty_term_vt_compat::sys;
 /// sys::LOGGER.install(&sys::LogStderr).unwrap();
 /// ```
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -43,7 +43,7 @@ impl Logger for LogStderr {
 }
 
 #[cfg(feature = "tracing")]
-const TRACING_TARGET: &str = "libghostty_vt::ghostty";
+const TRACING_TARGET: &str = "qwertty_term_vt";
 
 /// Adapt `libghostty` logs into `tracing` events.
 ///
@@ -131,7 +131,7 @@ pub enum Level {
 /// Use [`LogStderr`] as a simple way to write formatted logs to stderr:
 ///
 /// ```
-/// use libghostty_vt::sys;
+/// use qwertty_term_vt_compat::sys;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// sys::LOGGER.install(&sys::LogStderr)?;
 /// # Ok(())}
@@ -141,7 +141,7 @@ pub enum Level {
 /// `tracing` events with `TracingLogger`:
 ///
 /// ```ignore
-/// use libghostty_vt::sys;
+/// use qwertty_term_vt_compat::sys;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>>{
 /// tracing_subscriber::fmt().init();
 /// sys::LOGGER.install(&sys::TracingLogger)?;
@@ -152,7 +152,7 @@ pub enum Level {
 /// to any `log`-compatible logger, including the one currently used globally:
 ///
 /// ```ignore
-/// use libghostty_vt::sys;
+/// use qwertty_term_vt_compat::sys;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>>{
 /// // Any logger will do, though usually you want to use the global logger
 /// sys::LOGGER.install(log::logger())?;

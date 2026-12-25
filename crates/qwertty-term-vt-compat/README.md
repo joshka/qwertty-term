@@ -12,23 +12,31 @@ this crate changes with it. The first normal release will match a released versi
 
 ## Usage
 
-The library keeps the name `libghostty_vt`, so code that uses libghostty-rs only needs another line
-in `Cargo.toml`:
+```toml
+[dependencies]
+qwertty-term-vt-compat = "0.5.0-alpha.1"
+```
+
+```rust
+use qwertty_term_vt_compat::Terminal;
+
+let mut terminal = Terminal::new(80, 24).unwrap();
+terminal.vt_write(b"Hello, \x1b[1;32mworld\x1b[0m!\r\n");
+```
+
+Code that already uses libghostty-rs doesn't have to change. Keep the name of the dependency, and
+point it at this crate:
 
 ```toml
 [dependencies]
 libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5.0-alpha.1" }
 ```
 
+One thing to change: with `TracingLogger`, log messages have the target `qwertty_term_vt`, the engine
+that they come from. Update filters for `libghostty_vt`.
+
 Cargo only picks a pre-release if the version names one. It then also takes later ones, which can have
 breaking changes. Write `=0.5.0-alpha.1` to stay on this one.
-
-```rust
-use libghostty_vt::Terminal;
-
-let mut terminal = Terminal::new(80, 24).unwrap();
-terminal.vt_write(b"Hello, \x1b[1;32mworld\x1b[0m!\r\n");
-```
 
 For new code, prefer [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt). It has the same
 features, with a native Rust API.

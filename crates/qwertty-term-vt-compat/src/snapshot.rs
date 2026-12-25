@@ -770,7 +770,7 @@ impl<'alloc, 'r> IncrementalDecoder<'alloc, 'r> {
     /// `Ok(None)`.
     ///
     /// ```rust
-    /// use libghostty_vt::{
+    /// use qwertty_term_vt_compat::{
     ///     Terminal,
     ///     screen::Screen,
     ///     snapshot::{Decoder, ProgressKind},

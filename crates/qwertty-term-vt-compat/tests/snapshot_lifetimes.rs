@@ -8,7 +8,7 @@
 
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use libghostty_vt::ffi::*;
+use qwertty_term_vt_compat::ffi::*;
 
 fn terminal() -> Terminal {
     let mut terminal = null_mut();

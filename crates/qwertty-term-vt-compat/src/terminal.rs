@@ -11,7 +11,7 @@
 //! # Example
 //!
 //! ```rust
-//! use libghostty_vt::Terminal;
+//! use qwertty_term_vt_compat::Terminal;
 //!
 //! let mut terminal = Terminal::new(80, 24).unwrap();
 //! terminal.vt_write(b"Hello, \x1b[1;32mworld\x1b[0m!\r\n");

@@ -11,7 +11,7 @@
 //! We don't have a guide or an example for these yet.
 //!
 //! ```rust
-//! let width = libghostty_vt::unicode::codepoint_width('\u{1F600}');
+//! let width = qwertty_term_vt_compat::unicode::codepoint_width('\u{1F600}');
 //! ```
 
 use crate::ffi;
@@ -63,7 +63,7 @@ pub fn codepoint_width(codepoint: char) -> u8 {
 /// Measure a whole string by calling in a loop:
 ///
 /// ```rust
-/// use libghostty_vt::unicode;
+/// use qwertty_term_vt_compat::unicode;
 ///
 /// let mut total = 0usize;
 /// let mut i = 0usize;

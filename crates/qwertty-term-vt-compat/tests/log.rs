@@ -2,8 +2,8 @@
 //!
 //! One test, because the logger is shared by the process, and some messages are sent only once.
 
-use libghostty_vt::Terminal;
-use libghostty_vt::sys::{LOGGER, Level, Logger};
+use qwertty_term_vt_compat::Terminal;
+use qwertty_term_vt_compat::sys::{LOGGER, Level, Logger};
 use std::sync::Mutex;
 
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());

@@ -8,10 +8,6 @@ repository.workspace = true
 rust-version = "1.93"
 description = "Drop-in stand-in for the libghostty-vt Rust bindings, running on the qwertty-term engine"
 
-[lib]
-# The import path this crate stands in for.
-name = "libghostty_vt"
-
 [[test]]
 name = "extra"
 required-features = ["extra"]
