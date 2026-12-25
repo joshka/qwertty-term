@@ -1527,16 +1527,17 @@ fn vs16_no_effect_with_2027_disabled() {
     assert_eq!(graphemes_at(&t, 0, 0).unwrap().len(), 1);
 }
 
-// Zig: "Terminal: ignored VS16 doesn't mark dirty".
+// Zig: "Terminal: ignored VS16 doesn't mark dirty". It does here, because the symbol can look
+// different with it.
 #[test]
-fn ignored_vs16_doesnt_mark_dirty() {
+fn vs16_marks_dirty_without_grapheme_clustering() {
     let mut t = term(5, 5);
     t.modes.set(Mode::GraphemeCluster, false);
     t.print(0x2764);
     assert!(t.is_dirty(Point::screen(0, 0)));
     t.clear_dirty();
     t.print(0xFE0F);
-    assert!(!t.is_dirty(Point::screen(0, 0)));
+    assert!(t.is_dirty(Point::screen(0, 0)));
 }
 
 // Zig: "Terminal: print invalid VS16 non-grapheme".

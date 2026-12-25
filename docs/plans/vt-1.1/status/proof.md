@@ -257,10 +257,12 @@ the comparison.
   changes the frames. This does not cover Betamax choosing different calls on the other engine, for
   example when a wait never matches. Betamax's own tests cover that.
 - 1.1.0 does not mark a row dirty when a combining character arrives in a later write than its
-  base, so its render state keeps showing the base alone. This engine does the same. The bug is
-  upstream's, and fixing it here would make Betamax's output differ.
+  base, so its render state keeps showing the base alone. This is fixed here since 2026-12-25, as
+  [proposed upstream](https://github.com/ghostty-org/ghostty/pull/15676).
 - 1.1.0's render state updates its foreground and background only while both are set. If the
   embedder sets no defaults, a program that sets and then resets one can leave the old color on
-  screen. This engine does the same, so that Betamax's output matches.
+  screen, and one that sets only one of them sees no change. This is fixed here since 2026-12-25:
+  each color counts by itself, and is white on black if nobody sets it.
+- `vt-diff` compares with 1.1.0 plus these two fixes, in `crates/vt-diff/reference-fixes.patch`.
 - `vt-diff` now drives the Rust engine through its callbacks, as the `api` crate does, and no longer
   through the queues that the app drains. The engine's own tests still cover the queues.

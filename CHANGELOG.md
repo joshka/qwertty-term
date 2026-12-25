@@ -80,6 +80,12 @@ additive.
 
 ### Fixed
 
+- `qwertty-term-vt`: an accent or another combining character that arrives in a later write
+  than its letter is drawn at once.
+- `qwertty-term-vt`: if the embedder sets no default foreground and background, the render state
+  still follows what a program sets and resets.
+- `qwertty-term` (app): a `theme` that isn't in your own themes folder is looked up in an installed
+  Ghostty. The app looked in a folder that only exists on the developer's computer.
 - A right click on a pane opens its menu.
 - A tab without a title shows the app's name, and no ghost.
 - `qwertty-term-vt`: a cell, pin, selection, highlight or search match that outlived
@@ -216,6 +222,8 @@ additive.
   - `qwertty-term`: `config::parse` returns a `toml` 1.x error.
 - **Breaking:** `qwertty-term-vt`: `SnapshotRow` has a new field, `wrapped`.
   `Screen::snapshot_line` is new, and returns every row of a wrapped line.
+- **Breaking:** `qwertty-term-vt`: `Terminal::new` returns a `Result`, and an error for zero
+  columns or rows instead of a panic.
 - **Breaking:** `qwertty-term-vt`: `Options::max_scrollback` is now
   `max_scrollback_bytes` and `max_scrollback_lines`, each an `Option` where
   `None` is unlimited. Replace `max_scrollback: n` with

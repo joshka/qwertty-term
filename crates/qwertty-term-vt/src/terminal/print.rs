@@ -350,6 +350,10 @@ impl Terminal {
                 }
             }
 
+            // Not in 1.1.0, whose render state keeps showing the base alone. The
+            // same fix is proposed upstream: ghostty-org/ghostty#15676.
+            self.screen_mut().cursor_mark_dirty();
+
             // ENGINE BUG FIX (M1 backfill): this previously called the raw
             // `Page::append_grapheme` directly, bypassing
             // `Screen::append_grapheme`'s grow-and-retry-on-OOM logic (and
