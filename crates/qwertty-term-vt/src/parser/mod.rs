@@ -450,6 +450,12 @@ impl Parser {
         }
     }
 
+    /// [`build`](Self::build) for the fast paths, which only make CSIs. Small enough to inline.
+    #[inline]
+    fn csi_action(&self, emit: Emit, c: u8) -> Option<Action<'_>> {
+        matches!(emit, Emit::CsiDispatch).then(|| Action::CsiDispatch(self.csi(c)))
+    }
+
     fn build(&self, emit: Emit, c: u8) -> Option<Action<'_>> {
         Some(match emit {
             Emit::None => return None,
@@ -518,6 +524,7 @@ impl Parser {
     ///
     /// # Panics (debug)
     /// Asserts the parser is in `csi_param` state on entry.
+    #[inline]
     pub fn bulk_consume_csi_params(&mut self, input: &[u8]) -> (usize, Option<Action<'_>>) {
         debug_assert_eq!(self.state, State::CsiParam);
 
@@ -558,7 +565,7 @@ impl Parser {
                     let emit = self.finish_csi(c, true);
                     // csi_param -> ground on a final byte (no exit/entry action).
                     self.state = State::Ground;
-                    let action = self.build(emit, c);
+                    let action = self.csi_action(emit, c);
                     return (offset + 1, action);
                 }
                 // Anything else (C0 controls, intermediates, ESC, etc.) is left
@@ -609,6 +616,7 @@ impl Parser {
     ///
     /// # Panics (debug)
     /// Asserts the parser is in `CsiEntry` state on entry.
+    #[inline]
     pub fn csi_entry_byte(&mut self, c: u8) -> (bool, Option<Action<'_>>) {
         debug_assert_eq!(self.state, State::CsiEntry);
         match c {
@@ -637,7 +645,7 @@ impl Parser {
             0x40..=0x7E => {
                 self.state = State::Ground;
                 let emit = self.finish_csi(c, true);
-                let action = self.build(emit, c);
+                let action = self.csi_action(emit, c);
                 (true, action)
             }
             // Defer to the state machine for anything else (C0 controls,
