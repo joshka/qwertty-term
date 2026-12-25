@@ -5876,14 +5876,20 @@ impl Controller {
     /// current `clipboard-paste-protection` config (smoke/test): folds in the
     /// pane's live bracketed-paste mode.
     pub fn paste_is_unsafe(&self, tab: TabId, surface: SurfaceId, text: &str) -> bool {
+        let bracketed = self.pane_bracketed_paste(tab, surface).unwrap_or(false);
+        crate::paste::is_unsafe(text, bracketed, self.0.borrow().paste_protection)
+    }
+
+    /// Whether the program in a pane has bracketed paste on, or `None` if there is no such pane.
+    fn pane_bracketed_paste(&self, tab: TabId, surface: SurfaceId) -> Option<bool> {
         let state = self.0.borrow();
-        let bracketed = state
-            .tabs
-            .get(&tab)
-            .and_then(|t| t.surfaces.get(&surface))
-            .map(|s| s.engine().bracketed_paste())
-            .unwrap_or(false);
-        crate::paste::is_unsafe(text, bracketed, state.paste_protection)
+        let s = state.tabs.get(&tab)?.surfaces.get(&surface)?;
+        Some(match s.display_source() {
+            // The engine of a tmux pane's surface is empty, so ask the session.
+            Some(source) => tmux_session_of(&state.tabs, source)
+                .is_some_and(|session| session.bracketed_paste(surface)),
+            None => s.engine().bracketed_paste(),
+        })
     }
 
     /// Paste `text` into `surface` through the full hardened paste path
@@ -5891,24 +5897,12 @@ impl Controller {
     /// without going through `NSPasteboard`. Shared by the clipboard-smoke hook
     /// and the middle-click primary paste.
     fn paste_text(&self, tab: TabId, surface: SurfaceId, text: &str) {
-        let bracketed = {
-            let state = self.0.borrow();
-            let Some(s) = state.tabs.get(&tab).and_then(|t| t.surfaces.get(&surface)) else {
-                return;
-            };
-            match s.display_source() {
-                // Display pane: its own engine is empty; read the live mode off
-                // the Viewer's pane terminal (fed by `%output`).
-                Some(src) => state
-                    .tabs
-                    .get(&src.control_tab)
-                    .and_then(|ct| ct.surfaces.get(&src.control_surface))
-                    .and_then(|cs| cs.tmux_session())
-                    .and_then(|sess| sess.pane_terminal(surface))
-                    .map(|t| t.modes.get(qwertty_term_vt::modes::Mode::BracketedPaste))
-                    .unwrap_or(false),
-                None => s.engine().bracketed_paste(),
-            }
+        // Like upstream, an empty paste sends nothing, not even the bracketed paste markers.
+        if text.is_empty() {
+            return;
+        }
+        let Some(bracketed) = self.pane_bracketed_paste(tab, surface) else {
+            return;
         };
         let protection = self.0.borrow().paste_protection;
         if crate::paste::is_unsafe(text, bracketed, protection) && !self.confirm_unsafe_paste(text)
@@ -6105,39 +6099,13 @@ impl Controller {
         let Some(text) = crate::clipboard::read() else {
             return;
         };
-        // Decide safety under a scoped borrow (read the pane's bracketed mode +
-        // the config), then release it before any modal alert / io write.
-        let (bracketed, protection) = {
-            let state = self.0.borrow();
-            let bracketed = state
-                .tabs
-                .get(&tab)
-                .and_then(|t| t.surfaces.get(&surface))
-                .map(|s| s.engine().bracketed_paste())
-                .unwrap_or(false);
-            (bracketed, state.paste_protection)
-        };
-        if crate::paste::is_unsafe(&text, bracketed, protection)
-            && !self.confirm_unsafe_paste(&text)
-        {
-            // User declined the unsafe paste.
-            return;
-        }
-        self.write_paste(tab, surface, &text, bracketed);
+        self.paste_text(tab, surface, &text);
     }
 
     /// Write `text` to `surface`'s pty as a paste (bracketed if `bracketed`).
     /// Split out so the confirmed and direct paths share the encoding.
     fn write_paste(&self, tab: TabId, surface: SurfaceId, text: &str, bracketed: bool) {
-        let payload = if bracketed {
-            let mut p = Vec::with_capacity(text.len() + 12);
-            p.extend_from_slice(b"\x1b[200~");
-            p.extend_from_slice(text.as_bytes());
-            p.extend_from_slice(b"\x1b[201~");
-            p
-        } else {
-            text.as_bytes().to_vec()
-        };
+        let payload = crate::paste::encode(text, bracketed);
         // A display-only tmux pane has no pty, so `send_pty` would silently drop
         // the paste; route it to tmux as `send-keys`, exactly like keyboard input.
         let src = {

@@ -250,6 +250,29 @@ fn send_keys_maps_surface_to_pane_and_emits_send_keys() {
     );
 }
 
+/// A paste follows the mode of the program in the pane, and is cleaned like any other.
+#[test]
+fn a_paste_uses_the_pane_mode_and_is_cleaned() {
+    let (mut s, _u) = session_with_window("b7dd,83x44,0,0,0");
+    for _ in 0..5 {
+        s.ingest([block_end("")]);
+    }
+    let pane = s.surface_of(0).expect("pane 0 has a surface");
+    assert!(!s.bracketed_paste(pane));
+    s.ingest([output(0, "\x1b[?2004h")]);
+    assert!(s.bracketed_paste(pane));
+    assert!(!s.bracketed_paste(crate::splits::SurfaceId(4242)));
+
+    let paste = crate::paste::encode("\x1b[201~", s.bracketed_paste(pane));
+    let sent = s.send_keys(pane, &paste).concat();
+    let expected = b"-H 1b 5b 32 30 30 7e 20 5b 32 30 31 7e 1b 5b 32 30 31 7e\n";
+    assert!(
+        bytes_contains(&sent, expected),
+        "{}",
+        String::from_utf8_lossy(&sent)
+    );
+}
+
 #[test]
 fn split_pane_maps_surface_to_pane_and_emits_split_window() {
     // A 1x2 split so pane 1 has a real surface to target.
