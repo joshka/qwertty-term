@@ -233,6 +233,12 @@ pub trait RenderSnapshot {
     /// Always exactly `cols()` cells long.
     fn row(&self, row: usize) -> &[SnapshotCell];
 
+    /// Whether the text of a visible row goes on in the next one because it didn't fit. Without
+    /// it, a URL is only found within one row.
+    fn row_wrapped(&self, _row: usize) -> bool {
+        false
+    }
+
     /// Cursor to draw this frame, or `None` if it's outside the visible
     /// viewport. This is position/raw-visibility data only; the actual
     /// drawn *style* (block/bar/hollow/etc, or suppressed entirely by
@@ -404,6 +410,10 @@ impl RenderSnapshot for FullSnapshot {
 
     fn row(&self, row: usize) -> &[SnapshotCell] {
         &self.window.window[row].cells
+    }
+
+    fn row_wrapped(&self, row: usize) -> bool {
+        self.window.window[row].wrapped
     }
 
     fn cursor(&self) -> Option<SnapshotCursor> {

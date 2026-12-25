@@ -3749,11 +3749,11 @@ mod tests {
 
         // OSC8 cells (col 0-1) resolve to the OSC8 URI (not the visible text).
         assert_eq!(
-            url_at_cell(&snap, 0, 0, true).as_deref(),
+            url_at_cell(&snap.window, 0, 0, true).as_deref(),
             Some("https://osc8.test")
         );
         assert_eq!(
-            url_at_cell(&snap, 1, 0, true).as_deref(),
+            url_at_cell(&snap.window, 1, 0, true).as_deref(),
             Some("https://osc8.test")
         );
 
@@ -3761,19 +3761,35 @@ mod tests {
         // resolves to the detected URL span text.
         let http_col = 3 + "http:".len(); // a column inside "http://x.io"
         assert_eq!(
-            url_at_cell(&snap, http_col, 0, true).as_deref(),
+            url_at_cell(&snap.window, http_col, 0, true).as_deref(),
             Some("http://x.io")
         );
 
         // The separating space (col 2) is over neither link.
-        assert_eq!(url_at_cell(&snap, 2, 0, true), None);
+        assert_eq!(url_at_cell(&snap.window, 2, 0, true), None);
 
         // With `link-osc8 = false` only the detected URL is left.
-        assert_eq!(url_at_cell(&snap, 0, 0, false), None);
+        assert_eq!(url_at_cell(&snap.window, 0, 0, false), None);
         assert_eq!(
-            url_at_cell(&snap, http_col, 0, false).as_deref(),
+            url_at_cell(&snap.window, http_col, 0, false).as_deref(),
             Some("http://x.io")
         );
+    }
+
+    #[test]
+    fn a_click_opens_the_whole_of_a_url_that_is_partly_out_of_view() {
+        let mut engine = Engine::new(10, 2);
+        engine.write(b"http://a.test/long/path?q=1 ok\r\nend");
+        // The lines of the URL are three rows, and "end" is the fourth.
+        let click = |col, row, offset| {
+            let (rows, row) = engine.line_at(col, row, offset)?;
+            url_at_cell(&rows, col, row, true)
+        };
+        let url = Some("http://a.test/long/path?q=1".to_string());
+        assert_eq!(click(0, 0, 0), url); // Only its last row is in view.
+        assert_eq!(click(5, 1, 2), url); // Only its first two rows are.
+        assert_eq!(click(8, 0, 0), None);
+        assert_eq!(click(0, 1, 0), None);
     }
 
     #[test]

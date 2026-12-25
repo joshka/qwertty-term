@@ -878,8 +878,9 @@ impl Controller {
         {
             let url = {
                 let engine = s.engine();
-                let snap = engine.snapshot_window(s.scrollback_offset);
-                url_at_cell(&snap, col, row, s.link_osc8)
+                engine
+                    .line_at(col, row, s.scrollback_offset)
+                    .and_then(|(rows, row)| url_at_cell(&rows, col, row, s.link_osc8))
             };
             if let Some(url) = url {
                 // An alert can swallow the button's release, and it runs its own event loop, which

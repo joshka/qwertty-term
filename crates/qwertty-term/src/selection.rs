@@ -351,6 +351,7 @@ mod tests {
                         };
                         cols
                     ],
+                    wrapped: false,
                 })
                 .collect(),
             window_top: 0,
