@@ -374,14 +374,18 @@ impl Engine {
 
     /// Whether synchronized output (mode 2026) is currently active. When set,
     /// a program has asked the terminal to buffer rendering until it clears the
-    /// mode; the termio hub's 1s reset timer force-clears a stuck one.
+    /// mode. [`qwertty_term_renderer::sync_output`] limits how long that can take.
     pub fn synchronized_output(&self) -> bool {
         self.mode(Mode::SynchronizedOutput)
     }
 
-    /// Force-clear synchronized output (mode 2026). Called from the termio
-    /// hub's 1s sync-reset timer so a wedged program can't freeze rendering
-    /// (see `docs/analysis/termio-hub.md` §4).
+    /// How many times the program has turned on synchronized output.
+    pub fn synchronized_output_starts(&self) -> u64 {
+        self.stream.handler.synchronized_output_starts()
+    }
+
+    /// Turn off synchronized output (mode 2026), so that a program that crashed
+    /// or hangs can't freeze its pane.
     pub fn reset_synchronized_output(&mut self) {
         self.terminal_mut()
             .modes

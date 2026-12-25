@@ -250,6 +250,22 @@ fn send_keys_maps_surface_to_pane_and_emits_send_keys() {
     );
 }
 
+/// The app waits with drawing a pane while its program is in the middle of an update.
+#[test]
+fn a_pane_reports_its_synchronized_output() {
+    let (mut s, _u) = session_with_window("b7dd,83x44,0,0,0");
+    for _ in 0..5 {
+        s.ingest([block_end("")]);
+    }
+    let pane = s.surface_of(0).expect("pane 0 has a surface");
+    assert_eq!(s.synchronized_output(pane), Some((false, 0)));
+    s.ingest([output(0, "\x1b[?2026h")]);
+    assert_eq!(s.synchronized_output(pane), Some((true, 1)));
+    s.ingest([output(0, "\x1b[?2026l\x1b[?2026h")]);
+    assert_eq!(s.synchronized_output(pane), Some((true, 2)));
+    assert_eq!(s.synchronized_output(crate::splits::SurfaceId(4242)), None);
+}
+
 /// A paste follows the mode of the program in the pane, and is cleaned like any other.
 #[test]
 fn a_paste_uses_the_pane_mode_and_is_cleaned() {

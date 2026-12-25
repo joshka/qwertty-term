@@ -76,6 +76,7 @@ pub mod snapshot;
 /// targets (no GPU / `objc2`), so it builds and tests on macOS and Linux.
 pub mod software;
 pub mod swap_chain;
+pub mod sync_output;
 pub mod wire;
 
 /// The Metal GPU backend. Chunk R1: context + resources. Chunk R2: frame

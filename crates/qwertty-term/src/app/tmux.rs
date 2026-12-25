@@ -645,25 +645,50 @@ impl Controller {
             is_split: bool,
         }
 
-        // Phase 0: give each pane its cell size and move its animations on.
+        // Phase 0: find the panes whose program holds back its output. Give the
+        // others their cell size, and move their animations on.
+        let mut held = Vec::new();
         {
             let mut state = self.0.borrow_mut();
             let panes: Vec<_> = state
                 .tabs
-                .values()
-                .flat_map(|tab| &tab.surfaces)
-                .filter_map(|(sid, s)| {
+                .iter()
+                .flat_map(|(tid, tab)| tab.surfaces.iter().map(|(sid, s)| (*tid, *sid, s)))
+                .filter_map(|(tid, sid, s)| {
                     let cell = (s.font.cell_width, s.font.cell_height);
-                    Some((*sid, s.display_source()?, cell))
+                    Some((tid, sid, s.display_source()?, cell))
                 })
                 .collect();
-            for (sid, src, (width, height)) in panes {
+            let now = std::time::Instant::now();
+            for (tid, sid, src, (width, height)) in panes {
+                let sync = state
+                    .tabs
+                    .get(&src.control_tab)
+                    .and_then(|tab| tab.surfaces.get(&src.control_surface))
+                    .and_then(|control| control.tmux_session()?.synchronized_output(sid));
+                let frame = state
+                    .tabs
+                    .get_mut(&tid)
+                    .and_then(|tab| tab.surfaces.get_mut(&sid))
+                    .zip(sync)
+                    .map(|(pane, (active, starts))| pane.sync_hold.check(active, starts, now));
+                if frame == Some(sync_output::Frame::Skip) {
+                    held.push((tid, sid));
+                    continue;
+                }
                 if let Some(session) = state
                     .tabs
                     .get_mut(&src.control_tab)
                     .and_then(|tab| tab.surfaces.get_mut(&src.control_surface))
                     .and_then(|control| control.tmux.as_mut())
                 {
+                    if frame == Some(sync_output::Frame::Expired)
+                        && let Some(terminal) = session.pane_terminal_mut(sid)
+                    {
+                        terminal
+                            .modes
+                            .set(qwertty_term_vt::modes::Mode::SynchronizedOutput, false);
+                    }
                     session.prepare_pane(sid, width, height);
                 }
             }
@@ -681,6 +706,9 @@ impl Controller {
                         let Some(src) = surface.display_source() else {
                             continue; // an ordinary pane; already drawn in the tick loop.
                         };
+                        if held.contains(&(*tid, *sid)) {
+                            continue;
+                        }
                         // Resolve the control surface's live session and this pane's
                         // Viewer-owned terminal, then snapshot it (non-mutating).
                         // Snapshot at this pane's own scrollback offset so wheel

@@ -91,6 +91,9 @@ additive.
   a program sets, and the mouse wheel scrolls.
 - The bash script reports the right exit status of each command, and no longer
   runs its hooks twice when it is loaded twice. The Nushell script loads again.
+- `qwertty-term` (app): a program that uses synchronized output (mode 2026) no
+  longer flickers, because half-finished screens aren't drawn. If the program
+  takes longer than a second, its pane is drawn anyway.
 
 ### Changed
 

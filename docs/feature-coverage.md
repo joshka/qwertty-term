@@ -79,7 +79,8 @@ does not use them yet. Those lines say so.
 - [x] Modes: DECCKM, DECAWM autowrap, origin, insert, reverse, alt-screen 1047/1049
 - [x] Mouse modes 1000/1002/1003/1005/1006/1015/1016, focus 1004, bracketed paste 2004
       (44-entry mode table — matches upstream `modes.zig`'s 44 exactly)
-- [x] Synchronized output 2026, DECSCUSR cursor shapes
+- [x] Synchronized output 2026 (the macOS app doesn't draw while it's on, for one second at
+      most), DECSCUSR cursor shapes
 - [x] Charsets (G0–G3, DEC special graphics), DECALN
 - [x] Kitty graphics protocol (transmit/place/delete; exec path), animation, relative placements,
       and images from files, temporary files and shared memory (off until the embedder allows them)

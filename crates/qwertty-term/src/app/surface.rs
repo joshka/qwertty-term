@@ -162,6 +162,8 @@ pub(super) struct Surface {
     /// stays empty and unused. `None` for an ordinary shell pane (which renders
     /// its own engine). See [`DisplaySource`].
     pub(super) display: Option<DisplaySource>,
+    /// Whether the program is holding back its output (mode 2026).
+    pub(super) sync_hold: sync_output::Hold,
 }
 
 /// Lock an engine mutex, recovering a poisoned lock instead of panicking.
@@ -555,13 +557,31 @@ impl Surface {
             return;
         }
         let (window, range) = {
+            let mut hold = std::mem::take(&mut self.sync_hold);
             let mut engine = self.engine();
+            // Nothing is captured while the program holds back its output, so its
+            // changes are still marked when it's done (`generic.zig:1423`).
+            let frame = hold.check(
+                engine.synchronized_output(),
+                engine.synchronized_output_starts(),
+                std::time::Instant::now(),
+            );
+            if frame == sync_output::Frame::Skip {
+                drop(engine);
+                self.sync_hold = hold;
+                return;
+            }
+            if frame == sync_output::Frame::Expired {
+                engine.reset_synchronized_output();
+            }
             // Resolve the selection range first (immutable borrow), then take
             // the per-frame tracking capture (which mutably clears dirty state).
             let range = engine
                 .selection()
                 .and_then(|(start, end, rect)| engine.screen_range(start, end, rect));
             let window = engine.snapshot_window_tracking(self.scrollback_offset);
+            drop(engine);
+            self.sync_hold = hold;
             (window, range)
         };
         self.render_window(window, range, focused, is_split);
@@ -866,6 +886,7 @@ impl Controller {
             progress: None,
             progress_deadline: None,
             progress_layer: None,
+            sync_hold: sync_output::Hold::default(),
             tmux: None,
             startup_colors: tmux_colors,
             display,
