@@ -1209,7 +1209,7 @@ pub(super) mod tests {
     }
 
     /// Two panes without programs, in a window that is never shown. The second has the focus.
-    fn two_panes(
+    pub(in crate::app) fn two_panes(
         controller: &Controller,
         mtm: MainThreadMarker,
     ) -> (TabId, [Retained<TerminalView>; 2]) {
