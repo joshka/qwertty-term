@@ -296,6 +296,9 @@ elsewhere):
       shortcut from the config also after a reload, and is gray while it can't do anything.
       Upstream's items for features that are missing here are left out: command palette, titles,
       read-only, inspector, undo, secure input, float on top, default size, updates
+- [x] Tab right-click menu: Close Tabs to the Right, beside the items of macOS. Upstream's
+      Rename Tab and tab colors are missing
+- [x] Dock menu: New Window, New Tab
 - [x] Key-window activation
 - [x] `window-height`/`-width`/`-position-x`/`-position-y` (initial geometry: cells → first
       window; note upstream's position is two keys, not one)
@@ -458,8 +461,8 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] Reports of movement without a button (mode 1003), of drags with every button, and of the
       side buttons; the wheel is reported at the mouse
 - [ ] A pointer shape for links, and the shapes that programs ask for (OSC 22)
-- [x] `context-menu` (right-click menu): Copy (on selection)/Paste/Split ×4/Close,
-      per-pane; `right-click-action` (context-menu/paste/copy/copy-or-paste/ignore)
+- [x] `context-menu` (right-click menu): Copy (on selection)/Paste/Select All/Find/Split ×4/
+      Close/Clear Screen/Reset, per-pane; `right-click-action` (context-menu/paste/copy/copy-or-paste/ignore)
 - [x] `mouse-hide-while-typing` (hide on keystroke, reveal on move)
 - [x] `focus-follows-mouse` (per-pane NSTrackingArea → `mouseEntered:` focuses the pane)
 - [x] `middle-click-action` (`primary-paste` pastes the selection clipboard / `ignore`) — mouse2 smoke

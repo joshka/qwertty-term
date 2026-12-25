@@ -1120,33 +1120,16 @@ impl Controller {
     }
 
     /// Perform a context-menu [`ContextAction`](crate::context_menu::ContextAction)
-    /// against the right-clicked pane: copy its selection, paste into it, split
-    /// it, or close it. Focuses the pane first so split/close act on it.
+    /// against the right-clicked pane, as its shortcut would. Focuses the pane first so
+    /// split/close act on it.
     pub fn context_menu_action(
         &self,
         tab: TabId,
         surface: SurfaceId,
         action: crate::context_menu::ContextAction,
     ) {
-        use crate::context_menu::ContextAction as CA;
-        // Focus the target pane so splits/close operate on it (and a following
-        // paste goes to the right pty).
         self.focus_surface_in_tab(tab, surface);
-        match action {
-            CA::Copy => self.copy_surface_selection(tab, surface),
-            CA::Paste => self.paste_into_surface(tab, surface),
-            CA::SplitRight | CA::SplitLeft | CA::SplitDown | CA::SplitUp => {
-                if let Some(dir) = action.split_direction() {
-                    self.handle_split_action(tab, SplitAction::NewSplit(dir));
-                }
-            }
-            CA::ClosePane => {
-                // Gated by `confirm-close-surface` when a process is running.
-                if self.confirm_close_surface(tab, surface) {
-                    self.close_surface(tab, surface);
-                }
-            }
-        }
+        self.dispatch_keybind_action(tab, surface, &action.action());
     }
 
     /// The direct (non-menu) right-click actions: `paste` / `copy` /
@@ -1527,7 +1510,7 @@ pub(super) mod tests {
     }
 
     /// A mouse event at `point` in `view`, counted from its top left. `button` is AppKit's number.
-    fn mouse_event(
+    pub(in crate::app) fn mouse_event(
         view: &TerminalView,
         kind: NSEventType,
         flags: NSEventModifierFlags,
@@ -1733,6 +1716,15 @@ pub(super) mod tests {
                 assert!(engine.select_screen_points((2, 0), (4, 0), false));
             }
             command(NONE, "e", 0x0E);
+            // A tick searches for a few milliseconds, which can be too short on a busy machine.
+            let finish_search = || {
+                let mut state = controller.0.borrow_mut();
+                let tab = state.tabs.get_mut(&tab).unwrap();
+                let pane = tab.surfaces.get_mut(&SurfaceId(1)).unwrap();
+                while pane.engine().search_step(std::time::Duration::ZERO).running {}
+                pane.search_step();
+            };
+            finish_search();
             let state = controller.0.borrow();
             let pane = &state.tabs[&tab].surfaces[&SurfaceId(1)];
             assert_eq!(pane.search_needle(), "cat");
@@ -1751,6 +1743,7 @@ pub(super) mod tests {
             assert_eq!(offset(), top);
             feed(b"cat cat\r\n");
             controller.tick_service();
+            finish_search();
             assert_eq!(search(), (3, Some(0)));
             assert_eq!(offset(), top);
             controller.search_navigate_previous(tab, SurfaceId(1));

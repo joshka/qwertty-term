@@ -5,7 +5,7 @@ use objc2_app_kit::{
     NSAboutPanelOptionApplicationName, NSAboutPanelOptionApplicationVersion,
     NSAboutPanelOptionVersion, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSText,
 };
-use objc2_foundation::NSDictionary;
+use objc2_foundation::{NSDictionary, NSNotificationCenter};
 use qwertty_term_input::binding::{Action, Set};
 
 use super::*;
@@ -14,6 +14,9 @@ use crate::menu::{
     Command, Entry, MenuState, PaneState, Role, Shortcut, SystemCommand, commands, menu_bar,
     moves_the_cursor_in_text,
 };
+
+/// AppKit has no constant for this. It posts it for its own menus too, such as the one of a tab.
+const MENU_WILL_OPEN: &str = "NSMenuWillOpenNotification";
 
 /// Where the help item leads.
 const HELP: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#readme");
@@ -53,9 +56,39 @@ define_class!(
             }
         }
 
+        // The Dock doesn't pass on the item, so its items have methods of their own.
+        #[unsafe(method(qwerttyDockNewWindow:))]
+        fn dock_new_window(&self, _sender: Option<&AnyObject>) {
+            self.perform_from_dock(&Action::NewWindow);
+        }
+
+        #[unsafe(method(qwerttyDockNewTab:))]
+        fn dock_new_tab(&self, _sender: Option<&AnyObject>) {
+            self.perform_from_dock(&Action::NewTab);
+        }
+
+        #[unsafe(method(qwerttyMenuWillOpen:))]
+        fn menu_will_open(&self, notification: &NSNotification) {
+            let menu = notification.object().and_then(|menu| menu.downcast::<NSMenu>().ok());
+            if let Some(menu) = menu {
+                self.add_to_tab_menu(&menu);
+            }
+        }
+
+        #[unsafe(method(qwerttyCloseTabsToTheRight:))]
+        fn close_tabs_to_the_right(&self, item: &NSMenuItem) {
+            let tab = TabId(item.tag() as u64);
+            let controller = &self.ivars().controller;
+            controller.close_confirmed(tab, CloseScope::TabsToTheRight);
+        }
+
         /// AppKit asks this before it shows an item, and before it performs its shortcut.
         #[unsafe(method(validateMenuItem:))]
         fn validate(&self, item: &NSMenuItem) -> bool {
+            if item.action() == Some(sel!(qwerttyCloseTabsToTheRight:)) {
+                let tab = TabId(item.tag() as u64);
+                return self.ivars().controller.has_tabs_to_the_right(tab).into();
+            }
             match command_of(item) {
                 Some(Command::Action(action)) => self.ivars().controller.validate(item, &action),
                 _ => true,
@@ -63,6 +96,75 @@ define_class!(
         }
     }
 );
+
+impl MenuTarget {
+    fn perform_from_dock(&self, action: &Action) {
+        self.ivars().controller.perform_menu_action(action);
+        if !background_mode() {
+            // The app can be behind others, and the Dock doesn't bring it to the front.
+            NSApplication::sharedApplication(self.mtm()).activate();
+        }
+    }
+
+    /// Add an item to the menu that macOS shows for a right click on a tab. Port of
+    /// `configureTabContextMenuIfNeeded` in upstream's `TerminalWindow.swift`.
+    fn add_to_tab_menu(&self, menu: &NSMenu) {
+        let index_of = |selector: Sel| {
+            let mut items = menu.itemArray().into_iter();
+            items.position(|item| item.action() == Some(selector))
+        };
+        let (Some(close), Some(close_others)) = (
+            index_of(sel!(performClose:)),
+            index_of(sel!(performCloseOtherTabs:)),
+        ) else {
+            return;
+        };
+        // The items of macOS act on the tab under the mouse, which need not be the selected one.
+        let window = menu
+            .itemAtIndex(close as isize)
+            .and_then(|item| item.target()?.downcast::<NSWindow>().ok());
+        let tab = window.and_then(|window| self.ivars().controller.tab_of_window(&window));
+        let Some(tab) = tab else { return };
+
+        // macOS can show the same menu again.
+        let action = sel!(qwerttyCloseTabsToTheRight:);
+        let item = match index_of(action) {
+            Some(index) => menu.itemAtIndex(index as isize),
+            None => {
+                let item = new_item(self.mtm(), "Close Tabs to the Right", action, Some(self));
+                menu.insertItem_atIndex(&item, close_others as isize + 1);
+                Some(item)
+            }
+        };
+        if let Some(item) = item {
+            item.setTag(tab.0 as isize);
+            // AppKit can have validated the items of this menu already.
+            item.setEnabled(self.ivars().controller.has_tabs_to_the_right(tab));
+        }
+    }
+}
+
+/// An item without a shortcut. Without a target, AppKit looks for an object that has the method.
+fn new_item(
+    mtm: MainThreadMarker,
+    title: &str,
+    selector: Sel,
+    target: Option<&MenuTarget>,
+) -> Retained<NSMenuItem> {
+    let title = NSString::from_str(title);
+    // SAFETY: the target, or an object of AppKit, has a method for the selector. The target is that
+    // of the main menu, which lives as long as the app.
+    unsafe {
+        let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &title,
+            Some(selector),
+            &NSString::new(),
+        );
+        item.setTarget(target.map(|target| target.as_ref()));
+        item
+    }
+}
 
 pub struct MainMenuIvars {
     controller: Controller,
@@ -167,22 +269,23 @@ impl MainMenu {
 
     fn item(&self, title: &str, command: &Command, tag: isize) -> Retained<NSMenuItem> {
         let (selector, is_native) = selector(command);
-        let title = NSString::from_str(title);
-        // SAFETY: the target below, or an object of AppKit, has a method for the selector.
-        let item = unsafe {
-            NSMenuItem::initWithTitle_action_keyEquivalent(
-                self.mtm().alloc(),
-                &title,
-                Some(selector),
-                &NSString::new(),
-            )
-        };
+        let target = (!is_native).then_some(&*self.ivars().target);
+        let item = new_item(self.mtm(), title, selector, target);
         item.setTag(tag);
-        if !is_native {
-            // SAFETY: the target lives as long as the menu.
-            unsafe { item.setTarget(Some(&self.ivars().target)) };
-        }
         item
+    }
+
+    /// What the Dock shows above its own items.
+    pub(super) fn dock_menu(&self) -> Retained<NSMenu> {
+        let menu = NSMenu::new(self.mtm());
+        for (title, selector) in [
+            ("New Window", sel!(qwerttyDockNewWindow:)),
+            ("New Tab", sel!(qwerttyDockNewTab:)),
+        ] {
+            let target = Some(&*self.ivars().target);
+            menu.addItem(&new_item(self.mtm(), title, selector, target));
+        }
+        menu
     }
 
     /// Make the items show the shortcuts in `set`.
@@ -213,8 +316,18 @@ impl MainMenu {
         });
     }
 
-    /// Tell AppKit which menus it adds to. For this, the menu must be the app's main menu.
+    /// Tell AppKit which menus it adds to, and hear of the menus that it shows for tabs. For this,
+    /// the menu must be the app's main menu.
     pub(super) fn register(&self, app: &NSApplication) {
+        // SAFETY: the target has this method, and the center forgets an observer that is gone.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
+                &self.ivars().target,
+                sel!(qwerttyMenuWillOpen:),
+                Some(&NSString::from_str(MENU_WILL_OPEN)),
+                None,
+            );
+        }
         for (menu, item) in menu_bar().iter().zip(self.itemArray()) {
             let submenu = item.submenu();
             match menu.role {
@@ -271,12 +384,17 @@ fn show_about(mtm: MainThreadMarker) {
     }
 }
 
+/// The menu bar, if there is one yet.
+pub(super) fn main_menu(mtm: MainThreadMarker) -> Option<Retained<MainMenu>> {
+    let menu = NSApplication::sharedApplication(mtm).mainMenu()?;
+    menu.downcast::<MainMenu>().ok()
+}
+
 impl Controller {
     /// Show the shortcuts of the config in the menu bar, if there is one.
     pub(super) fn sync_menu_shortcuts(&self) {
         let mtm = self.0.borrow().mtm;
-        let menu = NSApplication::sharedApplication(mtm).mainMenu();
-        if let Some(menu) = menu.and_then(|menu| menu.downcast::<MainMenu>().ok()) {
+        if let Some(menu) = main_menu(mtm) {
             menu.show_shortcuts(&self.0.borrow().keybinds);
         }
     }
@@ -294,6 +412,18 @@ impl Controller {
         }?;
         let bundle = state.tabs.get(&tab)?;
         (!bundle.window.isMiniaturized()).then(|| (tab, bundle.tree.focused()))
+    }
+
+    fn has_tabs_to_the_right(&self, tab: TabId) -> bool {
+        let tabs = self.tabs_of_window(tab);
+        tabs.last().is_some_and(|&last| last != tab)
+    }
+
+    fn tab_of_window(&self, window: &NSWindow) -> Option<TabId> {
+        let state = self.0.borrow();
+        let mut tabs = state.tabs.iter();
+        tabs.find(|(_, tab)| *tab.window == *window)
+            .map(|(id, _)| *id)
     }
 
     /// The window with the focus, if it isn't a terminal.
@@ -329,7 +459,7 @@ impl Controller {
         }
     }
 
-    fn pane_menu_state(&self, tab: TabId, surface: SurfaceId) -> Option<PaneState> {
+    pub(crate) fn pane_menu_state(&self, tab: TabId, surface: SurfaceId) -> Option<PaneState> {
         let tabs = self.tabs_of_window(tab);
         let state = self.0.borrow();
         let bundle = state.tabs.get(&tab)?;
@@ -362,13 +492,10 @@ impl Controller {
             Action::CloseAllWindows => self.close_confirmed(TabId(0), CloseScope::AllWindows),
             Action::NewTab => {
                 // A tab used last can be in a minimized window. This brings it back.
-                if self
-                    .active_tab()
-                    .and_then(|tab| self.new_tab_in(tab))
-                    .is_none()
-                {
-                    self.new_window();
-                }
+                match self.active_tab() {
+                    Some(tab) => self.new_tab_in(tab),
+                    None => self.new_window(),
+                };
             }
             _ => {
                 self.perform_app_action(action);
@@ -401,7 +528,7 @@ impl Controller {
 pub(super) mod tests {
     use objc2_app_kit::NSEventType;
 
-    use super::super::input::tests::{event, sent};
+    use super::super::input::tests::{event, mouse_event, sent};
     use super::*;
 
     /// The menu with the item `title`, and its place there.
@@ -506,6 +633,71 @@ pub(super) mod tests {
         assert!(menu.performKeyEquivalent(&clear));
         choose("Hide Find Bar");
         sent();
+
+        // The menu of a pane acts on it, also if another one has the focus.
+        let pane_menu = || {
+            let point = NSPoint::new(1.0, 1.0);
+            let click = mouse_event(view, NSEventType::RightMouseDown, NONE, 1, point);
+            view.menuForEvent(&click).unwrap()
+        };
+        let pane_item = |title: &str| {
+            let (menu, index) = find(&pane_menu(), title).unwrap();
+            menu.itemAtIndex(index).unwrap()
+        };
+        assert!(pane_item("Clear Screen").isEnabled());
+        feed(b"\x1b[?1049h");
+        assert!(!pane_item("Clear Screen").isEnabled());
+        feed(b"\x1b[?1049l\x1bcthree");
+        assert!(find(&pane_menu(), "Copy").is_none());
+        let (submenu, index) = find(&pane_menu(), "Select All").unwrap();
+        submenu.performActionForItemAtIndex(index);
+        assert_eq!(selection().unwrap(), "three");
+        assert!(pane_item("Copy").isEnabled());
+        sent();
+
+        // A right click on a tab opens a menu of macOS, which gets one more item, also when it is
+        // shown again. Other menus don't.
+        let tab_menu = NSMenu::new(mtm);
+        let add = |title: &str, selector| {
+            let item = new_item(mtm, title, selector, None);
+            // SAFETY: the window outlives the menu.
+            unsafe { item.setTarget(Some(&window)) };
+            tab_menu.addItem(&item);
+        };
+        let open = || {
+            // SAFETY: the object of this notification is a menu.
+            unsafe {
+                NSNotificationCenter::defaultCenter().postNotificationName_object(
+                    &NSString::from_str(MENU_WILL_OPEN),
+                    Some(&tab_menu),
+                );
+            }
+            let items = tab_menu.itemArray();
+            items
+                .iter()
+                .map(|item| item.title().to_string())
+                .collect::<Vec<_>>()
+        };
+        add("Close Tab", sel!(performClose:));
+        assert_eq!(open(), ["Close Tab"]);
+        add("Close Other Tabs", sel!(performCloseOtherTabs:));
+        add("Show All Tabs", sel!(toggleTabOverview:));
+        for _ in 0..2 {
+            assert_eq!(
+                open(),
+                [
+                    "Close Tab",
+                    "Close Other Tabs",
+                    "Close Tabs to the Right",
+                    "Show All Tabs"
+                ]
+            );
+        }
+        let item = tab_menu.itemAtIndex(2).unwrap();
+        assert_eq!(item.tag(), tab.0 as isize);
+        assert!(!item.isEnabled());
+        tab_menu.update();
+        assert!(!item.isEnabled());
 
         // The shortcuts are those of the config, also after it is loaded again.
         assert_eq!(shortcut("New Window"), ("n".into(), COMMAND));

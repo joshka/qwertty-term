@@ -6,15 +6,15 @@
 //!
 //! Port of the right-click menu in upstream `SurfaceView_AppKit.swift`
 //! (`menu(for:)`, ~L1577): Copy (only with a selection) / Paste / splits /
-//! close. The inspector/read-only/reset/title items upstream also shows are
-//! out of scope for this app; the split + copy/paste/close core is what
-//! ports cleanly onto our existing controller actions.
+//! close / reset. The inspector, read-only and title items are left out, as this app
+//! doesn't have those features. Select All, Find and Clear Screen are its own.
 //!
 //! `right-click-action` (`Config.zig:8591`) selects the behavior: `context-menu`
 //! (default) shows this menu; `paste`/`copy`/`copy-or-paste` act directly; and
 //! `ignore` does nothing (the event falls through to mouse reporting).
 
-use crate::splits::Direction;
+use qwertty_term_input::binding::Action;
+use qwertty_term_input::binding::action::{CopyToClipboard, SplitDirection};
 
 /// What `right-click-action` does. Port of upstream `RightClickAction`
 /// (default `context-menu`).
@@ -53,64 +53,74 @@ impl RightClickAction {
 pub enum ContextAction {
     Copy,
     Paste,
+    SelectAll,
+    Find,
     SplitRight,
     SplitLeft,
     SplitDown,
     SplitUp,
     ClosePane,
+    ClearScreen,
+    ResetTerminal,
 }
 
 impl ContextAction {
+    const ALL: [ContextAction; 11] = [
+        ContextAction::Copy,
+        ContextAction::Paste,
+        ContextAction::SelectAll,
+        ContextAction::Find,
+        ContextAction::SplitRight,
+        ContextAction::SplitLeft,
+        ContextAction::SplitDown,
+        ContextAction::SplitUp,
+        ContextAction::ClosePane,
+        ContextAction::ClearScreen,
+        ContextAction::ResetTerminal,
+    ];
+
     /// The menu-item title.
     pub fn title(self) -> &'static str {
         match self {
             ContextAction::Copy => "Copy",
             ContextAction::Paste => "Paste",
+            ContextAction::SelectAll => "Select All",
+            ContextAction::Find => "Find…",
             ContextAction::SplitRight => "Split Right",
             ContextAction::SplitLeft => "Split Left",
             ContextAction::SplitDown => "Split Down",
             ContextAction::SplitUp => "Split Up",
             ContextAction::ClosePane => "Close Pane",
+            ContextAction::ClearScreen => "Clear Screen",
+            ContextAction::ResetTerminal => "Reset Terminal",
+        }
+    }
+
+    /// The action of a shortcut that does the same.
+    pub fn action(self) -> Action {
+        match self {
+            ContextAction::Copy => Action::CopyToClipboard(CopyToClipboard::DEFAULT),
+            ContextAction::Paste => Action::PasteFromClipboard,
+            ContextAction::SelectAll => Action::SelectAll,
+            ContextAction::Find => Action::StartSearch,
+            ContextAction::SplitRight => Action::NewSplit(SplitDirection::Right),
+            ContextAction::SplitLeft => Action::NewSplit(SplitDirection::Left),
+            ContextAction::SplitDown => Action::NewSplit(SplitDirection::Down),
+            ContextAction::SplitUp => Action::NewSplit(SplitDirection::Up),
+            ContextAction::ClosePane => Action::CloseSurface,
+            ContextAction::ClearScreen => Action::ClearScreen,
+            ContextAction::ResetTerminal => Action::Reset,
         }
     }
 
     /// A stable non-zero tag (0 is reserved for "no tag" on NSMenuItem).
     pub fn tag(self) -> isize {
-        match self {
-            ContextAction::Copy => 1,
-            ContextAction::Paste => 2,
-            ContextAction::SplitRight => 3,
-            ContextAction::SplitLeft => 4,
-            ContextAction::SplitDown => 5,
-            ContextAction::SplitUp => 6,
-            ContextAction::ClosePane => 7,
-        }
+        self as isize + 1
     }
 
     /// Recover an action from its [`ContextAction::tag`].
     pub fn from_tag(tag: isize) -> Option<ContextAction> {
-        [
-            ContextAction::Copy,
-            ContextAction::Paste,
-            ContextAction::SplitRight,
-            ContextAction::SplitLeft,
-            ContextAction::SplitDown,
-            ContextAction::SplitUp,
-            ContextAction::ClosePane,
-        ]
-        .into_iter()
-        .find(|a| a.tag() == tag)
-    }
-
-    /// The split direction for the split actions (else `None`).
-    pub fn split_direction(self) -> Option<Direction> {
-        match self {
-            ContextAction::SplitRight => Some(Direction::Right),
-            ContextAction::SplitLeft => Some(Direction::Left),
-            ContextAction::SplitDown => Some(Direction::Down),
-            ContextAction::SplitUp => Some(Direction::Up),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|a| a.tag() == tag)
     }
 }
 
@@ -123,13 +133,15 @@ pub enum ContextItem {
 
 /// The ordered context-menu items for a pane. `has_selection` gates the Copy
 /// item (upstream only adds Copy when there's selected text). Mirrors the
-/// upstream group order: copy/paste · splits · close.
+/// upstream group order: copy/paste · splits · close · reset.
 pub fn context_items(has_selection: bool) -> Vec<ContextItem> {
     let mut items = Vec::new();
     if has_selection {
         items.push(ContextItem::Action(ContextAction::Copy));
     }
     items.push(ContextItem::Action(ContextAction::Paste));
+    items.push(ContextItem::Action(ContextAction::SelectAll));
+    items.push(ContextItem::Action(ContextAction::Find));
     items.push(ContextItem::Separator);
     items.push(ContextItem::Action(ContextAction::SplitRight));
     items.push(ContextItem::Action(ContextAction::SplitLeft));
@@ -137,6 +149,9 @@ pub fn context_items(has_selection: bool) -> Vec<ContextItem> {
     items.push(ContextItem::Action(ContextAction::SplitUp));
     items.push(ContextItem::Separator);
     items.push(ContextItem::Action(ContextAction::ClosePane));
+    items.push(ContextItem::Separator);
+    items.push(ContextItem::Action(ContextAction::ClearScreen));
+    items.push(ContextItem::Action(ContextAction::ResetTerminal));
     items
 }
 
@@ -162,17 +177,8 @@ mod tests {
 
     #[test]
     fn tags_round_trip_and_are_unique_and_nonzero() {
-        let all = [
-            ContextAction::Copy,
-            ContextAction::Paste,
-            ContextAction::SplitRight,
-            ContextAction::SplitLeft,
-            ContextAction::SplitDown,
-            ContextAction::SplitUp,
-            ContextAction::ClosePane,
-        ];
         let mut seen = std::collections::HashSet::new();
-        for a in all {
+        for a in ContextAction::ALL {
             assert_ne!(a.tag(), 0, "{a:?} has the reserved 0 tag");
             assert!(seen.insert(a.tag()), "duplicate tag for {a:?}");
             assert_eq!(ContextAction::from_tag(a.tag()), Some(a));
@@ -193,28 +199,29 @@ mod tests {
     }
 
     #[test]
-    fn menu_has_splits_and_close_grouped_by_separators() {
+    fn menu_has_every_action_once_in_groups() {
         let items = context_items(true);
-        // Two separators split the three groups (copy/paste · splits · close).
-        let seps = items
-            .iter()
-            .filter(|i| **i == ContextItem::Separator)
-            .count();
-        assert_eq!(seps, 2);
-        // Close is last.
+        let groups: Vec<Vec<&str>> = items
+            .split(|item| *item == ContextItem::Separator)
+            .map(|group| {
+                let titles = group.iter().map(|item| match item {
+                    ContextItem::Action(action) => action.title(),
+                    ContextItem::Separator => unreachable!(),
+                });
+                titles.collect()
+            })
+            .collect();
         assert_eq!(
-            *items.last().unwrap(),
-            ContextItem::Action(ContextAction::ClosePane)
+            groups,
+            [
+                vec!["Copy", "Paste", "Select All", "Find…"],
+                vec!["Split Right", "Split Left", "Split Down", "Split Up"],
+                vec!["Close Pane"],
+                vec!["Clear Screen", "Reset Terminal"],
+            ]
         );
-        // All four split directions are present.
-        for a in [
-            ContextAction::SplitRight,
-            ContextAction::SplitLeft,
-            ContextAction::SplitDown,
-            ContextAction::SplitUp,
-        ] {
-            assert!(items.contains(&ContextItem::Action(a)), "missing {a:?}");
-            assert!(a.split_direction().is_some());
+        for action in ContextAction::ALL {
+            assert!(items.contains(&ContextItem::Action(action)), "{action:?}");
         }
     }
 }

@@ -339,7 +339,8 @@ impl MenuState {
 }
 
 impl PaneState {
-    fn is_enabled(&self, action: &Action) -> bool {
+    /// Whether `action` would do something in this pane now.
+    pub fn is_enabled(&self, action: &Action) -> bool {
         match action {
             Action::CopyToClipboard(_) | Action::SearchSelection => self.has_selection,
             Action::ScrollToSelection => self.has_selection && !self.is_tmux,

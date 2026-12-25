@@ -31,3 +31,10 @@ A failed check shows an old picture, or a pane that stands still.
 4. **Other windows.** With the About window in front, Cmd-W closes it and not a terminal.
 5. **Quick terminal.** With it open, Copy, Paste and Increase Font Size act on it.
 6. **Help.** The search field finds "split". The help item opens the project's page.
+7. **Right click on a pane.** With two panes, right-click the one without the focus. Find and Clear
+   Screen act on that pane. In `vim`, Clear Screen is gray.
+8. **Right click on a tab.** With three tabs, right-click the first one while another is selected.
+   Close Tabs to the Right comes after Close Other Tabs, and closes the second and third. On the
+   last tab it is gray.
+9. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
+   the front. New Tab also works while the window is minimized.
