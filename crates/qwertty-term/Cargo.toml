@@ -16,25 +16,25 @@ name = "qwertty-term"
 path = "src/main.rs"
 
 [dependencies]
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
-qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
-qwertty-term-font = { version = "0.4.0", path = "../qwertty-term-font" }
-qwertty-term-renderer = { version = "0.4.0", path = "../qwertty-term-renderer" }
+qwertty-term-vt.workspace = true
+qwertty-term-input.workspace = true
+qwertty-term-font.workspace = true
+qwertty-term-renderer.workspace = true
 # The real terminal IO stack (M2 chunk E): rustix PTY + the two-stage read
 # pipeline + the ADR-002 mailbox writer loop. Replaces the interim
 # `portable-pty` path (`src/pty.rs`, now deleted).
-qwertty-term-termio = { version = "0.4.0", path = "../qwertty-term-termio" }
+qwertty-term-termio.workspace = true
 # Small TOML config (theme / copy-on-select / font-size), a trimmed copy of the
 # spike's config module (the spike's is `pub(crate)`, so it can't be reused via
 # a path dep without modifying the spike).
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml = "1.1"
-base64 = "0.23"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+toml.workspace = true
+base64.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # This machine's name, to tell a local directory report from a remote one.
-rustix = { version = "1", features = ["system"] }
+rustix = { workspace = true, features = ["system"] }
 
 [dev-dependencies]
 # Read-back decoder for the frame-dump PNG unit test (verifies our tiny
@@ -47,7 +47,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # whole app shares one toolchain.
 [target.'cfg(target_os = "macos")'.dependencies]
 # `exception` catches what AppKit throws when a tab opens in full screen.
-objc2 = { version = "0.6", features = ["exception"] }
+objc2 = { workspace = true, features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
     "objc2-core-foundation",
@@ -104,7 +104,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "objc2-core-foundation",
     "objc2-core-graphics",
 ] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
+objc2-foundation = { workspace = true, features = [
     "std",
     "objc2-core-foundation",
     "NSString",
@@ -138,7 +138,7 @@ objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, 
     "UTCoreTypes",
     "UTType",
 ] }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+objc2-quartz-core = { workspace = true, features = [
     "std",
     "objc2-core-foundation",
     "objc2-core-graphics",
@@ -147,12 +147,12 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "CATransaction",
     "CADisplayLink",
 ] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+objc2-core-graphics = { workspace = true, features = [
     "std",
     "CGColor",
 ] }
-block2 = "0.6"
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+block2.workspace = true
+objc2-core-foundation = { workspace = true, features = [
     "std",
     "CFData",
     "CFDictionary",
@@ -161,7 +161,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
     "CFString",
 ] }
 # Tells visible characters from invisible ones in the clipboard prompt.
-unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
+unicode-properties = { workspace = true, features = ["general-category"] }
 # Makes a small preview of an image for the clipboard prompt without decoding a huge one.
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
     "std",

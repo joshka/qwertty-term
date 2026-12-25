@@ -17,13 +17,13 @@ name = "qwertty_term_termio"
 [dependencies]
 # The terminal core: Message carries terminal::ScrollViewport 1:1 with
 # upstream (termio/message.zig imports terminal.Terminal.ScrollViewport).
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
+qwertty-term-vt.workspace = true
 
 # PTY + termios syscalls (plan decision 1: rustix, not portable-pty — we
 # need IUTF8, termios polling, and exact TIOCSWINSZ semantics). `pipe` is the
 # Exec (chunk D) read-thread quit pipe; `net` gives poll() for the gather
 # stage.
-rustix = { version = "1", features = [
+rustix = { workspace = true, features = [
     "event",
     "fs",
     "pipe",
@@ -37,11 +37,11 @@ rustix = { version = "1", features = [
 # signal reset in pty::child), fork/exec/waitpid (Exec spawn + exit watcher),
 # close-by-raw-fd in the fork child, getpwuid/getlogin (macOS login shell),
 # and pthread QoS on the pipeline threads.
-libc = "0.2"
+libc.workspace = true
 
 # The writer-loop wakeup + park (chunk E, promoted from spike-runtime per
 # ADR-002). `Poller::notify()` is the 1:1 analogue of `xev.Async.notify()`;
 # `Poller::wait(timeout)` parks the loop at zero idle CPU. Timers are the tiny
 # hand-rolled two-slot wheel in `hub.rs` (resize coalesce + sync reset), the
 # same shape the spike ratified.
-polling = "3"
+polling.workspace = true

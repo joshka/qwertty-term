@@ -30,8 +30,8 @@ vendored = []
 bitflags = "2.11.0"
 int-enum = "1.2.0"
 log = { version = "0.4.29", optional = true }
-png = { version = "0.18.1", optional = true }
-qwertty-term-input = { version = "0.4.0", path = "../qwertty-term-input" }
-qwertty-term-vt = { version = "0.4.0", path = "../qwertty-term-vt" }
+png = { workspace = true, optional = true }
+qwertty-term-input.workspace = true
+qwertty-term-vt.workspace = true
 rustversion = { version = "1.0", optional = true }
 tracing = { version = "0.1.44", optional = true }
