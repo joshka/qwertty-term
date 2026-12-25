@@ -118,6 +118,7 @@ const SUPPORTED: &[(&str, Kind)] = &[
     ("osc-color-report-format", Kind::Str),
     ("image-storage-limit", Kind::Num),
     ("vt-kam-allowed", Kind::Bool),
+    ("vt-window-resize-allowed", Kind::Bool),
 ];
 
 /// Real qwertty-term fields whose Ghostty value *format* differs from ours, so a

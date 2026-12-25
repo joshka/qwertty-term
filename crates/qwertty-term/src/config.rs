@@ -437,6 +437,12 @@ pub struct Config {
     /// KAM.
     #[serde(rename = "vt-kam-allowed")]
     pub vt_kam_allowed: bool,
+    /// Let programs resize the window with `CSI 8 ; rows ; columns t` (upstream
+    /// `vt-window-resize-allowed`). Off by default, because it works for any program, also one on
+    /// another machine. Only for a window with a single pane, and never below 40 columns by 10
+    /// rows, so that a program can't shrink the window to hide its output.
+    #[serde(rename = "vt-window-resize-allowed")]
+    pub vt_window_resize_allowed: bool,
 }
 
 /// The default `unfocused-split-opacity` (upstream `Config.zig:1071`).
@@ -550,6 +556,7 @@ impl Default for Config {
             scrollback_limit_lines: None,
             // KAM keyboard-disable is off by default (upstream `Config.zig:2927`).
             vt_kam_allowed: false,
+            vt_window_resize_allowed: false,
         }
     }
 }
@@ -1392,8 +1399,10 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # reply form: none / 8-bit / 16-bit (default). image-storage-limit is the bytes
 # of image data (Kitty graphics) per screen (default 320MB; 0 disables images).
 # scrollback-limit-bytes and scrollback-limit-lines limit the scrollback of each new
-# pane (default 10MB and "unlimited"; the first one reached counts). vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard
-# input at the program's request (default false).
+# pane (default 10MB and "unlimited"; the first one reached counts).
+# vt-kam-allowed lets ANSI mode 2 (KAM) disable keyboard input at the program's
+# request (default false). vt-window-resize-allowed lets programs resize the window
+# (default false).
 # title-report = false
 # enquiry-response = ""
 # osc-color-report-format = "16-bit"
@@ -1401,6 +1410,7 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # scrollback-limit-bytes = 10000000
 # scrollback-limit-lines = "unlimited"
 # vt-kam-allowed = false
+# vt-window-resize-allowed = false
 "##;
 
 /// CLI `--key=value` overrides captured once at startup and replayed on every
@@ -2226,6 +2236,9 @@ mod tests {
             1_048_576
         );
         assert!(parse("vt-kam-allowed = true\n").unwrap().vt_kam_allowed);
+        assert!(!parse("").unwrap().vt_window_resize_allowed);
+        let config = parse("vt-window-resize-allowed = true\n").unwrap();
+        assert!(config.vt_window_resize_allowed);
     }
 
     #[test]

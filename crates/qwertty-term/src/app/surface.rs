@@ -188,6 +188,8 @@ pub(super) struct PumpResult {
     pub(super) exited: bool,
     pub(super) password: Option<bool>,
     pub(super) bell: bool,
+    /// The window size that the program has asked for.
+    pub(super) resize_window: Option<ResizeWindow>,
     /// The most recent OSC 9 / OSC 777 desktop notification `(title, body)`
     /// observed this tick, if any (latest-wins per frame).
     pub(super) notification: Option<(String, String)>,
@@ -361,6 +363,7 @@ impl Surface {
         // `take_output`/`take_bell` lock the engine; if the parse thread poisoned
         // the lock, `engine()` recovers it and flips `dead`, so re-check before
         // touching io. Drain both under one lock.
+        let resize_window = self.engine().take_resize_window();
         let (out, bell, notification, clipboard, boundaries, progress_report, tmux_notifications) = {
             let mut engine = self.engine();
             (
@@ -426,6 +429,7 @@ impl Surface {
             exited,
             password,
             bell,
+            resize_window,
             notification,
             clipboard,
             tmux_clipboard: tmux.clipboard,

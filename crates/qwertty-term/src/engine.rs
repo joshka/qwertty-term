@@ -26,7 +26,7 @@ use qwertty_term_vt::point::Point;
 use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
-use qwertty_term_vt::stream::{ColorScheme, Stream, TerminalHandler};
+use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
 use std::time::Instant;
 
@@ -245,6 +245,11 @@ impl Engine {
             allow_unsafe: true,
         };
         self.stream.handler.paste(request).unwrap_or(false)
+    }
+
+    /// The window size that a program has asked for (`CSI 8 t`) since the last call.
+    pub fn take_resize_window(&mut self) -> Option<ResizeWindow> {
+        self.stream.handler.take_resize_window()
     }
 
     /// Drain the pending-bell flag: `true` if a BEL was received since the

@@ -78,6 +78,7 @@ use qwertty_term_renderer::snapshot::FullSnapshot;
 use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, ReadReply, ReadRequest, WriteReply, WriteRequest,
 };
+use qwertty_term_vt::stream::ResizeWindow;
 
 macro_rules! tmux_trace {
     ($($arg:tt)*) => {
@@ -755,6 +756,8 @@ pub struct ControllerState {
     /// default false). When true and the program has enabled KAM, keyboard
     /// input to the pty is dropped (upstream `Surface.zig:2699`).
     vt_kam_allowed: bool,
+    /// Whether programs may resize the window (`vt-window-resize-allowed`).
+    vt_window_resize_allowed: bool,
     /// tmux control-mode native tabs (ADR 006 slice 5b-native). For each control
     /// surface running `tmux -CC` (keyed by its `(TabId, SurfaceId)`), maps each
     /// tmux **window id** to the native [`TabId`] mirroring it (tmux window →
@@ -1036,6 +1039,7 @@ impl Controller {
             image_storage_limit: config.image_storage_limit as usize,
             scrollback_limits: config.scrollback_limits(),
             vt_kam_allowed: config.vt_kam_allowed,
+            vt_window_resize_allowed: config.vt_window_resize_allowed,
             tmux_tabs: HashMap::new(),
             tmux_hidden_controls: std::collections::HashSet::new(),
         })))
@@ -1707,6 +1711,7 @@ impl Controller {
         state.image_storage_limit = config.image_storage_limit as usize;
         state.scrollback_limits = config.scrollback_limits();
         state.vt_kam_allowed = config.vt_kam_allowed;
+        state.vt_window_resize_allowed = config.vt_window_resize_allowed;
         let vt_toggles = VtToggles {
             title_report: state.title_report,
             enquiry_response: state.enquiry_response.clone(),
