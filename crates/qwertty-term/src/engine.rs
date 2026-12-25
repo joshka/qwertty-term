@@ -14,6 +14,7 @@
 use crate::config::ScrollbackLimits;
 use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
+use qwertty_term_renderer::sync_output::{self, Hold};
 use qwertty_term_vt::clipboard::{
     ClipboardAccess, ClipboardRequest, Content, Location, ReadReply, ReadRequest, WriteReply,
     WriteRequest,
@@ -30,6 +31,8 @@ use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler
 use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
 use std::time::Instant;
 
+use crate::redraw::Revision;
+
 /// The terminal engine, backed by `qwertty-term-vt`.
 pub struct Engine {
     stream: Stream<TerminalHandler>,
@@ -37,6 +40,8 @@ pub struct Engine {
     cell_size: Option<CellSize>,
     /// Whether the terminal is light or dark, once the app has said so.
     color_scheme: Option<ColorScheme>,
+    /// See [`Engine::revision`].
+    revision: u64,
     /// When the clock for Kitty animations started.
     animation_clock: Instant,
     /// The last OSC 7 value seen, so [`Engine::write`] can tell when it changes.
@@ -148,6 +153,7 @@ impl Engine {
             stream: Stream::new(handler),
             cell_size: None,
             color_scheme: None,
+            revision: 0,
             animation_clock: Instant::now(),
             reported_pwd: Vec::new(),
             local_pwd: None,
@@ -158,12 +164,15 @@ impl Engine {
         &self.stream.handler.terminal
     }
 
+    /// The terminal, to change it.
     fn terminal_mut(&mut self) -> &mut Terminal {
+        self.revision += 1;
         &mut self.stream.handler.terminal
     }
 
     /// Feed PTY output bytes into the parser/terminal.
     pub fn write(&mut self, bytes: &[u8]) {
+        self.revision += 1;
         self.stream.feed(bytes);
         self.update_pwd();
     }
@@ -180,6 +189,44 @@ impl Engine {
             self.local_pwd = Some(path);
         }
         self.reported_pwd = reported;
+    }
+
+    /// A number that grows whenever something can have changed what the terminal
+    /// looks like, except for running animations.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// What the next frame looks like.
+    pub fn frame_revision(&self) -> Revision {
+        Revision {
+            changes: self.revision,
+            images: self.terminal().screen().kitty_images.generation,
+        }
+    }
+
+    /// Do everything that is due at `now`, before a frame is drawn: turn off
+    /// synchronized output that takes too long, and move animations on. Call it
+    /// for every frame, drawn or not, as nothing else wakes the pane. `None` if
+    /// the program holds back its output.
+    pub fn prepare_frame(&mut self, hold: &mut Hold, now: Instant) -> Option<Revision> {
+        // Nothing is captured while the program holds back its output, so its
+        // changes are still marked when it's done (`generic.zig:1423`).
+        let starts = self.synchronized_output_starts();
+        match hold.check(self.synchronized_output(), starts, now) {
+            sync_output::Frame::Skip => return None,
+            sync_output::Frame::Expired => self.reset_synchronized_output(),
+            sync_output::Frame::Draw => {}
+        }
+        self.animate(now);
+        Some(self.frame_revision())
+    }
+
+    /// Move running Kitty animations on to the frame that is due.
+    fn animate(&mut self, now: Instant) {
+        let now_ms = now.duration_since(self.animation_clock).as_millis() as u64;
+        let images = &mut self.stream.handler.terminal.screen_mut().kitty_images;
+        images.animation_tick(now_ms);
     }
 
     /// Drain any reply bytes (DSR/DA/CPR/DECRQSS/…) queued in response to fed
@@ -318,6 +365,7 @@ impl Engine {
 
     /// Resize the grid.
     pub fn resize(&mut self, cols: usize, rows: usize) {
+        self.revision += 1;
         // `clamp_dim` rules out the only error, a zero dimension.
         let _ = self.stream.handler.resize(TerminalResize {
             cols: clamp_dim(cols),
@@ -457,12 +505,10 @@ impl Engine {
     /// It also moves running Kitty animations on to the frame that is due, as upstream does when
     /// it updates a frame (`renderer/generic.zig`, `aee7bf347`).
     pub fn snapshot_window_tracking(&mut self, scrollback_offset: usize) -> SnapshotWindow {
-        let now_ms = self.animation_clock.elapsed().as_millis() as u64;
-        self.terminal_mut()
-            .screen_mut()
-            .kitty_images
-            .animation_tick(now_ms);
-        self.terminal_mut()
+        self.animate(Instant::now());
+        self.stream
+            .handler
+            .terminal
             .snapshot_window_tracking(scrollback_offset)
     }
 

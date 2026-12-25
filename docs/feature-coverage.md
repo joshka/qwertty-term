@@ -204,6 +204,8 @@ elsewhere):
 - [x] Metal backend, IOSurface-on-CALayer presentation, retina/contentsScale
 - [x] Upstream shaders verbatim; frozen wire structs; grayscale + color atlases
 - [x] Per-row dirty tracking (equality-proven vs full redraw)
+- [x] macOS app: unchanged panes aren't drawn, and hidden ones free the GPU memory of their frames.
+      The display link keeps running while nothing changes (Ghostty stops it)
 - [x] Run-based shaping cache; `alpha-blending` native, `minimum-contrast`
 - [x] `background-opacity`, `display-p3` / `window-colorspace` — **macOS/Metal only**. On
       OpenGL this is a live trap, not merely absent: the `Uniforms.bools` wire packs four

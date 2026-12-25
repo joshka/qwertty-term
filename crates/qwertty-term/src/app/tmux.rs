@@ -641,13 +641,14 @@ impl Controller {
             surface: SurfaceId,
             window: qwertty_term_vt::snapshot::SnapshotWindow,
             range: Option<crate::selection::ScreenRange>,
-            focused: bool,
-            is_split: bool,
+            revision: Revision,
+            overlay: Overlay,
+            redraw: Redraw,
         }
 
         // Phase 0: find the panes whose program holds back its output. Give the
         // others their cell size, and move their animations on.
-        let mut held = Vec::new();
+        let mut ready = HashMap::new();
         {
             let mut state = self.0.borrow_mut();
             let panes: Vec<_> = state
@@ -660,36 +661,30 @@ impl Controller {
                 })
                 .collect();
             let now = std::time::Instant::now();
-            for (tid, sid, src, (width, height)) in panes {
-                let sync = state
-                    .tabs
-                    .get(&src.control_tab)
-                    .and_then(|tab| tab.surfaces.get(&src.control_surface))
-                    .and_then(|control| control.tmux_session()?.synchronized_output(sid));
-                let frame = state
+            for (tid, sid, src, cell) in panes {
+                let Some(pane) = state
                     .tabs
                     .get_mut(&tid)
                     .and_then(|tab| tab.surfaces.get_mut(&sid))
-                    .zip(sync)
-                    .map(|(pane, (active, starts))| pane.sync_hold.check(active, starts, now));
-                if frame == Some(sync_output::Frame::Skip) {
-                    held.push((tid, sid));
+                else {
                     continue;
-                }
-                if let Some(session) = state
+                };
+                let mut hold = std::mem::take(&mut pane.sync_hold);
+                let revision = state
                     .tabs
                     .get_mut(&src.control_tab)
                     .and_then(|tab| tab.surfaces.get_mut(&src.control_surface))
                     .and_then(|control| control.tmux.as_mut())
+                    .and_then(|session| session.prepare_pane(sid, cell, &mut hold, now));
+                if let Some(pane) = state
+                    .tabs
+                    .get_mut(&tid)
+                    .and_then(|tab| tab.surfaces.get_mut(&sid))
                 {
-                    if frame == Some(sync_output::Frame::Expired)
-                        && let Some(terminal) = session.pane_terminal_mut(sid)
-                    {
-                        terminal
-                            .modes
-                            .set(qwertty_term_vt::modes::Mode::SynchronizedOutput, false);
-                    }
-                    session.prepare_pane(sid, width, height);
+                    pane.sync_hold = hold;
+                }
+                if let Some(revision) = revision {
+                    ready.insert((tid, sid), revision);
                 }
             }
         }
@@ -702,13 +697,18 @@ impl Controller {
                 for (tid, tab) in &state.tabs {
                     let is_split = tab.tree.len() > 1;
                     let focused = tab.tree.focused();
+                    let window_on_screen = on_screen(&tab.window);
                     for (sid, surface) in &tab.surfaces {
                         let Some(src) = surface.display_source() else {
                             continue; // an ordinary pane; already drawn in the tick loop.
                         };
-                        if held.contains(&(*tid, *sid)) {
+                        let visible = window_on_screen && !surface.view.isHidden();
+                        if !(visible || surface.capture_present) {
                             continue;
                         }
+                        let Some(mut revision) = ready.get(&(*tid, *sid)).copied() else {
+                            continue;
+                        };
                         // Resolve the control surface's live session and this pane's
                         // Viewer-owned terminal, then snapshot it (non-mutating).
                         // Snapshot at this pane's own scrollback offset so wheel
@@ -716,13 +716,23 @@ impl Controller {
                         // is advanced by `apply_wheel` against the pane terminal's
                         // real scrollback length — the surface's own engine is
                         // empty). Live view is offset 0.
-                        let term = state
+                        let session = state
                             .tabs
                             .get(&src.control_tab)
                             .and_then(|ct| ct.surfaces.get(&src.control_surface))
-                            .and_then(|cs| cs.tmux_session())
-                            .and_then(|session| session.pane_terminal(*sid));
-                        if let Some(term) = term {
+                            .and_then(|cs| cs.tmux_session());
+                        if let Some(session) = session
+                            && let Some(term) = session.pane_terminal(*sid)
+                        {
+                            // Any output in the session draws all of its visible
+                            // panes. The pane's own engine is empty, but a change of
+                            // its size or font counts too.
+                            revision.changes += surface.engine().revision();
+                            let overlay = surface.overlay(*sid == focused, is_split);
+                            let redraw = surface.redraw(revision, &overlay);
+                            if redraw == Redraw::No {
+                                continue;
+                            }
                             let window = term.snapshot_window(surface.scrollback_offset);
                             // Selection tint (ADR 006 slice 5d): the pane terminal
                             // owns any selection built by `tmux_pane_mouse`; convert
@@ -739,8 +749,9 @@ impl Controller {
                                 surface: *sid,
                                 window,
                                 range,
-                                focused: *sid == focused,
-                                is_split,
+                                revision,
+                                overlay,
+                                redraw,
                             });
                         }
                     }
@@ -770,7 +781,7 @@ impl Controller {
             if let Some(tab) = state.tabs.get_mut(&f.tab)
                 && let Some(surface) = tab.surfaces.get_mut(&f.surface)
             {
-                surface.render_window(f.window, f.range, f.focused, f.is_split);
+                surface.render_window(f.window, f.range, f.revision, f.overlay, f.redraw);
             }
         }
     }

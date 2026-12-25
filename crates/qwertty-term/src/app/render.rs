@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// How long the display link can be silent before it's bound again. Every display
+/// refreshes far more often.
+const DISPLAY_LINK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether anyone can see a part of `window`. That isn't so for the tabs behind
+/// the current one, and for windows that are minimized, covered, on another space
+/// or on a display that sleeps.
+pub(super) fn on_screen(window: &NSWindow) -> bool {
+    window
+        .occlusionState()
+        .contains(NSWindowOcclusionState::Visible)
+}
+
 impl Controller {
     /// Ask the app delegate to re-point the render display link at a visible
     /// window after a control tab's visibility changed. Reached through the
@@ -47,6 +60,7 @@ impl Controller {
             for tab in state.tabs.values_mut() {
                 let focused = tab.tree.focused();
                 let is_split = tab.tree.len() > 1;
+                let window_on_screen = on_screen(&tab.window);
                 for (sid, surface) in tab.surfaces.iter_mut() {
                     // Display-only tmux panes have no engine of their own; they
                     // are drawn from the Viewer's pane terminals in
@@ -56,7 +70,9 @@ impl Controller {
                         surface.sync_progress_layer();
                         continue;
                     }
-                    surface.render(*sid == focused, is_split);
+                    if surface.capture_present || (window_on_screen && !surface.view.isHidden()) {
+                        surface.render(*sid == focused, is_split);
+                    }
                     surface.sync_progress_layer();
                 }
             }
@@ -128,9 +144,20 @@ impl Controller {
                 // renders only one pane (the zoomed one), which is focused, so
                 // no dimming applies while zoomed regardless.
                 let is_split = tab.tree.len() > 1;
+                let window_on_screen = on_screen(&tab.window);
                 let mut password_focused = false;
                 for (sid, surface) in tab.surfaces.iter_mut() {
                     let result = surface.pump();
+                    // This is in the service tick, because the display link of a
+                    // hidden window doesn't fire.
+                    let visible = window_on_screen && !surface.view.isHidden();
+                    if !visible {
+                        surface.release_gpu();
+                    }
+                    if surface.display.is_none() {
+                        let revision = surface.engine().revision();
+                        surface.quiet.observe(revision, now_tick);
+                    }
                     // tmux control-mode: a tree change (plan) or an exit is
                     // recorded for post-borrow application to native tabs.
                     if result.tmux_plan.is_some() || result.tmux_exit || result.tmux_focus.is_some()
@@ -173,7 +200,10 @@ impl Controller {
                         // this per-surface borrow (the owner is another tab's
                         // control surface); it's drawn afterwards in
                         // `render_tmux_panes`, once this borrow drops.
-                        if render_panes && surface.display.is_none() {
+                        if render_panes
+                            && surface.display.is_none()
+                            && (visible || surface.capture_present)
+                        {
                             surface.render(*sid == focused, is_split);
                             surface.sync_progress_layer();
                         }
@@ -423,7 +453,38 @@ impl AppDelegate {
             link.addToRunLoop_forMode(&run_loop, NSRunLoopCommonModes);
         }
         *self.ivars().display_link.borrow_mut() = Some(link);
+        *self.ivars().display_link_window.borrow_mut() = objc2::rc::Weak::new(window);
+        self.ivars()
+            .display_link_fired
+            .set(std::time::Instant::now());
         true
+    }
+
+    /// Bind the display link to another window if its own can't be seen any more.
+    ///
+    /// All panes are drawn from one link, and a link pauses while its view is
+    /// hidden or not on a display. Without this, closing or minimizing the window
+    /// that has the link, or selecting another tab, can stop drawing everywhere.
+    /// Runs on the service timer, which doesn't depend on any window.
+    pub(super) fn check_display_link(&self) {
+        let ivars = self.ivars();
+        if ivars.display_link.borrow().is_none() {
+            return;
+        }
+        let visible = ivars
+            .display_link_window
+            .borrow()
+            .load()
+            .is_some_and(|w| on_screen(&w));
+        // The timeout is for a link that pauses for another reason.
+        if visible && ivars.display_link_fired.get().elapsed() < DISPLAY_LINK_TIMEOUT {
+            return;
+        }
+        if let Some(window) = ivars.controller.first_visible_window()
+            && on_screen(&window)
+        {
+            self.bind_display_link(&window);
+        }
     }
 
     /// Re-point the render display link at a currently-visible window. Called
@@ -431,19 +492,14 @@ impl AppDelegate {
     /// window's view and a `CADisplayLink` pauses for an occluded view, which
     /// would otherwise stall the whole render loop. No-op when render is driven
     /// by the pace `NSTimer` (no link exists — GUI smokes / no screen-backed
-    /// window). Falls back to the pace timer if no visible window remains.
+    /// window). If no visible window remains, [`Self::check_display_link`] waits
+    /// for one.
     pub(crate) fn rebind_display_link(&self) {
         if self.ivars().display_link.borrow().is_none() {
             return;
         }
-        match self.ivars().controller.first_visible_window() {
-            Some(window) if self.bind_display_link(&window) => {}
-            _ => {
-                if let Some(old) = self.ivars().display_link.borrow_mut().take() {
-                    old.invalidate();
-                }
-                self.start_pace_timer();
-            }
+        if let Some(window) = self.ivars().controller.first_visible_window() {
+            self.bind_display_link(&window);
         }
     }
 }

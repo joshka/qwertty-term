@@ -395,6 +395,20 @@ impl<B: GpuBackend> Engine<B> {
         self.screen_height = self.contents.rows() * cell_height as usize;
     }
 
+    /// Free the render targets, buffers and atlas textures of the frames, which
+    /// are nearly all of the GPU memory of a surface. The next frame makes them
+    /// again. Port of `releaseGpuResources` (`generic.zig`, `c4e16970a`), which
+    /// keeps the textures of Kitty images too.
+    ///
+    /// The layer keeps the last frame that was presented.
+    pub fn release_gpu_resources(&mut self) -> Result<(), B::Error> {
+        // A new swap chain has the smallest size of everything.
+        self.swap_chain = SwapChain::new(&self.backend, self.swap_chain.mode())?;
+        self.grayscale_modified.iter_mut().for_each(|m| *m = 0);
+        self.color_modified.iter_mut().for_each(|m| *m = 0);
+        Ok(())
+    }
+
     /// Number of kitty image textures currently resident in the GPU cache.
     /// Reflects eviction (R6 slice 3): drops when the terminal deletes an image
     /// or `image-storage-limit` evicts one. For tests / diagnostics.

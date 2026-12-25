@@ -266,6 +266,29 @@ fn a_pane_reports_its_synchronized_output() {
     assert_eq!(s.synchronized_output(crate::splits::SurfaceId(4242)), None);
 }
 
+/// A program that hangs in the middle of an update sends nothing that could wake its pane.
+#[test]
+fn a_hung_program_in_a_pane_is_drawn_when_its_time_is_up() {
+    use qwertty_term_renderer::sync_output::{Hold, LIMIT};
+    let (mut s, _u) = session_with_window("b7dd,83x44,0,0,0");
+    for _ in 0..5 {
+        s.ingest([block_end("")]);
+    }
+    let pane = s.surface_of(0).expect("pane 0 has a surface");
+    let (mut hold, start) = (Hold::default(), std::time::Instant::now());
+    let last = start + LIMIT - std::time::Duration::from_millis(1);
+    let mut prepare = |s: &mut TmuxSession, now| s.prepare_pane(pane, (8, 16), &mut hold, now);
+    let shown = prepare(&mut s, start);
+    assert!(shown.is_some());
+    s.ingest([output(0, "\x1b[?2026hhalf")]);
+    assert_eq!(prepare(&mut s, start), None);
+    assert_eq!(prepare(&mut s, last), None);
+    let late = prepare(&mut s, start + LIMIT);
+    assert!(late.is_some() && late != shown);
+    // After that it's a pane like any other.
+    assert_eq!(prepare(&mut s, start + 2 * LIMIT), late);
+}
+
 /// A paste follows the mode of the program in the pane, and is cleaned like any other.
 #[test]
 fn a_paste_uses_the_pane_mode_and_is_cleaned() {

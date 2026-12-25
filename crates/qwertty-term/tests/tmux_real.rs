@@ -499,11 +499,12 @@ fn real_tmux_panes_track_layout_across_split() {
             "respawn-pane failed"
         );
         let mut colors: Vec<Vec<u8>> = Vec::new();
+        let mut hold = qwertty_term_renderer::sync_output::Hold::default();
         pump_until(&engine, &io, &mut session, 15, |_| true);
         let deadline = Instant::now() + Duration::from_secs(15);
         while colors.len() < 3 && Instant::now() < deadline {
             pump_until(&engine, &io, &mut session, 1, |_| true);
-            session.prepare_pane(surface, CELL_W, CELL_H);
+            session.prepare_pane(surface, (CELL_W, CELL_H), &mut hold, Instant::now());
             let window = session.pane_terminal(surface).unwrap().snapshot_window(0);
             if let ([place], [image]) = (&window.kitty_placements[..], &window.kitty_images[..]) {
                 assert_eq!(
