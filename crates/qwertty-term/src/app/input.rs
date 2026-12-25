@@ -1,6 +1,18 @@
 //! Keys, shortcuts and the mouse.
 
+use super::close::CloseScope;
 use super::*;
+
+/// Open the config file in the default text editor, as upstream's app does.
+fn open_config() {
+    let Some(path) = crate::config::path_to_edit() else {
+        return;
+    };
+    let mut open = std::process::Command::new("open");
+    if let Err(err) = open.arg("-t").arg(&path).spawn() {
+        eprintln!("cannot open {}: {err}", path.display());
+    }
+}
 
 impl Controller {
     /// Execute a built-in tab-navigation action against the active window's
@@ -262,12 +274,8 @@ impl Controller {
                 true
             }
 
-            // Window / tab lifecycle. `CloseSurface` closes the focused pane
-            // (a tmux pane → `kill-pane`); `CloseTab(this)` closes the whole tab
-            // (a tmux tab → `kill-window`, gap 1). For an ordinary tab both
-            // collapse to closing the focused pane (the last pane's collapse
-            // closes the tab — today's model). `CloseTab(other/right)` isn't
-            // supported yet and falls through.
+            // Window / tab lifecycle. `CloseSurface` closes the focused pane, which in a tmux pane
+            // is a `kill-pane`.
             A::NewWindow => {
                 self.new_window();
                 true
@@ -280,8 +288,21 @@ impl Controller {
                 self.close_focused_confirmed(tab);
                 true
             }
-            A::CloseTab(CloseTabMode::This) => {
-                self.close_tab_confirmed(tab);
+            A::CloseTab(mode) => {
+                let scope = match mode {
+                    CloseTabMode::This => CloseScope::Tab,
+                    CloseTabMode::Other => CloseScope::OtherTabs,
+                    CloseTabMode::Right => CloseScope::TabsToTheRight,
+                };
+                self.close_confirmed(tab, scope);
+                true
+            }
+            A::CloseWindow => {
+                self.close_confirmed(tab, CloseScope::Window);
+                true
+            }
+            A::CloseAllWindows => {
+                self.close_confirmed(tab, CloseScope::AllWindows);
                 true
             }
             A::ToggleQuickTerminal => {
@@ -314,8 +335,13 @@ impl Controller {
                 true
             }
 
-            // Re-read the config from disk and re-apply the runtime-safe settings
+            // Open the config in the default text editor (default `cmd+,`), or re-read it from disk
+            // and re-apply the runtime-safe settings
             // (default `cmd+shift+,`).
+            A::OpenConfig => {
+                open_config();
+                true
+            }
             A::ReloadConfig => {
                 self.reload_config();
                 true
@@ -1169,8 +1195,8 @@ pub(super) mod tests {
         let window = make_window(mtm, &container, NSWindowTabbingMode::Disallowed);
         assert!(!window.isVisible());
         assert!(window.makeFirstResponder(Some(&views[1])));
-        let mut tree = SplitTree::leaf(SurfaceId(1));
-        tree.focus(SurfaceId(1));
+        let mut tree = SplitTree::leaf(SurfaceId(0));
+        tree.split(SurfaceId(1), Direction::Right);
         let tab_state = Tab {
             tree,
             surfaces,
@@ -1383,6 +1409,23 @@ pub(super) mod tests {
             assert_eq!(pane.search_needle(), "cat");
             assert_eq!(pane.search_match_count(), 1);
             assert_eq!(pane.search_overlay.as_ref().unwrap().needle(), "cat");
+            drop(state);
+
+            // Command+Option+W closes the tab with both panes, and Command+Shift+W the window. Both
+            // ask first.
+            for flags in [OPTION, SHIFT] {
+                let (tab, [_, view]) = two_panes(&controller, mtm);
+                let content = view.window().unwrap().contentView().unwrap();
+                let close = |answer| {
+                    controller.set_close_confirm_hook(Some(answer));
+                    let event = event(DOWN, COMMAND | flags, "w", 0x0D);
+                    assert!(content.performKeyEquivalent(&event));
+                    !controller.0.borrow().tabs.contains_key(&tab)
+                };
+                assert!(!close(false));
+                assert!(close(true));
+            }
+            assert_eq!(controller.0.borrow().tabs.len(), 1);
         });
         // The controller and its views refer to each other, and the process ends here.
         std::mem::forget(controller);

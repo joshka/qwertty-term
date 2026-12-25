@@ -1514,6 +1514,29 @@ fn merge_files(files: &[PathBuf], overrides: &[String]) -> Config {
     }
 }
 
+/// The config file to open for editing: the one with the last word, but one with contents before
+/// an empty one. Creates the example if there is none.
+pub fn path_to_edit() -> Option<PathBuf> {
+    let paths = default_config_paths();
+    let path = pick_path_to_edit(&paths)?;
+    if !is_present(path) {
+        create_default_config(path);
+    }
+    Some(path.clone())
+}
+
+/// The path to edit out of `paths`, which has the lowest priority first. Like upstream's
+/// `configPath` (`config/edit.zig`), but the first path is where this app puts a new config.
+fn pick_path_to_edit(paths: &[PathBuf]) -> Option<&PathBuf> {
+    let has_contents = |path: &&PathBuf| fs::metadata(path).is_ok_and(|file| file.len() > 0);
+    let mut by_priority = paths.iter().rev();
+    by_priority
+        .clone()
+        .find(has_contents)
+        .or_else(|| by_priority.find(|path| is_present(path)))
+        .or(paths.first())
+}
+
 /// Whether the user has put something at `path`, even if it can't be read, such as
 /// a link to a file that is gone. Upstream takes a broken link for no file at all,
 /// and says nothing.
@@ -1844,6 +1867,22 @@ fn create_default_config(path: &PathBuf) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_config_to_edit_is_the_one_that_wins() {
+        let dir = env::temp_dir().join(format!("qwertty-edit-config-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let paths = [dir.join("low.toml"), dir.join("high.toml")];
+        let pick = || pick_path_to_edit(&paths).unwrap();
+        assert_eq!(pick(), &paths[0]);
+        fs::write(&paths[1], "").unwrap();
+        assert_eq!(pick(), &paths[1]);
+        fs::write(&paths[0], "font-size = 12").unwrap();
+        assert_eq!(pick(), &paths[0]);
+        fs::write(&paths[1], "font-size = 13").unwrap();
+        assert_eq!(pick(), &paths[1]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn default_config_is_empty() {

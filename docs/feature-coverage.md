@@ -424,8 +424,9 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 - [x] Terminal keybind actions: `clear_screen`, `reset`, `select_all`, `adjust_selection`,
       `scroll_to_selection`/`_to_row`, `jump_to_prompt` and `search_selection`. All but the
       last do nothing in a tmux pane
-- [ ] Keybind *actions* still needing new behavior: `close_window`, `close_all_windows`,
-      `close_tab:other`/`:right`, `open_config`, `paste_from_selection`, `undo`/`redo`,
+- [x] Closing keybind actions: `close_surface`, `close_tab` (`this`, `other` and `right`),
+      `close_window` and `close_all_windows`; `open_config`
+- [ ] Keybind *actions* still needing new behavior: `paste_from_selection`, `undo`/`redo`,
       `toggle_command_palette`, `inspector`, `crash`
 - [x] `keybind` config parsing — the full trigger/action grammar (not just `text:`)
       parses and, for the wired action categories, dispatches

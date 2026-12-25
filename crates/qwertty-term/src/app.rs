@@ -92,6 +92,7 @@ macro_rules! tmux_trace {
 
 mod appearance;
 mod clipboard;
+mod close;
 mod input;
 mod quit;
 mod render;
