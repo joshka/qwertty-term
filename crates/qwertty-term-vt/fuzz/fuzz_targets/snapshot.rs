@@ -3,8 +3,8 @@
 use libfuzzer_sys::fuzz_target;
 use qwertty_term_vt::point::Point;
 use qwertty_term_vt::render::RenderState;
+use qwertty_term_vt::saved_state::{DecodeOptions, LiveDecoder, State};
 use qwertty_term_vt::screen::Scroll;
-use qwertty_term_vt::snapshot_format::{DecodeOptions, LiveDecoder, State};
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::Terminal;
 
@@ -14,7 +14,7 @@ fn corners(stream: &mut Stream<TerminalHandler>) {
 
 /// Everything that copies rows out of the page list.
 fn read(t: &mut Terminal) {
-    if usize::from(t.cols) * t.screen().pages.total_rows() > 1 << 20 {
+    if usize::from(t.cols()) * t.screen().pages.total_rows() > 1 << 20 {
         return;
     }
     t.screen_mut().scroll(Scroll::Top);
@@ -27,7 +27,7 @@ fn read(t: &mut Terminal) {
     let mut copy = t
         .screen()
         .clone(Point::screen(0, 0), Some(Point::screen(0, 0)));
-    copy.cursor_absolute(t.cols - 1, 0);
+    copy.cursor_absolute(t.cols() - 1, 0);
     t.screen_mut().scroll(Scroll::Active);
 }
 
@@ -40,7 +40,10 @@ fn exercise(data: &[u8]) {
         if let Ok(mut stream) = s.resume(1 << 20) {
             read(&mut stream.handler.terminal);
             stream.feed("hi界\r\n\x1b[2J\x1b[?1049l\x1b8x\r\n\n\n\n".as_bytes());
-            let (cols, rows) = (stream.handler.terminal.cols, stream.handler.terminal.rows);
+            let (cols, rows) = (
+                stream.handler.terminal.cols(),
+                stream.handler.terminal.rows(),
+            );
             // Pull history into the active area, then shrink without reflow.
             stream.handler.terminal.resize(cols, rows.saturating_add(3));
             corners(&mut stream);
@@ -73,13 +76,13 @@ fn exercise(data: &[u8]) {
             n += 1;
             // Later history is dropped after a change of width, not of height.
             match choice {
-                1 => t.resize(t.cols, t.rows.saturating_add(1).min(200)),
-                2 if n == 2 => t.resize((t.cols / 2).max(1), t.rows),
+                1 => t.resize(t.cols(), t.rows().saturating_add(1).min(200)),
+                2 if n == 2 => t.resize((t.cols() / 2).max(1), t.rows()),
                 3 if n == 2 => t.full_reset(),
                 _ => {}
             }
         }
-        t.resize(t.cols, t.rows.saturating_add(2));
+        t.resize(t.cols(), t.rows().saturating_add(2));
         read(&mut t);
         let mut stream = Stream::new(TerminalHandler::new(t));
         corners(&mut stream);

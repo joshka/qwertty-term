@@ -48,8 +48,8 @@ fn resize_larger_then_enter_alt_screen_then_cup() {
     s.feed(b"hello from the alt screen\r\n");
 
     // The alternate screen must have adopted the current dimensions.
-    assert_eq!(s.handler.terminal.cols, 120);
-    assert_eq!(s.handler.terminal.rows, 40);
+    assert_eq!(s.handler.terminal.cols(), 120);
+    assert_eq!(s.handler.terminal.rows(), 40);
 }
 
 /// Broader coverage: resizing while already on the alternate screen, and the

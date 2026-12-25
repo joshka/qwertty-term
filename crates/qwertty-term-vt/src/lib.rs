@@ -35,11 +35,11 @@ pub mod random;
 #[doc(hidden)]
 pub mod raw_pin;
 pub mod render;
+pub mod saved_state;
 pub mod screen;
 pub mod search;
 pub mod sgr;
 pub mod snapshot;
-pub mod snapshot_format;
 pub mod stream;
 pub mod tabstops;
 pub mod terminal;

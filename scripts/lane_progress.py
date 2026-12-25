@@ -21,7 +21,7 @@ LANES = {
     "graphics": [VT + "kitty/"],
     "protocols": [VT + "osc/", VT + "apc/", VT + "dcs.rs", VT + "tmux/"],
     "output": [VT + "formatter", VT + "search/", VT + "render/", VT + "snapshot.rs"],
-    "snapshot": [VT + "snapshot_format/"],
+    "snapshot": [VT + "saved_state/"],
     "api": ["crates/qwertty-term-vt-compat/"],
     "proof": ["crates/vt-diff/", "docs/benchmarks/"],
     "cleanup": ["crates/qwertty-term-input/", "crates/qwertty-term-sprite/"],

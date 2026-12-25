@@ -99,11 +99,11 @@ impl Engine {
     }
 
     pub fn cols(&self) -> usize {
-        self.terminal().cols as usize
+        self.terminal().cols() as usize
     }
 
     pub fn rows(&self) -> usize {
-        self.terminal().rows as usize
+        self.terminal().rows() as usize
     }
 
     /// The current window title (OSC 0/2), if set and valid UTF-8.

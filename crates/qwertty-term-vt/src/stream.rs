@@ -915,7 +915,7 @@ pub struct Stream<H: Handler> {
     /// Scratch codepoint buffer for the decode-until-control-seq bulk path
     /// (`feed`). Sized like upstream's 4096-codepoint `cp_buf`.
     cp_buf: Box<[u32; CP_BUF_LEN]>,
-    continuation: crate::snapshot_format::Tracker,
+    continuation: crate::saved_state::Tracker,
 }
 
 /// Bulk-decode codepoint buffer length (matches upstream's `cp_buf` in
@@ -985,7 +985,7 @@ impl<H: Handler> Stream<H> {
     pub fn continuation_max_bytes(&self) -> usize {
         self.continuation.max_bytes
     }
-    pub fn continuation(&self) -> Result<Vec<u8>, crate::snapshot_format::ContinuationError> {
+    pub fn continuation(&self) -> Result<Vec<u8>, crate::saved_state::ContinuationError> {
         self.continuation.continuation()
     }
     #[inline]

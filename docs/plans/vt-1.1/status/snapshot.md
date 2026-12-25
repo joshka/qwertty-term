@@ -1,6 +1,6 @@
 # Snapshots
 
-`qwertty_term_vt::snapshot_format` reads and writes the vt-1.1.0 binary snapshot, restores it into a
+`qwertty_term_vt::saved_state` reads and writes the vt-1.1.0 binary snapshot, restores it into a
 terminal, and saves half-parsed input so that a stream can continue from it.
 
 ## How to use it
@@ -64,7 +64,7 @@ Nothing. Allocator failures are not tested.
   `Invalid`. A decoded cell takes 64 bytes and can come from one byte, so decoding used about 45
   times the input in one measurement. Callers who don't trust the source should limit its size.
   `decode` holds every row, so use `LiveDecoder` for a large history. Undo: the constants in
-  `snapshot_format/mod.rs`.
+  `saved_state/mod.rs`.
 - **Pages are sized from their contents, not from the capacities in the snapshot.** Those can't be
   trusted. When history already fills its byte limit and is rich in links, the new pages can be
   larger, and the oldest rows are dropped: 3,779 rows became 3,372 with one unique link per line and

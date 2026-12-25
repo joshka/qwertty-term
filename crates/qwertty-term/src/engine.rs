@@ -372,8 +372,8 @@ impl Engine {
         self.cell_size = Some(CellSize { width, height });
         self.stream.handler.set_cell_size(width, height);
         let terminal = self.terminal_mut();
-        terminal.width_px = u32::from(terminal.cols).saturating_mul(width);
-        terminal.height_px = u32::from(terminal.rows).saturating_mul(height);
+        terminal.width_px = u32::from(terminal.cols()).saturating_mul(width);
+        terminal.height_px = u32::from(terminal.rows()).saturating_mul(height);
     }
 
     /// Replace the terminal's colors (256-palette + default fg/bg/cursor) live —
@@ -465,11 +465,11 @@ impl Engine {
     }
 
     pub fn cols(&self) -> usize {
-        self.terminal().cols as usize
+        self.terminal().cols() as usize
     }
 
     pub fn rows(&self) -> usize {
-        self.terminal().rows as usize
+        self.terminal().rows() as usize
     }
 
     /// The current window title (OSC 0/2), if set and valid UTF-8.
@@ -623,8 +623,8 @@ impl Engine {
 
         terminal.erase_display(EraseDisplay::Scrollback, false);
         let geometry = TerminalGeometry::new(
-            terminal.cols,
-            terminal.rows,
+            terminal.cols(),
+            terminal.rows(),
             terminal.width_px,
             terminal.height_px,
         );

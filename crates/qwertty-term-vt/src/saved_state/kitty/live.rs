@@ -139,7 +139,7 @@ impl Loading {
 }
 
 impl Graphics {
-    pub(in crate::snapshot_format) fn capture(
+    pub(in crate::saved_state) fn capture(
         screen: &Screen,
         key: u16,
         first_resident: usize,
@@ -408,7 +408,7 @@ impl Loading {
     }
 }
 impl Graphics {
-    pub(in crate::snapshot_format) fn restore(
+    pub(in crate::saved_state) fn restore(
         &self,
         screen: &mut Screen,
         history: &[u16],
@@ -489,7 +489,7 @@ impl Graphics {
 }
 
 impl Placement {
-    pub(in crate::snapshot_format) fn restore(
+    pub(in crate::saved_state) fn restore(
         &self,
         screen: &mut Screen,
         starts: &[i64],

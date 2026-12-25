@@ -695,8 +695,8 @@ pub unsafe extern "C" fn ghostty_terminal_get(
     // SAFETY: Each key documents the type its out-pointer has.
     unsafe {
         match data {
-            D::COLS => put(out, t.cols),
-            D::ROWS => put(out, t.rows),
+            D::COLS => put(out, t.cols()),
+            D::ROWS => put(out, t.rows()),
             D::CURSOR_X => put(out, t.screen().cursor.x),
             D::CURSOR_Y => put(out, t.screen().cursor.y),
             D::CURSOR_PENDING_WRAP => put(out, t.screen().cursor.pending_wrap),
@@ -741,7 +741,7 @@ pub unsafe extern "C" fn ghostty_terminal_get(
             D::TITLE => put(out, String::from(t.get_title().unwrap_or_default())),
             D::PWD => put(out, String::from(t.get_pwd().unwrap_or_default())),
             D::TOTAL_ROWS => put(out, t.screen().pages.total_rows()),
-            D::SCROLLBACK_ROWS => put(out, t.screen().pages.total_rows() - usize::from(t.rows)),
+            D::SCROLLBACK_ROWS => put(out, t.screen().pages.total_rows() - usize::from(t.rows())),
             D::WIDTH_PX => put(out, t.width_px),
             D::HEIGHT_PX => put(out, t.height_px),
             D::COLOR_FOREGROUND => maybe(out, rgb(t.colors.foreground.get())),

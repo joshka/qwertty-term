@@ -380,9 +380,9 @@ pub struct Terminal {
     /// The tab stops.
     pub tabstops: Tabstops,
 
-    /// The grid size.
-    pub rows: CellCountInt,
-    pub cols: CellCountInt,
+    /// The grid size. The screens have to match it, so only `resize_with` changes it.
+    pub(crate) rows: CellCountInt,
+    pub(crate) cols: CellCountInt,
 
     /// The screen size in pixels (pty/image events).
     pub width_px: u32,
@@ -2480,6 +2480,16 @@ impl Terminal {
     }
 
     // ---- resize / deccolm ---------------------------------------------------
+
+    /// The width of the grid in cells.
+    pub fn cols(&self) -> CellCountInt {
+        self.cols
+    }
+
+    /// The height of the grid in cells.
+    pub fn rows(&self) -> CellCountInt {
+        self.rows
+    }
 
     /// Resize the grid and leave the pixel size as it was. A zero dimension is
     /// ignored; use [`resize_with`](Self::resize_with) to detect that. As there,

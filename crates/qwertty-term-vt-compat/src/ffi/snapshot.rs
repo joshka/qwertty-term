@@ -10,7 +10,7 @@ use super::terminal::{DEFAULT_IMAGE_LIMIT, install, wrapper};
 use super::*;
 use core::ffi::c_void;
 use qwertty_term_vt::apc::Protocol;
-use qwertty_term_vt::snapshot_format::{
+use qwertty_term_vt::saved_state::{
     DecodeOptions, Error as FormatError, LiveDecoder, LiveProgress, State as Snapshot,
 };
 use std::io::{self, Read};

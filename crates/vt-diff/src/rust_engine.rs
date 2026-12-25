@@ -15,10 +15,8 @@ use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::log::Log;
 use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, Overscan, RenderState};
+use qwertty_term_vt::saved_state::{DecodeOptions, LiveDecoder, LiveProgress, State as Snapshot};
 use qwertty_term_vt::screen::selection::Selection;
-use qwertty_term_vt::snapshot_format::{
-    DecodeOptions, LiveDecoder, LiveProgress, State as Snapshot,
-};
 use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
@@ -657,7 +655,7 @@ impl RustTerminal {
         let cursor = self.cursor();
         format::capture(
             &mut state,
-            (usize::from(t.cols), t.screen().pages.total_rows()),
+            (usize::from(t.cols()), t.screen().pages.total_rows()),
             (usize::from(cursor.col), usize::from(cursor.row)),
             |call| self.format(call),
         );
@@ -672,7 +670,7 @@ impl RustTerminal {
         let t = self.terminal();
         let pages = &t.screen().pages;
         let storage = &t.screen().kitty_images;
-        let geometry = TerminalGeometry::new(t.cols, t.rows, t.width_px, t.height_px);
+        let geometry = TerminalGeometry::new(t.cols(), t.rows(), t.width_px, t.height_px);
         let images = self
             .image_ids
             .iter()

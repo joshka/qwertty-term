@@ -1,7 +1,7 @@
 use super::*;
 use crate::page::style::{Color, Underline};
+use crate::saved_state::{Content, Decoder, State, fixture, record};
 use crate::screen::Options;
-use crate::snapshot_format::{Content, Decoder, State, fixture, record};
 use crate::terminal::{self, Terminal};
 
 fn golden() -> Vec<u8> {

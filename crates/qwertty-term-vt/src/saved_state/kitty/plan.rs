@@ -1,10 +1,10 @@
 //! Payload priority from snapshot/kitty.zig:870. Keep only references while
 //! planning; a large animation should not require another copy of every frame.
 use super::*;
-use crate::snapshot_format::record;
+use crate::saved_state::record;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::snapshot_format) enum Stage {
+pub(in crate::saved_state) enum Stage {
     Viewport,
     History(usize),
     Remaining,
@@ -30,14 +30,10 @@ impl Payload<'_> {
 }
 
 #[derive(Default)]
-pub(in crate::snapshot_format) struct Plan<'a>(BTreeMap<Stage, Vec<Payload<'a>>>);
+pub(in crate::saved_state) struct Plan<'a>(BTreeMap<Stage, Vec<Payload<'a>>>);
 
 impl<'a> Plan<'a> {
-    pub(in crate::snapshot_format) fn new(
-        graphics: &'a Graphics,
-        active: &[u16],
-        rows: u16,
-    ) -> Self {
+    pub(in crate::saved_state) fn new(graphics: &'a Graphics, active: &[u16], rows: u16) -> Self {
         let mut result = Self::default();
         let Some(s) = graphics.state() else {
             return result;
@@ -109,7 +105,7 @@ impl<'a> Plan<'a> {
         result
     }
 
-    pub(in crate::snapshot_format) fn write(&self, out: &mut Vec<u8>, stage: Stage) -> Result<()> {
+    pub(in crate::saved_state) fn write(&self, out: &mut Vec<u8>, stage: Stage) -> Result<()> {
         if let Some(payloads) = self.0.get(&stage) {
             for payload in payloads {
                 record::write(out, 9, &payload.encode())?;

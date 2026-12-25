@@ -189,7 +189,7 @@ fn tmux_panes_are_terminals() {
     assert_eq!((cols, column), (20, 9));
 
     // The pane has its terminal back, and can be used again.
-    assert_eq!(pane.terminal().cols, 20);
+    assert_eq!(pane.terminal().cols(), 20);
     assert!(lend_pane(pane, |terminal| terminal.cursor_x().unwrap() == 9).unwrap());
 }
 
@@ -228,5 +228,5 @@ fn a_panic_returns_the_pane() {
         let _ = lend_pane(pane, |_| panic!("while drawing"));
     }));
     assert!(result.is_err());
-    assert_eq!(pane.terminal().cols, 20);
+    assert_eq!(pane.terminal().cols(), 20);
 }

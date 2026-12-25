@@ -409,28 +409,28 @@ MUTATIONS = {
         "let styles_layout = if MUTATED { StyleSet::layout(cap.styles as usize) } else { StyleSet::layout_for::<u128>(cap.styles as usize) };",
     ),
     "restore-pages-after-width-change": (
-        VT + "snapshot_format/live.rs",
+        VT + "saved_state/live.rs",
         "target.apply &= t.cols == self.cols &&",
         "target.apply &= (MUTATED || t.cols == self.cols) &&",
     ),
     "restore-old-placement-on-new-image": (
-        VT + "snapshot_format/live.rs",
+        VT + "saved_state/live.rs",
         ".is_some_and(|i| i.transmission == ticket.transmission)",
         ".is_some_and(|i| MUTATED || i.transmission == ticket.transmission)",
     ),
     "restore-replaces-placement": (
         # Restoring a placement checks for a newer one again, so remove that.
-        VT + "snapshot_format/live.rs",
+        VT + "saved_state/live.rs",
         "}) && !s\n                            .kitty_images\n                            .placements\n                            .contains_key(&placement.key.into())",
         "}) && (MUTATED && { s.kitty_images.placements.remove(&placement.key.into()); true } || !s.kitty_images.placements.contains_key(&placement.key.into()))",
     ),
     "restore-forgets-unfinished-input": (
-        VT + "snapshot_format/live.rs",
+        VT + "saved_state/live.rs",
         "Ok((result, t, std::mem::take(&mut state.continuation)))",
         "Ok((result, t, if MUTATED { Vec::new() } else { std::mem::take(&mut state.continuation) }))",
     ),
     "restore-counts-dropped-rows": (
-        VT + "snapshot_format/live.rs",
+        VT + "saved_state/live.rs",
         "rows: if target.apply { rows.len() } else { 0 },",
         "rows: if target.apply || MUTATED { rows.len() } else { 0 },",
     ),

@@ -6,8 +6,8 @@
 
 use std::fmt::Write as _;
 
-use qwertty_term_vt::snapshot_format::State as Snapshot;
-use qwertty_term_vt::snapshot_format::kitty::Storage;
+use qwertty_term_vt::saved_state::State as Snapshot;
+use qwertty_term_vt::saved_state::kitty::Storage;
 
 use crate::ratchet::{FNV_START, fnv};
 use crate::state::{Aspect, State};
