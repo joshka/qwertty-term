@@ -10,9 +10,10 @@ use objc2::Message;
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityRadioButtonRole, NSAccessibilityTabButtonSubrole,
     NSAccessibilityTabGroupRole, NSAutoresizingMaskOptions, NSBezierPath, NSButton, NSEvent,
-    NSFont, NSImage, NSLayoutAttribute, NSLineBreakMode, NSTextField,
-    NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle, NSTrackingArea,
-    NSTrackingAreaOptions, NSWindowButton, NSWindowOrderingMode, NSWindowTitleVisibility,
+    NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration, NSLayoutAttribute,
+    NSLineBreakMode, NSTextField, NSTitlebarAccessoryViewController, NSTitlebarSeparatorStyle,
+    NSTrackingArea, NSTrackingAreaOptions, NSWindowButton, NSWindowOrderingMode,
+    NSWindowTitleVisibility,
 };
 use objc2_foundation::{NSArray, NSNumber, NSUserDefaults};
 
@@ -32,6 +33,7 @@ const BUTTON: f64 = 30.0;
 /// The button that lists all tabs, with their number.
 const LIST_BUTTON: f64 = 46.0;
 const CLOSE_BUTTON: f64 = 22.0;
+const CLOSE_SYMBOL: f64 = 9.0;
 /// How far the mouse moves before a click becomes a drag.
 const DRAG_START: f64 = 4.0;
 /// How far above or below the strip a dragged tab leaves it.
@@ -602,6 +604,8 @@ pub struct TabItemIvars {
     shown: RefCell<Option<(StripTab, StripColors, bool)>>,
     solo: Cell<bool>,
     hovered: Cell<bool>,
+    /// Whether the mouse is on the close button.
+    on_close: Cell<bool>,
     /// Tells of the mouse coming and going.
     area: OnceCell<Retained<NSTrackingArea>>,
     /// Where the mouse went down, in the window, and the left edge of the tab then.
@@ -708,6 +712,7 @@ define_class!(
                     NSTrackingArea::alloc(),
                     NSRect::ZERO,
                     NSTrackingAreaOptions::MouseEnteredAndExited
+                        | NSTrackingAreaOptions::MouseMoved
                         | NSTrackingAreaOptions::ActiveInActiveApp
                         | NSTrackingAreaOptions::InVisibleRect,
                     Some(self),
@@ -719,8 +724,14 @@ define_class!(
         }
 
         #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
+        fn mouse_entered(&self, event: &NSEvent) {
             self.set_hovered(true);
+            self.point_at_close_button(event.locationInWindow());
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.point_at_close_button(event.locationInWindow());
         }
 
         #[unsafe(method(mouseExited:))]
@@ -834,6 +845,11 @@ impl TabItem {
         label.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         label.setAccessibilityElement(false);
         let close = button(mtm, "xmark", "Close Tab", sel!(qwerttyTabClose:));
+        // SAFETY: reading a constant of the framework.
+        let weight = unsafe { NSFontWeightRegular };
+        close.setSymbolConfiguration(Some(
+            &NSImageSymbolConfiguration::configurationWithPointSize_weight(CLOSE_SYMBOL, weight),
+        ));
         close.setWantsLayer(true);
         close.setHidden(true);
 
@@ -844,6 +860,7 @@ impl TabItem {
             shown: RefCell::new(None),
             solo: Cell::new(false),
             hovered: Cell::new(false),
+            on_close: Cell::new(false),
             area: OnceCell::new(),
             pressed: Cell::new(None),
         });
@@ -929,7 +946,6 @@ impl TabItem {
         } else {
             colors.dim
         })));
-        ivars.close.setContentTintColor(Some(&color(colors.text)));
         if let Some(layer) = ivars.close.layer() {
             // Over the end of the title.
             layer.setBackgroundColor(Some(&color(colors.bar).CGColor()));
@@ -953,6 +969,9 @@ impl TabItem {
 
     fn set_hovered(&self, hovered: bool) {
         self.ivars().hovered.set(hovered);
+        if !hovered {
+            self.ivars().on_close.set(false);
+        }
         self.update_close_button();
         let shown = self.ivars().shown.borrow();
         if let Some((_, colors, selected)) = shown.as_ref() {
@@ -970,6 +989,22 @@ impl TabItem {
         ivars
             .close
             .setHidden(ivars.solo.get() || !ivars.hovered.get());
+        // Quiet until the mouse is on it.
+        let shown = ivars.shown.borrow();
+        if let Some((_, colors, _)) = shown.as_ref() {
+            let on_close = ivars.on_close.get();
+            let tint = if on_close { colors.text } else { colors.dim };
+            ivars.close.setContentTintColor(Some(&color(tint)));
+        }
+    }
+
+    /// The mouse is at `mouse`, in the window.
+    fn point_at_close_button(&self, mouse: NSPoint) {
+        let ivars = self.ivars();
+        let on_close = self.convertPoint_fromView(mouse, None).x >= ivars.close.frame().origin.x;
+        if ivars.on_close.replace(on_close) != on_close {
+            self.update_close_button();
+        }
     }
 
     /// Where the title starts, after the dot of the bell.
@@ -1282,6 +1317,12 @@ pub(super) mod tests {
         assert!(close.isHidden());
         item.set_hovered(true);
         assert!(!close.isHidden());
+        let is_tint = |rgb| *close.contentTintColor().unwrap() == *color(rgb);
+        let at = |x: f64| item.convertPoint_toView(NSPoint::new(x, 10.0), None);
+        item.point_at_close_button(at(5.0));
+        assert!(is_tint(colors.dim));
+        item.point_at_close_button(at(item.bounds().size.width - 5.0));
+        assert!(is_tint(colors.text));
         item.set_hovered(false);
         assert!(close.isHidden());
 
