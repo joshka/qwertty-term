@@ -204,8 +204,11 @@ fn build_env(cfg: &Config, exe_dir: Option<&str>) -> Vec<(String, String)> {
         env!("CARGO_PKG_VERSION").to_string(),
     );
 
-    // We are not VTE; don't let children think so.
-    env.retain(|(k, _)| k != "VTE_VERSION");
+    // Variables that the terminal we were started from set for its own programs. `VTE_VERSION`
+    // marks VTE-based terminals. `OSC7577_TOKEN` is a secret, and programs take it to mean that
+    // the terminal supports OSC 7577 (Program Resume), which we don't. One set in `env_override`
+    // still gets through. Port of `Exec.zig:755-771` (`44d45fd82`).
+    env.retain(|(k, _)| !matches!(k.as_str(), "VTE_VERSION" | "OSC7577_TOKEN"));
 
     // Propagate cwd as PWD (symlink-friendly prompts).
     if let Some(cwd) = &cfg.working_directory {
@@ -449,6 +452,8 @@ impl Subprocess {
                 if pty.child_pre_exec().is_err() {
                     libc::_exit(126);
                 }
+                // The child should only get the stdio set up above.
+                close_other_fds_on_exec();
                 // execvpe: PATH-searched exec with our env.
                 execvpe(path, argv.as_ptr(), envp.as_ptr());
                 // Only reached if exec failed.
@@ -598,6 +603,27 @@ fn getpgid_of(pid: libc::pid_t) -> Option<libc::pid_t> {
         return Some(pgid);
     }
     None
+}
+
+/// Mark every open file above stderr close-on-exec. Libraries in our process (GTK, GPU drivers)
+/// open files without that flag, and a shell that inherits them keeps what they hold, such as GPU
+/// buffers, for as long as it runs. Marking them instead of closing them leaves them usable if exec
+/// fails. Best effort: kernels before 5.11 don't know the flag.
+///
+/// Port of `Command.zig:227-240` (`44d45fd82`), which also does this only on Linux.
+///
+/// # Safety
+/// Fork-child only, before exec. The system call is async-signal-safe.
+unsafe fn close_other_fds_on_exec() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            (libc::STDERR_FILENO + 1) as libc::c_uint,
+            libc::c_uint::MAX,
+            libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
+        );
+    }
 }
 
 /// `execvpe` is not in every libc binding uniformly; call through to it.
@@ -1840,6 +1866,24 @@ mod tests {
             env.iter()
                 .any(|(k, v)| k == "TERM" && v == "xterm-256color")
         );
+    }
+
+    /// Port of `test "init removes inherited terminal variables"`, plus the exception for
+    /// `env_override`.
+    #[test]
+    fn build_env_removes_inherited_terminal_variables() {
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut cfg = Config {
+            env: vec![pair("VTE_VERSION", "7600"), pair("OSC7577_TOKEN", "secret")],
+            ..Config::default()
+        };
+        let env = build_env(&cfg, None);
+        for key in ["VTE_VERSION", "OSC7577_TOKEN"] {
+            assert!(env.iter().all(|(k, _)| k != key), "{key} is still there");
+        }
+
+        cfg.env_override = vec![pair("OSC7577_TOKEN", "own")];
+        assert!(build_env(&cfg, None).contains(&pair("OSC7577_TOKEN", "own")));
     }
 
     #[test]
