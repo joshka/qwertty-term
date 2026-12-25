@@ -12,10 +12,10 @@ deliberately not planned (deviation / non-goal).
 
 **Read the percentages honestly — three caveats that make them smaller than they look:**
 
-1. **Outside the engine, the denominator is a 2026-07-06 pin, not today's Ghostty.** The engine
-   matches `vt-1.1.0` (2026-12-10). The app, renderer, fonts and config were last audited against
-   `2da015cd6`, and upstream has changed all of them since, so their live gap is larger than shown.
-   `docs/upstream/drift.md` has the counts — read both before planning.
+1. **Outside the engine, the percentages count the features of 2026-07-06.** The engine matches
+   `vt-1.1.0` (2026-12-10). The changes to the app, renderer, fonts and config up to 2026-12-24
+   (`44d45fd82`) were compared later, and most that matter here are ported.
+   `docs/upstream/drift.md` lists what was left out.
 2. **A single number per section averages two platforms that have diverged.** macOS (Metal +
    CoreText + AppKit) and Linux (OpenGL + FreeType + GTK) are now materially different
    completeness stories. Sections where that matters carry split figures. **Unless a line says

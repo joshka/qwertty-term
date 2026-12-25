@@ -196,7 +196,7 @@ fn two_letters_over_blank_pages() {
     assert_eq!(search.active_screen_search().unwrap().matches_len(), 0);
 }
 
-/// Not upstream: refreshing feeds the search only if the results name pages that are gone.
+/// Not upstream: refreshing feeds the search only if the results need it.
 #[test]
 fn refresh_drops_results_on_freed_pages() {
     for results in [Results::Selected, Results::Matches, Results::Viewport] {

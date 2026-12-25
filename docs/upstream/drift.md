@@ -15,12 +15,27 @@ and then compared with the original library, so there is no classification per c
 `docs/plans/vt-1.1/README.md` has the method, and `status/proof.md` there has the result. The lists
 of commits by lane are in `ledger/`.
 
-The app, renderer, fonts and termio did **not** follow. In that range, 78 commits touch
-`src/renderer/`, 42 `src/font/`, 76 `src/termio/`, 182 `src/apprt/` and 129 `macos/`. Some reached
-this project through the engine work or as fixes in `docs/plans/vt-1.1/status/app.md`. The rest have
-not been looked at.
+## The app, up to `44d45fd82`
 
-## Since `vt-1.1.0` (`58deb5fb9..44d45fd82`): 47 commits, not classified
+The app, renderer, fonts and termio were compared with Ghostty as of 2026-12-24. 632 commits since
+July touch them. About 100 of these matter here, and about 55 of those were covered already. Most of
+the rest were ported in [#354](https://github.com/joshka/qwertty-term/pull/354) to
+[#396](https://github.com/joshka/qwertty-term/pull/396), with older fixes that the port had missed.
+
+Left for later:
+
+- Composing text (Japanese, Chinese and so on) isn't drawn, and the list of candidates doesn't open
+  at the cursor.
+- Files and text can't be dropped onto the terminal.
+- A click doesn't move the cursor in a shell prompt.
+- Programs can't ask whether they are visible (mode 2033).
+- File paths aren't links, and the mouse pointer doesn't change its shape.
+- The engine changes since 1.1.0, below.
+
+[Feature coverage](../feature-coverage.md) lists larger features that were missing before July too,
+such as the command palette, background images and custom shaders, and what the Linux app lacks.
+
+## Engine changes since `vt-1.1.0` (`58deb5fb9..44d45fd82`)
 
 Porting these would move the engine away from 1.1.0, so they wait for the next pin. These touch the
 engine or the renderer:

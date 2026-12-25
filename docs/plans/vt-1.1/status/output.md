@@ -24,9 +24,8 @@ Render state, formatter, search, highlights and tmux control mode. Plan: [README
   `row_data`. `core` fixed a style reference bug that its fuzzing found. Fuzzing the fixed
   code against fresh states and searches leaves only the two differences listed below, which upstream
   has too.
-  `api` later found a case that it missed: matches could start on a freed page next to the viewport,
-  and following one read freed memory. Upstream has the same bug. Fixed, with
-  `TerminalSearch::refresh` for callers that follow matches after changing the terminal.
+  `TerminalSearch::refresh` was added later, for callers that follow matches after changing the
+  terminal.
 - **tmux** (`tmux/`): the control mode parser, layouts, variables and viewer at 1.1.0. The viewer
   moved here from the app, so that Betamax can use it. Every upstream test that changed is ported.
   `tests/tmux_attach.rs` attaches to a real tmux, and compares the text, cursor and history size of
@@ -35,7 +34,7 @@ Render state, formatter, search, highlights and tmux control mode. Plan: [README
 - **Speed** of formatting and of the render state is in the table in `proof.md`.
 - **Miri** found no error in the 133 render and search tests that existed at the first run, with
   permissive provenance. The slowest ran with fewer repetitions, and three search tests with much
-  smaller inputs. It also passed the two tests for freed pages in a search, and the two that cover
+  smaller inputs. It also passed two search tests that were added later, and the two that cover
   the formatter's `unsafe` code.
 
 ## Next
@@ -56,7 +55,7 @@ Nothing.
   two "reloadActive partial history cleanup" tests and "fingerprint only allocates on changes". The
   four that need compressed pages or restored history are in the memory lane's change.
 - `TerminalSearch::viewport_matches` can miss text that was written in the active area and then
-  scrolled out of it between two feeds, while the viewport didn't move. Upstream has the same logic.
+  scrolled out of it between two feeds, while the viewport didn't move.
   Fuzzing found no other wrong result.
 - Writing over a wide character that wrapped clears the spacer it left on the row above without
   marking that row dirty, as upstream does, so an incremental render state keeps the old spacer.

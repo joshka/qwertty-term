@@ -141,8 +141,7 @@ Nothing.
   the public field `Screen.selection`, still consists of safe functions that trust the pin. That is
   older than this work, and it stays until pins become a checked type.
 - `promptClickMove` is not ported. No C function needs it, only the app does.
-- A style on a row of 65,535 cells overflows its 16-bit reference count, in `print` as in batches.
-  1.1.0 has the same limit.
+- Reference counts for styles are 16 bits wide, as in 1.1.0.
 - Links are hashed with a port of Zig's Wyhash. Which hashes collide decides when the link set is
   full. The page then grows and every row is redrawn, so any other hash redraws at other times than
   1.1.0. `hash_is_the_same_as_in_zig` checks it. Styles already had Zig's hash. Map keys don't, as

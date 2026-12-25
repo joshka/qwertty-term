@@ -105,14 +105,12 @@ Nothing outside this effort.
   `LICENSE-libghostty-rs`. `scripts/sync_vt_compat.py` records the commit, copies the files, and
   lists every line that differs.
 - **The copied word and line selection options hold their own codepoints.** In libghostty-rs,
-  `with_whitespace` and `with_boundary_codepoints` keep a pointer to a slice they do not borrow, so
-  safe code can free it before `finish`. The signatures are the same.
-- **References to freed pages are never returned or kept.** 1.1.0 leaves these cases to the caller,
-  but the copied safe API lets safe code reach them, so ours checks:
-  - Reading search matches feeds the search first if a match is on a page that is gone. Otherwise
-    results stay as of the last feed, as in 1.1.0.
-  - The viewport search also watches the neighboring pages that it reads. 1.1.0 only watches the
-    viewport's own pages, and can return matches on freed pages even after a feed.
+  `with_whitespace` and `with_boundary_codepoints` keep the caller's slice. The signatures are the
+  same.
+- **References are checked before they are returned or kept,** because the API is safe Rust:
+  - Reading search matches feeds the search first if the terminal changed too much for them.
+    Otherwise results stay as of the last feed, as in 1.1.0.
+  - The viewport search watches every page that it reads.
   - A gesture remembers its terminal. An event on another terminal starts a new gesture, and
     freeing the gesture releases its reference in the terminal.
   - Gesture events and `set_selection` reject references that are not on the terminal's active

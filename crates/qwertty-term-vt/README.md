@@ -1,14 +1,15 @@
 # qwertty-term-vt
 
-The terminal emulation core of [qwertty-term](https://github.com/joshka/qwertty-term):
-parser, stream handler, terminal state machine, screen, and the page-based
-scrollback memory model. A subsystem-by-subsystem Rust port of Ghostty's
-`src/terminal/` (tag `vt-1.1.0`), with differential testing against the
-original `libghostty-vt` as the correctness oracle.
+The terminal engine of [qwertty-term](https://github.com/joshka/qwertty-term), a Rust rewrite of
+[Ghostty](https://ghostty.org). Feed it bytes, and read back a grid of styled cells. It has no global
+state, no async and no window.
 
-It is deliberately **dependency-light, synchronous, and runtime-free** so it can
-be embedded, fuzzed, and published independently — no global state, no async, no
-window. Feed it bytes, read a styled grid back.
+**This is experimental:** the API still changes between releases.
+
+As of 2026-12-25, `main` matches
+[libghostty 1.1.0](https://github.com/ghostty-org/ghostty/commit/58deb5fb92503433c9da25047f9e7932b0ef1a2c)
+(2026-12-10), except for [these differences](#differences-from-libghostty). Tests give both engines
+the same input and compare their screens and replies. Version 0.4.0 matches an older Ghostty.
 
 ## What it does
 
@@ -56,7 +57,7 @@ purpose.
   contents, and not from what the file asks for, so they can be larger than before. In a test with a
   link on each line and 4 MiB of scrollback, 3,779 rows became 3,372.
 - **Restored rows get the terminal's width.** They are cut or filled with blanks if the snapshot has
-  others, so that no code reads past the end of a row.
+  others.
 
 ### Errors
 

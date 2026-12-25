@@ -573,9 +573,8 @@ impl ReflowCursor {
         unsafe {
             let dst_cols = (*self.page()).size.cols;
 
-            // Half of a wide character can't move on its own. Upstream assumes
-            // that background cells are narrow, but a snapshot can hold others.
-            // Keep their width and drop the color.
+            // Half of a wide character can't move on its own. Keep
+            // the width of such a background cell and drop the color.
             let mut plain = PageCell::init(0);
             let cell = match (*cell).content_tag() {
                 ContentTag::BgColorPalette | ContentTag::BgColorRgb
@@ -622,8 +621,7 @@ impl ReflowCursor {
                 },
                 ContentTag::BgColorPalette | ContentTag::BgColorRgb => {
                     *self.page_cell = *cell;
-                    // Upstream assumes that these never have a style or link.
-                    // A snapshot can give them one, and it isn't copied here.
+                    // A style or link isn't copied here.
                     (*self.page_cell).set_style_id(crate::page::style_default_id());
                     (*self.page_cell).set_hyperlink(false);
                     self.cursor_forward();

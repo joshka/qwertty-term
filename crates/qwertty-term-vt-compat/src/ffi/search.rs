@@ -285,7 +285,7 @@ pub unsafe extern "C" fn ghostty_search_get(
         let Some(s) = state(search) else {
             return Result::INVALID_VALUE;
         };
-        // Unlike the C library, never return references to pages that are gone.
+        // Bring the results up to date before returning references.
         let results = match data {
             D::SELECTED_MATCH => Some(Results::Selected),
             D::MATCHES => Some(Results::Matches),

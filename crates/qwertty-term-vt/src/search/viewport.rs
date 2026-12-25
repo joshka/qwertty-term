@@ -22,8 +22,7 @@ pub struct ViewportSearch {
     fingerprint: Fingerprint,
 
     /// The pages outside the viewport that the last search read, going away from it. Matches can
-    /// start or end there, so a change to these also means searching again. Upstream only checks
-    /// the viewport's own pages, and then returns matches on freed ones.
+    /// start or end there, so a change to these also means searching again.
     before: Vec<(*mut Node, u64)>,
     after: Vec<(*mut Node, u64)>,
 
