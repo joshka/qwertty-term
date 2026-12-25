@@ -354,7 +354,8 @@ reusable, but the *placement* half won't transfer — it assumes AppKit's Y-up
 - [ ] `initial-command`, `initial-window`, `wait-after-command`
 - [x] `quit-after-last-window-closed` (default false on macOS) + `confirm-close-surface`
       (false/true/always; running-process decided by OSC 133 prompt state, confirm modal on
-      Cmd-W / context-menu Close Pane / windowShouldClose — confirmclose smoke)
+      Cmd-W / context-menu Close Pane / windowShouldClose — confirmclose smoke). The GTK app asks
+      too, without the setting; without prompt marks it looks at the foreground program
 - [ ] `abnormal-command-exit-runtime`, `window-inherit-working-directory`/`-font-size`
 
 ## Input & keybindings (`src/input`, ~78% encoders / ~85% bind system, ~90% of actions dispatched)

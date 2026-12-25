@@ -34,12 +34,15 @@ mod input;
 #[cfg(any(target_os = "linux", all(unix, test)))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod mouse;
+#[cfg(any(target_os = "linux", all(unix, test)))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod pty;
 #[cfg(target_os = "linux")]
 mod surface;
 
 #[cfg(target_os = "linux")]
 pub use app::{
     CLEAR_COLOR, HeaderbarOutcome, ResizeSmokeOutcome, SmokeOutcome, TabLifecycleOutcome,
-    TextSmokeOutcome, run, run_headerbar_smoke, run_paste_smoke, run_resize_smoke, run_smoke,
-    run_tab_lifecycle_smoke, run_text_smoke,
+    TextSmokeOutcome, run, run_close_smoke, run_headerbar_smoke, run_hidden_tab_smoke,
+    run_paste_smoke, run_resize_smoke, run_smoke, run_tab_lifecycle_smoke, run_text_smoke,
 };
