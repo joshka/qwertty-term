@@ -62,6 +62,7 @@ additive.
     Items that can't do anything at the moment are gray. Cmd-W is now called Close.
     Hold Option to see Close Tab in its place, which closes all panes of a tab, and
     Close All Windows in place of Close Window.
+  - Menu items have icons on macOS 26 and later.
   - A right click on a pane also offers Select All, Find, Clear Screen and Reset
     Terminal, and one on a tab Close Tabs to the Right. The Dock menu has New Window
     and New Tab.
