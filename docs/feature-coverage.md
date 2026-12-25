@@ -457,7 +457,7 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       per-pane; `right-click-action` (context-menu/paste/copy/copy-or-paste/ignore)
 - [x] `mouse-hide-while-typing` (hide on keystroke, reveal on move)
 - [x] `focus-follows-mouse` (per-pane NSTrackingArea → `mouseEntered:` focuses the pane)
-- [x] `middle-click-action` (`primary-paste` pastes the selection / `ignore`) — mouse2 smoke
+- [x] `middle-click-action` (`primary-paste` pastes the selection clipboard / `ignore`) — mouse2 smoke
 - [x] `mouse-shift-capture` (`false`/`true`/`always`/`never`): gates whether shift overrides
       mouse reporting for selection, combined with the program's runtime XTSHIFTESCAPE request
       (`Surface.mouseShiftCapture` port; config unit tests + mouse-shift smoke)
@@ -465,8 +465,10 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
 
 ## Clipboard & selection
 
-- [x] `copy-on-select`, OSC 52 and OSC 5522 with `clipboard-read`/`-write`,
-      selection string extraction
+- [x] `copy-on-select` (`none`/`primary`/`clipboard`/`both`, default `primary`: a selection
+      clipboard of the app's own, which Cmd-Shift-V and the middle button paste). Programs
+      can't use that clipboard
+- [x] OSC 52 and OSC 5522 with `clipboard-read`/`-write`, selection string extraction
 - [x] Double-click-drag select (basic); per-pane selection
 - [x] Double-click *word* / triple-click *line* gestures (+ shift-click extend,
       ctrl/cmd-triple-click output select, option rectangle select, drag-past-
@@ -483,10 +485,9 @@ claim below is true of the **macOS app only**; Linux has since introduced a fift
       upstream; config unit test + clear-copy smoke)
 - [x] `clipboard-write` permission gate
 - [x] `clipboard-read` permission gate (OSC 52 and OSC 5522; only OSC 52 in `tmux -CC` panes)
-- [~] Primary selection / `primary-paste` (Linux) — the GTK app copies to **both** CLIPBOARD
-      and PRIMARY on an explicit copy, and middle-click pastes PRIMARY
-      (`qwertty-term-gtk/src/app.rs:775-936`). Missing: `copy-on-select` → PRIMARY isn't wired
-      on Linux, which is the single most expected PRIMARY behavior on X11/Wayland
+- [x] Primary selection / `primary-paste` (Linux): selecting text copies it to PRIMARY, the
+      middle button pastes that, and an explicit copy goes to CLIPBOARD only. The GTK app has
+      no `copy-on-select` setting yet
 - Portability: `selection.rs` (669 lines), `paste.rs`, `context_menu.rs`'s item model and
   `gesture.rs` are all un-gated and **already consumed by the GTK app** — for Linux this is
   wiring, not porting. Only `clipboard.rs` (NSPasteboard) is macOS-only, and

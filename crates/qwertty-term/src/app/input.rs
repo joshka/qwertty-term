@@ -267,10 +267,8 @@ impl Controller {
 
             // Clipboard (default `cmd+c` / `cmd+v`). Route to the same handlers
             // the Copy/Paste menu items use — so a user rebinding of these
-            // actions works and paste-protection is preserved. We only have a
-            // system clipboard (no separate primary selection on macOS), so the
-            // `CopyToClipboard` mode param is ignored (plain text) and
-            // `PasteFromSelection` falls through.
+            // actions works and paste-protection is preserved. The
+            // `CopyToClipboard` mode param is ignored (plain text).
             A::CopyToClipboard(_) => {
                 self.copy_selection_from_active();
                 true
@@ -279,6 +277,7 @@ impl Controller {
                 self.paste_into_active();
                 true
             }
+            A::PasteFromSelection => self.paste_selection_into_active(),
 
             // Font size (default `cmd+=`/`cmd+-`/`cmd+0`). Our font-size model
             // steps by a fixed increment, so the upstream point delta folds to a
@@ -693,7 +692,7 @@ impl Controller {
         mods: qwertty_term_input::key_mods::Mods,
         x: f32,
         y: f32,
-        copy_on_select: bool,
+        selection_copy: SelectionCopy,
     ) -> bool {
         use qwertty_term_input::mouse::{Action, Button};
         enum Op {
@@ -867,9 +866,7 @@ impl Controller {
                 }
             }
             Op::Release => {
-                if copy_on_select && let Some(text) = pt.selection_text(true) {
-                    crate::clipboard::write(&text);
-                }
+                selection_copy.copy(|trim| pt.selection_text(trim));
             }
         }
         true
@@ -893,9 +890,9 @@ impl Controller {
     ) {
         use qwertty_term_input::mouse::{Action, Button};
 
-        let (copy_on_select, mouse_interval) = {
+        let (selection_copy, mouse_interval) = {
             let s = self.0.borrow();
-            (s.copy_on_select, s.mouse_interval)
+            (s.selection_copy(), s.mouse_interval)
         };
         let button = {
             let mut state = self.0.borrow_mut();
@@ -916,7 +913,7 @@ impl Controller {
         // A display-only tmux pane routes selection to the Viewer's pane
         // terminal (its own engine is empty); handle it there and bypass the
         // normal engine-selection / mouse-reporting path below.
-        if self.tmux_pane_mouse(tab, surface, action, button, mods, x, y, copy_on_select) {
+        if self.tmux_pane_mouse(tab, surface, action, button, mods, x, y, selection_copy) {
             return;
         }
         if action == Action::Motion {
@@ -976,7 +973,7 @@ impl Controller {
                 // Rectangle select: option held (macOS — `surface_mouse.zig:121-126`).
                 Action::Motion => s.selection_drag(x, y, mods.alt),
                 Action::Release if button != Some(Button::Left) => {}
-                Action::Release => s.selection_release(x, y, copy_on_select),
+                Action::Release => s.selection_release(x, y, selection_copy),
             }
         }
         if !is_reported {
@@ -1062,16 +1059,14 @@ impl Controller {
     }
 
     /// Handle a middle-click on `surface` per `middle-click-action`:
-    /// `primary-paste` pastes the current selection into the pane (through the
+    /// `primary-paste` pastes the selection clipboard into the pane (through the
     /// hardened paste path); `ignore` does nothing.
     pub fn middle_click(&self, tab: TabId, surface: SurfaceId) {
         use crate::config::MiddleClickAction as MCA;
         if self.0.borrow().middle_click_action != MCA::PrimaryPaste {
             return;
         }
-        if let Some(text) = self.surface_selection_string(tab, surface) {
-            self.paste_text(tab, surface, &text);
-        }
+        self.paste_selection_into_surface(tab, surface);
     }
 
     /// The context-menu item titles for a surface (smoke/test): actionable
@@ -1669,7 +1664,23 @@ pub(super) mod tests {
             assert_eq!(sent(), only("\x1b[1;2D"));
             assert!(content.performKeyEquivalent(&event(DOWN, COMMAND, "a", 0x00)));
             assert_eq!(selection().unwrap(), "one two");
+
+            // That fills the selection clipboard, and not the user's. Command+Shift+V and the
+            // middle button paste it.
             assert_eq!(crate::clipboard::read(), None);
+            let paste = event(DOWN, COMMAND | SHIFT, "v", 0x09);
+            assert!(content.performKeyEquivalent(&paste));
+            assert_eq!(sent(), only("one two"));
+            controller.middle_click(tab, SurfaceId(1));
+            assert_eq!(sent(), only("one two"));
+
+            // Several lines need the user's consent, as from the clipboard.
+            let board = crate::clipboard::selection_pasteboard();
+            crate::clipboard::write_text(&board, "one\ntwo");
+            controller.set_paste_confirm_hook(Some(false));
+            controller.middle_click(tab, SurfaceId(1));
+            assert_eq!(sent(), []);
+            controller.set_paste_confirm_hook(None);
             second.keyDown(&event(DOWN, SHIFT, "\u{f702}", 0x7B));
             assert_eq!(selection().unwrap(), "one tw");
             assert_eq!(sent(), []);
@@ -1701,7 +1712,7 @@ pub(super) mod tests {
             command(SHIFT, "\u{f700}", 0x7E);
             let top = offset();
             assert!(top > 100);
-            controller.0.borrow_mut().copy_on_select = true;
+            controller.0.borrow_mut().copy_on_select = crate::config::CopyOnSelect::Both;
             command(NONE, "a", 0x00);
             assert!(crate::clipboard::read().unwrap().starts_with("$ cat\ntext"));
             command(SHIFT, "\u{f701}", 0x7D);

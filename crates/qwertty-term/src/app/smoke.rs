@@ -4153,9 +4153,11 @@ impl AppDelegate {
         controller.feed_surface_output(tab, surface, b"\x1b[2J\x1b[HMARK123456");
         Self::spin(0.2);
         controller.smoke_select_row0(tab, surface, 10);
-        if !controller.surface_has_selection(tab, surface) {
+        let Some(selected) = controller.surface_selection_string(tab, surface) else {
             fail("failed to create a selection for the primary-paste check".into());
-        }
+        };
+        // Selecting with the mouse does this. It's a private pasteboard in a smoke.
+        crate::clipboard::write_text(&crate::clipboard::selection_pasteboard(), &selected);
         controller.middle_click(tab, surface);
         Self::spin(0.6);
         let screen = controller

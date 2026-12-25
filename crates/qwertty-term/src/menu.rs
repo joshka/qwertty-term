@@ -25,6 +25,8 @@ pub enum MenuAction {
     /// Paste the clipboard into the active tab's PTY (Cmd-V), bracketed if the
     /// program enabled bracketed paste.
     Paste,
+    /// Paste the selection clipboard, which `copy-on-select` fills (Cmd-Shift-V).
+    PasteSelection,
     /// Increase font size (Cmd-+/Cmd-=).
     FontSizeUp,
     /// Decrease font size (Cmd--).
@@ -46,12 +48,13 @@ pub enum MenuAction {
 impl MenuAction {
     /// All actions, in menu-construction order. Drives both the NSMenu build and
     /// the completeness test that every action has a key equivalent.
-    pub const ALL: [MenuAction; 12] = [
+    pub const ALL: [MenuAction; 13] = [
         MenuAction::NewWindow,
         MenuAction::NewTab,
         MenuAction::CloseTab,
         MenuAction::Copy,
         MenuAction::Paste,
+        MenuAction::PasteSelection,
         MenuAction::FontSizeUp,
         MenuAction::FontSizeDown,
         MenuAction::FontSizeReset,
@@ -69,6 +72,7 @@ impl MenuAction {
             MenuAction::CloseTab => "Close Tab",
             MenuAction::Copy => "Copy",
             MenuAction::Paste => "Paste",
+            MenuAction::PasteSelection => "Paste Selection",
             MenuAction::FontSizeUp => "Increase Font Size",
             MenuAction::FontSizeDown => "Decrease Font Size",
             MenuAction::FontSizeReset => "Reset Font Size",
@@ -88,7 +92,7 @@ impl MenuAction {
             MenuAction::NewTab => 't',
             MenuAction::CloseTab => 'w',
             MenuAction::Copy => 'c',
-            MenuAction::Paste => 'v',
+            MenuAction::Paste | MenuAction::PasteSelection => 'v',
             MenuAction::FontSizeUp => '=', // Cmd-= is Cmd-+ without Shift
             MenuAction::FontSizeDown => '-',
             MenuAction::FontSizeReset => '0',
@@ -103,9 +107,13 @@ impl MenuAction {
 
     /// Whether this action's key equivalent includes Shift (in addition to the
     /// Command modifier every menu item carries). The tab-cycling items use the
-    /// standard macOS Cmd-Shift-]/[ equivalents; everything else is plain Cmd.
+    /// standard macOS Cmd-Shift-]/[ equivalents, and Paste Selection is Cmd-Shift-V;
+    /// everything else is plain Cmd.
     pub fn key_equivalent_shift(self) -> bool {
-        matches!(self, MenuAction::ShowNextTab | MenuAction::ShowPreviousTab)
+        matches!(
+            self,
+            MenuAction::PasteSelection | MenuAction::ShowNextTab | MenuAction::ShowPreviousTab
+        )
     }
 
     /// Which top-level menu this action belongs under (App / Shell / Edit /
@@ -114,7 +122,7 @@ impl MenuAction {
         match self {
             MenuAction::Quit => TopMenu::App,
             MenuAction::NewWindow | MenuAction::NewTab | MenuAction::CloseTab => TopMenu::Shell,
-            MenuAction::Copy | MenuAction::Paste => TopMenu::Edit,
+            MenuAction::Copy | MenuAction::Paste | MenuAction::PasteSelection => TopMenu::Edit,
             MenuAction::FontSizeUp
             | MenuAction::FontSizeDown
             | MenuAction::FontSizeReset
@@ -139,8 +147,8 @@ impl MenuAction {
             '0' => Some(MenuAction::FontSizeReset),
             '`' => Some(MenuAction::ToggleQuickTerminal),
             'q' => Some(MenuAction::Quit),
-            // ShowNextTab / ShowPreviousTab are Cmd-Shift chords, resolved via
-            // the view's performKeyEquivalent tab path, not this Cmd-only map.
+            // ShowNextTab / ShowPreviousTab / PasteSelection are Cmd-Shift chords, resolved
+            // as shortcuts, not with this Cmd-only map.
             _ => None,
         }
     }
@@ -155,6 +163,7 @@ impl MenuAction {
             MenuAction::CloseTab => 3,
             MenuAction::Copy => 4,
             MenuAction::Paste => 5,
+            MenuAction::PasteSelection => 13,
             MenuAction::FontSizeUp => 6,
             MenuAction::FontSizeDown => 7,
             MenuAction::FontSizeReset => 8,
@@ -211,8 +220,8 @@ mod tests {
     #[test]
     fn every_cmd_action_has_a_key_equivalent_that_round_trips() {
         for action in MenuAction::ALL {
-            // The tab-cycling items are Cmd-Shift chords resolved via the view's
-            // tab path, not the Cmd-only `for_key` map; skip them here.
+            // Cmd-Shift chords are resolved as shortcuts, not with the Cmd-only
+            // `for_key` map; skip them here.
             if action.key_equivalent_shift() {
                 continue;
             }

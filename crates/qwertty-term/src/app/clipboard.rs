@@ -1,6 +1,8 @@
 //! Copy, paste, what programs ask of the clipboard, and links.
 
 use super::*;
+use crate::config::CopyOnSelect;
+use objc2_app_kit::NSPasteboard;
 
 /// What programs asked of the clipboard in one tick.
 #[derive(Default)]
@@ -127,6 +129,52 @@ pub(super) fn url_at_cell(
         row,
     )?;
     Some(url.text)
+}
+
+/// What `copy-on-select` does with selected text.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SelectionCopy {
+    to: CopyOnSelect,
+    /// Whether to leave out trailing spaces (`clipboard-trim-trailing-spaces`).
+    trim: bool,
+}
+
+impl SelectionCopy {
+    /// Copy the text that `selected` returns, given whether to trim it. Port of
+    /// `setSelectionAndCopy` (`Surface.zig:2517` at `44d45fd82`).
+    pub(super) fn copy(self, selected: impl FnOnce(bool) -> Option<String>) {
+        use crate::clipboard::{pasteboard, selection_pasteboard};
+        self.copy_to(selected, &pasteboard(), &selection_pasteboard());
+    }
+
+    fn copy_to(
+        self,
+        selected: impl FnOnce(bool) -> Option<String>,
+        clipboard: &NSPasteboard,
+        selection: &NSPasteboard,
+    ) {
+        if self.to == CopyOnSelect::None {
+            return;
+        }
+        let Some(text) = selected(self.trim) else {
+            return;
+        };
+        if matches!(self.to, CopyOnSelect::Clipboard | CopyOnSelect::Both) {
+            crate::clipboard::write_text(clipboard, &text);
+        }
+        if matches!(self.to, CopyOnSelect::Primary | CopyOnSelect::Both) {
+            crate::clipboard::write_text(selection, &text);
+        }
+    }
+}
+
+impl ControllerState {
+    pub(super) fn selection_copy(&self) -> SelectionCopy {
+        SelectionCopy {
+            to: self.copy_on_select,
+            trim: self.clipboard_trim_trailing_spaces,
+        }
+    }
 }
 
 impl Controller {
@@ -261,6 +309,30 @@ impl Controller {
             return;
         };
         self.paste_text(tab, surface, &text);
+    }
+
+    /// Paste the selection clipboard into `surface`, with the same checks as any other paste.
+    /// Returns whether there was something to paste.
+    ///
+    /// A program that set mode 5522 gets the text too, and not a list of types to choose from.
+    /// It would have to read them from a primary selection, which macOS doesn't have.
+    pub(super) fn paste_selection_into_surface(&self, tab: TabId, surface: SurfaceId) -> bool {
+        let text = crate::clipboard::read_text(&crate::clipboard::selection_pasteboard());
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return false;
+        };
+        self.paste_text(tab, surface, &text);
+        true
+    }
+
+    /// Paste the selection clipboard into the focused pane (Cmd-Shift-V). Returns whether there
+    /// was something to paste.
+    pub(super) fn paste_selection_into_active(&self) -> bool {
+        let Some(tab) = self.active_tab() else {
+            return false;
+        };
+        let surface = self.0.borrow().tabs.get(&tab).map(|t| t.tree.focused());
+        surface.is_some_and(|surface| self.paste_selection_into_surface(tab, surface))
     }
 
     /// Write `text` to `surface`'s pty as a paste (bracketed if `bracketed`).
@@ -584,4 +656,48 @@ fn clipboard_preview_view(
         view.addSubview(&image_view);
     }
     view
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clipboard::{PrivatePasteboard, read_text, write_text};
+
+    #[test]
+    fn selected_text_goes_where_the_setting_says() {
+        const OLD: &str = "old";
+        const NEW: &str = "new";
+        for (to, in_clipboard, in_selection) in [
+            (CopyOnSelect::None, OLD, OLD),
+            (CopyOnSelect::Primary, OLD, NEW),
+            (CopyOnSelect::Clipboard, NEW, OLD),
+            (CopyOnSelect::Both, NEW, NEW),
+        ] {
+            let (clipboard, selection) = (PrivatePasteboard::new(), PrivatePasteboard::new());
+            write_text(&clipboard, OLD);
+            write_text(&selection, OLD);
+            let copy = SelectionCopy { to, trim: true };
+            let contents = || {
+                (
+                    read_text(&clipboard).unwrap(),
+                    read_text(&selection).unwrap(),
+                )
+            };
+
+            // Without a selection, the clipboards stay as they are.
+            copy.copy_to(|_| None, &clipboard, &selection);
+            assert_eq!(contents(), (OLD.into(), OLD.into()), "{to:?}");
+
+            let selected = |trim: bool| {
+                assert!(trim);
+                Some(NEW.to_string())
+            };
+            copy.copy_to(selected, &clipboard, &selection);
+            assert_eq!(
+                contents(),
+                (in_clipboard.into(), in_selection.into()),
+                "{to:?}"
+            );
+        }
+    }
 }

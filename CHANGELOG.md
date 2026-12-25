@@ -287,6 +287,16 @@ additive.
   `(value.as_bytes(), host.as_bytes())`. `frame_dump::FrameDump::from_env` takes
   the tab and surface IDs for its file names. `app::run` and `AppDelegate::new`
   have a new `smoke_images` argument. Use `false`.
+- **`qwertty-term` (app): selecting text now copies it by default,** to a separate selection
+  clipboard, as in Ghostty. The system clipboard stays as it is. Cmd-Shift-V, **Edit > Paste
+  Selection** and the middle mouse button paste the text. Before, the middle button pasted
+  what was selected in the same pane.
+  - `copy-on-select` also takes `"none"`, `"primary"` (the default), `"clipboard"` and
+    `"both"`.
+  - **`copy-on-select = true` has a new meaning:** it is now the same as `"primary"`. Use
+    `"clipboard"` to keep copying to the system clipboard. `false` still copies nothing.
+- On Linux, selecting text copies it to the primary selection, and copying no longer changes
+  the primary selection.
 
 ## [0.4.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.3.0...qwertty-term-v0.4.0) - 2026-07-15
 

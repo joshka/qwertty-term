@@ -177,16 +177,14 @@ impl Surface {
     }
 
     /// Handle a left-button release: end the drag phase (keeping the click
-    /// count so the next press can double/triple), and update the clipboard
-    /// if copy-on-select is on and a selection exists (upstream copies on
+    /// count so the next press can double/triple), and copy the
+    /// selection as `copy-on-select` says, if there is one (upstream copies on
     /// release only — `Surface.zig:3860-3872`).
-    pub(super) fn selection_release(&mut self, x: f32, y: f32, copy_on_select: bool) {
+    pub(super) fn selection_release(&mut self, x: f32, y: f32, copy: SelectionCopy) {
         let alt_screen = self.engine().alt_screen_active();
         let point = self.screen_point_at(x, y);
         self.gesture.release(point, alt_screen);
-        if copy_on_select && let Some(text) = self.engine().selection_string() {
-            crate::clipboard::write(&text);
-        }
+        copy.copy(|trim| self.engine().selection_string_opt(trim));
     }
 
     /// One selection-autoscroll tick: while a drag is parked past the top or
