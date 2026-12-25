@@ -334,6 +334,9 @@ fn run_rust(steps: &[Step]) -> Vec<Seen> {
             Step::Entropy(on) => RANDOM.set(on.then_some(0)),
             Step::Support { read, write, pty } => {
                 host.lock().unwrap().support = (*read, *write, *pty);
+                // Without this callback, libghostty has nowhere to write. This engine would queue
+                // the bytes unless told otherwise.
+                stream.handler.set_write_pty_enabled(*pty);
             }
             Step::Reads(answers) => host.lock().unwrap().reads = answers.clone(),
             Step::Writes(answer) => host.lock().unwrap().write = *answer,

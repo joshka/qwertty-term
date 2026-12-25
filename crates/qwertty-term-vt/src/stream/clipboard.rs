@@ -470,8 +470,7 @@ impl TerminalHandler {
     /// Paste into the terminal, as described in [`crate::paste`]. Returns false
     /// if there was no text to paste.
     pub fn paste(&mut self, request: PasteRequest<'_>) -> Result<bool, PasteError> {
-        let can_write = self.effects.is_none() || self.supports(EffectKind::WritePty);
-        if !can_write || !self.write_pty_enabled {
+        if !self.write_pty_enabled {
             return Err(PasteError::NoWritePty);
         }
         if let PasteSource::Clipboard(location) = request.source

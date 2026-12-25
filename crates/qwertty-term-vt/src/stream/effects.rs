@@ -2,6 +2,8 @@
 //! A callback observes terminal state at the byte that triggered it, even when
 //! a single feed contains multiple complete frames.
 
+use std::any::Any;
+
 use super::{ColorScheme, TerminalHandler};
 use crate::clipboard::{ClipboardRead, ClipboardWrite, ReadReply, WriteReply};
 use crate::osc;
@@ -108,11 +110,42 @@ pub enum UnknownSequence<'a> {
 
 /// Host operations performed synchronously by a [`TerminalHandler`].
 ///
-/// Override [`supports`](Self::supports) for the callbacks you install.
+/// Override [`supports`](Self::supports) for the callbacks you install. The
+/// handler never calls the others, and answers the program as if there were no
+/// callbacks: replies wait in [`TerminalHandler::take_output`], and queries use
+/// the values set on the handler.
+///
 /// Callbacks can inspect the current frame through `ctx.terminal`. Do not
 /// recursively feed the stream. Borrowed data expires on return.
+///
+/// ```
+/// use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
+/// use qwertty_term_vt::terminal::{Options, Terminal};
+///
+/// #[derive(Default)]
+/// struct Host {
+///     bells: usize,
+/// }
+///
+/// impl Effects for Host {
+///     fn supports(&self, kind: EffectKind) -> bool {
+///         kind == EffectKind::Bell
+///     }
+///     fn bell(&mut self, _: &mut TerminalHandler) {
+///         self.bells += 1;
+///     }
+/// }
+///
+/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+/// let mut stream = Stream::new(TerminalHandler::new(terminal));
+/// stream.handler.set_effects(Box::new(Host::default()));
+/// stream.feed(b"\x07\x1b[5n");
+/// assert_eq!(stream.handler.effect_handler::<Host>().unwrap().bells, 1);
+/// assert_eq!(stream.handler.take_output(), b"\x1b[0n");
+/// ```
 #[allow(unused_variables)]
-pub trait Effects {
+pub trait Effects: Any {
+    /// Which callbacks this handles. The default is none, and then nothing is called.
     fn supports(&self, kind: EffectKind) -> bool {
         false
     }
@@ -180,7 +213,11 @@ pub trait Effects {
 }
 
 impl TerminalHandler {
-    /// Route effects to callbacks instead of accumulating them for the app.
+    /// Call `effects` for what it [supports](Effects::supports).
+    ///
+    /// Keep draining [`take_output`](Self::take_output) unless that includes
+    /// [`EffectKind::WritePty`]. To have no replies at all, use
+    /// [`set_write_pty_enabled`](Self::set_write_pty_enabled).
     pub fn set_effects(&mut self, effects: Box<dyn Effects + Send>) {
         self.effects = Some(effects);
     }
@@ -188,6 +225,19 @@ impl TerminalHandler {
     /// Return to the queue-based interface and return the previous callbacks.
     pub fn take_effects(&mut self) -> Option<Box<dyn Effects + Send>> {
         self.effects.take()
+    }
+
+    /// The callbacks that [`set_effects`](Self::set_effects) installed, if they
+    /// have the type `E`. `None` while one of them is running.
+    pub fn effect_handler<E: Effects>(&self) -> Option<&E> {
+        let effects: &dyn Any = self.effects.as_deref()?;
+        effects.downcast_ref()
+    }
+
+    /// Like [`effect_handler`](Self::effect_handler), to change the state.
+    pub fn effect_handler_mut<E: Effects>(&mut self) -> Option<&mut E> {
+        let effects: &mut dyn Any = self.effects.as_deref_mut()?;
+        effects.downcast_mut()
     }
 
     pub(super) fn supports(&self, kind: EffectKind) -> bool {
@@ -260,6 +310,67 @@ impl TerminalHandler {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::{self, Receiver, Sender};
+
+    /// Callbacks for nothing but the bell.
+    #[derive(Default)]
+    struct Bells(usize);
+
+    impl Effects for Bells {
+        fn supports(&self, kind: EffectKind) -> bool {
+            kind == EffectKind::Bell
+        }
+
+        fn bell(&mut self, _: &mut TerminalHandler) {
+            self.0 += 1;
+        }
+    }
+
+    #[test]
+    fn unhandled_replies_are_the_same_as_without_callbacks() {
+        let reply = |effects: Option<Bells>, query: &[u8]| {
+            let mut handler = TerminalHandler::new(Terminal::new(Default::default()));
+            handler.set_cell_size(8, 16);
+            handler.set_color_scheme(ColorScheme::Dark);
+            handler.set_enquiry_response(b"answer");
+            if let Some(effects) = effects {
+                handler.set_effects(Box::new(effects));
+            }
+            let mut stream = Stream::new(handler);
+            stream.feed(query);
+            stream.handler.take_output()
+        };
+        for query in [
+            &b"\x1b[5n"[..], // status
+            b"\x1b[6n",      // cursor position
+            b"\x1b[c",       // device attributes
+            b"\x1b[>c",
+            b"\x1b[=c",
+            b"\x05",         // enquiry
+            b"\x1b[>q",      // version
+            b"\x1b[14t",     // size in pixels
+            b"\x1b[?2048h",  // size reports
+            b"\x1b[?996n",   // color scheme
+            b"\x1b[?2026$p", // mode
+        ] {
+            let expected = reply(None, query);
+            let name = query.escape_ascii();
+            assert!(!expected.is_empty(), "{name}");
+            assert_eq!(reply(Some(Bells(0)), query), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn state_can_be_read_back() {
+        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Default::default())));
+        assert!(stream.handler.effect_handler::<Bells>().is_none());
+        stream.handler.set_effects(Box::new(Bells(0)));
+        stream.feed(b"\x07\x07");
+        assert_eq!(stream.handler.effect_handler::<Bells>().unwrap().0, 2);
+        stream.handler.effect_handler_mut::<Bells>().unwrap().0 = 0;
+        stream.feed(b"\x07");
+        assert_eq!(stream.handler.effect_handler::<Bells>().unwrap().0, 1);
+        assert!(stream.handler.effect_handler::<Capture>().is_none());
+    }
 
     use super::*;
     use crate::modes::Mode;

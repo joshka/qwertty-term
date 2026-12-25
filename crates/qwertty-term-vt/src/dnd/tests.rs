@@ -48,6 +48,7 @@ impl Harness {
             drag,
             write,
         }));
+        handler.set_write_pty_enabled(write);
         Self {
             stream: Stream::new(handler),
             rx,

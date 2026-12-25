@@ -2551,7 +2551,10 @@ impl TerminalHandler {
         self.pending_progress.take()
     }
 
-    /// Suppress replies for a read-only terminal.
+    /// Suppress replies for a read-only terminal, or for a host that has nowhere
+    /// to send them. Pasting then fails with [`PasteError::NoWritePty`].
+    ///
+    /// [`PasteError::NoWritePty`]: crate::paste::PasteError::NoWritePty
     pub fn set_write_pty_enabled(&mut self, enabled: bool) {
         self.write_pty_enabled = enabled;
     }
@@ -2566,10 +2569,10 @@ impl TerminalHandler {
         if !self.write_pty_enabled {
             return;
         }
-        if self.effects.is_none() {
-            self.output.extend_from_slice(bytes);
-        } else if self.supports(EffectKind::WritePty) {
+        if self.supports(EffectKind::WritePty) {
             self.with_effects(|fx, ctx| fx.write_pty(ctx, bytes));
+        } else {
+            self.output.extend_from_slice(bytes);
         }
     }
 
@@ -2600,19 +2603,16 @@ impl TerminalHandler {
     }
 
     fn report_size(&mut self) -> Option<Size> {
-        if self.effects.is_none() {
-            let cell = self.cell_size?;
-            return Some(Size {
-                rows: self.terminal.rows,
-                columns: self.terminal.cols,
-                cell_width: cell.width,
-                cell_height: cell.height,
-            });
+        if self.supports(EffectKind::Size) {
+            return self.with_effects(|fx, ctx| fx.size(ctx)).flatten();
         }
-        if !self.supports(EffectKind::Size) {
-            return None;
-        }
-        self.with_effects(|fx, ctx| fx.size(ctx)).flatten()
+        let cell = self.cell_size?;
+        Some(Size {
+            rows: self.terminal.rows,
+            columns: self.terminal.cols,
+            cell_width: cell.width,
+            cell_height: cell.height,
+        })
     }
 
     fn attributes(&mut self) -> Attributes {
@@ -2902,10 +2902,10 @@ impl Handler for TerminalHandler {
     }
     fn enquiry(&mut self) {
         let mut response = Vec::new();
-        if self.effects.is_none() {
-            response.clone_from(&self.enquiry_response);
-        } else if self.supports(EffectKind::Enquiry) {
+        if self.supports(EffectKind::Enquiry) {
             self.with_effects(|fx, ctx| fx.enquiry(ctx, &mut response));
+        } else {
+            response.clone_from(&self.enquiry_response);
         }
         if (1..256).contains(&response.len()) {
             self.write_pty(&response);
@@ -3343,9 +3343,6 @@ impl Handler for TerminalHandler {
     }
 
     fn device_attributes(&mut self, req: DeviceAttributesReq) {
-        if self.effects.is_some() && !self.supports(EffectKind::DeviceAttributes) {
-            return;
-        }
         let attr = self.attributes();
         let reply = match req {
             DeviceAttributesReq::Primary => {
@@ -3422,12 +3419,10 @@ impl Handler for TerminalHandler {
                 // `CSI ? 997 ; 1 n`, light → `CSI ? 997 ; 2 n`. With no scheme
                 // known we stay silent (upstream's `color_scheme` effect
                 // returns null → no reply).
-                let scheme = if self.effects.is_none() {
-                    self.color_scheme
-                } else if self.supports(EffectKind::ColorScheme) {
+                let scheme = if self.supports(EffectKind::ColorScheme) {
                     self.with_effects(|fx, ctx| fx.color_scheme(ctx)).flatten()
                 } else {
-                    None
+                    self.color_scheme
                 };
                 match scheme {
                     Some(ColorScheme::Dark) => self.write_pty(b"\x1b[?997;1n"),
@@ -3551,19 +3546,17 @@ impl Handler for TerminalHandler {
     }
     fn xtversion(&mut self) {
         let mut response = b"\x1bP>|".to_vec();
-        if self.effects.is_none() {
-            response.extend_from_slice(self.xtversion.as_bytes());
-        } else {
+        if self.supports(EffectKind::Xtversion) {
             let mut version = Vec::new();
-            if self.supports(EffectKind::Xtversion) {
-                self.with_effects(|fx, ctx| fx.xtversion(ctx, &mut version));
-            }
+            self.with_effects(|fx, ctx| fx.xtversion(ctx, &mut version));
             // Compatibility wire identifier for the 1.1 library callback API.
             response.extend_from_slice(if version.is_empty() {
                 b"libghostty"
             } else {
                 &version
             });
+        } else {
+            response.extend_from_slice(self.xtversion.as_bytes());
         }
         response.extend_from_slice(b"\x1b\\");
         if response.len() < 288 {

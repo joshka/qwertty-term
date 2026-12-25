@@ -60,7 +60,11 @@ fn size_effect_and_mode_2048() {
         b"\x1b[4;400;810t\x1b[6;16;9t\x1b[8;25;90t\x1b[9;25;90t\x1b[48;25;90;400;810t"
     );
     s.feed(b"\x05\x1b[>q\x1b[?996n\x1b[c");
-    assert_eq!(s.handler.take_output(), b"ok\x1bP>|v1\x1b\\\x1b[?997;2n");
+    // The host has no answer for `CSI c`, so it gets the reply that it gets without callbacks.
+    assert_eq!(
+        s.handler.take_output(),
+        b"ok\x1bP>|v1\x1b\\\x1b[?997;2n\x1b[?62;22c"
+    );
 }
 
 #[test]
