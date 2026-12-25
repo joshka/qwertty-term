@@ -22,7 +22,11 @@ PALETTE = [[(i * 53) % 256, (i * 97) % 256, (i * 151) % 256] for i in range(16)]
 
 
 def steps(source: bytes):
-    """Yield writes and resizes."""
+    """Yield writes and resizes.
+
+    `set` directives are left out: they change options that Betamax never changes, so both engines
+    play the rest of the input with Betamax's own.
+    """
     out = bytearray()
     position = 0
     for token in TOKEN.finditer(source):
@@ -32,6 +36,8 @@ def steps(source: bytes):
         if directive is None:
             # As in vt-diff, a backslash before anything else is just a backslash.
             out += bytes([int(code, 16)]) if code else NAMED.get(name, b"\\" + (name or b""))
+            continue
+        if directive.startswith(b"set "):
             continue
         yield bytes(out)
         out.clear()

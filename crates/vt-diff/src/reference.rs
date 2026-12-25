@@ -681,6 +681,10 @@ impl ReferenceTerminal {
 }
 
 impl Engine for ReferenceTerminal {
+    fn replay(case: &Case) {
+        Self::steps(case);
+    }
+
     fn save(case: &Case) -> Vec<u8> {
         Self::steps(case).0.snapshot_bytes()
     }

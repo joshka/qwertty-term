@@ -1,12 +1,31 @@
 //! OSC 777: rxvt extension (only `notify` is recognized). Port of
 //! `osc/parsers/rxvt_extension.zig`.
 
+use crate::log::{Level, Log};
 use crate::osc::Command;
 
+/// The scope of log messages from here.
+const SCOPE: &str = "osc_rxvt_extension";
+
 /// Parse OSC 777. Port of `rxvt_extension.zig` `parse`.
-pub fn parse(rest: &[u8]) -> Option<Command> {
-    let data = rest.strip_prefix(b";")?.strip_prefix(b"notify;")?;
-    let sep = data.iter().position(|b| *b == b';')?;
+pub fn parse(rest: &[u8], log: &Log) -> Option<Command> {
+    let data = rest.strip_prefix(b";")?;
+    let split = data.iter().position(|b| *b == b';')?;
+    let (extension, data) = (&data[..split], &data[split + 1..]);
+    if extension != b"notify" {
+        log.write(Level::Warning, SCOPE, |m| {
+            m.text(format_args!("unknown rxvt extension: "));
+            m.bytes(extension);
+        });
+        return None;
+    }
+    let Some(sep) = data.iter().position(|b| *b == b';') else {
+        log.warn(
+            SCOPE,
+            format_args!("rxvt notify extension is missing the title"),
+        );
+        return None;
+    };
     Some(Command::ShowDesktopNotification {
         title: data[..sep].to_vec(),
         body: data[sep + 1..].to_vec(),

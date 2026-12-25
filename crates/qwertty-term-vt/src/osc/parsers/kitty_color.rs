@@ -3,6 +3,7 @@
 //! type, ported minimally as it's tiny and OSC-owned in spirit).
 
 use crate::color::Rgb;
+use crate::log::{Level, Log};
 use crate::osc::{Command, Terminator};
 
 /// A color-protocol key: either a named special slot or a palette index.
@@ -110,35 +111,55 @@ pub struct KittyColorProtocol {
 
 /// Parse OSC 21. Port of `kitty_color.zig` `parse`. Requires unbounded
 /// capture (checked by the caller).
-pub fn parse(rest: &str, terminator: Terminator) -> Option<Command> {
-    let data = rest.strip_prefix(';')?;
+pub fn parse(rest: &[u8], terminator: Terminator, log: &Log) -> Option<Command> {
+    let warn = |message: &str, detail: &[u8]| {
+        log.write(Level::Warning, "osc_kitty_color", |m| {
+            m.text(format_args!("{message}"));
+            m.bytes(detail);
+        });
+    };
+    let data = rest.strip_prefix(b";")?;
     let mut list = Vec::new();
-    for kv in data.split(';') {
+    for kv in data.split(|&b| b == b';') {
         if list.len() >= MAX_REQUESTS {
+            let message = "exceeded limit for number of keys in kitty color protocol, ignoring";
+            warn(message, b"");
             return None;
         }
-        let mut it = kv.splitn(2, '=');
-        let Some(k) = it.next() else { continue };
+        let mut it = kv.splitn(2, |&b| b == b'=');
+        let (k, value) = (it.next()?, it.next().unwrap_or_default());
         if k.is_empty() {
+            warn("zero length key in kitty color protocol", b"");
             continue;
         }
-        let Some(key) = KittyColorKind::parse(k) else {
+        // Every valid key and value is ASCII.
+        let Some(key) = std::str::from_utf8(k).ok().and_then(KittyColorKind::parse) else {
+            warn("unknown key in kitty color protocol: ", k);
             continue;
         };
-        let value = it.next().unwrap_or("").trim_matches(' ');
+        let value = trim_spaces(value);
+        let color = || Rgb::parse(std::str::from_utf8(value).ok()?).ok();
         if value.is_empty() {
             list.push(KittyColorRequest::Reset(key));
-        } else if value == "?" {
+        } else if value == b"?" {
             list.push(KittyColorRequest::Query(key));
-        } else if let Ok(color) = Rgb::parse(value) {
+        } else if let Some(color) = color() {
             list.push(KittyColorRequest::Set { key, color });
+        } else {
+            warn("invalid color format in kitty color protocol: ", value);
         }
-        // else: invalid color format, logged and skipped in Zig.
     }
     Some(Command::KittyColorProtocol(KittyColorProtocol {
         list,
         terminator,
     }))
+}
+
+fn trim_spaces(mut value: &[u8]) -> &[u8] {
+    while let [b' ', rest @ ..] | [rest @ .., b' '] = value {
+        value = rest;
+    }
+    value
 }
 
 #[cfg(test)]

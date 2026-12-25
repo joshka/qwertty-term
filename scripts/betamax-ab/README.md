@@ -28,7 +28,8 @@ $B/target/release/examples/vt_ab show target/betamax-ab/keys.log 41 /tmp/b
 ```
 
 The tapes are mild. The vt-diff corpus is not, and `corpus_sessions.py` makes a session from each case
-in it, with a frame after every few bytes:
+in it, with a frame after every few bytes. A case's `set` directives are left out, because Betamax
+never changes those options:
 
 ```sh
 python3 scripts/betamax-ab/corpus_sessions.py crates/vt-diff/corpus target/betamax-ab-corpus

@@ -117,6 +117,9 @@ pub trait Engine {
     /// Run every step on a new terminal, updating a render state after each, and capture both.
     fn run(case: &Case) -> State;
 
+    /// Run every step, updating a render state after each, for the log messages that it causes.
+    fn replay(case: &Case);
+
     /// Run every step, and return a 1.1 snapshot with any unfinished input.
     fn save(case: &Case) -> Vec<u8>;
 }

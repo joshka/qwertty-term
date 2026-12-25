@@ -31,7 +31,11 @@
 /// here as [`crate::parser::Dcs`]).
 pub use crate::parser::Dcs;
 
+use crate::log::{List, Log};
 use crate::tmux::{BufferOverflow, ControlParser, Notification};
+
+/// The scope of log messages from here.
+const SCOPE: &str = "terminal_dcs";
 
 /// DCS command handler. This should be hooked into a terminal stream handler; the
 /// hook/put/unhook methods are meant to be called from the DCS parser events
@@ -76,9 +80,13 @@ impl Handler {
     /// tmux-enter case; every other recognized command produces its result at
     /// [`Handler::unhook`] instead.
     pub fn hook(&mut self, dcs: Dcs<'_>) -> Option<Command> {
+        self.hook_with_log(dcs, Log::none())
+    }
+
+    pub(crate) fn hook_with_log(&mut self, dcs: Dcs<'_>, log: &Log) -> Option<Command> {
         debug_assert!(matches!(self.state, State::Inactive));
 
-        match try_hook(dcs) {
+        match try_hook(&dcs) {
             Some(hook) => {
                 self.state = hook.state;
                 // Entering tmux control mode: spin up the control-mode parser. The
@@ -90,6 +98,14 @@ impl Handler {
                 hook.command
             }
             None => {
+                let (intermediates, params) = (List(dcs.intermediates), List(dcs.params));
+                let last = dcs.final_byte;
+                log.info(
+                    SCOPE,
+                    format_args!(
+                        "unknown DCS hook: .{{ .intermediates = {intermediates}, .params = {params}, .final = {last} }}"
+                    ),
+                );
                 self.state = State::Ignore;
                 None
             }
@@ -100,9 +116,17 @@ impl Handler {
     /// command if one needs to be executed (only ever the case for tmux control-mode
     /// lines, which are seamed -- see module docs).
     pub fn put(&mut self, byte: u8) -> Option<Command> {
+        self.put_with_log(byte, Log::none())
+    }
+
+    pub(crate) fn put_with_log(&mut self, byte: u8, log: &Log) -> Option<Command> {
         match self.try_put(byte) {
             Ok(cmd) => cmd,
             Err(()) => {
+                log.info(
+                    SCOPE,
+                    format_args!("error putting byte into DCS handler err=error.OutOfMemory"),
+                );
                 // On error we discard state and ignore the rest, matching
                 // ghostty's catch-all error policy (dcs.zig:115-121).
                 self.state = State::Ignore;
@@ -214,7 +238,7 @@ struct Hook {
 
 /// Classify a DCS hook by intermediates/params/final byte (`tryHook`,
 /// `dcs.zig:50-110`). Returns `None` for anything unrecognized.
-fn try_hook(dcs: Dcs<'_>) -> Option<Hook> {
+fn try_hook(dcs: &Dcs<'_>) -> Option<Hook> {
     match dcs.intermediates {
         [] => match dcs.final_byte {
             // Tmux control mode: `ESC P 1000 p`, no intermediates, exactly one

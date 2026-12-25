@@ -5,9 +5,10 @@
 use super::*;
 use core::ffi::c_void;
 use qwertty_term_vt::kitty::image::{DecodedPng, Error as ImageError, PngDecoder};
+use qwertty_term_vt::log::{Level, Log, LogSink};
 use qwertty_term_vt::random::{self, EntropyUnavailable};
 use std::io::Write as _;
-use std::sync::{PoisonError, RwLock};
+use std::sync::{LazyLock, PoisonError, RwLock};
 
 #[derive(Clone, Copy)]
 struct Hooks {
@@ -37,6 +38,42 @@ fn hooks() -> Hooks {
 /// The engine's decoder for the installed hook, if there is one.
 pub(super) fn png_decoder() -> Option<PngDecoder> {
     hooks().decode_png.map(|_| decode_png as PngDecoder)
+}
+
+/// The log of every terminal, which sends messages to the installed hook. Some messages are sent
+/// once in the life of the process, as by the C library.
+pub(super) fn log() -> &'static Log {
+    static LOG: LazyLock<Log> = LazyLock::new(|| Log::new(Hook));
+    &LOG
+}
+
+struct Hook;
+
+impl LogSink for Hook {
+    fn enabled(&self) -> bool {
+        hooks().log.is_some()
+    }
+
+    fn log(&self, level: Level, scope: &str, message: &[u8]) {
+        let hooks = hooks();
+        let Some(log) = hooks.log else { return };
+        let level = match level {
+            Level::Error => SysLogLevel::ERROR,
+            Level::Warning => SysLogLevel::WARNING,
+            _ => SysLogLevel::INFO,
+        };
+        // SAFETY: The hook takes these types, and the strings are valid for the call.
+        unsafe {
+            log(
+                hooks.userdata,
+                level,
+                scope.as_ptr(),
+                scope.len(),
+                message.as_ptr(),
+                message.len(),
+            );
+        }
+    }
 }
 
 /// Get random bytes from the installed hook.

@@ -188,7 +188,18 @@ impl ImageStorage {
         frame: u32,
         delete: bool,
     ) {
+        if id == 0 && number == 0 {
+            self.log.warn(
+                super::LOG_SCOPE,
+                format_args!("delete animation frames requires image id or number"),
+            );
+            return;
+        }
         let Some(id) = self.animation_id(id, number) else {
+            self.log.warn(
+                super::LOG_SCOPE,
+                format_args!("delete animation frames for unknown image id={id} number={number}"),
+            );
             return;
         };
         let img = self.images.get_mut(&id).unwrap();

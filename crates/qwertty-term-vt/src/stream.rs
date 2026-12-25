@@ -36,11 +36,13 @@ use crate::color::Rgb;
 use crate::csi::{EraseDisplay, EraseLine, TabClear};
 use crate::dcs;
 use crate::kitty;
+use crate::log::{Ascii, Level, List, Log};
 use crate::modes::{self, Mode};
 use crate::osc;
-use crate::parser::{Action, Csi, MAX_INTERMEDIATE, MAX_PARAMS, Parser, State};
+use crate::parser::{Action, Csi, Dropped, MAX_INTERMEDIATE, MAX_PARAMS, Parser, State};
+use crate::screen::kitty_key;
 use crate::sgr;
-use crate::terminal::{SwitchScreenMode, Terminal};
+use crate::terminal::{MouseShape, SwitchScreenMode, Terminal};
 use crate::tmux::Notification;
 use crate::utf8_decoder::Utf8Decoder;
 
@@ -97,6 +99,14 @@ impl EscOwned {
     #[inline]
     fn intermediates(&self) -> &[u8] {
         &self.intermediates[..self.intermediates_len as usize]
+    }
+}
+
+/// The sequence as libghostty shows it in log messages. `ESC::format` in `Parser.zig`.
+impl std::fmt::Display for EscOwned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let intermediates = Ascii(self.intermediates());
+        write!(f, "ESC {intermediates} {}", char::from(self.final_byte))
     }
 }
 
@@ -482,6 +492,11 @@ unsafe fn apc_scan_prefix_neon(input: &[u8]) -> usize {
 /// handler (e.g. a test spy) only overrides what it needs.
 #[allow(unused_variables)]
 pub trait Handler {
+    /// Where to send messages about input that is ignored.
+    fn log(&self) -> &Log {
+        Log::none()
+    }
+
     // ---- printing -------------------------------------------------------
     fn print(&mut self, cp: u32) {}
 
@@ -1074,6 +1089,9 @@ impl<H: Handler> Stream<H> {
                     //    ground bytes through the parser (found by the feed-vs-
                     //    state-machine differential fuzz).
                     if self.parser.state() == State::Ground {
+                        if let Some(dropped) = self.parser.take_dropped() {
+                            self.log_dropped(dropped);
+                        }
                         continue;
                     }
                     if offset >= input.len() {
@@ -1329,6 +1347,8 @@ impl<H: Handler> Stream<H> {
             if is_ground_control(cp) {
                 if cp <= 0x1f {
                     self.execute(cp as u8);
+                } else {
+                    self.ignore_c1(cp);
                 }
                 i += 1;
                 continue;
@@ -1379,11 +1399,47 @@ impl<H: Handler> Stream<H> {
                     self.parser.clear();
                 }
                 0x00..=0x1f => self.execute(cp as u8),
-                _ => {} // Ignore C1 decoded from UTF-8.
+                _ => self.ignore_c1(cp),
             }
             return;
         }
         self.handler.print(cp);
+    }
+
+    /// Report a C1 control decoded from UTF-8, which is ignored, as in xterm.
+    #[cold]
+    #[inline(never)]
+    fn ignore_c1(&self, cp: u32) {
+        self.handler.log().once(0x80, |m| {
+            m.text(format_args!(
+                "ignoring UTF-8-decoded C1 controls, first: 0x{cp:x}"
+            ));
+        });
+    }
+
+    /// Report input that the parser dropped.
+    #[cold]
+    #[inline(never)]
+    fn log_dropped(&self, dropped: Dropped) {
+        let log = self.handler.log();
+        match dropped {
+            Dropped::Intermediate => {
+                log.warn("parser", format_args!("invalid intermediates count"));
+            }
+            Dropped::Csi {
+                final_byte,
+                in_stream,
+            } => {
+                let scope = if in_stream { "stream" } else { "parser" };
+                let csi = self.parser.csi(final_byte);
+                log.warn(
+                    scope,
+                    format_args!(
+                        "CSI colon or mixed separators only allowed for 'm' command, got: {csi}"
+                    ),
+                );
+            }
+        }
     }
 
     /// A non-ground-state byte goes through the parser. Port of the general
@@ -1398,6 +1454,9 @@ impl<H: Handler> Stream<H> {
             let actions = self.parser.next(c);
             actions.map(|a| a.map(Emitted::from_action))
         };
+        if let Some(dropped) = self.parser.take_dropped() {
+            self.log_dropped(dropped);
+        }
 
         for e in emitted {
             let Some(e) = e else { continue };
@@ -1412,22 +1471,24 @@ impl<H: Handler> Stream<H> {
                 Emitted::OscEnd(term) => {
                     if matches!(term, 0x18 | 0x1a) {
                         self.osc.reset();
-                    } else if let Some(cmd) = self.osc.end(Some(term)) {
+                    } else if let Some(cmd) = self.osc.end_with_log(Some(term), self.handler.log())
+                    {
                         self.osc_dispatch(cmd);
                     }
                 }
 
                 Emitted::DcsHook(d) => {
-                    if let Some(cmd) = self.dcs.hook(crate::parser::Dcs {
+                    let hook = crate::parser::Dcs {
                         intermediates: d.intermediates(),
                         params: d.params(),
                         final_byte: d.final_byte,
-                    }) {
+                    };
+                    if let Some(cmd) = self.dcs.hook_with_log(hook, self.handler.log()) {
                         self.dcs_command(cmd);
                     }
                 }
                 Emitted::DcsPut(b) => {
-                    if let Some(cmd) = self.dcs.put(b) {
+                    if let Some(cmd) = self.dcs.put_with_log(b, self.handler.log()) {
                         self.dcs_command(cmd);
                     }
                 }
@@ -1461,12 +1522,7 @@ impl<H: Handler> Stream<H> {
     fn execute(&mut self, c: u8) {
         // C1 (8-bit) controls are equivalent to ESC + (c - 0x40).
         if c > 0x7F {
-            self.esc_dispatch(&EscOwned {
-                intermediates: [0; MAX_INTERMEDIATE],
-                intermediates_len: 0,
-                final_byte: c - 0x40,
-            });
-            return;
+            return self.execute_c1(c);
         }
 
         match c {
@@ -1488,8 +1544,31 @@ impl<H: Handler> Stream<H> {
                 crate::charsets::Slots::G0,
                 false,
             ), // SI
-            _ => {}
+            _ => self.ignore_c0(c),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn execute_c1(&mut self, c: u8) {
+        let escape = char::from(c - 0x40);
+        self.handler.log().info(
+            "stream",
+            format_args!("executing C1 0x{c:x} as ESC {escape}"),
+        );
+        self.esc_dispatch(&EscOwned {
+            intermediates: [0; MAX_INTERMEDIATE],
+            intermediates_len: 0,
+            final_byte: c - 0x40,
+        });
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn ignore_c0(&self, c: u8) {
+        self.handler.log().once(c.into(), |m| {
+            m.text(format_args!("invalid C0 character, ignoring: 0x{c:x}"));
+        });
     }
 }
 
@@ -1498,534 +1577,430 @@ impl<H: Handler> Stream<H> {
 // -------------------------------------------------------------------------
 
 impl<H: Handler> Stream<H> {
-    /// Port of `csiDispatch`. Routes on the final byte + intermediates.
+    /// Port of `csiDispatch`. Routes on the final byte + intermediates. The
+    /// messages, including those that name another command, are upstream's.
     fn csi_dispatch(handler: &mut H, input: &Csi<'_>) {
         let params: &[u16] = input.params;
         let intermediates: &[u8] = input.intermediates;
 
-        // Helper: single count param (default 1), reject 2+.
-        let one = |p: &[u16]| -> Option<u16> {
-            match p.len() {
-                0 => Some(1),
-                1 => Some(p[0]),
-                _ => None,
-            }
-        };
+        // The commands that take one count, 1 if omitted, and nothing else. The
+        // arguments are the names of the command in upstream's messages.
+        macro_rules! count {
+            ($name:literal, $command:literal) => {
+                match (intermediates, params) {
+                    (b"", []) => 1,
+                    (b"", [v]) => *v,
+                    (b"", _) => {
+                        return warn(
+                            handler,
+                            format_args!(concat!("invalid ", $command, " command: {}"), input),
+                        );
+                    }
+                    _ => return unimplemented_csi(handler, $name, input),
+                }
+            };
+        }
 
         match input.final_byte {
             // CUU
-            b'A' | b'k' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_up(v);
-                }
-            }
+            b'A' | b'k' => handler.cursor_up(count!('A', "cursor up")),
             // CUD
-            b'B' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_down(v);
-                }
-            }
+            b'B' => handler.cursor_down(count!('B', "cursor down")),
             // CUF
-            b'C' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_right(v);
-                }
-            }
+            b'C' => handler.cursor_right(count!('C', "cursor right")),
             // CUB
-            b'D' | b'j' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_left(v);
-                }
-            }
+            b'D' | b'j' => handler.cursor_left(count!('D', "cursor left")),
             // CNL
             b'E' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_down(v);
-                    handler.carriage_return();
-                }
+                handler.cursor_down(count!('E', "cursor up"));
+                handler.carriage_return();
             }
             // CPL
             b'F' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_up(v);
-                    handler.carriage_return();
-                }
+                handler.cursor_up(count!('F', "cursor down"));
+                handler.carriage_return();
             }
             // HPA
-            b'G' | b'`' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_col(v);
-                }
-            }
+            b'G' | b'`' => handler.cursor_col(count!('G', "HPA")),
             // CUP
-            b'H' | b'f' => {
-                if intermediates.is_empty() {
-                    let pos = match params.len() {
-                        0 => Some((1, 1)),
-                        1 => Some((params[0], 1)),
-                        2 => Some((params[0], params[1])),
-                        _ => None,
-                    };
-                    if let Some((row, col)) = pos {
-                        handler.cursor_pos(row, col);
-                    }
-                }
-            }
+            b'H' | b'f' => match (intermediates, params) {
+                (b"", []) => handler.cursor_pos(1, 1),
+                (b"", [row]) => handler.cursor_pos(*row, 1),
+                (b"", [row, col]) => handler.cursor_pos(*row, *col),
+                (b"", _) => warn(handler, format_args!("invalid CUP command: {input}")),
+                _ => unimplemented_csi(handler, 'H', input),
+            },
             // CHT
-            b'I' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.horizontal_tab(v);
-                }
-            }
+            b'I' => handler.horizontal_tab(count!('I', "horizontal tab")),
             // ED
             b'J' => {
-                let Some(protected) = protected_from_intermediates(intermediates) else {
-                    return;
-                };
-                let mode = match params.len() {
-                    0 => Some(EraseDisplay::Below),
-                    1 => erase_display_from_param(params[0]),
+                let mode = match params {
+                    [] => Some(EraseDisplay::Below),
+                    [mode] => erase_display_from_param(*mode),
                     _ => None,
                 };
-                if let Some(mode) = mode {
-                    handler.erase_display(mode, protected);
+                match (mode, protected_from_intermediates(intermediates)) {
+                    (Some(mode), Some(protected)) => handler.erase_display(mode, protected),
+                    _ => warn(
+                        handler,
+                        format_args!("invalid erase display command: {input}"),
+                    ),
                 }
             }
             // EL
             b'K' => {
-                let Some(protected) = protected_from_intermediates(intermediates) else {
-                    return;
-                };
-                let mode = match params.len() {
-                    0 => Some(EraseLine::Right),
-                    1 if params[0] < 3 => Some(EraseLine::from_param(params[0] as u8)),
+                let mode = match params {
+                    [] => Some(EraseLine::Right),
+                    [mode @ 0..3] => Some(EraseLine::from_param(*mode as u8)),
                     _ => None,
                 };
-                if let Some(mode) = mode {
-                    handler.erase_line(mode, protected);
+                match (mode, protected_from_intermediates(intermediates)) {
+                    (Some(mode), Some(protected)) => handler.erase_line(mode, protected),
+                    _ => warn(handler, format_args!("invalid erase line command: {input}")),
                 }
             }
             // IL
-            b'L' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.insert_lines(v);
-                }
-            }
+            b'L' => handler.insert_lines(count!('L', "IL")),
             // DL
-            b'M' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.delete_lines(v);
-                }
-            }
+            b'M' => handler.delete_lines(count!('M', "DL")),
             // DCH
-            b'P' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.delete_chars(v);
-                }
-            }
+            b'P' => handler.delete_chars(count!('P', "delete characters")),
             // SU
-            b'S' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.scroll_up(v);
-                }
-            }
+            b'S' => handler.scroll_up(count!('S', "scroll up")),
             // SD
-            b'T' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.scroll_down(v);
-                }
-            }
+            b'T' => handler.scroll_down(count!('T', "scroll down")),
             // CTC (tab set/clear/reset)
-            b'W' => match intermediates.len() {
-                0 => {
-                    if params.is_empty() || (params.len() == 1 && params[0] == 0) {
-                        handler.tab_set();
-                    } else if params.len() == 1 {
-                        match params[0] {
-                            2 => handler.tab_clear(TabClear::Current),
-                            5 => handler.tab_clear(TabClear::All),
-                            _ => {}
-                        }
+            b'W' => match (intermediates, params) {
+                (b"", [] | [0]) => handler.tab_set(),
+                (b"", _) => {
+                    match params {
+                        [2] => handler.tab_clear(TabClear::Current),
+                        [5] => handler.tab_clear(TabClear::All),
+                        _ => {}
                     }
+                    // Upstream sends this for the valid commands above as well.
+                    warn(
+                        handler,
+                        format_args!("invalid cursor tabulation control: {input}"),
+                    );
                 }
-                1 if intermediates[0] == b'?' && params.len() == 1 && params[0] == 5 => {
-                    handler.tab_reset();
-                }
-                _ => {}
+                (b"?", [5]) => handler.tab_reset(),
+                ([_], _) => warn(
+                    handler,
+                    format_args!("invalid cursor tabulation control: {input}"),
+                ),
+                _ => unimplemented_csi(handler, 'W', input),
             },
             // ECH
-            b'X' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.erase_chars(v);
-                }
-            }
+            b'X' => handler.erase_chars(count!('X', "erase characters")),
             // CBT
-            b'Z' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.horizontal_tab_back(v);
-                }
-            }
+            b'Z' => handler.horizontal_tab_back(count!('Z', "horizontal tab back")),
             // HPR
-            b'a' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_col_relative(v);
-                }
-            }
+            b'a' => handler.cursor_col_relative(count!('a', "HPR")),
             // REP (repeat previous char). Port of the `'b'` prong.
-            b'b' => {
-                if intermediates.is_empty() {
-                    let count = match params.len() {
-                        0 => Some(1),
-                        1 => Some(params[0]),
-                        _ => None,
-                    };
-                    if let Some(count) = count {
-                        handler.print_repeat(count);
-                    }
-                }
-            }
+            b'b' => handler.print_repeat(count!('b', "print repeat")),
             // DA
-            b'c' => {
-                let req = match intermediates.len() {
-                    0 => Some(DeviceAttributesReq::Primary),
-                    1 => match intermediates[0] {
-                        b'>' => Some(DeviceAttributesReq::Secondary),
-                        b'=' => Some(DeviceAttributesReq::Tertiary),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(r) = req {
-                    handler.device_attributes(r);
+            b'c' => match intermediates {
+                b"" => handler.device_attributes(DeviceAttributesReq::Primary),
+                b">" => handler.device_attributes(DeviceAttributesReq::Secondary),
+                b"=" => handler.device_attributes(DeviceAttributesReq::Tertiary),
+                _ => {
+                    let key = params.first().copied().unwrap_or_default();
+                    handler.log().once(key, |m| {
+                        m.text(format_args!("invalid device attributes command: {input}"));
+                    });
                 }
-            }
-            // VPA
-            b'd' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_row(v);
-                }
-            }
-            // VPR
-            b'e' => {
-                if intermediates.is_empty()
-                    && let Some(v) = one(params)
-                {
-                    handler.cursor_row_relative(v);
-                }
-            }
-            // TBC
-            b'g' if intermediates.is_empty() => match params {
-                [] | [0] => handler.tab_clear(TabClear::Current),
-                [3] => handler.tab_clear(TabClear::All),
-                _ => {}
             },
-            // SM
-            b'h' => {
-                if let Some(ansi) = mode_ansi(intermediates) {
-                    for &m in params {
-                        if let Some(mode) = modes::mode_from_int(m, ansi) {
-                            handler.set_mode(mode, true);
-                        }
-                    }
+            // VPA
+            b'd' => handler.cursor_row(count!('d', "VPA")),
+            // VPR
+            b'e' => handler.cursor_row_relative(count!('e', "VPR")),
+            // TBC
+            b'g' => match (intermediates, params) {
+                (b"", [] | [0]) => handler.tab_clear(TabClear::Current),
+                (b"", [3]) => handler.tab_clear(TabClear::All),
+                (b"", [mode @ 0..=0xff]) => {
+                    // This is how Zig prints an enum value that has no name.
+                    let mode = format_args!("@fromBackingInt({mode})");
+                    warn(handler, format_args!("unknown tab clear mode: {mode}"));
                 }
-            }
-            // RM
-            b'l' => {
-                if let Some(ansi) = mode_ansi(intermediates) {
-                    for &m in params {
-                        if let Some(mode) = modes::mode_from_int(m, ansi) {
-                            handler.set_mode(mode, false);
-                        }
+                (b"", [mode]) => warn(handler, format_args!("invalid tab clear mode: {mode}")),
+                (b"", _) => warn(handler, format_args!("invalid tab clear command: {input}")),
+                _ => unimplemented_csi(handler, 'g', input),
+            },
+            // SM / RM
+            b'h' | b'l' => {
+                let Some(ansi) = mode_ansi(intermediates) else {
+                    return warn(handler, format_args!("invalid set mode command: {input}"));
+                };
+                for &m in params {
+                    match modes::mode_from_int(m, ansi) {
+                        Some(mode) => handler.set_mode(mode, input.final_byte == b'h'),
+                        None => handler.log().once(m, |message| {
+                            message.text(format_args!("unimplemented mode: {m}"));
+                        }),
                     }
                 }
             }
             // SGR / XTMODKEYS
-            b'm' => {
-                if intermediates.is_empty() {
-                    handler.set_attributes(sgr::Parser {
-                        params,
-                        params_sep: input.params_sep,
-                        idx: 0,
-                    });
-                } else if intermediates.len() == 1 && intermediates[0] == b'>' {
-                    // XTMODKEYS `CSI > Pp ; Pv m`. No params resets to legacy;
-                    // otherwise params[0] selects the resource. Only the
-                    // `other_keys` numeric form (`CSI > 4 ; 2 m`) has a
-                    // terminal-state effect. Port of `stream.zig`'s `'>'`
-                    // modify_key_format branch.
-                    if let Some(format) = modify_key_format_from_params(params) {
-                        handler.modify_key_format(format);
-                    }
-                } else if intermediates == b"?" && params == [4] {
-                    handler.modify_key_query();
-                }
-            }
+            b'm' => match intermediates {
+                b"" => handler.set_attributes(sgr::Parser {
+                    params,
+                    params_sep: input.params_sep,
+                    idx: 0,
+                }),
+                // XTMODKEYS `CSI > Pp ; Pv m`. No params resets to legacy;
+                // otherwise params[0] selects the resource. Only the
+                // `other_keys` numeric form (`CSI > 4 ; 2 m`) has a
+                // terminal-state effect. Port of `stream.zig`'s `'>'`
+                // modify_key_format branch.
+                b">" => match modify_key_format_from_params(params) {
+                    Some(format) => handler.modify_key_format(format),
+                    None => warn(handler, format_args!("invalid setModifyKeyFormat: {input}")),
+                },
+                b"?" => match params {
+                    [4] => handler.modify_key_query(),
+                    [resource] => handler.log().once(*resource, |m| {
+                        m.text(format_args!("unsupported XTQMODKEYS resource: {input}"));
+                    }),
+                    _ => warn(handler, format_args!("invalid XTQMODKEYS: {input}")),
+                },
+                [byte] => handler.log().once(u16::from(*byte), |m| {
+                    m.text(format_args!("unknown CSI m with intermediate: {byte}"));
+                }),
+                _ => unimplemented_csi(handler, 'm', input),
+            },
             // Only DECCKSR accepts a second parameter.
             b'n' => match intermediates {
-                b"" | b"?" => {
-                    if let Some(req) = DeviceStatusReq::from_params(params, intermediates == b"?") {
-                        handler.device_status(req);
+                [] | [b'?', ..] => {
+                    if params.is_empty() || params.len() > 2 || intermediates.len() < 2 {
+                        match DeviceStatusReq::from_params(params, intermediates == b"?") {
+                            Some(req) => handler.device_status(req),
+                            None => warn(
+                                handler,
+                                format_args!("invalid device status report command: {input}"),
+                            ),
+                        }
+                    } else {
+                        warn(handler, format_args!("invalid set mode command: {input}"));
                     }
                 }
                 b">" => handler.modify_key_format(ModifyKeyFormat::OtherKeysNumericExcept),
-                _ => {}
+                [byte] => warn(
+                    handler,
+                    format_args!("unknown CSI n with intermediate: {byte}"),
+                ),
+                _ => unimplemented_csi(handler, 'n', input),
             },
-            // DECSTR
-            b'p' if intermediates == b"!" && params.is_empty() => handler.soft_reset(),
-            // DECRQM. Retain all 16 bits even for an unknown mode.
-            b'p' => {
-                if let [raw] = params
-                    && matches!(intermediates, b"$" | b"?$")
-                {
+            b'p' => match (intermediates, params) {
+                // DECSTR
+                (b"!", []) => handler.soft_reset(),
+                (b"!", _) => warn(handler, format_args!("invalid DECSTR command: {input}")),
+                // DECRQM. Retain all 16 bits even for an unknown mode.
+                (b"$" | b"?$", [raw]) => {
                     let ansi = intermediates == b"$";
                     match modes::mode_from_int(*raw, ansi) {
                         Some(m) => handler.request_mode(m),
                         None => handler.request_mode_unknown(*raw, ansi),
                     }
                 }
-            }
+                (b"$" | b"?$", _) => {
+                    warn(handler, format_args!("invalid DECRQM command: {input}"));
+                }
+                _ => unimplemented_csi(handler, 'p', input),
+            },
             // DECSCUSR / DECSCA / XTVERSION
-            b'q' => {
-                if intermediates.len() == 1 {
-                    match intermediates[0] {
-                        b' ' => {
-                            let style = match params.len() {
-                                0 => Some(CursorStyle::Default),
-                                1 => cursor_style_from_param(params[0]),
-                                _ => None,
-                            };
-                            if let Some(s) = style {
-                                handler.cursor_style(s);
-                            }
+            b'q' => match intermediates {
+                b" " => match params {
+                    [] => handler.cursor_style(CursorStyle::Default),
+                    [style] => match cursor_style_from_param(*style) {
+                        Some(style) => handler.cursor_style(style),
+                        None => {
+                            warn(handler, format_args!("invalid cursor style value: {style}"));
                         }
-                        b'"' => {
-                            let mode = match params.len() {
-                                0 => Some(crate::terminal::ProtectedMode::Off),
-                                1 => match params[0] {
-                                    0 | 2 => Some(crate::terminal::ProtectedMode::Off),
-                                    1 => Some(crate::terminal::ProtectedMode::Dec),
-                                    _ => None,
-                                },
-                                _ => None,
-                            };
-                            if let Some(m) = mode {
-                                handler.protected_mode(m);
-                            }
-                        }
-                        b'>' => handler.xtversion(),
-                        _ => {}
-                    }
-                }
-            }
-            // DECSTBM / DECRSM
-            b'r' => match intermediates.len() {
-                0 => match params.len() {
-                    0 => handler.top_and_bottom_margin(0, 0),
-                    1 => handler.top_and_bottom_margin(params[0], 0),
-                    2 => handler.top_and_bottom_margin(params[0], params[1]),
-                    _ => {}
+                    },
+                    _ => warn(
+                        handler,
+                        format_args!("invalid set cursor style command: {input}"),
+                    ),
                 },
-                1 if intermediates[0] == b'?' => {
+                b"\"" => match params {
+                    [] | [0 | 2] => handler.protected_mode(crate::terminal::ProtectedMode::Off),
+                    [1] => handler.protected_mode(crate::terminal::ProtectedMode::Dec),
+                    _ => warn(
+                        handler,
+                        format_args!("invalid set protected mode command: {input}"),
+                    ),
+                },
+                b">" => handler.xtversion(),
+                [_] => unimplemented_csi(handler, 'q', input),
+                _ => unimplemented_csi(handler, 'p', input),
+            },
+            // DECSTBM / DECRSM
+            b'r' => match (intermediates, params) {
+                (b"", []) => handler.top_and_bottom_margin(0, 0),
+                (b"", [top]) => handler.top_and_bottom_margin(*top, 0),
+                (b"", [top, bottom]) => handler.top_and_bottom_margin(*top, *bottom),
+                (b"", _) => warn(handler, format_args!("invalid DECSTBM command: {input}")),
+                (b"?", _) => {
                     for &m in params {
-                        if let Some(mode) = modes::mode_from_int(m, false) {
-                            handler.restore_mode(mode);
+                        match modes::mode_from_int(m, false) {
+                            Some(mode) => handler.restore_mode(mode),
+                            None => warn(handler, format_args!("unimplemented restore mode: {m}")),
                         }
                     }
                 }
-                _ => {}
+                _ => unknown_csi_s(handler, input),
             },
             // DECSLRM / DECSC-save-mode / XTSHIFTESCAPE
-            b's' => match intermediates.len() {
-                0 => match params.len() {
-                    0 => handler.left_and_right_margin_ambiguous(),
-                    1 => handler.left_and_right_margin(params[0], 0),
-                    2 => handler.left_and_right_margin(params[0], params[1]),
-                    _ => {}
-                },
-                1 if intermediates[0] == b'?' => {
+            b's' => match (intermediates, params) {
+                (b"", []) => handler.left_and_right_margin_ambiguous(),
+                (b"", [left]) => handler.left_and_right_margin(*left, 0),
+                (b"", [left, right]) => handler.left_and_right_margin(*left, *right),
+                (b"", _) => warn(handler, format_args!("invalid DECSLRM command: {input}")),
+                (b"?", _) => {
                     for &m in params {
-                        if let Some(mode) = modes::mode_from_int(m, false) {
-                            handler.save_mode(mode);
+                        match modes::mode_from_int(m, false) {
+                            Some(mode) => handler.save_mode(mode),
+                            None => warn(handler, format_args!("unimplemented save mode: {m}")),
                         }
                     }
                 }
                 // XTSHIFTESCAPE (`CSI > Ps s`). State only; interpreted by the
                 // input layer. Port of the `'>'` capture prong.
-                1 if intermediates[0] == b'>' => {
-                    let capture = match params.len() {
-                        0 => Some(false),
-                        1 => match params[0] {
-                            0 => Some(false),
-                            1 => Some(true),
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    if let Some(capture) = capture {
-                        handler.mouse_shift_capture(capture);
-                    }
-                }
-                _ => {}
+                (b">", [] | [0]) => handler.mouse_shift_capture(false),
+                (b">", [1]) => handler.mouse_shift_capture(true),
+                (b">", _) => warn(
+                    handler,
+                    format_args!("invalid XTSHIFTESCAPE command: {input}"),
+                ),
+                _ => unknown_csi_s(handler, input),
             },
             // XTWINOPS (`CSI … t`). Size reports (14/16/18/19/21) + title push/pop
             // (22/23). Port of the `'t'` prong.
-            b't' => {
-                if intermediates.is_empty() && !params.is_empty() {
-                    match params[0] {
-                        // A resize request can omit either dimension. Reports
-                        // take exactly one parameter, the operation number.
-                        8 if params.len() <= 3 => {
-                            handler.resize_window(ResizeWindow::Grid {
-                                rows: params.get(1).copied().unwrap_or_default(),
-                                columns: params.get(2).copied().unwrap_or_default(),
-                            });
-                        }
-                        14 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi14t),
-                        16 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi16t),
-                        18 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi18t),
-                        19 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi19t),
-                        21 if params.len() == 1 => handler.size_report(SizeReportStyle::Csi21t),
-                        // 22/23: push/pop title. We only support window title
-                        // (param[1] must be 0 or 2); when present, param[2] is
-                        // the stack index. Port of the inline `22, 23 => …`
-                        // block.
-                        n @ (22 | 23)
-                            if (params.len() == 2 || params.len() == 3)
-                                && (params[1] == 0 || params[1] == 2) =>
-                        {
-                            let index = if params.len() == 3 { params[2] } else { 0 };
-                            if n == 22 {
-                                handler.title_push(index);
-                            } else {
-                                handler.title_pop(index);
-                            }
-                        }
-                        _ => {}
+            b't' => match (intermediates, params) {
+                (b"", []) => handler.log().write(Level::Error, "stream", |m| {
+                    m.text(format_args!("ignoring CSI t with no parameters: {input}"));
+                }),
+                // A resize request can omit either dimension. Reports
+                // take exactly one parameter, the operation number.
+                (b"", [8] | [8, _] | [8, _, _]) => handler.resize_window(ResizeWindow::Grid {
+                    rows: params.get(1).copied().unwrap_or_default(),
+                    columns: params.get(2).copied().unwrap_or_default(),
+                }),
+                (b"", [14]) => handler.size_report(SizeReportStyle::Csi14t),
+                (b"", [16]) => handler.size_report(SizeReportStyle::Csi16t),
+                (b"", [18]) => handler.size_report(SizeReportStyle::Csi18t),
+                (b"", [19]) => handler.size_report(SizeReportStyle::Csi19t),
+                (b"", [21]) => handler.size_report(SizeReportStyle::Csi21t),
+                (b"", [n @ (8 | 14 | 16 | 18 | 19 | 21), ..]) => warn(
+                    handler,
+                    format_args!("ignoring CSI {n} t with extra parameters: {input}"),
+                ),
+                // 22/23: push/pop title. We only support window title
+                // (param[1] must be 0 or 2); when present, param[2] is
+                // the stack index. Port of the inline `22, 23 => …`
+                // block.
+                (b"", [n @ (22 | 23), 0 | 2] | [n @ (22 | 23), 0 | 2, _]) => {
+                    let index = params.get(2).copied().unwrap_or_default();
+                    if *n == 22 {
+                        handler.title_push(index);
+                    } else {
+                        handler.title_pop(index);
                     }
                 }
-            }
-            // DECRC (u, no intermediate) / kitty keyboard protocol (`? > < =`)
-            b'u' => match intermediates.len() {
-                0 => handler.restore_cursor(),
-                1 => match intermediates[0] {
-                    // Query current flags.
-                    b'?' => handler.kitty_keyboard_query(),
-                    // Push flags (a u5; out-of-range is ignored).
-                    b'>' => {
-                        let flags = match params.len() {
-                            0 => Some(0u8),
-                            1 if params[0] <= 0b1_1111 => Some(params[0] as u8),
-                            _ => None,
-                        };
-                        if let Some(flags) = flags {
-                            handler.kitty_keyboard_push(crate::screen::kitty_key::Flags::from_int(
-                                flags,
-                            ));
-                        }
-                    }
-                    // Pop `count` entries (default 1).
-                    b'<' => {
-                        let count = if params.len() == 1 { params[0] } else { 1 };
-                        handler.kitty_keyboard_pop(count);
-                    }
-                    // Set flags with a mode (1=set, 2=or, 3=not; default set).
-                    b'=' => {
-                        let flags = if !params.is_empty() {
-                            if params[0] <= 0b1_1111 {
-                                Some(params[0] as u8)
-                            } else {
-                                None
-                            }
-                        } else {
-                            Some(0u8)
-                        };
-                        let mode = match params.get(1).copied().unwrap_or(1) {
-                            1 => Some(crate::screen::kitty_key::SetMode::Set),
-                            2 => Some(crate::screen::kitty_key::SetMode::Or),
-                            3 => Some(crate::screen::kitty_key::SetMode::Not),
-                            _ => None,
-                        };
-                        if let (Some(flags), Some(mode)) = (flags, mode) {
-                            handler.kitty_keyboard_set(
-                                mode,
-                                crate::screen::kitty_key::Flags::from_int(flags),
-                            );
-                        }
-                    }
-                    _ => {}
-                },
-                _ => {}
+                (b"", [n @ (22 | 23), ..]) => handler.log().once(*n, |m| {
+                    m.text(format_args!(
+                        "ignoring CSI 22/23 t with extra parameters: {input}"
+                    ));
+                }),
+                (b"", [n, ..]) => handler.log().once(*n, |m| {
+                    m.text(format_args!(
+                        "ignoring CSI t with unimplemented parameter: {input}"
+                    ));
+                }),
+                _ => warn(
+                    handler,
+                    format_args!("ignoring unimplemented CSI t with intermediates: {input}"),
+                ),
             },
-            b'y' => checksum::dispatch(handler, intermediates, params),
-            // ICH
-            b'@' => {
-                if intermediates.is_empty() {
-                    let v = match params.len() {
-                        0 => Some(1),
-                        1 => Some(params[0].max(1)),
+            // DECRC (u, no intermediate) / kitty keyboard protocol (`? > < =`)
+            b'u' => match (intermediates, params) {
+                (b"", _) => handler.restore_cursor(),
+                // Query current flags.
+                (b"?", _) => handler.kitty_keyboard_query(),
+                // Push flags (a u5). As upstream, only a lone parameter counts.
+                (b">", [0x20..=u16::MAX]) => {
+                    warn(
+                        handler,
+                        format_args!("invalid pushKittyKeyboard command: {input}"),
+                    );
+                }
+                (b">", _) => {
+                    let flags = if let [flags] = params { *flags } else { 0 };
+                    handler.kitty_keyboard_push(kitty_key::Flags::from_int(flags as u8));
+                }
+                // Pop `count` entries (default 1).
+                (b"<", _) => {
+                    let count = if let [count] = params { *count } else { 1 };
+                    handler.kitty_keyboard_pop(count);
+                }
+                // Set flags with a mode (1=set, 2=or, 3=not; default set).
+                (b"=", _) => {
+                    let flags = params.first().copied().unwrap_or_default();
+                    let mode = match params.get(1) {
+                        None | Some(1) => Some(kitty_key::SetMode::Set),
+                        Some(2) => Some(kitty_key::SetMode::Or),
+                        Some(3) => Some(kitty_key::SetMode::Not),
                         _ => None,
                     };
-                    if let Some(v) = v {
-                        handler.insert_blanks(v);
+                    match mode {
+                        Some(mode) if flags < 0x20 => handler
+                            .kitty_keyboard_set(mode, kitty_key::Flags::from_int(flags as u8)),
+                        _ => warn(
+                            handler,
+                            format_args!("invalid setKittyKeyboard command: {input}"),
+                        ),
                     }
                 }
-            }
-            // DECIC / DECDC
-            b'}' | b'~' if intermediates == b"'" => {
-                if let Some(count) = one(params) {
-                    if input.final_byte == b'}' {
-                        handler.insert_columns(count.max(1));
-                    } else {
-                        handler.delete_columns(count.max(1));
-                    }
+                ([_], _) => warn(
+                    handler,
+                    format_args!("unknown CSI s with intermediate: {input}"),
+                ),
+                _ => warn(
+                    handler,
+                    format_args!("ignoring unimplemented CSI u: {input}"),
+                ),
+            },
+            b'y' => checksum::dispatch(handler, input),
+            // ICH
+            b'@' => match (intermediates, params) {
+                (b"", []) => handler.insert_blanks(1),
+                (b"", [count]) => handler.insert_blanks((*count).max(1)),
+                (b"", _) => warn(handler, format_args!("invalid ICH command: {input}")),
+                _ => warn(
+                    handler,
+                    format_args!("ignoring unimplemented CSI @: {input}"),
+                ),
+            },
+            // DECIC / DECSASD
+            b'}' => match (intermediates, params) {
+                (b"'", []) => handler.insert_columns(1),
+                (b"'", [count]) => handler.insert_columns((*count).max(1)),
+                (b"'", _) => warn(handler, format_args!("invalid DECIC command: {input}")),
+                (b"$", [0]) => handler.active_status_display(crate::terminal::StatusDisplay::Main),
+                (b"$", [1]) => {
+                    handler.active_status_display(crate::terminal::StatusDisplay::StatusLine);
                 }
-            }
-            // DECSASD
-            b'}' if intermediates.len() == 1 && intermediates[0] == b'$' && params.len() == 1 => {
-                let display = match params[0] {
-                    0 => Some(crate::terminal::StatusDisplay::Main),
-                    1 => Some(crate::terminal::StatusDisplay::StatusLine),
-                    _ => None,
-                };
-                if let Some(d) = display {
-                    handler.active_status_display(d);
-                }
-            }
-            _ => {}
+                _ => warn(handler, format_args!("unimplemented CSI callback: {input}")),
+            },
+            // DECDC
+            b'~' if intermediates == b"'" => match params {
+                [] => handler.delete_columns(1),
+                [count] => handler.delete_columns((*count).max(1)),
+                _ => warn(handler, format_args!("invalid DECDC command: {input}")),
+            },
+            _ => warn(handler, format_args!("unimplemented CSI action: {input}")),
         }
     }
 
@@ -2033,76 +2008,91 @@ impl<H: Handler> Stream<H> {
     fn esc_dispatch(&mut self, action: &EscOwned) {
         use crate::charsets::{ActiveSlot, Charset, Slots};
         let intermediates: &[u8] = action.intermediates();
-        let no_inter = intermediates.is_empty();
-        match action.final_byte {
-            // Charset designations.
-            b'B' => self
-                .handler
-                .configure_charset(intermediates, Charset::Ascii),
-            b'A' => self
-                .handler
-                .configure_charset(intermediates, Charset::British),
-            b'0' => self
-                .handler
-                .configure_charset(intermediates, Charset::DecSpecial),
-            // DECSC
-            b'7' if no_inter => self.handler.save_cursor(),
-            // DECRC / DECALN
-            b'8' => {
-                if no_inter {
-                    self.handler.restore_cursor();
-                } else if intermediates == b"#" {
-                    self.handler.decaln();
-                }
+        let handler = &mut self.handler;
+        let charset = match action.final_byte {
+            b'B' => Some(Charset::Ascii),
+            b'A' => Some(Charset::British),
+            b'0' => Some(Charset::DecSpecial),
+            _ => None,
+        };
+        if let Some(charset) = charset {
+            if !matches!(intermediates, [b'(' | b')' | b'*' | b'+']) {
+                let list = List(intermediates);
+                warn(
+                    handler,
+                    format_args!("invalid charset intermediate: {list}"),
+                );
             }
+            return handler.configure_charset(intermediates, charset);
+        }
+        if intermediates == b"#" && action.final_byte == b'8' {
+            return handler.decaln();
+        }
+        // Nothing else takes intermediates. What upstream says about them
+        // depends on the command.
+        let invalid = |handler: &H, message: &str| {
+            warn(handler, format_args!("{message}: {action}"));
+        };
+        let gl = |handler: &mut H, slot, locking| {
+            handler.invoke_charset(ActiveSlot::Gl, slot, locking);
+        };
+        let gr = |handler: &mut H, slot| handler.invoke_charset(ActiveSlot::Gr, slot, false);
+        let plain = intermediates.is_empty();
+        match action.final_byte {
+            // DECSC / DECRC
+            b'7' if plain => handler.save_cursor(),
+            b'7' => invalid(handler, "invalid command"),
+            b'8' if plain => handler.restore_cursor(),
             // DECBI / DECFI
-            b'6' if no_inter => self.handler.back_index(),
-            b'9' if no_inter => self.handler.forward_index(),
+            b'6' if plain => handler.back_index(),
+            b'6' => invalid(handler, "invalid back index command"),
+            b'9' if plain => handler.forward_index(),
+            b'9' => invalid(handler, "invalid forward index command"),
             // IND
-            b'D' if no_inter => self.handler.index(),
+            b'D' if plain => handler.index(),
+            b'D' => invalid(handler, "invalid index command"),
             // NEL
-            b'E' if no_inter => self.handler.next_line(),
+            b'E' if plain => handler.next_line(),
+            b'E' => invalid(handler, "invalid next line command"),
             // HTS
-            b'H' if no_inter => self.handler.tab_set(),
+            b'H' if plain => handler.tab_set(),
+            b'H' => invalid(handler, "invalid tab set command"),
             // RI
-            b'M' if no_inter => self.handler.reverse_index(),
+            b'M' if plain => handler.reverse_index(),
+            b'M' => invalid(handler, "invalid reverse index command"),
             // SS2 / SS3
-            b'N' if no_inter => self.handler.invoke_charset(ActiveSlot::Gl, Slots::G2, true),
-            b'O' if no_inter => self.handler.invoke_charset(ActiveSlot::Gl, Slots::G3, true),
-            // SPA / EPA
-            b'V' if no_inter => self
-                .handler
-                .protected_mode(crate::terminal::ProtectedMode::Iso),
-            b'W' if no_inter => self
-                .handler
-                .protected_mode(crate::terminal::ProtectedMode::Off),
-            // DECID
-            b'Z' if no_inter => self.handler.device_attributes(DeviceAttributesReq::Primary),
-            // RIS
-            b'c' if no_inter => self.handler.full_reset(),
+            b'N' if plain => gl(handler, Slots::G2, true),
+            b'O' if plain => gl(handler, Slots::G3, true),
             // LS2 / LS3
-            b'n' if no_inter => self
-                .handler
-                .invoke_charset(ActiveSlot::Gl, Slots::G2, false),
-            b'o' if no_inter => self
-                .handler
-                .invoke_charset(ActiveSlot::Gl, Slots::G3, false),
+            b'n' if plain => gl(handler, Slots::G2, false),
+            b'o' if plain => gl(handler, Slots::G3, false),
+            b'N' | b'n' => invalid(handler, "invalid single shift 2 command"),
+            b'O' | b'o' => invalid(handler, "invalid single shift 3 command"),
+            // SPA / EPA
+            b'V' if plain => handler.protected_mode(crate::terminal::ProtectedMode::Iso),
+            b'W' if plain => handler.protected_mode(crate::terminal::ProtectedMode::Off),
+            // DECID
+            b'Z' if plain => handler.device_attributes(DeviceAttributesReq::Primary),
+            b'V' | b'W' | b'Z' => invalid(handler, "unimplemented ESC callback"),
+            // RIS
+            b'c' if plain => handler.full_reset(),
+            b'c' => invalid(handler, "invalid full reset command"),
             // LS1R / LS2R / LS3R
-            b'~' if no_inter => self
-                .handler
-                .invoke_charset(ActiveSlot::Gr, Slots::G1, false),
-            b'}' if no_inter => self
-                .handler
-                .invoke_charset(ActiveSlot::Gr, Slots::G2, false),
-            b'|' if no_inter => self
-                .handler
-                .invoke_charset(ActiveSlot::Gr, Slots::G3, false),
+            b'~' if plain => gr(handler, Slots::G1),
+            b'~' => invalid(handler, "invalid locking shift 1 right command"),
+            b'}' if plain => gr(handler, Slots::G2),
+            b'}' => invalid(handler, "invalid locking shift 2 right command"),
+            b'|' if plain => gr(handler, Slots::G3),
+            b'|' => invalid(handler, "invalid locking shift 3 right command"),
             // Application/normal keypad.
-            b'=' if no_inter => self.handler.set_mode(Mode::KeypadKeys, true),
-            b'>' if no_inter => self.handler.set_mode(Mode::KeypadKeys, false),
+            b'=' if plain => handler.set_mode(Mode::KeypadKeys, true),
+            b'>' if plain => handler.set_mode(Mode::KeypadKeys, false),
+            b'=' | b'>' => invalid(handler, "unimplemented setMode"),
             // ST: nothing to do.
             b'\\' => {}
-            _ => {}
+            byte => handler.log().once(byte.into(), |m| {
+                m.text(format_args!("unimplemented ESC action: {action}"));
+            }),
         }
     }
 
@@ -2115,14 +2105,29 @@ impl<H: Handler> Stream<H> {
                 // As upstream, ignore a title that is not UTF-8.
                 if let Ok(title) = std::str::from_utf8(&title) {
                     self.handler.window_title(title);
+                } else {
+                    let message = "change title request: invalid utf-8, ignoring request";
+                    warn(&self.handler, format_args!("{message}"));
                 }
             }
-            C::ChangeWindowIcon(_) => {}
+            C::ChangeWindowIcon(icon) => self.handler.log().once(0, |m| {
+                m.text(format_args!(
+                    "OSC 1 (change icon) received and ignored icon="
+                ));
+                m.bytes(&icon);
+            }),
             C::ReportPwd { value } => self.handler.report_pwd(&value),
             C::MouseShape { value } => {
                 // No shape name has other characters.
-                if let Ok(value) = std::str::from_utf8(&value) {
-                    self.handler.mouse_shape(value);
+                let name = std::str::from_utf8(&value).ok();
+                if !value.is_empty() && name.and_then(MouseShape::from_name).is_none() {
+                    self.handler.log().write(Level::Warning, "stream", |m| {
+                        m.text(format_args!("unknown cursor shape: "));
+                        m.bytes(&value);
+                    });
+                }
+                if let Some(name) = name {
+                    self.handler.mouse_shape(name);
                 }
             }
             C::ColorOperation {
@@ -2150,6 +2155,40 @@ impl<H: Handler> Stream<H> {
             // ops, kitty text, hierarchical context).
             _ => {}
         }
+    }
+}
+
+/// Log a warning about ignored input.
+#[cold]
+#[inline(never)]
+fn warn(handler: &impl Handler, message: std::fmt::Arguments<'_>) {
+    handler.log().warn("stream", message);
+}
+
+#[cold]
+#[inline(never)]
+fn unimplemented_csi(handler: &impl Handler, name: char, input: &Csi<'_>) {
+    let intermediates = Ascii(input.intermediates);
+    warn(
+        handler,
+        format_args!("ignoring unimplemented CSI {name} with intermediates: {intermediates}"),
+    );
+}
+
+/// DECSTBM and DECSLRM with intermediates. Upstream calls both of them `s`.
+#[cold]
+#[inline(never)]
+fn unknown_csi_s(handler: &impl Handler, input: &Csi<'_>) {
+    if input.intermediates.len() == 1 {
+        warn(
+            handler,
+            format_args!("unknown CSI s with intermediate: {input}"),
+        );
+    } else {
+        warn(
+            handler,
+            format_args!("ignoring unimplemented CSI s with intermediates: {input}"),
+        );
     }
 }
 
@@ -2727,7 +2766,22 @@ impl TerminalHandler {
     }
 }
 
+impl TerminalHandler {
+    fn log_truncated(&self, what: &str, len: usize, max: usize) {
+        if len > max {
+            self.terminal.log().warn(
+                "stream_terminal",
+                format_args!("{what} length {len} exceeds max length {max}, truncating"),
+            );
+        }
+    }
+}
+
 impl Handler for TerminalHandler {
+    fn log(&self) -> &Log {
+        self.terminal.log()
+    }
+
     fn kitty_dnd(&mut self, cmd: &osc::KittyDndProtocol) {
         self.handle_dnd(cmd);
     }
@@ -3073,6 +3127,7 @@ impl Handler for TerminalHandler {
     }
 
     fn window_title(&mut self, title: &str) {
+        self.log_truncated("title", title.len(), 1024);
         self.terminal
             .set_title(&title.as_bytes()[..title.len().min(1024)]);
         if self.supports(EffectKind::TitleChanged) {
@@ -3080,6 +3135,7 @@ impl Handler for TerminalHandler {
         }
     }
     fn report_pwd(&mut self, url: &[u8]) {
+        self.log_truncated("pwd url", url.len(), 4096);
         self.terminal.set_pwd(&url[..url.len().min(4096)]);
         if self.supports(EffectKind::PwdChanged) {
             self.with_effects(|fx, ctx| fx.pwd_changed(ctx));
@@ -3626,17 +3682,19 @@ impl Handler for TerminalHandler {
         self.apc_handler.start();
     }
     fn apc_put(&mut self, byte: u8) {
-        self.apc_handler.feed(byte);
+        let log = self.terminal.log();
+        self.apc_handler.feed_with_log(byte, log);
     }
     fn apc_put_slice(&mut self, bytes: &[u8]) {
-        self.apc_handler.feed_slice(bytes);
+        let log = self.terminal.log();
+        self.apc_handler.feed_slice_with_log(bytes, log);
     }
     fn apc_cancel(&mut self) {
         // End releases the capture. Only a real terminator executes it.
-        drop(self.apc_handler.end());
+        drop(self.apc_handler.end_with_log(self.terminal.log()));
     }
     fn apc_end(&mut self) {
-        let Some(cmd) = self.apc_handler.end() else {
+        let Some(cmd) = self.apc_handler.end_with_log(self.terminal.log()) else {
             return;
         };
         match cmd {

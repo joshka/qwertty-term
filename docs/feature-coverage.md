@@ -111,6 +111,7 @@ does not use them yet. Those lines say so.
 - [x] **APC glyph protocol** (opt in with `Stream::set_glyph_protocol`). The engine decodes
       simple TrueType outlines, maintains session registrations and signals redraws. The app does
       not draw them yet.
+- [x] Log messages about ignored input for embedders (`Terminal::set_log`), as in libghostty 1.1.0
 - [x] Clipboard for embedders: OSC 52 and OSC 5522 with grants and paste events, through callbacks
 - [x] Drag and drop (OSC 72), and OSC 99 notifications and OSC 7501, through callbacks. The app does
       not use them yet.

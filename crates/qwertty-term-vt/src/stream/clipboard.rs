@@ -1,7 +1,7 @@
 //! OSC 52, OSC 5522 and pasting, as served by a [`TerminalHandler`].
 //!
 //! Port of the clipboard parts of `stream_terminal.zig` and of `paste.zig` at
-//! `vt-1.1.0`. Nothing here logs, because clipboard contents are private.
+//! `vt-1.1.0`. Messages never include clipboard contents, which are private.
 
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -192,6 +192,10 @@ impl TerminalHandler {
         }
         // The program can't be told about invalid data, so it is ignored.
         let Some(decoded) = decode_optional(data.as_bytes()) else {
+            self.terminal.log().warn(
+                "stream_terminal",
+                format_args!("OSC 52 clipboard write is not valid base64, ignoring"),
+            );
             return;
         };
         if self.queue().is_some() {
@@ -359,7 +363,11 @@ impl TerminalHandler {
             self.finish_write(&meta.id, status, terminator);
         } else {
             let max_bytes = self.clipboard_write_max_bytes();
-            self.clipboard.write = Some(Box::new(WriteState::new(meta, max_bytes)));
+            self.clipboard.write = Some(Box::new(WriteState::new(
+                meta,
+                max_bytes,
+                self.terminal.log().clone(),
+            )));
         }
     }
 

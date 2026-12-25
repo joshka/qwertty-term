@@ -16,6 +16,7 @@
 
 mod table;
 
+use crate::log::{Ascii, List};
 use table::{TABLE, TransitionAction};
 
 /// Maximum number of intermediate characters during parsing. This is 4
@@ -107,6 +108,18 @@ pub struct Csi<'a> {
     pub final_byte: u8,
 }
 
+/// The sequence as libghostty shows it in log messages. `CSI::format` in `Parser.zig`.
+impl std::fmt::Display for Csi<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (intermediates, params) = (Ascii(self.intermediates), List(self.params));
+        write!(
+            f,
+            "ESC [ {intermediates} {params} {}",
+            char::from(self.final_byte)
+        )
+    }
+}
+
 /// ESC dispatch payload.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Esc<'a> {
@@ -185,6 +198,19 @@ enum Emit {
     ApcEnd,
 }
 
+/// Input that the parser dropped and that is worth a log message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dropped {
+    /// An intermediate byte after the first [`MAX_INTERMEDIATE`].
+    Intermediate,
+    /// A CSI command other than `m` with a colon between parameters.
+    Csi {
+        final_byte: u8,
+        /// Whether libghostty's stream reports it, rather than its parser.
+        in_stream: bool,
+    },
+}
+
 /// The VT parser state machine.
 #[derive(Debug)]
 pub struct Parser {
@@ -201,6 +227,9 @@ pub struct Parser {
     params_idx: u8,
     param_acc: u16,
     param_acc_idx: u8,
+
+    /// Set when input is dropped, for the stream to take and log.
+    dropped: Option<Dropped>,
 }
 
 impl Default for Parser {
@@ -220,6 +249,7 @@ impl Parser {
             params_idx: 0,
             param_acc: 0,
             param_acc_idx: 0,
+            dropped: None,
         }
     }
 
@@ -308,7 +338,7 @@ impl Parser {
     /// with the first `MAX_INTERMEDIATE` bytes) -- Parser.zig:313-322.
     pub fn collect(&mut self, c: u8) {
         if self.intermediates_idx as usize >= MAX_INTERMEDIATE {
-            // cold: invalid intermediates count
+            self.dropped = Some(Dropped::Intermediate);
             return;
         }
 
@@ -364,29 +394,59 @@ impl Parser {
             }
             TransitionAction::OscPut => Emit::OscPut,
             TransitionAction::CsiDispatch => {
-                // Ignore too many parameters: the *entire* dispatch is
-                // dropped (Parser.zig:367-370).
-                if self.params_idx as usize >= MAX_PARAMS {
-                    return Emit::None;
-                }
-
-                // Finalize parameters if we have one
-                if self.param_acc_idx > 0 {
-                    self.params[self.params_idx as usize] = self.param_acc;
-                    self.params_idx += 1;
-                }
-
-                // We only allow colon or mixed separators for the 'm'
-                // command (Parser.zig:386-394).
-                if c != b'm' && self.params_sep.count() > 0 {
-                    return Emit::None;
-                }
-
-                Emit::CsiDispatch
+                // The stream has its own copy of this for these states
+                // (stream.zig `csiDispatchFinal`).
+                let in_stream = matches!(self.state, State::CsiEntry | State::CsiParam);
+                self.finish_csi(c, in_stream)
             }
             TransitionAction::EscDispatch => Emit::EscDispatch,
             TransitionAction::Put => Emit::DcsPut,
             TransitionAction::ApcPut => Emit::ApcPut,
+        }
+    }
+
+    /// Finalize a CSI at its final byte, unless it must be dropped.
+    #[inline(always)]
+    fn finish_csi(&mut self, c: u8, in_stream: bool) -> Emit {
+        // Ignore too many parameters: the *entire* dispatch is dropped
+        // (Parser.zig:367-370).
+        if self.params_idx as usize >= MAX_PARAMS {
+            return Emit::None;
+        }
+
+        // Finalize parameters if we have one
+        if self.param_acc_idx > 0 {
+            self.params[self.params_idx as usize] = self.param_acc;
+            self.params_idx += 1;
+        }
+
+        // We only allow colon or mixed separators for the 'm' command
+        // (Parser.zig:386-394).
+        if c != b'm' && self.params_sep.count() > 0 {
+            self.dropped = Some(Dropped::Csi {
+                final_byte: c,
+                in_stream,
+            });
+            return Emit::None;
+        }
+
+        Emit::CsiDispatch
+    }
+
+    /// Take what the last input dropped, if it is worth a message.
+    #[inline]
+    pub(crate) fn take_dropped(&mut self) -> Option<Dropped> {
+        self.dropped.take()
+    }
+
+    /// The CSI collected so far, for a message about dropping it.
+    #[inline(always)]
+    pub(crate) fn csi(&self, final_byte: u8) -> Csi<'_> {
+        Csi {
+            intermediates: &self.intermediates[..self.intermediates_idx as usize],
+            params: &self.params[..self.params_idx as usize],
+            params_sep: self.params_sep,
+            final_byte,
         }
     }
 
@@ -397,12 +457,7 @@ impl Parser {
             // exact (ASCII).
             Emit::Print => Action::Print(c as char),
             Emit::Execute => Action::Execute(c),
-            Emit::CsiDispatch => Action::CsiDispatch(Csi {
-                intermediates: &self.intermediates[..self.intermediates_idx as usize],
-                params: &self.params[..self.params_idx as usize],
-                params_sep: self.params_sep,
-                final_byte: c,
-            }),
+            Emit::CsiDispatch => Action::CsiDispatch(self.csi(c)),
             Emit::EscDispatch => Action::EscDispatch(Esc {
                 intermediates: &self.intermediates[..self.intermediates_idx as usize],
                 final_byte: c,
@@ -500,20 +555,7 @@ impl Parser {
                     self.param_acc = acc as u16;
                     self.param_acc_idx = acc_idx;
                     self.params_idx = idx;
-                    // Finalize + drop rules (port of do_action CsiDispatch).
-                    let emit = if self.params_idx as usize >= MAX_PARAMS {
-                        Emit::None
-                    } else {
-                        if self.param_acc_idx > 0 {
-                            self.params[self.params_idx as usize] = self.param_acc;
-                            self.params_idx += 1;
-                        }
-                        if c != b'm' && self.params_sep.count() > 0 {
-                            Emit::None
-                        } else {
-                            Emit::CsiDispatch
-                        }
-                    };
+                    let emit = self.finish_csi(c, true);
                     // csi_param -> ground on a final byte (no exit/entry action).
                     self.state = State::Ground;
                     let action = self.build(emit, c);
@@ -591,23 +633,10 @@ impl Parser {
                 self.collect(c);
                 (true, None)
             }
-            // A final byte: a parameterless CSI. Finalize + drop rules match
-            // `do_action`'s CsiDispatch (and `bulk_consume_csi_params`).
+            // A final byte: a parameterless CSI.
             0x40..=0x7E => {
                 self.state = State::Ground;
-                let emit = if self.params_idx as usize >= MAX_PARAMS {
-                    Emit::None
-                } else {
-                    if self.param_acc_idx > 0 {
-                        self.params[self.params_idx as usize] = self.param_acc;
-                        self.params_idx += 1;
-                    }
-                    if c != b'm' && self.params_sep.count() > 0 {
-                        Emit::None
-                    } else {
-                        Emit::CsiDispatch
-                    }
-                };
+                let emit = self.finish_csi(c, true);
                 let action = self.build(emit, c);
                 (true, action)
             }

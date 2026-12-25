@@ -57,3 +57,6 @@ impl TerminalGeometry {
         }
     }
 }
+
+/// The scope of log messages from here, except those of the unscoped logger.
+const LOG_SCOPE: &str = "kitty_gfx";

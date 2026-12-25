@@ -1,9 +1,13 @@
 //! OSC 3008: hierarchical context signalling (UAPI spec). Port of
 //! `osc/parsers/hierarchical_context.zig`.
 
+use crate::log::{Level, Log};
 use crate::osc::Command;
 use crate::osc::support::read_semicolon_bytes;
 use crate::parse_int::parse_unsigned;
+
+/// The scope of log messages from here.
+const SCOPE: &str = "osc_hierarchical_context";
 
 const MAX_CONTEXT_ID_LEN: usize = 64;
 
@@ -194,7 +198,7 @@ impl HierarchicalContext {
 }
 
 /// Parse OSC 3008. Port of `hierarchical_context.zig` `parse`.
-pub fn parse(rest: &[u8]) -> Option<Command> {
+pub fn parse(rest: &[u8], log: &Log) -> Option<Command> {
     let data = rest.strip_prefix(b";")?;
     if data.is_empty() {
         return None;
@@ -203,12 +207,21 @@ pub fn parse(rest: &[u8]) -> Option<Command> {
     let (action, prefix_len) = if let Some(r) = data.strip_prefix(b"start=") {
         (ContextAction::Start, data.len() - r.len())
     } else {
-        let r = data.strip_prefix(b"end=")?;
+        let Some(r) = data.strip_prefix(b"end=") else {
+            log.write(Level::Warning, SCOPE, |m| {
+                m.text(format_args!(
+                    "OSC 3008: expected 'start=' or 'end=' prefix, got: "
+                ));
+                m.bytes(&data[..data.len().min(10)]);
+            });
+            return None;
+        };
         (ContextAction::End, data.len() - r.len())
     };
 
     let after_prefix = &data[prefix_len..];
     if after_prefix.is_empty() {
+        log.warn(SCOPE, format_args!("OSC 3008: missing context ID"));
         return None;
     }
 
@@ -219,9 +232,18 @@ pub fn parse(rest: &[u8]) -> Option<Command> {
     let id = &after_prefix[..id_end];
 
     if id.is_empty() || id.len() > MAX_CONTEXT_ID_LEN {
+        let len = id.len();
+        log.warn(
+            SCOPE,
+            format_args!("OSC 3008: context ID length {len} out of range (1-{MAX_CONTEXT_ID_LEN})"),
+        );
         return None;
     }
-    if !id.iter().all(|c| (0x20..=0x7e).contains(c)) {
+    if let Some(c) = id.iter().find(|c| !(0x20..=0x7e).contains(*c)) {
+        log.warn(
+            SCOPE,
+            format_args!("OSC 3008: invalid character 0x{c:02x} in context ID"),
+        );
         return None;
     }
 

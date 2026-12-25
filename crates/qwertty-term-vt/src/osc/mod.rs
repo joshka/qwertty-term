@@ -45,6 +45,8 @@ pub mod rgb;
 mod string_encoding;
 mod support;
 
+use crate::log::Log;
+
 pub use parsers::change_window_title::TitleMode;
 pub use parsers::color::{ColorList, ColorRequest, ColorTarget};
 pub use parsers::hierarchical_context::{
@@ -450,6 +452,11 @@ impl Parser {
     /// instead of a terminator. Pass that byte, and this returns `None`
     /// whatever the sequence contained. This matches xterm.
     pub fn end(&mut self, terminator_ch: Option<u8>) -> Option<Command> {
+        self.end_with_log(terminator_ch, Log::none())
+    }
+
+    /// Like [`end`](Self::end), and send messages about an invalid command to `log`.
+    pub(crate) fn end_with_log(&mut self, terminator_ch: Option<u8>, log: &Log) -> Option<Command> {
         if matches!(terminator_ch, Some(0x18 | 0x1a)) {
             return None;
         }
@@ -463,7 +470,7 @@ impl Parser {
             }
             match parsers::mode(&self.buf) {
                 Some(parsers::Mode::FixedNeedsAllocator) if !self.allow_unbounded => return None,
-                Some(_) => return parsers::dispatch(&self.buf, b"", false, terminator),
+                Some(_) => return parsers::dispatch(&self.buf, b"", false, terminator, log),
                 None => self.unknown_or_invalid(None),
             }
         }
@@ -475,6 +482,7 @@ impl Parser {
                 &self.buf[body - 1..],
                 self.buf.len() == end,
                 terminator,
+                log,
             ),
             State::Unknown { .. } | State::UnknownTruncated => Some(Command::Unknown(UnknownOsc {
                 content: self.buf.clone(),

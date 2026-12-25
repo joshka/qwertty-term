@@ -23,6 +23,7 @@ pub mod report_pwd;
 pub mod rxvt_extension;
 pub mod semantic_prompt;
 
+use crate::log::Log;
 use crate::osc::{Command, Terminator};
 
 /// How a command's body is captured. Port of `osc.zig` `Capture.Mode` plus the
@@ -62,6 +63,7 @@ pub(super) fn dispatch(
     rest: &[u8],
     full: bool,
     terminator: Terminator,
+    log: &Log,
 ) -> Option<Command> {
     // Bodies are raw bytes, and a stray byte that isn't UTF-8 must not discard
     // the whole command (issue #169). The markers the sub-parsers look for are
@@ -84,20 +86,20 @@ pub(super) fn dispatch(
         b"4" => color::parse(color::Op::Osc4, &text, terminator),
         b"5" => color::parse(color::Op::Osc5, &text, terminator),
         b"7" => report_pwd::parse(rest),
-        b"8" => hyperlink::parse(rest),
+        b"8" => hyperlink::parse(rest, log),
         b"9" => osc9::parse(rest, full),
-        b"21" => kitty_color::parse(&text, terminator),
+        b"21" => kitty_color::parse(rest, terminator, log),
         b"22" => mouse_shape::parse(rest),
         b"52" => clipboard_operation::parse(rest, terminator),
-        b"66" => kitty_text_sizing::parse(rest),
+        b"66" => kitty_text_sizing::parse(rest, log),
         b"72" => kitty_dnd_protocol::parse(rest, terminator),
-        b"99" => kitty_desktop_notification::parse(rest, terminator),
+        b"99" => kitty_desktop_notification::parse(rest, terminator, log),
         b"133" => semantic_prompt::parse(rest),
-        b"777" => rxvt_extension::parse(rest),
+        b"777" => rxvt_extension::parse(rest, log),
         b"1337" => iterm2::parse(rest),
-        b"3008" => hierarchical_context::parse(rest),
+        b"3008" => hierarchical_context::parse(rest, log),
         b"5522" => kitty_clipboard_protocol::parse(&text, terminator),
-        b"7501" => program_status::parse(rest, terminator),
+        b"7501" => program_status::parse(rest, terminator, log),
         _ => {
             let number = std::str::from_utf8(number).ok()?.parse().ok()?;
             color::parse(color::Op::from_osc_number(number)?, &text, terminator)

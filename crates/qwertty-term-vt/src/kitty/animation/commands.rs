@@ -47,7 +47,8 @@ pub(crate) fn start_frame(
         ..Default::default()
     };
     response.id = resolve(storage, &response)?;
-    let mut loading = match LoadingImage::init(cmd, &storage.image_limits, decoder, read_medium) {
+    let (log, limits) = (storage.log.clone(), &storage.image_limits);
+    let mut loading = match LoadingImage::init_with_log(&log, cmd, limits, decoder, read_medium) {
         Ok(loading) => loading,
         Err(e) => {
             encode_error(&mut response, e);
@@ -95,7 +96,7 @@ pub(crate) fn complete_frame(
     if img.pending_len.is_some() {
         return error(response, "EINVAL: image data incomplete");
     }
-    let frame = match loading.complete(decoder) {
+    let frame = match loading.complete_with_log(decoder, &storage.log) {
         Ok(frame) => frame,
         Err(e) => {
             encode_error(&mut response, e);
