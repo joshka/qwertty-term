@@ -256,6 +256,8 @@ impl Surface {
     /// `%output` through the Viewer — so the write is silently dropped. Routing
     /// real input to a tmux pane (`send-keys`) is slice 5d.
     pub(super) fn send_pty(&self, bytes: &[u8]) {
+        #[cfg(test)]
+        super::input::tests::record(self.view.surface(), bytes);
         if let Some(io) = &self.io {
             io.write(bytes);
         }

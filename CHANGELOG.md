@@ -66,6 +66,11 @@ additive.
   - Unicode Hex Input types emoji.
   - The app recognizes the numeric keypad, F13 to F20, Help and Menu. The keypad's
     Enter key now works.
+  - Programs that ask for every key, for key releases or for modifier keys get
+    them. Before, typed text was always sent as plain text.
+  - Ctrl+Shift with a letter or a symbol works, for example undo in Emacs.
+  - Arrow keys still move the cursor when they end a composition.
+  - A held letter repeats, instead of showing a menu of accents.
 - Emoji with a skin tone, joined emoji such as families, flags, and accents on
   fallback fonts draw completely. Everything after the first codepoint was lost.
 - A character that no font has shows as U+FFFD instead of a blank, as in Ghostty.

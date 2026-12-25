@@ -535,6 +535,9 @@ non-goal — 100% is not the target) and the breadth of keys wired (which has gr
 - [x] Native window/tabs/splits/menu, theme, selection
 - [~] Input methods (`NSTextInputClient`), dead keys and Unicode Hex Input. Composing text isn't
       drawn yet, and the list of candidates doesn't open at the cursor
+- [x] Typed text, key releases and modifier keys go through the key encoder, so programs get every
+      key in the form they ask for (Kitty keyboard protocol, `modifyOtherKeys`, application keypad).
+      Keys with Command are never sent
 - [x] Retina, key-window activation
 - [~] `macos-option-as-alt` — the encoder logic is real (`key_mods.rs:194`), but there is **no
       config key**; `translate.rs:75` hardcodes `OptionAsAlt::False`, so users can't set it

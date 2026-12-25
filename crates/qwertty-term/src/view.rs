@@ -16,6 +16,7 @@
 #![cfg(target_os = "macos")]
 
 use std::cell::RefCell;
+use std::ptr::NonNull;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -25,16 +26,17 @@ use objc2_app_kit::{
     NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSAttributedStringKey, NSPoint, NSRange, NSRangePointer, NSRect,
-    NSSize, NSString, NSUInteger,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNumber, NSPoint, NSRange,
+    NSRangePointer, NSRect, NSSize, NSString, NSUInteger, NSUserDefaults,
 };
 use objc2_quartz_core::{CALayer, kCAGravityBottomLeft};
 
 use crate::app::Controller;
+use crate::input::events::{PressedKeys, key_down_events, modifier_is_up};
 use crate::input::keymap::key_from_macos_keycode;
-use crate::input::preedit::{KeyDownResult, Preedit};
+use crate::input::preedit::Preedit;
 use crate::input::surrogates::Surrogates;
-use crate::input::translate::{RawKeyEvent, filter_characters};
+use crate::input::translate::{RawKeyEvent, text_of_characters};
 use crate::splits::SurfaceId;
 use crate::tabkeys::TabMods;
 use crate::tabs::TabId;
@@ -45,6 +47,8 @@ pub struct Ivars {
     preedit: RefCell<Preedit>,
     /// Half of a character that Unicode Hex Input is sending.
     surrogates: RefCell<Surrogates>,
+    /// The keys that are down and that the program knows about.
+    pressed: RefCell<PressedKeys>,
     /// The tab this view renders/inputs for.
     tab: TabId,
     /// The surface (pane) this view *is* — one `TerminalView` per split pane.
@@ -79,7 +83,7 @@ define_class!(
             // move (AppKit auto-reveals it). Cheap; gated on the config.
             self.maybe_hide_cursor_while_typing();
 
-            let raw = raw_from_nsevent(event, false);
+            let raw = raw_from_nsevent(event, KeyKind::Down);
 
             // User `text:` keybinds intercept HERE, before `interpretKeyEvents`
             // and the encoder — the same "before the encoder" discipline the tab
@@ -93,7 +97,11 @@ define_class!(
                 return;
             }
 
-            self.ivars().preedit.borrow_mut().begin_key_event();
+            let layout_before = {
+                let mut preedit = self.ivars().preedit.borrow_mut();
+                preedit.begin_key_event();
+                (!preedit.is_composing()).then(keyboard_layout_id)
+            };
 
             // SAFETY: standard NSResponder call on the main thread.
             unsafe {
@@ -101,7 +109,39 @@ define_class!(
                 let _: () = msg_send![self, interpretKeyEvents: &*events];
             }
 
-            self.finish_key_event(&raw);
+            let result = self.ivars().preedit.borrow_mut().end_key_event();
+            // A key that switched the keyboard layout was for the input method.
+            if layout_before.is_some_and(|before| before != keyboard_layout_id()) {
+                return;
+            }
+            let events = key_down_events(&raw, result);
+            self.ivars().pressed.borrow_mut().key_down(&raw, &events);
+            for event in &events {
+                self.encode_key(event);
+            }
+        }
+
+        /// `keyUp:`. Programs can ask for key releases with the kitty keyboard protocol.
+        #[unsafe(method(keyUp:))]
+        fn key_up(&self, event: &NSEvent) {
+            // Events that the search field doesn't use end up here too.
+            if self.is_first_responder() && self.ivars().pressed.borrow_mut().key_up(event.keyCode())
+            {
+                self.encode_key(&raw_from_nsevent(event, KeyKind::Up));
+            }
+        }
+
+        /// `flagsChanged:`, a press or release of a modifier key.
+        #[unsafe(method(flagsChanged:))]
+        fn flags_changed(&self, event: &NSEvent) {
+            if !self.is_first_responder() || self.ivars().preedit.borrow().is_composing() {
+                return;
+            }
+            let mut raw = raw_from_nsevent(event, KeyKind::Modifier);
+            if let Some(is_up) = modifier_is_up(&raw) {
+                raw.is_up = is_up;
+                self.encode_key(&raw);
+            }
         }
 
         /// `performKeyEquivalent:` — intercept the built-in tab-navigation
@@ -339,7 +379,7 @@ define_class!(
             if let Some(text) = sent
                 && !text.is_empty()
             {
-                self.send_text(&text);
+                self.encode_key(&RawKeyEvent::committed_text(&text));
             }
         }
 
@@ -431,10 +471,12 @@ impl TerminalView {
         surface: SurfaceId,
         controller: *const Controller,
     ) -> Retained<Self> {
+        repeat_held_letters();
         let layer = qwertty_term_renderer::metal::IOSurfaceLayer::new();
         let this = Self::alloc(mtm).set_ivars(Ivars {
             preedit: RefCell::new(Preedit::new()),
             surrogates: RefCell::default(),
+            pressed: RefCell::default(),
             tab,
             surface,
             controller,
@@ -651,36 +693,17 @@ impl TerminalView {
             .unwrap_or(false)
     }
 
-    /// Encode any committed text + the key event, then close the per-keyDown
-    /// window. Split out so it can be driven by synthetic raw data in tests.
-    fn finish_key_event(&self, raw: &RawKeyEvent) {
-        let result = self.ivars().preedit.borrow_mut().end_key_event();
-        match result {
-            KeyDownResult::Text(committed) => {
-                for text in &committed {
-                    self.send_text(text);
-                }
-                return;
-            }
-            KeyDownResult::Composing => return,
-            KeyDownResult::Key => {}
-        }
-
-        // Normal key: encode via the controller (which reads this surface's live
-        // terminal encode options + user option-as-alt config). Routed to *this*
-        // surface — input isolation is automatic because only the focused pane's
-        // view is first responder.
+    /// Encodes a key event for this surface and sends the result to its program. The controller has
+    /// the terminal modes that decide the encoding.
+    fn encode_key(&self, raw: &RawKeyEvent) {
         let (tab, surface) = (self.ivars().tab, self.ivars().surface);
         self.with_controller(|c| c.encode_key_to_surface(tab, surface, raw));
     }
 
-    /// Send already-composed text to this surface's PTY (IME commit path).
-    /// Bracketed if the program enabled bracketed paste is handled at the
-    /// controller.
-    fn send_text(&self, text: &str) {
-        let text = text.to_owned();
-        let (tab, surface) = (self.ivars().tab, self.ivars().surface);
-        self.with_controller(move |c| c.send_text_to_surface(tab, surface, &text));
+    /// Whether key events are for this view, and not for its search field or another pane.
+    fn is_first_responder(&self) -> bool {
+        let responder = self.window().and_then(|window| window.firstResponder());
+        responder.is_some_and(|responder| std::ptr::eq(&**responder, &****self))
     }
 
     /// Convert a mouse `NSEvent` to top-left device-pixel coordinates and route
@@ -764,25 +787,48 @@ impl TerminalView {
     }
 }
 
+/// Which AppKit method an event came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeyKind {
+    Down,
+    Up,
+    /// `flagsChanged:`. AppKit raises an exception for the characters of these events.
+    Modifier,
+}
+
 /// Extract a [`RawKeyEvent`] from a real `NSEvent`. Mirrors the field reads in
 /// upstream `NSEvent+Extension.swift::ghosttyKeyEvent` + `ghosttyCharacters`,
 /// including the raw `NX_DEVICER*` right-side modifier bits.
-fn raw_from_nsevent(event: &NSEvent, is_up: bool) -> RawKeyEvent {
+fn raw_from_nsevent(event: &NSEvent, kind: KeyKind) -> RawKeyEvent {
     let keycode: u16 = event.keyCode();
-    let is_repeat: bool = if is_up { false } else { event.isARepeat() };
+    let is_up = kind == KeyKind::Up;
+    let is_repeat = kind == KeyKind::Down && event.isARepeat();
     let flags: NSEventModifierFlags = event.modifierFlags();
     let raw_flags = flags.0 as u64;
 
-    let characters = event.characters();
-    let unshifted = event.charactersByApplyingModifiers(NSEventModifierFlags::empty());
-
-    let text = characters
-        .map(|s| filter_characters(&s.to_string()))
-        .unwrap_or_default();
-    let unshifted_codepoint = unshifted
-        .and_then(|s| s.to_string().chars().next())
-        .map(|c| c as u32)
-        .unwrap_or(0);
+    let characters_with = |flags| {
+        event
+            .charactersByApplyingModifiers(flags)
+            .map(|s| s.to_string())
+            .unwrap_or_default()
+    };
+    let characters = (kind == KeyKind::Down)
+        .then(|| event.characters())
+        .flatten();
+    let text = match characters {
+        Some(characters) => text_of_characters(
+            &characters.to_string(),
+            flags.contains(NSEventModifierFlags::Option),
+            || characters_with(flags - NSEventModifierFlags::Control),
+        ),
+        None => String::new(),
+    };
+    let unshifted_codepoint = if kind == KeyKind::Modifier {
+        0
+    } else {
+        let characters = characters_with(NSEventModifierFlags::empty());
+        characters.chars().next().map_or(0, u32::from)
+    };
 
     RawKeyEvent {
         keycode,
@@ -898,6 +944,42 @@ fn standard_edit_selector(event: &NSEvent) -> Option<Sel> {
         (Some('z'), true) => Some(sel!(redo:)),
         _ => None,
     }
+}
+
+/// The current keyboard layout or input method. Port of `KeyboardLayout.id`.
+fn keyboard_layout_id() -> Option<String> {
+    use objc2_core_foundation::{CFRetained, CFString, CFType};
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        static kTISPropertyInputSourceID: *const CFString;
+        fn TISCopyCurrentKeyboardInputSource() -> *mut CFType;
+        fn TISGetInputSourceProperty(
+            source: *const CFType,
+            key: *const CFString,
+        ) -> *const CFString;
+    }
+
+    // SAFETY: the caller is on the main thread, as these functions require. The first returns an
+    // object that we own. The value of this property is a string that lives as long as the source.
+    unsafe {
+        let source = CFRetained::from_raw(NonNull::new(TISCopyCurrentKeyboardInputSource())?);
+        let id = TISGetInputSourceProperty(&*source, kTISPropertyInputSourceID);
+        id.as_ref().map(|id| id.to_string())
+    }
+}
+
+/// Makes a held letter repeat. AppKit would show a menu of accents instead (upstream sets the same
+/// default in `AppDelegate`). Someone who set it themselves keeps their choice.
+fn repeat_held_letters() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let key = NSString::from_str("ApplePressAndHoldEnabled");
+        let off = NSNumber::new_bool(false);
+        let defaults = NSDictionary::<NSString, AnyObject>::from_slices(&[&*key], &[&**off]);
+        // SAFETY: the dictionary has a string key and a property list value.
+        unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+    });
 }
 
 /// Extract a Rust `String` from an NSString/NSAttributedString `id`.

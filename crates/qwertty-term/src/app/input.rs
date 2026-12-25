@@ -509,8 +509,12 @@ impl Controller {
     /// only ever fires for the pane the user is looking at.
     pub fn encode_key_to_surface(&self, tab: TabId, surface: SurfaceId, raw: &RawKeyEvent) {
         let mut state = self.0.borrow_mut();
-        // The user is here, so the bell has done its job (upstream `keyDown`).
-        if let Some(t) = state.tabs.get(&tab) {
+        // The user is here, so the bell has done its job (upstream `keyDown`, so not for a release
+        // or a modifier key).
+        if !raw.is_up
+            && !raw.is_modifier()
+            && let Some(t) = state.tabs.get(&tab)
+        {
             t.clear_bell();
         }
         let cfg = state.input_config;
@@ -543,13 +547,16 @@ impl Controller {
             // A key that produced bytes snaps the viewport back to the live
             // area (upstream `scroll-to-bottom.keystroke`, default on). Only
             // scrolled-back panes are affected; this pane is the focused
-            // (first-responder) one that received the key.
-            s.snap_to_bottom();
-            // `selection-clear-on-typing`: a real keystroke drops any
-            // selection (upstream clears it on typed input).
-            if clear_on_typing {
-                s.engine().clear_selection();
-                s.gesture.reset();
+            // (first-responder) one that received the key. Modifier keys, which
+            // some programs ask for, do neither this nor the next step.
+            if !raw.is_modifier() {
+                s.snap_to_bottom();
+                // `selection-clear-on-typing`: a real keystroke drops any
+                // selection (upstream clears it on typed input).
+                if clear_on_typing {
+                    s.engine().clear_selection();
+                    s.gesture.reset();
+                }
             }
             match s.display_source() {
                 None => {
@@ -565,47 +572,9 @@ impl Controller {
         }
     }
 
-    /// Send already-composed text (IME commit) to `surface`'s pty. Committed
-    /// text is user input, so it snaps this pane's viewport to the bottom.
+    /// Send text without a key to `surface`, as an input method does.
     pub fn send_text_to_surface(&self, tab: TabId, surface: SurfaceId, text: &str) {
-        let mut state = self.0.borrow_mut();
-        // The user is here, so the bell has done its job (upstream `keyDown`).
-        if let Some(t) = state.tabs.get(&tab) {
-            t.clear_bell();
-        }
-        let clear_on_typing = state.selection_clear_on_typing;
-        let vt_kam_allowed = state.vt_kam_allowed;
-        let routed: Option<DisplaySource> = {
-            let Some(s) = state
-                .tabs
-                .get_mut(&tab)
-                .and_then(|t| t.surfaces.get_mut(&surface))
-            else {
-                return;
-            };
-            // KAM: committed text is keyboard input; suppress it while the
-            // program has disabled the keyboard (see `encode_key_to_surface`).
-            if vt_kam_allowed && s.engine().keyboard_disabled() {
-                return;
-            }
-            s.snap_to_bottom();
-            // `selection-clear-on-typing`: committed text is typed input.
-            if clear_on_typing {
-                s.engine().clear_selection();
-                s.gesture.reset();
-            }
-            match s.display_source() {
-                None => {
-                    s.send_pty(text.as_bytes());
-                    None
-                }
-                // Display-only tmux pane surface: route the text to tmux below.
-                Some(src) => Some(src),
-            }
-        };
-        if let Some(src) = routed {
-            self.route_keys_to_tmux(&mut state, src, surface, text.as_bytes());
-        }
+        self.encode_key_to_surface(tab, surface, &RawKeyEvent::committed_text(text));
     }
 
     /// Handle a mouse event on a **display-only tmux pane** (ADR 006 slice 5d):
@@ -1116,5 +1085,231 @@ impl Controller {
     /// is wired into double/triple-click detection (smoke/test).
     pub fn mouse_interval(&self) -> std::time::Duration {
         self.0.borrow().mouse_interval
+    }
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSEventType;
+
+    use super::*;
+
+    thread_local! {
+        static SENT: RefCell<Vec<(SurfaceId, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Records what a pane sends to its program.
+    pub(in crate::app) fn record(surface: SurfaceId, bytes: &[u8]) {
+        SENT.with_borrow_mut(|sent| sent.push((surface, bytes.to_vec())));
+    }
+
+    /// What was sent since the last call, as text, for each pane.
+    fn sent() -> Vec<(u64, String)> {
+        SENT.take()
+            .into_iter()
+            .map(|(surface, bytes)| (surface.0, String::from_utf8(bytes).unwrap()))
+            .collect()
+    }
+
+    fn event(
+        kind: NSEventType,
+        flags: NSEventModifierFlags,
+        characters: &str,
+        keycode: u16,
+    ) -> Retained<objc2_app_kit::NSEvent> {
+        let characters = NSString::from_str(characters);
+        // SAFETY: the arguments have the types that this method declares, and a context may be nil.
+        let event: Option<Retained<objc2_app_kit::NSEvent>> = unsafe {
+            msg_send![
+                objc2::class!(NSEvent),
+                keyEventWithType: kind,
+                location: NSPoint::new(0.0, 0.0),
+                modifierFlags: flags,
+                timestamp: 1.0_f64,
+                windowNumber: 0_isize,
+                context: std::ptr::null::<AnyObject>(),
+                characters: &*characters,
+                charactersIgnoringModifiers: &*characters,
+                isARepeat: false,
+                keyCode: keycode,
+            ]
+        };
+        event.unwrap()
+    }
+
+    /// Two panes without programs, in a window that is never shown. The second has the focus.
+    fn two_panes(
+        controller: &Controller,
+        mtm: MainThreadMarker,
+    ) -> (TabId, [Retained<TerminalView>; 2]) {
+        let tab = controller.0.borrow_mut().registry.add();
+        let source = DisplaySource {
+            control_tab: tab,
+            control_surface: SurfaceId(99),
+        };
+        let container = crate::splitview::SplitContainer::new(
+            mtm,
+            controller,
+            tab,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
+        );
+        let mut surfaces = HashMap::new();
+        let views = [SurfaceId(0), SurfaceId(1)].map(|id| {
+            let mut surface = controller
+                .build_display_surface(mtm, tab, id, 1.0, source)
+                .unwrap();
+            surface.display = None;
+            container.addSubview(&surface.view);
+            let view = surface.view.clone();
+            surfaces.insert(id, surface);
+            view
+        });
+        let window = make_window(mtm, &container, NSWindowTabbingMode::Disallowed);
+        assert!(!window.isVisible());
+        assert!(window.makeFirstResponder(Some(&views[1])));
+        let mut tree = SplitTree::leaf(SurfaceId(0));
+        tree.focus(SurfaceId(0));
+        let tab_state = Tab {
+            tree,
+            surfaces,
+            window,
+            container,
+            dividers: Vec::new(),
+            _window_delegate: WindowDelegate::new(mtm, controller.clone(), tab),
+            next_surface: 2,
+            created: std::time::Instant::now(),
+            last_title: RefCell::new(String::new()),
+            last_subtitle: RefCell::new(String::new()),
+            bell_ringing: Cell::new(false),
+            resize_overlay: RefCell::new(None),
+            resize_overlay_deadline: Cell::new(None),
+        };
+        controller.0.borrow_mut().tabs.insert(tab, tab_state);
+        (tab, views)
+    }
+
+    const ON_MAIN_THREAD: &str = "QWERTTY_TERM_TEST_KEY_EVENTS";
+
+    /// Real key events, through AppKit and the current keyboard layout, to the bytes that a
+    /// program gets. No window is shown.
+    ///
+    /// AppKit needs the main thread, which the test runner keeps for itself. So this starts the
+    /// test binary again, and `BEFORE_MAIN` runs the check there instead of the test runner.
+    #[test]
+    fn key_events_through_appkit() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(ON_MAIN_THREAD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{}\n{stderr}", output.status);
+        assert!(stderr.contains("key events: ok"), "{stderr}");
+    }
+
+    // SAFETY: the system calls the functions in this section on the main thread, after it has
+    // loaded the frameworks and before `main`.
+    #[used]
+    #[unsafe(link_section = "__DATA,__mod_init_func")]
+    static BEFORE_MAIN: extern "C" fn() = {
+        extern "C" fn before_main() {
+            if std::env::var_os(ON_MAIN_THREAD).is_some() {
+                // A panic must not leave this function. It has already printed its message.
+                let result = std::panic::catch_unwind(check_key_events);
+                if result.is_ok() {
+                    eprintln!("key events: ok");
+                }
+                std::process::exit(i32::from(result.is_err()));
+            }
+        }
+        before_main
+    };
+
+    fn check_key_events() {
+        const NONE: NSEventModifierFlags = NSEventModifierFlags::empty();
+        const CTRL: NSEventModifierFlags = NSEventModifierFlags::Control;
+        const SHIFT: NSEventModifierFlags = NSEventModifierFlags::Shift;
+        const OPTION: NSEventModifierFlags = NSEventModifierFlags::Option;
+        const DOWN: NSEventType = NSEventType::KeyDown;
+        const UP: NSEventType = NSEventType::KeyUp;
+        const FLAGS: NSEventType = NSEventType::FlagsChanged;
+
+        let mtm = MainThreadMarker::new().unwrap();
+        let controller = Controller::new(&crate::config::Config::default(), mtm);
+        let (tab, [first, second]) = two_panes(&controller, mtm);
+        let only = |text: &str| vec![(1, text.to_string())];
+        let feed = |bytes: &[u8]| controller.feed_surface_output(tab, SurfaceId(1), bytes);
+
+        autoreleasepool(|_| {
+            // A letter, Enter, Ctrl+C and the keypad's Enter.
+            second.keyDown(&event(DOWN, NONE, "a", 0x00));
+            assert_eq!(sent(), only("a"));
+            second.keyUp(&event(UP, NONE, "a", 0x00));
+            assert_eq!(sent(), []);
+            second.keyDown(&event(DOWN, NONE, "\r", 0x24));
+            assert_eq!(sent(), only("\r"));
+            second.keyDown(&event(DOWN, CTRL, "\x03", 0x08));
+            assert_eq!(sent(), only("\x03"));
+            second.keyDown(&event(DOWN, NONE, "\x03", 0x4C));
+            assert_eq!(sent(), only("\r"));
+
+            // What an input method does. AppKit runs a real one only in a window with the focus.
+            let none = objc2_foundation::NSRange::new(usize::MAX, 0);
+            let mark = |text: &str| {
+                let text = NSString::from_str(text);
+                // SAFETY: this is the method of NSTextInputClient, with a string.
+                let _: () = unsafe {
+                    msg_send![&*second, setMarkedText: &*text, selectedRange: none, replacementRange: none]
+                };
+            };
+            mark("\u{3042}");
+            second.keyDown(&event(DOWN, NONE, "\x7f", 0x33));
+            assert_eq!(sent(), []);
+            mark("");
+            second.keyDown(&event(DOWN, NONE, "\x7f", 0x33));
+            assert_eq!(sent(), only("\x7f"));
+            mark("\u{3042}");
+            let text = NSString::from_str("\u{3042}");
+            // SAFETY: as above.
+            let _: () = unsafe { msg_send![&*second, insertText: &*text, replacementRange: none] };
+            assert_eq!(sent(), only("\u{3042}"));
+
+            // Option+Backspace with the Kitty protocol, then every key and its release.
+            feed(b"\x1b[>1u");
+            second.keyDown(&event(DOWN, OPTION, "\x7f", 0x33));
+            assert_eq!(sent(), only("\x1b[127;3u"));
+            feed(b"\x1b[>11u");
+            second.keyDown(&event(DOWN, NONE, "a", 0x00));
+            assert_eq!(sent(), only("\x1b[97u"));
+            second.keyUp(&event(UP, NONE, "a", 0x00));
+            assert_eq!(sent(), only("\x1b[97;1:3u"));
+            second.flagsChanged(&event(FLAGS, SHIFT, "", 0x38));
+            assert_eq!(sent(), only("\x1b[57441;2u"));
+            second.flagsChanged(&event(FLAGS, NONE, "", 0x38));
+            assert_eq!(sent(), only("\x1b[57441;1:3u"));
+
+            // Only a key that goes down clears the bell.
+            let bell = |ringing: Option<bool>| {
+                let state = controller.0.borrow();
+                let bell = &state.tabs[&tab].bell_ringing;
+                ringing.map_or_else(|| bell.get(), |ringing| bell.replace(ringing))
+            };
+            second.keyDown(&event(DOWN, NONE, "a", 0x00));
+            assert!(!bell(Some(true)));
+            second.keyUp(&event(UP, NONE, "a", 0x00));
+            second.flagsChanged(&event(FLAGS, SHIFT, "", 0x38));
+            assert!(bell(None));
+            second.keyDown(&event(DOWN, NONE, "a", 0x00));
+            assert!(!bell(None));
+            sent();
+
+            // A pane without the focus ignores what reaches it.
+            controller.feed_surface_output(tab, SurfaceId(0), b"\x1b[>11u");
+            first.keyUp(&event(UP, NONE, "a", 0x00));
+            first.flagsChanged(&event(FLAGS, SHIFT, "", 0x38));
+            assert_eq!(sent(), []);
+        });
+        // The controller and its views refer to each other, and the process ends here.
+        std::mem::forget(controller);
     }
 }

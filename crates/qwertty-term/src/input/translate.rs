@@ -15,7 +15,7 @@
 //! program that flips kitty flags or DECCKM mid-session encodes correctly. Only
 //! `macos-option-as-alt` stays a user-config knob (carried in [`InputConfig`]).
 
-use qwertty_term_input::key::{Action, Key, KeyEvent};
+use qwertty_term_input::key::{Action, KeyEvent};
 use qwertty_term_input::key_encode::{self, Options as EncodeOptions};
 use qwertty_term_input::key_mods::{Mods, OptionAsAlt};
 
@@ -59,17 +59,54 @@ pub struct RawKeyEvent {
     pub unshifted_codepoint: u32,
 }
 
-/// The text of a key event, from the characters AppKit has for it. Port of
-/// `NSEvent.ghosttyCharacters` and `String.keyEventText`.
+impl RawKeyEvent {
+    /// Text without a key, from an input method or dictation. Port of `committedTextAction`.
+    pub fn committed_text(text: &str) -> Self {
+        RawKeyEvent {
+            // No key has this code.
+            keycode: u16::MAX,
+            text: text.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// Whether this is a modifier key itself, such as Shift.
+    pub fn is_modifier(&self) -> bool {
+        key_from_macos_keycode(self.keycode).modifier()
+    }
+}
+
+/// The text of a key event. Port of `String.keyEventText`.
 ///
 /// Control characters give no text, because the encoder works them out from the key. With text,
-/// the encoder would count Option as used up by that text. Function keys give none either: AppKit
-/// has private codepoints for them.
-pub fn filter_characters(characters: &str) -> String {
+/// the encoder would count Option as used up by that text.
+pub fn key_event_text(text: &str) -> String {
+    match text.chars().next() {
+        Some('\0'..='\x1F' | '\x7F') => String::new(),
+        _ => text.to_string(),
+    }
+}
+
+/// The text of a key that the input method ignored, from the characters AppKit has for it. Port of
+/// `NSEvent.ghosttyCharacters`.
+///
+/// Control changes the characters, so `without_control` looks them up again without it. The encoder
+/// needs them for keys such as Ctrl+Shift+Minus, where the key alone doesn't tell which character
+/// the layout has.
+pub fn text_of_characters(
+    characters: &str,
+    option: bool,
+    without_control: impl FnOnce() -> String,
+) -> String {
     let mut chars = characters.chars();
     match (chars.next(), chars.next()) {
-        (Some('\0'..='\x1F' | '\x7F'), _) | (Some('\u{F700}'..='\u{F8FF}'), None) => String::new(),
-        _ => characters.to_string(),
+        // Text would use up Option, and Ctrl+Option+F would lose its Alt. Upstream avoids that
+        // because it treats Option as Alt on U.S. layouts, which we don't do yet.
+        (Some('\0'..='\x1F'), None) if option => String::new(),
+        (Some('\0'..='\x1F'), None) => key_event_text(&without_control()),
+        // AppKit has private codepoints for function keys.
+        (Some('\u{F700}'..='\u{F8FF}'), None) => String::new(),
+        _ => key_event_text(characters),
     }
 }
 
@@ -191,19 +228,14 @@ pub fn encode_raw(raw: &RawKeyEvent, cfg: &InputConfig, mut encode_opts: EncodeO
     // they are menu key-equivalents / bindings. The menu (via
     // performKeyEquivalent) gets first crack; anything that reaches keyDown with
     // Command held is swallowed here (menu territory) and produces no PTY bytes.
-    if raw.command {
+    // The Command key itself is a modifier, which programs can ask for.
+    if raw.command && !raw.is_modifier() {
         return Vec::new();
     }
 
     encode_opts.macos_option_as_alt = cfg.option_as_alt;
     let event = build_key_event(raw, cfg);
     key_encode::encode(&event, &encode_opts)
-}
-
-/// Does this raw event denote a bare modifier key (no mapped character/nav key
-/// and no text)? Bare modifiers produce no encoded bytes.
-pub fn is_bare_modifier(raw: &RawKeyEvent) -> bool {
-    matches!(key_from_macos_keycode(raw.keycode), Key::Unidentified) && raw.text.is_empty()
 }
 
 #[cfg(test)]
@@ -275,19 +307,28 @@ mod tests {
     }
 
     #[test]
-    fn control_and_function_key_characters_are_not_text() {
-        for characters in ["", "\r", "\x03", "\x1b", "\x7f", "\u{F700}", "\u{F8FF}"] {
-            assert_eq!(filter_characters(characters), "", "{characters:?}");
+    fn control_characters_are_not_text() {
+        for text in ["", "\r", "\x03", "\x1b", "\x7f"] {
+            assert_eq!(key_event_text(text), "", "{text:?}");
         }
-        for characters in ["a", " ", "~", "\u{80}", "\u{e9}", "e\u{301}", "\u{1F600}"] {
-            assert_eq!(filter_characters(characters), characters);
+        for text in [
+            "a",
+            " ",
+            "~",
+            "\u{80}",
+            "\u{e9}",
+            "e\u{301}",
+            "\u{1F600}",
+            "\u{F8FF}",
+        ] {
+            assert_eq!(key_event_text(text), text);
         }
     }
 
     /// AppKit's character for Backspace is DEL, with or without Option.
     #[test]
     fn option_backspace() {
-        let mut raw = raw_char(0x33, &filter_characters("\x7f"), '\x7f');
+        let mut raw = raw_char(0x33, &key_event_text("\x7f"), '\x7f');
         raw.option = true;
         let cfg = InputConfig::default();
         assert_eq!(encode_raw(&raw, &cfg, kitty_disambiguate()), b"\x1b[127;3u");
@@ -307,7 +348,11 @@ mod tests {
         let legacy = EncodeOptions::default();
         let encode = |keycode, characters, opts| {
             encode_raw(
-                &raw_char(keycode, &filter_characters(characters), '\0'),
+                &raw_char(
+                    keycode,
+                    &text_of_characters(characters, false, || characters.into()),
+                    '\0',
+                ),
                 &cfg,
                 opts,
             )
@@ -340,16 +385,5 @@ mod tests {
         assert!(option_is_alt(&raw, &cfg));
         let ev = build_key_event(&raw, &cfg);
         assert!(ev.utf8.is_empty(), "composed accent text suppressed");
-    }
-
-    #[test]
-    fn bare_modifier_detection() {
-        let bare = RawKeyEvent {
-            keycode: 0xFF,
-            ..Default::default()
-        };
-        assert!(is_bare_modifier(&bare));
-        let a = raw_char(0x00, "a", 'a');
-        assert!(!is_bare_modifier(&a));
     }
 }
