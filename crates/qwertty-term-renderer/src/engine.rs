@@ -200,6 +200,8 @@ pub struct Engine<B: GpuBackend = DefaultBackend> {
     /// underline set changes (R7) but no row dirty bit fires, so a change here
     /// forces a full rebuild to add/remove the link underline.
     prev_hover: (Option<(usize, usize)>, bool),
+    /// The columns of each row that the hovered URL covered in the last frame.
+    prev_hovered_url: Vec<(usize, std::ops::Range<usize>)>,
     /// GPU textures for transmitted kitty images, keyed by image id. Content
     /// (not per-slot): textures are read-only after upload. Re-uploaded only
     /// when an id's `generation` changes (upstream's staleness protocol). R6
@@ -321,6 +323,7 @@ impl<B: GpuBackend> Engine<B> {
             run_cache: RunCache::default(),
             prev_frame_key: None,
             prev_hover: (None, true),
+            prev_hovered_url: Vec::new(),
             images: HashMap::new(),
             image_instances: Vec::new(),
             pending_placements: Vec::new(),
@@ -460,14 +463,40 @@ impl<B: GpuBackend> Engine<B> {
             self.screen_height = rows * self.cell_height as usize;
         }
 
+        // R7: resolve which OSC8 hyperlink the mouse is hovering, if any, so
+        // every visible cell sharing that link gets a forced underline. The
+        // hovered cell's `LinkKey` identifies the link; cells match by value.
+        let osc8_cell = opts.hovered_cell.filter(|_| opts.osc8_links);
+        let hovered_link = osc8_cell.and_then(|(hc, hr)| {
+            (hr < rows)
+                .then(|| snapshot.row(hr))
+                .and_then(|r| r.get(hc))
+                .and_then(|c| c.link.clone())
+        });
+
+        // R7 slice 2: if the mouse isn't over an OSC8 link, look for a URL in the
+        // text, which underlines like an OSC8 link in each row that it covers.
+        let hovered_url: Vec<(usize, std::ops::Range<usize>)> = opts
+            .hovered_cell
+            .filter(|_| hovered_link.is_none())
+            .and_then(|(col, row)| {
+                let cells = |y| snapshot.row(y);
+                crate::link::url_at(rows, cells, |y| snapshot.row_wrapped(y), col, row)
+            })
+            .map(|url| url.spans)
+            .unwrap_or_default();
+
         // Decide full-vs-partial. Mirrors upstream `RenderState.update`'s
         // `redraw` (global flags OR screen-key OR viewport-pin OR dims changed)
         // combined with `rebuildCells`'s `grid_size_diff`.
         // A hover-cell change moves the OSC8 link underline (R7) without
         // dirtying any row, so force a full rebuild to re-evaluate it.
         let hover = (opts.hovered_cell, opts.osc8_links);
-        let hover_changed = hover != self.prev_hover;
+        // New text in one row of a URL can also change what is underlined in its
+        // other rows.
+        let hover_changed = hover != self.prev_hover || hovered_url != self.prev_hovered_url;
         self.prev_hover = hover;
+        self.prev_hovered_url.clone_from(&hovered_url);
         let full_rebuild = size_changed
             || signals.global_forces_full
             || hover_changed
@@ -488,32 +517,6 @@ impl<B: GpuBackend> Engine<B> {
 
         // Uniforms: screen/cell/grid geometry + projection + bg color.
         self.build_uniforms(cols, rows, default_bg, opts.min_contrast);
-
-        // R7: resolve which OSC8 hyperlink the mouse is hovering, if any, so
-        // every visible cell sharing that link gets a forced underline. The
-        // hovered cell's `LinkKey` identifies the link; cells match by value.
-        let osc8_cell = opts.hovered_cell.filter(|_| opts.osc8_links);
-        let hovered_link = osc8_cell.and_then(|(hc, hr)| {
-            (hr < rows)
-                .then(|| snapshot.row(hr))
-                .and_then(|r| r.get(hc))
-                .and_then(|c| c.link.clone())
-        });
-
-        // R7 slice 2: if the mouse isn't over an OSC8 link, try regex URL
-        // detection on the hovered row — a matched URL span underlines like an
-        // OSC8 link. Per visual row; no modifier gate yet (slice 3 adds
-        // cmd+click and can gate both there).
-        let hovered_url: Option<(usize, std::ops::Range<usize>)> = if hovered_link.is_none() {
-            opts.hovered_cell.and_then(|(hc, hr)| {
-                (hr < rows)
-                    .then(|| hovered_url_cols(snapshot.row(hr), hc))
-                    .flatten()
-                    .map(|range| (hr, range))
-            })
-        } else {
-            None
-        };
 
         // Cursor style resolution (renderer-local focus/blink/preedit on top of
         // the snapshot cursor). Preedit isn't wired in the reduced cut.
@@ -564,8 +567,8 @@ impl<B: GpuBackend> Engine<B> {
             let row = snapshot.row(y);
             let cursor_x = cursor_row_col.and_then(|(cr, cc)| (cr == y).then_some(cc));
             let url_range = hovered_url
-                .as_ref()
-                .filter(|(r, _)| *r == y)
+                .iter()
+                .find(|(r, _)| *r == y)
                 .map(|(_, rng)| rng);
             self.rebuild_row(
                 y,
@@ -1935,47 +1938,6 @@ fn underline_sprite(u: SnapshotUnderline) -> Sprite {
         SnapshotUnderline::Dotted => Sprite::UnderlineDotted,
         SnapshotUnderline::Dashed => Sprite::UnderlineDashed,
     }
-}
-
-/// The column range of the regex-detected URL under `hover_col` on `row`, if
-/// any (R7 slice 2). Builds the row's text, finds a URL span containing the
-/// hovered column via [`crate::link`], and maps the byte span back to columns.
-/// Per visual row — URLs that wrap across rows aren't joined yet.
-fn hovered_url_cols(row: &[SnapshotCell], hover_col: usize) -> Option<std::ops::Range<usize>> {
-    let mut text = String::new();
-    // Parallel char-indexed maps: the column each char came from, and its byte
-    // offset in `text` (a wide glyph's spacer cells contribute no char).
-    let mut col_of_char: Vec<usize> = Vec::new();
-    let mut byte_of_char: Vec<usize> = Vec::new();
-    for (x, cell) in row.iter().enumerate() {
-        if cell.is_spacer() {
-            continue;
-        }
-        byte_of_char.push(text.len());
-        col_of_char.push(x);
-        text.push(cell.ch);
-        for &c in &cell.combining {
-            text.push(c);
-        }
-    }
-
-    // Byte offset of the hovered column's char, then the URL span covering it.
-    let hover_byte = col_of_char
-        .iter()
-        .position(|&c| c == hover_col)
-        .map(|i| byte_of_char[i])?;
-    let span = crate::link::url_span_at(&text, hover_byte)?;
-
-    // Map the byte span back to the contiguous column range it covers.
-    let mut lo = usize::MAX;
-    let mut hi = 0usize;
-    for (i, &b) in byte_of_char.iter().enumerate() {
-        if span.contains(&b) {
-            lo = lo.min(col_of_char[i]);
-            hi = hi.max(col_of_char[i]);
-        }
-    }
-    (lo != usize::MAX).then_some(lo..hi + 1)
 }
 
 /// Resolve a [`SnapshotColor`] into a concrete [`Rgb`] through the palette /

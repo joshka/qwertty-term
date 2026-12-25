@@ -118,6 +118,8 @@ additive.
 - Links to local files are checked before they open, and a program can no longer
   set a directory on another host.
   ([#340](https://github.com/joshka/qwertty-term/pull/340))
+- `qwertty-term` (app): a URL that wraps onto the next row is one link. Before, a
+  click opened only the part in one row.
 - `qwertty-term +import-ghostty-config` imports every setting that the app has,
   and the new values of `copy-on-select`.
 - Scrollback keeps as many rows as libghostty 1.1.0 does.
@@ -153,6 +155,8 @@ additive.
   - `qwertty-term-renderer`: `OpenGL::from_glow` and
     `OpenGL::set_default_framebuffer` (Linux) take `glow` 0.18 types.
   - `qwertty-term`: `config::parse` returns a `toml` 1.x error.
+- **Breaking:** `qwertty-term-vt`: `SnapshotRow` has a new field, `wrapped`.
+  `Screen::snapshot_line` is new, and returns every row of a wrapped line.
 - **Breaking:** `qwertty-term-vt`: `Options::max_scrollback` is now
   `max_scrollback_bytes` and `max_scrollback_lines`, each an `Option` where
   `None` is unlimited. Replace `max_scrollback: n` with

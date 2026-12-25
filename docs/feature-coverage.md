@@ -228,7 +228,8 @@ elsewhere):
 - [x] Link detection + hover underline + cmd-click open (R7 COMPLETE, T2): OSC8 hyperlinks
       **and** regex-detected URLs underline on hover; cmd(super)+click opens via `open`
       (#181/#184/#189 OSC8, #194/#210 regex, #220 click), after checking the target
-      (`crates/qwertty-term/src/links.rs`). `link-osc8` turns OSC8 links off,
+      (`crates/qwertty-term/src/links.rs`). A URL can go on over wrapped rows, and a click opens
+      all of it, also the part that is scrolled out of view. `link-osc8` turns OSC8 links off,
       also on reload. Deferred: `link-url` config key
       (T3 wiring) + `link-previews` (hover-preview popups) — separate features, not started
 - [x] **OpenGL backend (GL 4.3 core, Linux)** — `impl GpuBackend for OpenGL`

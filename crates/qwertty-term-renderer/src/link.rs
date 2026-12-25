@@ -17,6 +17,7 @@
 //! the many pathological cases upstream also punts on are out of scope. Detected
 //! spans feed the same hover-underline path as OSC8 links (slice 1).
 
+use qwertty_term_vt::snapshot::SnapshotCell;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -91,9 +92,141 @@ pub fn url_span_at(line: &str, byte_offset: usize) -> Option<Range<usize>> {
         .find(|r| r.contains(&byte_offset))
 }
 
+/// A URL found in the text of the grid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GridUrl {
+    pub text: String,
+    /// The columns that it covers in each of its rows, from top to bottom.
+    pub spans: Vec<(usize, Range<usize>)>,
+}
+
+/// The URL that covers the cell at `col` in `row`, which can go on over several rows.
+///
+/// `cells` returns the cells of each of the `rows` rows, and `wrapped` whether the text of a row
+/// goes on in the next one. Upstream joins wrapped rows in the same way (`renderer/link.zig:88`
+/// for the underline, `Surface.zig:4553` for a click).
+#[must_use]
+pub fn url_at<'a>(
+    rows: usize,
+    cells: impl Fn(usize) -> &'a [SnapshotCell],
+    wrapped: impl Fn(usize) -> bool,
+    col: usize,
+    row: usize,
+) -> Option<GridUrl> {
+    if row >= rows || col >= cells(row).len() {
+        return None;
+    }
+    let mut first = row;
+    while first > 0 && wrapped(first - 1) {
+        first -= 1;
+    }
+    let mut last = row;
+    while last + 1 < rows && wrapped(last) {
+        last += 1;
+    }
+
+    let mut text = String::new();
+    // Where each cell's text starts, and the cell's row and column. The second half of a wide
+    // character has the same start as the first, and so belongs to the same URL.
+    let mut starts: Vec<(usize, usize, usize)> = Vec::new();
+    let mut hovered = None;
+    for y in first..=last {
+        let mut start = text.len();
+        for (x, cell) in cells(y).iter().enumerate() {
+            if !cell.is_spacer() {
+                start = text.len();
+                text.push(cell.ch);
+                text.extend(&cell.combining);
+            } else if x + 1 == cells(y).len() && x > 0 && !cells(y)[x - 1].is_wide() {
+                // The column left empty because the wide character after it didn't fit.
+                continue;
+            }
+            starts.push((start, y, x));
+            if (x, y) == (col, row) {
+                hovered = Some(start);
+            }
+        }
+    }
+
+    let url = url_span_at(&text, hovered?)?;
+    let mut spans: Vec<(usize, Range<usize>)> = Vec::new();
+    for (_, y, x) in starts.into_iter().filter(|(start, ..)| url.contains(start)) {
+        match spans.last_mut() {
+            Some((row, cols)) if *row == y => cols.end = x + 1,
+            _ => spans.push((y, x..x + 1)),
+        }
+    }
+    Some(GridUrl {
+        text: text[url].to_string(),
+        spans,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use qwertty_term_vt::snapshot::SnapshotRow;
+    use qwertty_term_vt::stream::{Stream, TerminalHandler};
+    use qwertty_term_vt::terminal::{Options, Terminal};
+
+    fn grid(cols: u16, output: &str) -> Vec<SnapshotRow> {
+        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
+            cols,
+            rows: 4,
+            ..Default::default()
+        })));
+        stream.feed(output.as_bytes());
+        stream.handler.terminal.snapshot_window(0).window
+    }
+
+    fn at(rows: &[SnapshotRow], col: usize, row: usize) -> Option<GridUrl> {
+        url_at(
+            rows.len(),
+            |y| &rows[y].cells,
+            |y| rows[y].wrapped,
+            col,
+            row,
+        )
+    }
+
+    #[test]
+    fn a_url_goes_on_over_wrapped_rows() {
+        let rows = grid(10, "go http://a.test/long/path. ok");
+        let url = GridUrl {
+            text: "http://a.test/long/path".to_string(),
+            spans: vec![(0, 3..10), (1, 0..10), (2, 0..6)],
+        };
+        for (col, row) in [(3, 0), (9, 0), (0, 1), (9, 1), (5, 2)] {
+            assert_eq!(at(&rows, col, row).as_ref(), Some(&url), "{col}, {row}");
+        }
+        for (col, row) in [(0, 0), (2, 0), (6, 2), (8, 2), (0, 3), (10, 0), (0, 4)] {
+            assert_eq!(at(&rows, col, row), None, "{col}, {row}");
+        }
+    }
+
+    #[test]
+    fn a_url_ends_with_a_row_that_does_not_wrap() {
+        // The URL fills the first row exactly, but the next row is a line of its own.
+        let rows = grid(10, "http://a.b\r\nnext");
+        let url = at(&rows, 0, 0).unwrap();
+        assert_eq!(url.text, "http://a.b");
+        assert_eq!(url.spans, [(0, 0..10)]);
+        assert_eq!(at(&rows, 0, 1), None);
+    }
+
+    #[test]
+    fn a_url_has_both_halves_of_a_wide_character() {
+        // The second wide character doesn't fit in the last column of the first row.
+        let rows = grid(12, "http://a/\u{6f22}\u{5b57}/x");
+        let url = GridUrl {
+            text: "http://a/\u{6f22}\u{5b57}/x".to_string(),
+            spans: vec![(0, 0..11), (1, 0..4)],
+        };
+        for (col, row) in [(9, 0), (10, 0), (0, 1), (1, 1), (3, 1)] {
+            assert_eq!(at(&rows, col, row).as_ref(), Some(&url), "{col}, {row}");
+        }
+        assert_eq!(at(&rows, 11, 0), None);
+    }
 
     fn spans(line: &str) -> Vec<&str> {
         find_urls(line).into_iter().map(|r| &line[r]).collect()

@@ -29,7 +29,7 @@ use qwertty_term_vt::paste::{PasteContents, PasteRequest, PasteSource};
 use qwertty_term_vt::point::{Point, Tag};
 use qwertty_term_vt::screen::selection::{Adjustment, Selection};
 use qwertty_term_vt::search::PageListSearch;
-use qwertty_term_vt::snapshot::SnapshotWindow;
+use qwertty_term_vt::snapshot::{SnapshotRow, SnapshotWindow};
 use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{
     CellSize, Colors, Options, ScrollViewport, Terminal, TerminalResize,
@@ -739,6 +739,22 @@ impl Engine {
         }
         let window_top = total.saturating_sub(offset + rows);
         Some((col, window_top + (row - pad)))
+    }
+
+    /// Every row of the wrapped line at a cell of the window that is `scrollback_offset` rows up,
+    /// and the index of the cell's row among them. Unlike the window, it also has the rows that
+    /// are scrolled out of view, so a URL in it is whole.
+    pub fn line_at(
+        &self,
+        col: usize,
+        row: usize,
+        scrollback_offset: usize,
+    ) -> Option<(Vec<SnapshotRow>, usize)> {
+        /// Far longer than any real URL. A line itself has no maximum length.
+        const MAX_CELLS: usize = 64 * 1024;
+        let (_, y) = self.window_to_screen_point(col, row, scrollback_offset)?;
+        let max_rows = MAX_CELLS.div_ceil(self.cols().max(1));
+        self.terminal().screen().snapshot_line(y, max_rows)
     }
 
     /// Resolve an absolute screen coordinate to a [`Pin`], or `None` if it

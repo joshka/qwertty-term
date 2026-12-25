@@ -100,48 +100,33 @@ impl ControllerState {
     }
 }
 
-/// The URL at viewport cell `(col, row)` in `snap` (R7 slice 3): the OSC8
-/// hyperlink URI if the cell carries one, otherwise a regex-detected URL on
-/// that row that covers the column. `None` if the cell isn't over a link.
+/// The URL at column `col` of `rows[row]` (R7 slice 3): the OSC8
+/// hyperlink URI if the cell carries one, otherwise a URL found in the text,
+/// which can go on over wrapped rows. `None` if the cell isn't over a link.
 /// Without `osc8`, the OSC 8 hyperlink is ignored.
 pub(super) fn url_at_cell(
-    snap: &qwertty_term_vt::snapshot::SnapshotWindow,
+    rows: &[qwertty_term_vt::snapshot::SnapshotRow],
     col: usize,
     row: usize,
     osc8: bool,
 ) -> Option<String> {
     use qwertty_term_vt::page::hyperlink::LinkKey;
-    let cells = &snap.window.get(row)?.cells;
+    let cell = rows.get(row)?.cells.get(col)?;
     // OSC8 link: the cell carries the URI directly (via its `LinkKey`).
-    if let Some(key) = cells.get(col)?.link.as_ref().filter(|_| osc8) {
+    if let Some(key) = cell.link.as_ref().filter(|_| osc8) {
         let uri = match key {
             LinkKey::Implicit(_, uri) | LinkKey::Explicit(_, uri) => uri,
         };
         return Some(String::from_utf8_lossy(uri).into_owned());
     }
-    // Otherwise, regex-detect a URL on the row and return the span under `col`.
-    // (Mirrors the renderer's hover detection; the char↔column mapping is small
-    // enough to keep local rather than share across the crate boundary.)
-    let mut text = String::new();
-    let mut col_of_char: Vec<usize> = Vec::new();
-    let mut byte_of_char: Vec<usize> = Vec::new();
-    for (x, cell) in cells.iter().enumerate() {
-        if cell.is_spacer() {
-            continue;
-        }
-        byte_of_char.push(text.len());
-        col_of_char.push(x);
-        text.push(cell.ch);
-        for &c in &cell.combining {
-            text.push(c);
-        }
-    }
-    let byte = col_of_char
-        .iter()
-        .position(|&c| c == col)
-        .map(|i| byte_of_char[i])?;
-    let span = qwertty_term_renderer::link::url_span_at(&text, byte)?;
-    Some(text[span].to_string())
+    let url = qwertty_term_renderer::link::url_at(
+        rows.len(),
+        |y| &rows[y].cells,
+        |y| rows[y].wrapped,
+        col,
+        row,
+    )?;
+    Some(url.text)
 }
 
 impl Controller {

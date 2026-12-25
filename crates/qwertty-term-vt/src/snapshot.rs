@@ -125,6 +125,8 @@ impl SnapshotCell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRow {
     pub cells: Vec<SnapshotCell>,
+    /// Whether the text goes on in the next row because it didn't fit in this one.
+    pub wrapped: bool,
 }
 
 impl SnapshotRow {
@@ -133,6 +135,7 @@ impl SnapshotRow {
     fn blank(cols: usize) -> Self {
         Self {
             cells: vec![SnapshotCell::blank(); cols],
+            wrapped: false,
         }
     }
 }
@@ -539,7 +542,10 @@ impl Screen {
                                 let cell = *base.add(x);
                                 cells.push(snapshot_cell(page, base.add(x), &cell));
                             }
-                            window.push(SnapshotRow { cells });
+                            window.push(SnapshotRow {
+                                cells,
+                                wrapped: (*row_ptr).wrap(),
+                            });
                         }
                     }
                 }
@@ -581,6 +587,38 @@ impl Screen {
         }
     }
 
+    /// Every row of the wrapped line that row `y` of the screen (0 = the oldest row of the
+    /// scrollback) is part of, and the index of row `y` among them. `None` if there is no such
+    /// row.
+    ///
+    /// It takes at most `max_rows` rows before row `y` and as many after it, because a line has no
+    /// maximum length.
+    pub fn snapshot_line(&self, y: usize, max_rows: usize) -> Option<(Vec<SnapshotRow>, usize)> {
+        let pin = self.pages.pin(Point::screen(0, u32::try_from(y).ok()?))?;
+        let (mut first, mut last) = (pin, pin);
+        let mut index = 0;
+        // SAFETY: `pin` addresses a live page, and `up` and `down` only move to rows of the same
+        // live page list, which this call doesn't change.
+        unsafe {
+            while index < max_rows
+                && let Some(above) = first.up(1)
+                && (*above.row_and_cell().0).wrap()
+            {
+                first = above;
+                index += 1;
+            }
+            for _ in 0..max_rows {
+                if !(*last.row_and_cell().0).wrap() {
+                    break;
+                }
+                let Some(below) = last.down(1) else { break };
+                last = below;
+            }
+            let rows = first.row_iterator(Direction::RightDown, Some(last));
+            Some((copy_rows(&self.pages, rows, self.cols() as usize), index))
+        }
+    }
+
     fn snapshot_cursor(&self) -> SnapshotCursor {
         SnapshotCursor {
             col: self.cursor.x as usize,
@@ -618,7 +656,10 @@ fn copy_rows(
                 let cell = *base.add(x);
                 cells.push(snapshot_cell(page, base.add(x), &cell));
             }
-            rows.push(SnapshotRow { cells });
+            rows.push(SnapshotRow {
+                cells,
+                wrapped: (*row).wrap(),
+            });
         }
     }
     rows
@@ -717,9 +758,7 @@ impl Terminal {
         // A blank far-right column can drop out of Tag::Screen's bottom-right if
         // the whole active area is empty; guarantee the row count invariant.
         while snap.all_rows.len() < snap.rows {
-            snap.all_rows.push(SnapshotRow {
-                cells: vec![SnapshotCell::blank(); snap.cols],
-            });
+            snap.all_rows.push(SnapshotRow::blank(snap.cols));
         }
         snap.active_start = snap.all_rows.len().saturating_sub(snap.rows);
         snap.palette = self.colors.palette.current;
@@ -1264,6 +1303,42 @@ mod tests {
         let window = term.snapshot_window(0);
         assert_eq!(window.window.len(), 5);
         assert_eq!(row_text(&window.window[0]), "hi");
+    }
+
+    #[test]
+    fn snapshot_line_has_every_row_of_a_wrapped_line() {
+        let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
+            cols: 4,
+            rows: 2,
+            ..Default::default()
+        })));
+        stream.feed(b"one\r\nabcdefghij\r\nend");
+        let screen = stream.handler.terminal.screen();
+        let line = |y, max_rows| {
+            let (rows, index) = screen.snapshot_line(y, max_rows)?;
+            let text: Vec<String> = rows
+                .iter()
+                .map(|row| row.cells.iter().map(|cell| cell.ch).collect())
+                .collect();
+            Some((text.join("|"), index))
+        };
+        let found = |text: &str, index| Some((text.to_string(), index));
+
+        assert_eq!(line(0, 9), found("one ", 0));
+        // Rows 1 to 3 are one line, and the first of them is in the scrollback.
+        for index in 0..3 {
+            assert_eq!(line(1 + index, 9), found("abcd|efgh|ij  ", index));
+        }
+        assert_eq!(line(4, 9), found("end ", 0));
+        assert_eq!(line(5, 9), None);
+
+        assert_eq!(line(1, 1), found("abcd|efgh", 0));
+        assert_eq!(line(3, 1), found("efgh|ij  ", 1));
+
+        let window = screen.snapshot_window(2).window;
+        assert_eq!([window[0].wrapped, window[1].wrapped], [true, true]);
+        let window = screen.snapshot_window(0).window;
+        assert_eq!([window[0].wrapped, window[1].wrapped], [false, false]);
     }
 
     #[test]

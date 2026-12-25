@@ -199,3 +199,60 @@ fn disabled_osc8_links_have_no_underline() {
     let hovered = render_with(20, URL_TEXT, hover(1)).expect("fourth render");
     assert!(hovered.cell_diff_count(&plain, 12, 0) > 8);
 }
+
+#[test]
+fn hovered_url_underlines_in_every_row_that_it_covers() {
+    // "http://a" in the first row and ".test y" in the second.
+    const SESSION: &[u8] = b"http://a.test y";
+    let Some(off) = render(8, SESSION, None) else {
+        return; // skipped (no Metal)
+    };
+    for hovered in [(1, 0), (2, 1)] {
+        let on = render(8, SESSION, Some(hovered)).expect("second render");
+        for (col, row) in [(0, 0), (7, 0), (0, 1), (4, 1)] {
+            let changed = on.cell_diff_count(&off, col, row);
+            assert!(changed > 8, "cell {col}, {row}: {changed}");
+        }
+        assert_eq!(on.cell_diff_count(&off, 6, 1), 0); // 'y'
+    }
+}
+
+#[test]
+fn new_text_in_one_row_of_a_url_updates_the_underline_in_the_other() {
+    let Ok(backend) = Metal::new() else {
+        eprintln!("SKIP: no Metal device");
+        return;
+    };
+    let text_face = Face::load_embedded(16.0).expect("embedded JetBrains Mono");
+    let metrics = Metrics::calc(text_face.face_metrics());
+    let (cw, ch) = (metrics.cell_width, metrics.cell_height);
+    let mut grid = make_grid(text_face);
+    let mut stream = Stream::new(TerminalHandler::new(Terminal::new(Options {
+        cols: 8,
+        rows: 2,
+        ..Default::default()
+    })));
+    let mut engine = Engine::with_backend(backend, cw, ch).expect("engine");
+    let opts = FrameOptions {
+        hovered_cell: Some((2, 1)),
+        ..FrameOptions::default()
+    };
+    let mut frame = |output: &[u8]| {
+        stream.feed(output);
+        let snapshot = FullSnapshot::capture_tracking(&mut stream.handler.terminal, 0);
+        engine.update_frame(&snapshot, &mut grid, opts);
+        engine.sync_atlas(&grid).expect("sync atlas");
+        Frame {
+            pixels: engine.draw_frame().expect("draw frame"),
+            width: engine.screen_size().0,
+            cell_w: cw as usize,
+            cell_h: ch as usize,
+        }
+    };
+
+    // The cursor stays in the first row, so only that row is drawn again for the new text.
+    let url = frame(b"http://a.test\x1b[1;1H");
+    let no_url = frame(b"xxxx\x1b[1;1H");
+    let changed = no_url.cell_diff_count(&url, 0, 1);
+    assert!(changed > 8, "the underline should be gone: {changed}");
+}
