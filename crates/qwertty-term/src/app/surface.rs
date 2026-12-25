@@ -591,9 +591,11 @@ impl Surface {
             .selection()
             .and_then(|(start, end, rect)| engine.screen_range(start, end, rect));
         let window = engine.snapshot_window_tracking(self.scrollback_offset);
+        // Under the same lock, so that the matches fit the text in the snapshot.
+        let matches = engine.search_visible(window.window_top, window.window.len());
         drop(engine);
         self.sync_hold = hold;
-        self.render_window(window, range, revision, overlay, redraw);
+        self.render_window(window, range, matches, revision, overlay, redraw);
     }
 
     /// Everything that the app itself adds to a frame.
@@ -652,11 +654,12 @@ impl Surface {
     /// `Terminal` — a terminal this surface does not own — instead of its own
     /// (empty) engine. The normal path passes the surface's own tracking
     /// snapshot + selection range; the tmux path passes the foreign pane's
-    /// snapshot and `range: None` (selection/search on tmux panes is slice 5d).
+    /// snapshot and no search matches (search on tmux panes is slice 5d).
     pub(super) fn render_window(
         &mut self,
         mut window: qwertty_term_vt::snapshot::SnapshotWindow,
-        range: Option<crate::selection::ScreenRange>,
+        range: Option<ScreenRange>,
+        (matches, current): (Vec<ScreenRange>, Option<usize>),
         revision: Revision,
         overlay: Overlay,
         redraw: Redraw,
@@ -668,18 +671,8 @@ impl Surface {
         if let Some(range) = range {
             tint_selection(&mut window, range, self.selection_colors);
         }
-        // Search-match highlights: a second CPU-side tint pass over the same
-        // snapshot window (matches are absolute-screen ranges, so they line up
-        // with the window's `window_top`). The current match gets a distinct
-        // color. Only when the search bar is open.
-        if self.search.is_active() && self.search.count() > 0 {
-            crate::selection::tint_matches(
-                &mut window,
-                self.search.matches(),
-                self.search.current_index(),
-                self.match_colors,
-            );
-        }
+        // Search matches come second, so that they show on top of the selection.
+        crate::selection::tint_matches(&mut window, &matches, current, self.match_colors);
         // Unfocused-split dimming: the final CPU-side tint pass, applied only to
         // an unfocused pane of a multi-pane tab (upstream's `isSplit &&
         // !isFocusedSurface` gate). Blends every cell toward the fill color at

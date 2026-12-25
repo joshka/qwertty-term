@@ -263,6 +263,7 @@ impl Surface {
             overlay.close();
         }
         self.search.close();
+        self.engine().search_start(b"");
         // Repaint to drop the now-cleared match highlights.
         self.search_highlight_dirty.set(true);
         // Returning to the live view after a scrolled-to match is the least
@@ -270,21 +271,35 @@ impl Surface {
         self.scrollback_offset = 0;
     }
 
-    /// Re-run the search for a new needle (incremental, on the engine under the
-    /// lock), update the match set + counter, and scroll the first match into
-    /// view. A no-op if the search bar is not open.
+    /// Search for a new needle. This starts the search, and [`Self::search_step`] goes on with it
+    /// in every tick. A no-op if the search bar is not open.
     pub(super) fn search_set_needle(&mut self, needle: &str) {
         if !self.search.is_active() {
             return;
         }
-        let matches = self.engine().search_all(needle.as_bytes());
-        self.search.set_results(needle.to_string(), matches);
-        // The highlight set changed; force a repaint even if no match scrolls the
-        // viewport (the common "search for something already on screen" case).
+        self.engine().search_start(needle.as_bytes());
+        self.search.start(needle);
+        // The new needle can have as many matches as the last one.
         self.search_highlight_dirty.set(true);
-        if let Some(range) = self.search.current_match() {
-            self.scroll_match_into_view(range);
+        self.update_search_counter();
+        self.search_step();
+    }
+
+    /// Search on for a short time, and look at new output.
+    pub(super) fn search_step(&mut self) {
+        if !self.search.is_searching() || self.is_dead() {
+            return;
         }
+        let progress = self.engine().search_step(crate::search::STEP);
+        let label = self.search.counter_label();
+        if self.search.set_progress(progress) {
+            self.search_navigate(true);
+        } else if self.search.counter_label() != label {
+            self.update_search_counter();
+        }
+    }
+
+    fn update_search_counter(&self) {
         if let Some(overlay) = &self.search_overlay {
             overlay.set_counter(&self.search.counter_label());
         }
@@ -293,23 +308,22 @@ impl Surface {
     /// Move to the next (`forward`) or previous match, scroll it into view, and
     /// update the counter. A no-op if search is closed or there are no matches.
     fn search_navigate(&mut self, forward: bool) {
-        if !self.search.is_active() {
+        if !self.search.is_searching() {
             return;
         }
-        let range = if forward {
-            self.search.next()
-        } else {
-            self.search.previous()
+        let (range, progress) = {
+            let mut engine = self.engine();
+            let range = engine.search_select(forward);
+            (range, engine.search_step(std::time::Duration::ZERO))
         };
+        self.search.set_progress(progress);
         // The current-match tint moved; force a repaint (a same-viewport step,
         // e.g. two matches on one screen, wouldn't otherwise redraw).
         self.search_highlight_dirty.set(true);
         if let Some(range) = range {
             self.scroll_match_into_view(range);
         }
-        if let Some(overlay) = &self.search_overlay {
-            overlay.set_counter(&self.search.counter_label());
-        }
+        self.update_search_counter();
     }
 
     /// Set this pane's scrollback offset so `range`'s top row sits at the top of

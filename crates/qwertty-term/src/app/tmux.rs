@@ -781,7 +781,8 @@ impl Controller {
             if let Some(tab) = state.tabs.get_mut(&f.tab)
                 && let Some(surface) = tab.surfaces.get_mut(&f.surface)
             {
-                surface.render_window(f.window, f.range, f.revision, f.overlay, f.redraw);
+                let matches = Default::default();
+                surface.render_window(f.window, f.range, matches, f.revision, f.overlay, f.redraw);
             }
         }
     }

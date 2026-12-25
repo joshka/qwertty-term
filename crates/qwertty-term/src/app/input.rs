@@ -1729,6 +1729,25 @@ pub(super) mod tests {
             assert_eq!(pane.search_overlay.as_ref().unwrap().needle(), "cat");
             drop(state);
 
+            // The only match becomes the current one. New output adds matches in the next tick, and
+            // doesn't scroll.
+            let search = || {
+                let state = controller.0.borrow();
+                let pane = &state.tabs[&tab].surfaces[&SurfaceId(1)];
+                (pane.search_match_count(), pane.search_current_index())
+            };
+            assert_eq!(search(), (1, Some(0)));
+            assert_eq!(offset(), top);
+            feed(b"cat cat\r\n");
+            controller.tick_service();
+            assert_eq!(search(), (3, Some(0)));
+            assert_eq!(offset(), top);
+            controller.search_navigate_previous(tab, SurfaceId(1));
+            assert_eq!(search(), (3, Some(2)));
+            assert_eq!(offset(), 0);
+            controller.search_set_needle(tab, SurfaceId(1), "nothing");
+            assert_eq!(search(), (0, None));
+
             check_mouse(&controller, tab, &second);
 
             // Command+Option+W closes the tab with both panes, and Command+Shift+W the window. Both

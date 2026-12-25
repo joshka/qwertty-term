@@ -161,6 +161,7 @@ impl Controller {
                         surface.release_gpu();
                     }
                     if surface.display.is_none() {
+                        surface.search_step();
                         let revision = surface.engine().revision();
                         surface.quiet.observe(revision, now_tick);
                         // The rows of a pane that is scrolled up can be compressed too, and
