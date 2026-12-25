@@ -12,7 +12,7 @@
 //! subset here is what R5 actually exercises.
 
 use crate::config::ScrollbackLimits;
-use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
+use qwertty_term_input::key_encode::Options as EncodeOptions;
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
 use qwertty_term_renderer::sync_output::{self, Hold};
 use qwertty_term_vt::clipboard::{
@@ -71,40 +71,6 @@ pub struct Engine {
 // that exclusive-access discipline moving the engine between threads is sound.
 // This assertion is scoped to the app's wrapper, not upstream's `Terminal`.
 unsafe impl Send for Engine {}
-
-/// The active mouse-reporting event mode of a bare terminal — for callers
-/// holding a `&Terminal` rather than an [`Engine`] (a tmux display pane, whose
-/// own engine is empty, reads its live mode off the Viewer's pane terminal).
-/// Precedence matches [`Engine::mouse_event`].
-pub fn terminal_mouse_event(t: &Terminal) -> MouseEvent {
-    if t.modes.get(Mode::MouseEventAny) {
-        MouseEvent::Any
-    } else if t.modes.get(Mode::MouseEventButton) {
-        MouseEvent::Button
-    } else if t.modes.get(Mode::MouseEventNormal) {
-        MouseEvent::Normal
-    } else if t.modes.get(Mode::MouseEventX10) {
-        MouseEvent::X10
-    } else {
-        MouseEvent::None
-    }
-}
-
-/// The requested mouse report format of a bare terminal (see
-/// [`terminal_mouse_event`]). Precedence matches [`Engine::mouse_format`].
-pub fn terminal_mouse_format(t: &Terminal) -> MouseFormat {
-    if t.modes.get(Mode::MouseFormatSgrPixels) {
-        MouseFormat::SgrPixels
-    } else if t.modes.get(Mode::MouseFormatSgr) {
-        MouseFormat::Sgr
-    } else if t.modes.get(Mode::MouseFormatUrxvt) {
-        MouseFormat::Urxvt
-    } else if t.modes.get(Mode::MouseFormatUtf8) {
-        MouseFormat::Utf8
-    } else {
-        MouseFormat::X10
-    }
-}
 
 impl Engine {
     /// Create a new engine with the given grid size.
@@ -985,26 +951,10 @@ impl Engine {
         self.mode(Mode::FocusEvent)
     }
 
-    /// The kitty keyboard protocol flags currently active on the active screen.
-    pub fn kitty_flags(&self) -> KittyFlags {
-        let flags = self.terminal().screen().kitty_keyboard.current();
-        KittyFlags::from_bits(flags.int())
-    }
-
-    /// Key-encoding options derived from current terminal mode state, for
-    /// `qwertty_term_input::key_encode::encode`. `macos_option_as_alt` is left at its
+    /// How the program wants keys encoded right now. `macos_option_as_alt` is left at its
     /// default here; the input path overlays the user's config value.
     pub fn key_encode_options(&self) -> EncodeOptions {
-        EncodeOptions {
-            cursor_key_application: self.mode(Mode::CursorKeys),
-            keypad_key_application: self.mode(Mode::KeypadKeys),
-            backarrow_key_mode: self.mode(Mode::BackarrowKeyMode),
-            ignore_keypad_with_numlock: self.mode(Mode::IgnoreKeypadWithNumlock),
-            alt_esc_prefix: self.mode(Mode::AltEscPrefix),
-            modify_other_keys_state_2: self.terminal().flags.modify_other_keys_2,
-            kitty_flags: self.kitty_flags(),
-            ..Default::default()
-        }
+        self.terminal().key_encode_options()
     }
 
     /// The program's runtime XTSHIFTESCAPE shift-capture request
@@ -1017,7 +967,7 @@ impl Engine {
 
     /// The terminal's requested mouse reporting mode (`None` if off).
     pub fn mouse_event(&self) -> MouseEvent {
-        terminal_mouse_event(self.terminal())
+        self.terminal().flags.mouse_event
     }
 
     /// Whether the program gets mouse events.
@@ -1025,10 +975,9 @@ impl Engine {
         self.mouse_event() != MouseEvent::None
     }
 
-    /// The terminal's requested mouse report format. Precedence matches upstream:
-    /// SGR-pixels, SGR, urxvt, UTF-8, else X10.
+    /// The terminal's requested mouse report format.
     pub fn mouse_format(&self) -> MouseFormat {
-        terminal_mouse_format(self.terminal())
+        self.terminal().flags.mouse_format
     }
 
     /// Whether the alternate screen is currently active (a full-screen program
@@ -1180,6 +1129,20 @@ mod tests {
         let mut engine = Engine::new(80, 24);
         engine.write(b"\x1b[6n");
         assert_eq!(engine.take_output(), b"\x1b[1;1R");
+    }
+
+    /// Programs can leave one mouse mode on while they use another. The last one they set or reset
+    /// decides, as in Ghostty, not the one that reports the most.
+    #[test]
+    fn the_last_mouse_mode_decides() {
+        for (input, event) in [
+            (&b"\x1b[?1003h\x1b[?1000h"[..], MouseEvent::Normal),
+            (b"\x1b[?1003h\x1b[?1000h\x1b[?1000l", MouseEvent::None),
+        ] {
+            let mut engine = Engine::new(80, 24);
+            engine.write(input);
+            assert_eq!(engine.mouse_event(), event);
+        }
     }
 
     #[test]

@@ -18,6 +18,7 @@
 //! - mouse event/format interpretation (`input`)
 //! - the stream handler that drives these methods (`stream`)
 
+mod input_options;
 mod print;
 mod print_slice;
 mod screen_set;
@@ -139,45 +140,8 @@ pub enum MouseShiftCapture {
     True,
 }
 
-/// The mouse-tracking event mode. Mutually exclusive; set by DEC modes
-/// 9/1000/1002/1003. Port of `mouse.Event`. The input layer reads this to
-/// decide whether (and which) mouse events to report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MouseEvent {
-    #[default]
-    None,
-    /// Mode 9: X10 compatibility (press only).
-    X10,
-    /// Mode 1000: normal (press + release).
-    Normal,
-    /// Mode 1002: button-event (press/release + motion while pressed).
-    Button,
-    /// Mode 1003: any-event (all motion).
-    Any,
-}
-
-impl MouseEvent {
-    /// True if this mode reports motion events. Port of `mouse.eventSendsMotion`.
-    pub fn sends_motion(self) -> bool {
-        matches!(self, MouseEvent::Button | MouseEvent::Any)
-    }
-}
-
-/// The mouse-report wire format. Mutually exclusive; set by DEC modes
-/// 1005/1006/1015/1016. Port of `mouse.Format`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MouseFormat {
-    #[default]
-    X10,
-    /// Mode 1005: UTF-8.
-    Utf8,
-    /// Mode 1006: SGR.
-    Sgr,
-    /// Mode 1015: urxvt.
-    Urxvt,
-    /// Mode 1016: SGR-pixels.
-    SgrPixels,
-}
+/// Which mouse events the program wants, and how to write them. The last mode it set decides.
+pub use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
 
 /// The mouse cursor shape, set via OSC 22. The variants are the W3C/CSS
 /// cursor shapes so the set is cross-platform (the apprt maps them to native

@@ -721,12 +721,7 @@ impl Controller {
             .and_then(|ct| ct.surfaces.get(&src.control_surface))
             .and_then(|cs| cs.tmux_session())
             .and_then(|sess| sess.pane_terminal(surface))
-            .map(|t| {
-                (
-                    crate::engine::terminal_mouse_event(t),
-                    crate::engine::terminal_mouse_format(t),
-                )
-            })
+            .map(|t| (t.flags.mouse_event, t.flags.mouse_format))
             .unwrap_or((MouseEvent::None, MouseFormat::X10));
         if event_mode != MouseEvent::None && !mods.shift {
             let bytes = {

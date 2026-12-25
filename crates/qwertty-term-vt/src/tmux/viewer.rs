@@ -35,7 +35,9 @@ use crate::modes::Mode;
 use crate::page::size::CellCountInt;
 use crate::screen::cursor::CursorStyle;
 use crate::stream::{Stream, TerminalHandler};
-use crate::terminal::{CellSize, Colors, Options, ScreenKey, Terminal, TerminalResize};
+use crate::terminal::{
+    CellSize, Colors, MouseEvent, MouseFormat, Options, ScreenKey, Terminal, TerminalResize,
+};
 use crate::tmux::control::{Notification, unescape_output};
 use crate::tmux::layout::{Content, Layout};
 use crate::tmux::output::{self, Value, Variable};
@@ -564,6 +566,24 @@ impl Pane {
         ] {
             t.modes.set(mode, bool_at(values, index));
         }
+        // Mouse events are encoded by these. tmux has at most one of the event modes on. Not
+        // upstream, whose panes are not connected to an application yet.
+        t.flags.mouse_event = if bool_at(values, 15) {
+            MouseEvent::Any
+        } else if bool_at(values, 16) {
+            MouseEvent::Button
+        } else if bool_at(values, 17) {
+            MouseEvent::Normal
+        } else {
+            MouseEvent::None
+        };
+        t.flags.mouse_format = if bool_at(values, 19) {
+            MouseFormat::Sgr
+        } else if bool_at(values, 18) {
+            MouseFormat::Utf8
+        } else {
+            MouseFormat::X10
+        };
 
         let cells = |i| CellCountInt::try_from(usize_at(values, i));
         if let (Ok(top), Ok(bottom)) = (cells(22), cells(23))
