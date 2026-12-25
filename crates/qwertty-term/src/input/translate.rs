@@ -59,6 +59,20 @@ pub struct RawKeyEvent {
     pub unshifted_codepoint: u32,
 }
 
+/// The text of a key event, from the characters AppKit has for it. Port of
+/// `NSEvent.ghosttyCharacters` and `String.keyEventText`.
+///
+/// Control characters give no text, because the encoder works them out from the key. With text,
+/// the encoder would count Option as used up by that text. Function keys give none either: AppKit
+/// has private codepoints for them.
+pub fn filter_characters(characters: &str) -> String {
+    let mut chars = characters.chars();
+    match (chars.next(), chars.next()) {
+        (Some('\0'..='\x1F' | '\x7F'), _) | (Some('\u{F700}'..='\u{F8FF}'), None) => String::new(),
+        _ => characters.to_string(),
+    }
+}
+
 /// User-config input knobs (not terminal state). The kitty/DECCKM/etc. encoder
 /// options come live from the engine; only `macos-option-as-alt` lives here.
 #[derive(Debug, Clone, Copy)]
@@ -258,6 +272,53 @@ mod tests {
         raw.ctrl = true;
         let bytes = encode_raw(&raw, &InputConfig::default(), kitty_disambiguate());
         assert_eq!(bytes, b"\x1b[99;5u");
+    }
+
+    #[test]
+    fn control_and_function_key_characters_are_not_text() {
+        for characters in ["", "\r", "\x03", "\x1b", "\x7f", "\u{F700}", "\u{F8FF}"] {
+            assert_eq!(filter_characters(characters), "", "{characters:?}");
+        }
+        for characters in ["a", " ", "~", "\u{80}", "\u{e9}", "e\u{301}", "\u{1F600}"] {
+            assert_eq!(filter_characters(characters), characters);
+        }
+    }
+
+    /// AppKit's character for Backspace is DEL, with or without Option.
+    #[test]
+    fn option_backspace() {
+        let mut raw = raw_char(0x33, &filter_characters("\x7f"), '\x7f');
+        raw.option = true;
+        let cfg = InputConfig::default();
+        assert_eq!(encode_raw(&raw, &cfg, kitty_disambiguate()), b"\x1b[127;3u");
+        assert_eq!(
+            encode_raw(&raw, &cfg, EncodeOptions::default()),
+            b"\x1b\x7f"
+        );
+
+        raw.option = false;
+        assert_eq!(encode_raw(&raw, &cfg, kitty_disambiguate()), b"\x7f");
+        assert_eq!(encode_raw(&raw, &cfg, EncodeOptions::default()), b"\x7f");
+    }
+
+    #[test]
+    fn keypad_enter_help_and_f13() {
+        let cfg = InputConfig::default();
+        let legacy = EncodeOptions::default();
+        let encode = |keycode, characters, opts| {
+            encode_raw(
+                &raw_char(keycode, &filter_characters(characters), '\0'),
+                &cfg,
+                opts,
+            )
+        };
+        assert_eq!(encode(0x4C, "\x03", legacy), b"\r");
+        assert_eq!(encode(0x4C, "\x03", kitty_disambiguate()), b"\x1b[57414u");
+        assert_eq!(encode(0x72, "\u{F746}", legacy), b"\x1b[2~");
+        assert_eq!(
+            encode(0x69, "\u{F710}", kitty_disambiguate()),
+            b"\x1b[57376u"
+        );
     }
 
     #[test]

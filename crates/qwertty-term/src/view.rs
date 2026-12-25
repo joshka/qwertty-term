@@ -32,8 +32,9 @@ use objc2_quartz_core::{CALayer, kCAGravityBottomLeft};
 
 use crate::app::Controller;
 use crate::input::keymap::key_from_macos_keycode;
-use crate::input::preedit::Preedit;
-use crate::input::translate::RawKeyEvent;
+use crate::input::preedit::{KeyDownResult, Preedit};
+use crate::input::surrogates::Surrogates;
+use crate::input::translate::{RawKeyEvent, filter_characters};
 use crate::splits::SurfaceId;
 use crate::tabkeys::TabMods;
 use crate::tabs::TabId;
@@ -42,6 +43,8 @@ use crate::tabs::TabId;
 pub struct Ivars {
     /// Preedit / marked-text state machine.
     preedit: RefCell<Preedit>,
+    /// Half of a character that Unicode Hex Input is sending.
+    surrogates: RefCell<Surrogates>,
     /// The tab this view renders/inputs for.
     tab: TabId,
     /// The surface (pane) this view *is* — one `TerminalView` per split pane.
@@ -322,14 +325,20 @@ define_class!(
     unsafe impl NSTextInputClient for TerminalView {
         #[unsafe(method(insertText:replacementRange:))]
         fn insert_text(&self, string: &AnyObject, _replacement_range: NSRange) {
-            let s = any_to_string(string);
+            let s = self
+                .ivars()
+                .surrogates
+                .borrow_mut()
+                .decode(&any_to_utf16(string));
             let sent = {
                 let mut preedit = self.ivars().preedit.borrow_mut();
                 // Commit: inside a keyDown it accumulates (drained in
                 // finish_key_event); outside, send immediately.
                 preedit.commit(&s).map(str::to_owned)
             };
-            if let Some(text) = sent {
+            if let Some(text) = sent
+                && !text.is_empty()
+            {
                 self.send_text(&text);
             }
         }
@@ -357,7 +366,9 @@ define_class!(
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            let len = self.ivars().preedit.borrow().marked_text().len();
+            // AppKit counts UTF-16 units.
+            let preedit = self.ivars().preedit.borrow();
+            let len = preedit.marked_text().encode_utf16().count();
             if len == 0 {
                 NSRange::new(NSUInteger::MAX, 0)
             } else {
@@ -423,6 +434,7 @@ impl TerminalView {
         let layer = qwertty_term_renderer::metal::IOSurfaceLayer::new();
         let this = Self::alloc(mtm).set_ivars(Ivars {
             preedit: RefCell::new(Preedit::new()),
+            surrogates: RefCell::default(),
             tab,
             surface,
             controller,
@@ -642,21 +654,16 @@ impl TerminalView {
     /// Encode any committed text + the key event, then close the per-keyDown
     /// window. Split out so it can be driven by synthetic raw data in tests.
     fn finish_key_event(&self, raw: &RawKeyEvent) {
-        let committed = self.ivars().preedit.borrow_mut().end_key_event();
-        let composing = {
-            let p = self.ivars().preedit.borrow();
-            p.is_composing() || !committed.is_empty()
-        };
-
-        if !committed.is_empty() {
-            for t in &committed {
-                self.send_text(t);
+        let result = self.ivars().preedit.borrow_mut().end_key_event();
+        match result {
+            KeyDownResult::Text(committed) => {
+                for text in &committed {
+                    self.send_text(text);
+                }
+                return;
             }
-            return;
-        }
-        if composing {
-            // Still composing: key consumed by the IME, don't encode.
-            return;
+            KeyDownResult::Composing => return,
+            KeyDownResult::Key => {}
         }
 
         // Normal key: encode via the controller (which reads this surface's live
@@ -770,7 +777,7 @@ fn raw_from_nsevent(event: &NSEvent, is_up: bool) -> RawKeyEvent {
     let unshifted = event.charactersByApplyingModifiers(NSEventModifierFlags::empty());
 
     let text = characters
-        .map(|s| filter_ghostty_characters(&s.to_string()))
+        .map(|s| filter_characters(&s.to_string()))
         .unwrap_or_default();
     let unshifted_codepoint = unshifted
         .and_then(|s| s.to_string().chars().next())
@@ -893,22 +900,6 @@ fn standard_edit_selector(event: &NSEvent) -> Option<Sel> {
     }
 }
 
-/// Port of `NSEvent.ghosttyCharacters`: drop single control chars (the encoder
-/// handles those) and PUA function-key codepoints.
-fn filter_ghostty_characters(chars: &str) -> String {
-    let mut it = chars.chars();
-    if let (Some(c), true) = (it.next(), it.clone().next().is_none()) {
-        let cp = c as u32;
-        if cp < 0x20 {
-            return String::new();
-        }
-        if (0xF700..=0xF8FF).contains(&cp) {
-            return String::new();
-        }
-    }
-    chars.to_string()
-}
-
 /// Extract a Rust `String` from an NSString/NSAttributedString `id`.
 fn any_to_string(obj: &AnyObject) -> String {
     // SAFETY: `obj` is the `id` AppKit passed to insertText/setMarkedText; it's
@@ -925,5 +916,43 @@ fn any_to_string(obj: &AnyObject) -> String {
             let s: &NSString = &*(obj as *const AnyObject as *const NSString);
             s.to_string()
         }
+    }
+}
+
+/// The UTF-16 text of an NSString/NSAttributedString `id`, which can be half of a character.
+fn any_to_utf16(obj: &AnyObject) -> Vec<u16> {
+    // SAFETY: `obj` is the `id` AppKit passed to insertText; it's always an NSString or
+    // NSAttributedString. The loop stays within the length of the string.
+    unsafe {
+        let is_attr: bool = msg_send![obj, isKindOfClass: objc2::class!(NSAttributedString)];
+        let attributed: Option<Retained<NSString>> = is_attr.then(|| msg_send![obj, string]);
+        let s: &NSString = match &attributed {
+            Some(s) => s,
+            None => &*(obj as *const AnyObject as *const NSString),
+        };
+        (0..s.length()).map(|i| s.characterAtIndex(i)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_half_of_a_character_from_a_string() {
+        let half = 0xD83D_u16;
+        // SAFETY: the pointer and the length describe `half`.
+        let s: Retained<NSString> = unsafe {
+            msg_send![
+                <NSString as objc2::ClassType>::class(),
+                stringWithCharacters: &half as *const u16,
+                length: 1usize,
+            ]
+        };
+        assert_eq!(any_to_utf16(&s), [half]);
+        let s = NSString::from_str("a\u{1F600}");
+        assert_eq!(any_to_utf16(&s), [0x61, 0xD83D, 0xDE00]);
+        let s = NSAttributedString::from_nsstring(&s);
+        assert_eq!(any_to_utf16(&s), [0x61, 0xD83D, 0xDE00]);
     }
 }

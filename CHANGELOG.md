@@ -51,6 +51,14 @@ additive.
   `tmux -CC` pane now follows the bracketed paste mode of the program in it.
 - Shells no longer get the `OSC7577_TOKEN` of a terminal that qwertty-term was
   started from. On Linux, they no longer inherit files that the app has open.
+- **Keyboard on macOS:**
+  - Backspace on the last letter of a composition, for example in Japanese, no
+    longer deletes the character before it too.
+  - Option+Backspace deletes a word again in programs that use the Kitty keyboard
+    protocol.
+  - Unicode Hex Input types emoji.
+  - The app recognizes the numeric keypad, F13 to F20, Help and Menu. The keypad's
+    Enter key now works.
 - The last output of a program that exits straight away is no longer lost on
   Linux. ([#346](https://github.com/joshka/qwertty-term/pull/346))
 - New tabs open in the current directory.

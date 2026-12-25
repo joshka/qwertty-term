@@ -29,6 +29,20 @@ pub struct Preedit {
     /// Whether we're inside a keyDown processing window (upstream:
     /// `keyTextAccumulator != nil`). While true, `insertText` accumulates.
     in_key_event: bool,
+    /// Whether there was marked text when the current keyDown started
+    /// (upstream `markedTextBefore`).
+    marked_before: bool,
+}
+
+/// What to send for a keyDown once the input method has seen it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyDownResult {
+    /// The input method committed this text. Empty if nothing in it is for the program.
+    Text(Vec<String>),
+    /// The key belongs to the composition, so nothing is sent.
+    Composing,
+    /// The input method did nothing, so the key itself is encoded.
+    Key,
 }
 
 impl Preedit {
@@ -49,13 +63,30 @@ impl Preedit {
     /// Begin processing a keyDown (upstream: `keyTextAccumulator = []`).
     pub fn begin_key_event(&mut self) {
         self.in_key_event = true;
+        self.marked_before = self.is_composing();
         self.committed.clear();
     }
 
-    /// End keyDown processing and return any text the IME committed during it.
-    pub fn end_key_event(&mut self) -> Vec<String> {
+    /// End keyDown processing and return what to send. Port of the end of upstream's `keyDown`.
+    pub fn end_key_event(&mut self) -> KeyDownResult {
         self.in_key_event = false;
-        std::mem::take(&mut self.committed)
+
+        // A key that ended the composition without committing anything still belongs to it.
+        // Otherwise the Backspace that removes the last composing letter would also delete the
+        // real character before it.
+        let composing = self.marked_before || self.is_composing();
+
+        let mut committed = std::mem::take(&mut self.committed);
+        if committed.is_empty() {
+            return if composing {
+                KeyDownResult::Composing
+            } else {
+                KeyDownResult::Key
+            };
+        }
+        // Half of a character from Unicode Hex Input arrives as empty text.
+        committed.retain(|text| !text.is_empty() && !(composing && is_control(text)));
+        KeyDownResult::Text(committed)
     }
 
     /// `setMarkedText:` — set/replace the composing string.
@@ -80,6 +111,12 @@ impl Preedit {
             Some(s)
         }
     }
+}
+
+/// Whether `text` is a single C0 control character. While composing, those are for the input method
+/// (upstream `shouldSuppressComposingControlInput`).
+fn is_control(text: &str) -> bool {
+    matches!(text.as_bytes(), [0..=0x1F])
 }
 
 #[cfg(test)]
@@ -109,7 +146,7 @@ mod tests {
         p.begin_key_event();
         assert_eq!(p.commit("\u{ac00}"), None);
         let drained = p.end_key_event();
-        assert_eq!(drained, vec!["\u{ac00}".to_string()]);
+        assert_eq!(drained, KeyDownResult::Text(vec!["\u{ac00}".to_string()]));
     }
 
     #[test]
@@ -118,13 +155,57 @@ mod tests {
         p.begin_key_event();
         p.set_marked("\u{00b4}");
         let drained = p.end_key_event();
-        assert!(drained.is_empty());
+        assert_eq!(drained, KeyDownResult::Composing);
         assert!(p.is_composing());
 
         p.begin_key_event();
         assert_eq!(p.commit("\u{00e9}"), None);
         let drained = p.end_key_event();
-        assert_eq!(drained, vec!["\u{00e9}".to_string()]);
+        assert_eq!(drained, KeyDownResult::Text(vec!["\u{00e9}".to_string()]));
         assert!(!p.is_composing());
+    }
+
+    #[test]
+    fn a_key_the_input_method_ignores_is_encoded() {
+        let mut p = Preedit::new();
+        p.begin_key_event();
+        assert_eq!(p.end_key_event(), KeyDownResult::Key);
+    }
+
+    /// Backspace on the last composing letter only ends the composition. The next one is for the
+    /// program again.
+    #[test]
+    fn backspace_that_clears_the_composition_is_not_sent() {
+        for clear in [Preedit::unmark, |p: &mut Preedit| p.set_marked("")] {
+            let mut p = Preedit::new();
+            p.set_marked("\u{3042}");
+            p.begin_key_event();
+            clear(&mut p);
+            assert_eq!(p.end_key_event(), KeyDownResult::Composing);
+
+            p.begin_key_event();
+            assert_eq!(p.end_key_event(), KeyDownResult::Key);
+        }
+    }
+
+    #[test]
+    fn control_characters_committed_while_composing_are_dropped() {
+        let mut p = Preedit::new();
+        p.set_marked("\u{3131}");
+        p.begin_key_event();
+        p.commit("\u{3131}");
+        p.commit("\u{8}");
+        assert_eq!(
+            p.end_key_event(),
+            KeyDownResult::Text(vec!["\u{3131}".to_string()])
+        );
+    }
+
+    #[test]
+    fn empty_text_uses_up_the_key() {
+        let mut p = Preedit::new();
+        p.begin_key_event();
+        p.commit("");
+        assert_eq!(p.end_key_event(), KeyDownResult::Text(vec![]));
     }
 }
