@@ -159,6 +159,8 @@ pub struct Engine<B: GpuBackend = DefaultBackend> {
     swap_chain: SwapChain<B>,
     /// CPU-side cell contents, rebuilt each `update_frame`.
     contents: Contents,
+    /// See [`Engine::rows_rebuilt`].
+    rows_rebuilt: u64,
     /// Shader uniforms, rebuilt each `update_frame`.
     uniforms: Uniforms,
     /// `bg_color`: solid background fill (full-screen triangle).
@@ -304,6 +306,7 @@ impl<B: GpuBackend> Engine<B> {
             backend,
             swap_chain,
             contents: Contents::default(),
+            rows_rebuilt: 0,
             uniforms: default_uniforms(),
             bg_color_pipeline,
             cell_bg_pipeline,
@@ -393,6 +396,26 @@ impl<B: GpuBackend> Engine<B> {
         self.cell_height = cell_height;
         self.screen_width = self.contents.cols() * cell_width as usize;
         self.screen_height = self.contents.rows() * cell_height as usize;
+    }
+
+    /// Free the render targets, buffers and atlas textures of the frames, which
+    /// are nearly all of the GPU memory of a surface. The next frame makes them
+    /// again. Port of `releaseGpuResources` (`generic.zig`, `c4e16970a`), which
+    /// keeps the textures of Kitty images too.
+    ///
+    /// The layer keeps the last frame that was presented.
+    pub fn release_gpu_resources(&mut self) -> Result<(), B::Error> {
+        // A new swap chain has the smallest size of everything.
+        self.swap_chain = SwapChain::new(&self.backend, self.swap_chain.mode())?;
+        self.grayscale_modified.iter_mut().for_each(|m| *m = 0);
+        self.color_modified.iter_mut().for_each(|m| *m = 0);
+        Ok(())
+    }
+
+    /// How many rows [`Engine::update_frame`] has rebuilt so far. For tests and diagnostics.
+    #[must_use]
+    pub fn rows_rebuilt(&self) -> u64 {
+        self.rows_rebuilt
     }
 
     /// Number of kitty image textures currently resident in the GPU cache.
@@ -537,6 +560,7 @@ impl<B: GpuBackend> Engine<B> {
                 // `self.cells.clear(y)`); a full rebuild already reset all rows.
                 self.contents.clear(y as CellCountInt);
             }
+            self.rows_rebuilt += 1;
             let row = snapshot.row(y);
             let cursor_x = cursor_row_col.and_then(|(cr, cc)| (cr == y).then_some(cc));
             let url_range = hovered_url

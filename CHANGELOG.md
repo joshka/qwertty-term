@@ -116,12 +116,16 @@ additive.
 - `qwertty-term` (app): a program that uses synchronized output (mode 2026) no
   longer flickers, because half-finished screens aren't drawn. If the program
   takes longer than a second, its pane is drawn anyway.
+- `qwertty-term` (app): the other windows and tabs no longer stop being drawn when the first
+  window is closed, minimized or hidden.
 
 ### Changed
 
 - Shaders are compiled once instead of once per window and tab, the cache of
   shaped text no longer grows without limit, and the emoji font is found by its
   name.
+- `qwertty-term` (app): a pane is drawn only when something in it has changed, and
+  hidden tabs, windows and panes free the GPU memory of their frames.
 - **Breaking:** dependencies that appear in public signatures moved to new
   major versions:
   - `qwertty-term-renderer`: `OpenGL::from_glow` and

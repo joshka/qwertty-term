@@ -164,6 +164,14 @@ pub(super) struct Surface {
     pub(super) display: Option<DisplaySource>,
     /// Whether the program is holding back its output (mode 2026).
     pub(super) sync_hold: sync_output::Hold,
+    /// The last frame of this pane, to tell whether the next one differs.
+    pub(super) shown: redraw::Shown,
+    /// How long the terminal of this pane hasn't changed, also while it's hidden.
+    /// The service tick updates it. It means nothing for a tmux pane
+    /// (`display`), whose terminal is in the session of its control surface.
+    pub(super) quiet: redraw::Quiet,
+    /// Whether the pane was hidden and its GPU memory is free.
+    pub(super) gpu_released: bool,
 }
 
 /// Lock an engine mutex, recovering a poisoned lock instead of panicking.
@@ -558,39 +566,78 @@ impl Surface {
         CATransaction::commit();
     }
 
+    /// Draw this pane if its frame would differ from the last one.
     pub(super) fn render(&mut self, focused: bool, is_split: bool) {
         if self.render.is_none() {
             return;
         }
-        let (window, range) = {
-            let mut hold = std::mem::take(&mut self.sync_hold);
-            let mut engine = self.engine();
-            // Nothing is captured while the program holds back its output, so its
-            // changes are still marked when it's done (`generic.zig:1423`).
-            let frame = hold.check(
-                engine.synchronized_output(),
-                engine.synchronized_output_starts(),
-                std::time::Instant::now(),
-            );
-            if frame == sync_output::Frame::Skip {
-                drop(engine);
-                self.sync_hold = hold;
-                return;
-            }
-            if frame == sync_output::Frame::Expired {
-                engine.reset_synchronized_output();
-            }
-            // Resolve the selection range first (immutable borrow), then take
-            // the per-frame tracking capture (which mutably clears dirty state).
-            let range = engine
-                .selection()
-                .and_then(|(start, end, rect)| engine.screen_range(start, end, rect));
-            let window = engine.snapshot_window_tracking(self.scrollback_offset);
+        let overlay = self.overlay(focused, is_split);
+        let mut hold = std::mem::take(&mut self.sync_hold);
+        let mut engine = self.engine();
+        let changed = engine
+            .prepare_frame(&mut hold, std::time::Instant::now())
+            .map(|revision| (revision, self.redraw(revision, &overlay)))
+            .filter(|(_, redraw)| *redraw != Redraw::No);
+        let Some((revision, redraw)) = changed else {
             drop(engine);
             self.sync_hold = hold;
-            (window, range)
+            return;
         };
-        self.render_window(window, range, focused, is_split);
+        // Resolve the selection range first (immutable borrow), then take
+        // the per-frame tracking capture (which mutably clears dirty state).
+        let range = engine
+            .selection()
+            .and_then(|(start, end, rect)| engine.screen_range(start, end, rect));
+        let window = engine.snapshot_window_tracking(self.scrollback_offset);
+        drop(engine);
+        self.sync_hold = hold;
+        self.render_window(window, range, revision, overlay, redraw);
+    }
+
+    /// Everything that the app itself adds to a frame.
+    pub(super) fn overlay(&self, focused: bool, is_split: bool) -> Overlay {
+        Overlay {
+            scrollback_offset: self.scrollback_offset,
+            focused,
+            is_split,
+            hovered_cell: self.hovered_cell,
+            link_osc8: self.link_osc8,
+            selection_colors: self.selection_colors,
+            match_colors: self.match_colors,
+            dim_colors: self.dim_colors,
+            search: self
+                .search
+                .is_active()
+                .then(|| (self.search.count(), self.search.current_index())),
+        }
+    }
+
+    /// Whether the next frame would differ from the last one.
+    pub(super) fn redraw(&self, revision: Revision, overlay: &Overlay) -> Redraw {
+        // A new needle can have as many matches as the last one.
+        if self.search_highlight_dirty.get() {
+            return Redraw::Everything;
+        }
+        match self.shown.check(revision, overlay) {
+            // The smokes measure every frame.
+            Redraw::No if self.capture_present => Redraw::Changes,
+            redraw => redraw,
+        }
+    }
+
+    /// Free the GPU memory of a pane that nobody can see. It is drawn again when
+    /// it's visible.
+    pub(super) fn release_gpu(&mut self) {
+        if self.gpu_released || self.capture_present {
+            return;
+        }
+        let Some(render) = self.render.as_mut() else {
+            return;
+        };
+        self.gpu_released = true;
+        self.shown.forget();
+        // Without a new swap chain the old one stays, and only the memory isn't free.
+        let _ = render.release_gpu_resources();
     }
 
     /// Draw one already-captured [`SnapshotWindow`] through this surface's render
@@ -608,9 +655,11 @@ impl Surface {
         &mut self,
         mut window: qwertty_term_vt::snapshot::SnapshotWindow,
         range: Option<crate::selection::ScreenRange>,
-        focused: bool,
-        is_split: bool,
+        revision: Revision,
+        overlay: Overlay,
+        redraw: Redraw,
     ) {
+        let (focused, is_split) = (overlay.focused, overlay.is_split);
         if self.render.is_none() {
             return;
         }
@@ -639,11 +688,13 @@ impl Surface {
         }
         let snapshot = FullSnapshot::from_window(window);
         let render = self.render.as_mut().expect("checked above");
-        // A host-side search-highlight change (needle re-run / navigation /
-        // open / close) tints existing cells without moving the viewport or
-        // dirtying an engine row, so force a full rebuild this frame or the
-        // partial path would skip the clean rows and never upload the tint.
-        let force_full_rebuild = self.search_highlight_dirty.replace(false);
+        // What the app adds to a frame marks no rows as changed in the terminal,
+        // so the renderer has to be told to rebuild them all.
+        let force_full_rebuild = redraw == Redraw::Everything;
+        self.search_highlight_dirty.set(false);
+        // If a frame fails, the next one draws everything.
+        self.shown.forget();
+        self.gpu_released = false;
         let opts = FrameOptions {
             focused,
             hovered_cell: self.hovered_cell,
@@ -666,9 +717,12 @@ impl Surface {
                 {
                     dump.write(&pixels, sw, sh);
                 }
+                self.shown.drawn(revision, overlay);
             }
         } else {
-            let _ = render.draw_and_present(self.view.host_layer());
+            if let Ok(true) = render.draw_and_present(self.view.host_layer()) {
+                self.shown.drawn(revision, overlay);
+            }
         }
     }
 
@@ -895,6 +949,9 @@ impl Controller {
             progress_deadline: None,
             progress_layer: None,
             sync_hold: sync_output::Hold::default(),
+            shown: redraw::Shown::default(),
+            quiet: redraw::Quiet::new(std::time::Instant::now()),
+            gpu_released: false,
             tmux: None,
             startup_colors: tmux_colors,
             display,

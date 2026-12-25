@@ -49,7 +49,7 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
     NSBackingStoreType, NSColor, NSEventModifierFlags, NSEventType, NSMenu, NSMenuItem, NSScreen,
     NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowDelegate, NSWindowLevel,
-    NSWindowRestoration, NSWindowStyleMask, NSWindowTabbingMode,
+    NSWindowOcclusionState, NSWindowRestoration, NSWindowStyleMask, NSWindowTabbingMode,
 };
 use objc2_foundation::{
     MainThreadMarker, NSCoder, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
@@ -66,6 +66,7 @@ use crate::geometry;
 use crate::input::translate::{InputConfig, RawKeyEvent};
 use crate::menu::{MenuAction, TopMenu};
 use crate::program_clipboard::{Answer, ClipboardUse, Panes, ProgramClipboard, PromptId};
+use crate::redraw::{self, Overlay, Redraw, Revision};
 use crate::selection::{SelectionColors, tint_selection};
 use crate::splitkeys::SplitAction;
 use crate::splits::{Direction, Sequential, SplitTree, SurfaceId};
@@ -101,6 +102,7 @@ mod tmux;
 mod windows;
 
 use clipboard::{ClipboardEvents, url_at_cell};
+use render::on_screen;
 use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};
 use tmux::{DisplaySource, TmuxNativeAction, TmuxReconcileEvent, tmux_session_of};
@@ -1474,7 +1476,8 @@ impl Controller {
             .tabs
             .values()
             .map(|t| t.window.clone())
-            .find(|w| w.isVisible())
+            .filter(|w| w.isVisible())
+            .max_by_key(|w| on_screen(w))
     }
 
     /// The active tab's *focused* pane view (smoke/test only): used to force it
@@ -2983,6 +2986,10 @@ pub struct DelegateIvars {
     /// (GUI smokes, or no screen-backed window). See
     /// [`AppDelegate::start_display_link`].
     display_link: RefCell<Option<Retained<CADisplayLink>>>,
+    /// The window that `display_link` belongs to, and when the link last fired.
+    /// See [`AppDelegate::check_display_link`].
+    display_link_window: RefCell<objc2::rc::Weak<NSWindow>>,
+    display_link_fired: Cell<std::time::Instant>,
 }
 
 define_class!(
@@ -3250,11 +3257,13 @@ define_class!(
         #[unsafe(method(ghosttyServiceTick:))]
         fn service_tick(&self, _timer: &AnyObject) {
             self.ivars().controller.tick_service();
+            self.check_display_link();
         }
 
         /// Display-link callback: render/present every tab at vsync.
         #[unsafe(method(ghosttyRenderTick:))]
         fn render_tick(&self, _link: &AnyObject) {
+            self.ivars().display_link_fired.set(std::time::Instant::now());
             self.ivars().controller.tick_render();
         }
 
@@ -3559,6 +3568,8 @@ impl AppDelegate {
             smoke_clearcopy,
             smoke_windowchrome,
             display_link: RefCell::new(None),
+            display_link_window: RefCell::default(),
+            display_link_fired: Cell::new(std::time::Instant::now()),
         });
         unsafe { msg_send![super(this), init] }
     }

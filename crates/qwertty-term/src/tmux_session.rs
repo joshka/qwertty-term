@@ -45,10 +45,12 @@
 
 use std::time::Instant;
 
+use qwertty_term_renderer::sync_output::{self, Hold};
 use qwertty_term_vt::clipboard::{ClipboardRequest, ReadReply, ReadRequest};
 use qwertty_term_vt::terminal::{Colors, Terminal};
 use qwertty_term_vt::tmux::Notification;
 
+use crate::redraw::Revision;
 use crate::splits::SurfaceId;
 use crate::tmux_reconcile::{ReconcilePlan, Reconciler};
 use crate::tmux_viewer::{Action, Viewer};
@@ -104,6 +106,8 @@ pub struct TmuxSession {
     reconciler: Reconciler,
     /// When the clock for Kitty animations started.
     animation_clock: Option<Instant>,
+    /// See [`TmuxSession::revision`].
+    revision: u64,
 }
 
 impl TmuxSession {
@@ -116,6 +120,7 @@ impl TmuxSession {
             viewer: Viewer::new(colors),
             reconciler: Reconciler::default(),
             animation_clock: None,
+            revision: 0,
         }
     }
 
@@ -140,6 +145,7 @@ impl TmuxSession {
         let active_before = self.viewer.active_pane();
 
         for n in notifications {
+            self.revision += 1;
             for action in self.viewer.next(n) {
                 match action {
                     Action::Command(bytes) => update.commands.push(bytes),
@@ -199,6 +205,12 @@ impl TmuxSession {
             .is_some_and(|t| t.modes.get(qwertty_term_vt::modes::Mode::BracketedPaste))
     }
 
+    /// A number that grows whenever something can have changed what a pane looks
+    /// like. Running animations are not counted.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Whether the program in a pane has synchronized output on, and how many
     /// times it has turned it on.
     pub fn synchronized_output(&self, surface: SurfaceId) -> Option<(bool, u64)> {
@@ -214,6 +226,7 @@ impl TmuxSession {
     /// the app can drive mouse selection on a display pane (ADR 006 slice 5d).
     /// `None` if the surface id isn't bound to a live pane.
     pub fn pane_terminal_mut(&mut self, surface: SurfaceId) -> Option<&mut Terminal> {
+        self.revision += 1;
         let pane_id = self.reconciler.pane_of_surface(surface)?;
         Some(self.viewer.pane_mut(pane_id)?.terminal_mut())
     }
@@ -256,27 +269,42 @@ impl TmuxSession {
         commands_of(self.viewer.answer_clipboard_read(pane, request, reply))
     }
 
-    /// Get a pane ready to be drawn with cells of this size, and move its running Kitty
-    /// animations on to the frame that is due.
-    pub fn prepare_pane(&mut self, surface: SurfaceId, cell_width: u32, cell_height: u32) {
-        let clock = *self.animation_clock.get_or_insert_with(Instant::now);
-        let Some(pane) = self
-            .reconciler
-            .pane_of_surface(surface)
-            .and_then(|id| self.viewer.pane_mut(id))
-        else {
-            return;
-        };
+    /// Get a pane ready to be drawn with cells of this size, like
+    /// [`Engine::prepare_frame`](crate::engine::Engine::prepare_frame). `None` if its
+    /// program holds back its output, or if there is no such pane.
+    pub fn prepare_pane(
+        &mut self,
+        surface: SurfaceId,
+        (cell_width, cell_height): (u32, u32),
+        hold: &mut Hold,
+        now: Instant,
+    ) -> Option<Revision> {
+        let clock = *self.animation_clock.get_or_insert(now);
+        let (active, starts) = self.synchronized_output(surface)?;
+        match hold.check(active, starts, now) {
+            sync_output::Frame::Skip => return None,
+            sync_output::Frame::Expired => {
+                let modes = &mut self.pane_terminal_mut(surface)?.modes;
+                modes.set(qwertty_term_vt::modes::Mode::SynchronizedOutput, false);
+            }
+            sync_output::Frame::Draw => {}
+        }
+        let pane = self
+            .viewer
+            .pane_mut(self.reconciler.pane_of_surface(surface)?)?;
         pane.set_cell_size(cell_width, cell_height);
-        pane.terminal_mut()
-            .screen_mut()
-            .kitty_images
-            .animation_tick(clock.elapsed().as_millis() as u64);
+        let images = &mut pane.terminal_mut().screen_mut().kitty_images;
+        images.animation_tick(now.duration_since(clock).as_millis() as u64);
+        Some(Revision {
+            changes: self.revision,
+            images: images.generation,
+        })
     }
 
     /// Re-apply the app's palette/theme to every pane terminal (config reload).
     /// Display panes render these terminals, so a theme reload must reach them.
     pub fn recolor_panes(&mut self, colors: &qwertty_term_vt::terminal::Colors) {
+        self.revision += 1;
         self.viewer.recolor_panes(colors);
     }
 
