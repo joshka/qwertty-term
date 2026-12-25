@@ -193,6 +193,12 @@ impl TmuxSession {
         Some(self.viewer.pane(pane_id)?.terminal())
     }
 
+    /// Whether the program in a pane has bracketed paste on.
+    pub fn bracketed_paste(&self, surface: SurfaceId) -> bool {
+        self.pane_terminal(surface)
+            .is_some_and(|t| t.modes.get(qwertty_term_vt::modes::Mode::BracketedPaste))
+    }
+
     /// Mutable access to the pane `Terminal` a native [`SurfaceId`] renders, so
     /// the app can drive mouse selection on a display pane (ADR 006 slice 5d).
     /// `None` if the surface id isn't bound to a live pane.

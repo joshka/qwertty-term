@@ -1,4 +1,4 @@
-//! Paste-safety classification for `clipboard-paste-protection`: decides
+//! Paste encoding, and paste-safety classification for `clipboard-paste-protection`: decides
 //! whether pasted data is "unsafe" and should require confirmation before it
 //! reaches the pty. Pure + unit-tested; [`crate::app`] shows the confirmation
 //! dialog and performs the paste.
@@ -63,6 +63,16 @@ pub fn is_unsafe(data: &str, bracketed: bool, cfg: PasteProtection) -> bool {
     !is_safe(data)
 }
 
+/// The bytes to send for a paste. Control characters that could act as commands become spaces,
+/// including the `ESC` of an end sequence, so the text can't leave its bracketed frame.
+pub fn encode(text: &str, bracketed: bool) -> Vec<u8> {
+    use qwertty_term_input::paste::{MAX_FRAME_SIZE, Options, encode_writer};
+    let mut out = Vec::with_capacity(text.len() + MAX_FRAME_SIZE);
+    encode_writer(&mut out, text.as_bytes(), Options { bracketed })
+        .expect("writing to a Vec never fails");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +91,28 @@ mod tests {
         assert!(!is_safe("rm -rf /\r"));
         assert!(!is_safe("payload\x1b[201~more"));
         assert!(is_safe("")); // empty is safe
+    }
+
+    /// Confirming an unsafe paste, or turning protection off, must not let it out of its frame.
+    #[test]
+    fn encoded_paste_cannot_end_its_frame() {
+        assert_eq!(
+            encode("safe\x1b[201~evil\n", true),
+            b"\x1b[200~safe [201~evil\n\x1b[201~"
+        );
+        assert_eq!(encode("safe\x1b[201~evil\n", false), b"safe [201~evil\r");
+    }
+
+    #[test]
+    fn encoded_paste_has_no_control_characters() {
+        assert_eq!(encode("a\x03b\x15c\x7fd\te", false), b"a b c d\te");
+        assert_eq!(encode("a\x03b\x00c", true), b"\x1b[200~a b c\x1b[201~");
+        // Without a frame, newlines arrive as the Enter key does.
+        assert_eq!(encode("one\ntwo\r\n", false), b"one\rtwo\r\r");
+        assert_eq!(
+            encode("h\u{e9}llo \u{1f600}", false),
+            "h\u{e9}llo \u{1f600}".as_bytes()
+        );
     }
 
     #[test]
