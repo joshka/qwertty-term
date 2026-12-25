@@ -36,6 +36,7 @@ pub mod selection;
 pub mod session;
 pub mod splitkeys;
 pub mod splits;
+pub mod tab_strip;
 pub mod tabkeys;
 pub mod tabs;
 // `theme` is consumed only by the macOS `app` module (`#[cfg(macos)]`), so it is

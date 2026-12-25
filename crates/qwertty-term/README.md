@@ -8,7 +8,7 @@ oracle.
 
 This crate is the AppKit app itself: it wires the reusable engine crates
 (`qwertty-term-vt`, `-font`, `-renderer`, `-termio`, `-input`) into a real terminal window
-with a Metal renderer, native tabs and splits, and the full VT/keyboard/mouse stack.
+with a Metal renderer, tabs in the title bar, splits, and the full VT/keyboard/mouse stack.
 
 ## What it is / does / achieves
 
@@ -52,14 +52,14 @@ Config lives at `~/.config/qwertty-term/config.toml`. Import an existing Ghostty
 so the engine, fonts, and renderer can be embedded headlessly (VT bytes in, RGBA/PNG frames
 out; see `examples/frame-capture` and `docs/embedding.md`):
 
-| Crate | Role |
-| ----- | ---- |
-| [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt) | terminal emulation core (parser, screen, scrollback) |
-| [`qwertty-term-font`](https://crates.io/crates/qwertty-term-font) | font discovery, shaping, glyph rasterization |
-| [`qwertty-term-renderer`](https://crates.io/crates/qwertty-term-renderer) | Metal (and software) cell renderer |
-| [`qwertty-term-termio`](https://crates.io/crates/qwertty-term-termio) | PTY + read/write pipeline |
-| [`qwertty-term-input`](https://crates.io/crates/qwertty-term-input) | key/mouse encoding + keybind model |
-| [`qwertty-term-sprite`](https://crates.io/crates/qwertty-term-sprite) | procedural box/braille/powerline glyphs |
+| Crate                                                                     | Role                                                 |
+| ------------------------------------------------------------------------- | ---------------------------------------------------- |
+| [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt)             | terminal emulation core (parser, screen, scrollback) |
+| [`qwertty-term-font`](https://crates.io/crates/qwertty-term-font)         | font discovery, shaping, glyph rasterization         |
+| [`qwertty-term-renderer`](https://crates.io/crates/qwertty-term-renderer) | Metal (and software) cell renderer                   |
+| [`qwertty-term-termio`](https://crates.io/crates/qwertty-term-termio)     | PTY + read/write pipeline                            |
+| [`qwertty-term-input`](https://crates.io/crates/qwertty-term-input)       | key/mouse encoding + keybind model                   |
+| [`qwertty-term-sprite`](https://crates.io/crates/qwertty-term-sprite)     | procedural box/braille/powerline glyphs              |
 
 ## License & attribution
 

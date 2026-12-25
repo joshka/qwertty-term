@@ -1235,7 +1235,13 @@ pub(super) mod tests {
             surfaces.insert(id, surface);
             view
         });
-        let window = make_window(mtm, &container, NSWindowTabbingMode::Disallowed);
+        let window = make_window(
+            mtm,
+            &container,
+            NSWindowTabbingMode::Disallowed,
+            crate::config::MacTitlebarStyle::Tabs,
+        );
+        let strip = TabStrip::install(&window, &container, controller.clone(), tab, (0, 0, 0));
         assert!(!window.isVisible());
         assert!(window.makeFirstResponder(Some(&views[1])));
         let mut tree = SplitTree::leaf(SurfaceId(0));
@@ -1245,6 +1251,7 @@ pub(super) mod tests {
             surfaces,
             window,
             container,
+            strip: Some(strip),
             dividers: Vec::new(),
             _window_delegate: WindowDelegate::new(mtm, controller.clone(), tab),
             next_surface: 2,
@@ -1754,6 +1761,7 @@ pub(super) mod tests {
 
             check_mouse(&controller, tab, &second);
             super::super::menus::tests::check(&controller, tab, &second);
+            super::super::tab_strip::tests::check(&controller, tab);
 
             // Command+Option+W closes the tab with both panes, and Command+Shift+W the window. Both
             // ask first.

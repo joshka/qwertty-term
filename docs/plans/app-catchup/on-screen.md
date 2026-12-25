@@ -32,3 +32,21 @@ The rest of the menus has been checked in the running app.
    icons.
 5. **Dock.** With the app behind another one, New Window and New Tab in its Dock menu bring it to
    the front.
+
+## Tabs in the title bar
+
+1. **Looks.** Open three tabs. There is one row beside the window buttons, and the selected tab has
+   a green line. In a light theme, and behind another app, the titles can still be read.
+2. **Mouse.** Hover over a tab and click its close button. Middle-click another one. Double-click
+   the empty part of the row: the window zooms.
+3. **Dragging.** Drag a tab along the row, to the row of another window, and out to a new window.
+   The windows keep their size.
+4. **Many tabs.** Open 15. They shrink, then scroll, and the button at the end lists them all.
+5. **Full screen.** The row stays. Tabs can be switched, opened and closed.
+6. **Bell.** Run `sleep 3; printf '\a'` and switch to another tab. A dot shows until you go back.
+7. **VoiceOver.** It reads each tab's title and says which one is selected.
+8. **Menu of a tab.** With three tabs, right-click the first one while another is selected. Close Tabs
+   to the Right closes the second and third. On the last tab it is gray. Move Tab to New Window and
+   Show All Tabs work.
+9. **Tabs in the menu bar.** Show Previous Tab, Show Next Tab and Move Tab to New Window in the Window
+   menu work, and so does Show All Tabs, which macOS adds.

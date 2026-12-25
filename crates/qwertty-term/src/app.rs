@@ -49,7 +49,8 @@ use objc2_app_kit::{
     NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
     NSBackingStoreType, NSColor, NSEventModifierFlags, NSEventType, NSImage, NSMenu, NSMenuItem,
     NSScreen, NSUserInterfaceItemIdentification, NSView, NSWindow, NSWindowDelegate, NSWindowLevel,
-    NSWindowOcclusionState, NSWindowRestoration, NSWindowStyleMask, NSWindowTabbingMode,
+    NSWindowOcclusionState, NSWindowOrderingMode, NSWindowRestoration, NSWindowStyleMask,
+    NSWindowTabbingMode,
 };
 use objc2_foundation::{
     MainThreadMarker, NSBundle, NSCoder, NSData, NSNotification, NSObject, NSObjectProtocol,
@@ -100,6 +101,8 @@ mod selection;
 mod shortcuts;
 mod smoke;
 mod surface;
+mod tab_strip;
+mod tab_strip_smoke;
 mod tmux;
 mod windows;
 
@@ -110,6 +113,7 @@ pub(crate) use menus::show_symbol;
 use render::on_screen;
 use smoke::SplitsSmokeState;
 use surface::{Surface, lock_or_recover};
+use tab_strip::TabStrip;
 use tmux::{DisplaySource, TmuxNativeAction, TmuxReconcileEvent, tmux_session_of};
 use windows::{
     POPUP_MENU_WINDOW_LEVEL, add_tab, apply_window_save_state_default, apply_window_theme,
@@ -359,6 +363,8 @@ struct Tab {
     window: Retained<NSWindow>,
     /// The flipped container hosting the pane views + divider strips.
     container: Retained<crate::splitview::SplitContainer>,
+    /// The tab strip above the container, unless macOS draws the title bar.
+    strip: Option<Retained<TabStrip>>,
     /// The live divider strip views (rebuilt on every layout).
     dividers: Vec<Retained<crate::splitview::SplitDivider>>,
     /// The window's delegate (keeps the controller's active tab in sync).
@@ -427,7 +433,8 @@ impl Tab {
         // Pad the fit size for a HUD look; center the text within.
         let fit = field.frame().size;
         let hud = (fit.width + 20.0, fit.height + 10.0);
-        let container = content.frame().size;
+        // Not over the tab strip, which is above the panes.
+        let container = self.container.frame().size;
         let (x, y) = position.origin((container.width, container.height), hud);
         field.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(hud.0, hud.1)));
         field.setHidden(false);
@@ -747,6 +754,8 @@ pub struct ControllerState {
     macos_window_shadow: bool,
     /// The traffic-light button policy (`macos-window-buttons`).
     macos_window_buttons: crate::config::MacWindowButtons,
+    /// Who draws the title bar (`macos-titlebar-style`).
+    macos_titlebar_style: crate::config::MacTitlebarStyle,
     /// The window appearance theme (`window-theme`); drives each window's
     /// `NSAppearance` (light/dark, `auto` by background luminosity, or `None`
     /// to follow the system).
@@ -859,6 +868,9 @@ struct QuickTerminal {
 #[derive(Clone)]
 pub struct Controller(Rc<RefCell<ControllerState>>);
 
+/// Marks the title of a tab whose bell rang.
+const BELL_PREFIX: &str = "🔔 ";
+
 /// Resolve the engine startup [`Colors`](qwertty_term_vt::terminal::Colors) and
 /// selection-highlight colors implied by `config`: the theme's palette + fg/bg/
 /// cursor, with the user's `cursor-color` override (if set) applied on top of the
@@ -882,7 +894,7 @@ fn compose_window_title(
         .filter(|t| !t.is_empty())
         .unwrap_or("qwertty-term");
     let base = if bell {
-        format!("🔔 {base}")
+        format!("{BELL_PREFIX}{base}")
     } else {
         base.to_string()
     };
@@ -1050,6 +1062,7 @@ impl Controller {
             window_step_resize: config.window_step_resize,
             macos_window_shadow: config.macos_window_shadow,
             macos_window_buttons: config.macos_window_buttons(),
+            macos_titlebar_style: config.macos_titlebar_style(),
             window_theme: config.window_theme(),
             session_window_theme: None,
             window_close_tab_focus: config.window_close_tab_focus(),
@@ -1119,6 +1132,8 @@ impl Controller {
         if let Some(t) = removed {
             // No controller borrow is held here: the synchronous
             // windowDidBecomeKey → set_active re-entrancy is now safe.
+            // The tab that takes its place must not show it any more.
+            self.refresh_tab_strips();
             self.select_tab_before_closing(&t.window);
             t.window.close();
         }
@@ -1219,6 +1234,7 @@ impl Controller {
             surfaces,
             window: window.clone(),
             container: container.clone(),
+            strip: None,
             dividers: Vec::new(),
             // Reuse the normal delegate slot for a placeholder; the QT's real
             // delegate is the `QuickTermDelegate` stored in `QuickTerminal`.
@@ -1725,6 +1741,7 @@ impl Controller {
         state.window_step_resize = config.window_step_resize;
         state.macos_window_shadow = config.macos_window_shadow;
         state.macos_window_buttons = config.macos_window_buttons();
+        state.macos_titlebar_style = config.macos_titlebar_style();
         state.window_theme = config.window_theme();
         state.window_close_tab_focus = config.window_close_tab_focus();
         // VT config toggles. The four live setters re-apply to every existing
@@ -1877,9 +1894,16 @@ impl Controller {
     /// `window-position-x`/`-y`) to `window`, but only for the *first* window
     /// (a latch ensures later Cmd-N windows use the default size). `cell_w`/
     /// `cell_h` are the surface's device-pixel cell metrics; the content is
-    /// sized to `cols × rows` cells in points (device px / scale). A no-op when
+    /// sized to `cols × rows` cells in points (device px / scale), below a tab
+    /// strip of `strip_height`. A no-op when
     /// no geometry is configured.
-    fn apply_initial_window_geometry(&self, window: &NSWindow, cell_w: u32, cell_h: u32) {
+    fn apply_initial_window_geometry(
+        &self,
+        window: &NSWindow,
+        strip_height: f64,
+        cell_w: u32,
+        cell_h: u32,
+    ) {
         let (cells, position) = {
             let state = self.0.borrow();
             if state.first_window_placed.get() {
@@ -1893,7 +1917,7 @@ impl Controller {
             // Cell metrics are device pixels; content-size is in points.
             let w = cols as f64 * cell_w as f64 / scale;
             let h = rows as f64 * cell_h as f64 / scale;
-            window.setContentSize(NSSize::new(w, h));
+            window.setContentSize(NSSize::new(w, h + strip_height));
         }
         if let Some((x, y)) = position {
             // `window-position-*` is pixels from the visible screen's top-left;
@@ -2080,7 +2104,8 @@ impl Controller {
             crate::config::WindowShowTabBar::Always => NSWindowTabbingMode::Preferred,
             crate::config::WindowShowTabBar::Never => NSWindowTabbingMode::Disallowed,
         };
-        let window = make_window(mtm, &container, tabbing_mode);
+        let titlebar_style = self.0.borrow().macos_titlebar_style;
+        let window = make_window(mtm, &container, tabbing_mode, titlebar_style);
         // Paint the window background the terminal colour so any sub-cell
         // remainder strip is seamless (see the R5 dark-band fix).
         set_window_background(&window, default_bg);
@@ -2120,6 +2145,8 @@ impl Controller {
                 }
             }
         }
+        let strip = (titlebar_style == crate::config::MacTitlebarStyle::Tabs)
+            .then(|| TabStrip::install(&window, &container, self.clone(), id, default_bg));
         // `window-save-state`: mark the window (non-)restorable so macOS's native
         // window restoration honors the config. `never` opts every window out.
         let restorable = self.0.borrow().window_save_state != crate::config::WindowSaveState::Never;
@@ -2149,6 +2176,7 @@ impl Controller {
         // surface's device-pixel font cell; the helper converts to points.
         self.apply_initial_window_geometry(
             &window,
+            strip.as_ref().map_or(0.0, |strip| strip.height()),
             surface.font.cell_width,
             surface.font.cell_height,
         );
@@ -2162,6 +2190,7 @@ impl Controller {
             surfaces,
             window: window.clone(),
             container: container.clone(),
+            strip: strip.clone(),
             dividers: Vec::new(),
             _window_delegate: window_delegate,
             next_surface: 1,
@@ -2205,10 +2234,11 @@ impl Controller {
                         .unwrap_or_else(|| pw.clone()),
                     crate::config::WindowNewTabPosition::Current => pw.clone(),
                 };
-                add_tab(&anchor, &window);
+                add_tab(&anchor, &window, NSWindowOrderingMode::Above);
             }
         }
 
+        self.refresh_tab_strips();
         show_window(&window);
         window.makeFirstResponder(Some(&view));
         Some(id)
@@ -3023,6 +3053,9 @@ define_class!(
             // app's *own* Cmd-T / close-tab actions against a real `tmux -CC`
             // and dump observable state at each step. Read from the env directly
             // rather than threading another bool through `run`'s signature.
+            if std::env::var_os("QWERTTY_TERM_SMOKE_TABSTRIP").is_some() {
+                self.schedule_selector(0.7, sel!(ghosttyTabStripSmoke:));
+            }
             if std::env::var_os("QWERTTY_TERM_SMOKE_TMUXLIFE").is_some() {
                 self.schedule_selector(3.0, sel!(ghosttyTmuxLifeSmoke:));
             }
@@ -3357,6 +3390,12 @@ define_class!(
         #[unsafe(method(ghosttyTitleSmoke:))]
         fn title_smoke(&self, _timer: &AnyObject) {
             self.run_title_smoke();
+        }
+
+        /// Tab strip smoke: click, drag and close tabs, assert, exit 0/1.
+        #[unsafe(method(ghosttyTabStripSmoke:))]
+        fn tab_strip_smoke(&self, _timer: &AnyObject) {
+            self.run_tab_strip_smoke();
         }
 
         /// Quick-terminal smoke: toggle the dropdown in/out, assert, exit 0/1.

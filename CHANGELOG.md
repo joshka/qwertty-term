@@ -187,6 +187,10 @@ additive.
 
 ### Changed
 
+- **Tabs on macOS are one flat row in the title bar.** Each is as wide as its title, and
+  a line marks the selected one. They can be dragged within the row, to another window
+  or out to a new one. `macos-titlebar-style = "native"` brings back the tabs that macOS
+  draws.
 - `qwertty-term-vt`: control sequences, such as colors and cursor moves, are handled faster.
 - `qwertty-term-vt`: Kitty images sent as base64 are decoded faster, with SIMD where the CPU has it.
 - **Option now acts as Alt on U.S. keyboards**, as in Ghostty (`qwertty-term` on

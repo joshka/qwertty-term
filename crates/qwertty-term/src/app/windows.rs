@@ -1,6 +1,8 @@
 //! Making and styling windows, and their delegates.
 
+use super::tab_strip::TabStripWindow;
 use super::*;
+use crate::config::MacTitlebarStyle;
 use crate::config::WindowCloseTabFocus;
 
 /// Apply `window-save-state` to the `NSQuitAlwaysKeepsWindows` standard user
@@ -46,11 +48,12 @@ pub(super) fn make_resize_overlay_field(
 /// Build an `NSWindow` sized to the initial content, tabbing-enabled, hosting
 /// `content_view` (the tab's split container) as its content view. `tabbing_mode`
 /// comes from `window-show-tab-bar` (`Auto`→`.automatic`, `Always`→`.preferred`,
-/// `Never`→`.disallowed`).
+/// `Never`→`.disallowed`). With [`MacTitlebarStyle::Tabs`] the caller adds the tab strip.
 pub(super) fn make_window(
     mtm: MainThreadMarker,
     content_view: &NSView,
     tabbing_mode: NSWindowTabbingMode,
+    titlebar_style: MacTitlebarStyle,
 ) -> Retained<NSWindow> {
     let content = NSRect::new(
         NSPoint::new(0.0, 0.0),
@@ -61,14 +64,17 @@ pub(super) fn make_window(
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable;
 
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            mtm.alloc(),
-            content,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        )
+    let window = match titlebar_style {
+        MacTitlebarStyle::Tabs => TabStripWindow::open(mtm, content, style),
+        MacTitlebarStyle::Native => unsafe {
+            NSWindow::initWithContentRect_styleMask_backing_defer(
+                mtm.alloc(),
+                content,
+                style,
+                NSBackingStoreType::Buffered,
+                false,
+            )
+        },
     };
 
     unsafe {
@@ -124,10 +130,31 @@ fn without_exception(what: &str, f: impl FnOnce()) -> bool {
     result.is_ok()
 }
 
-/// Add `window` as a tab next to `anchor`. If AppKit refuses, it stays a window of its own.
-pub(super) fn add_tab(anchor: &NSWindow, window: &NSWindow) {
+/// Give all tabs of the window that `tab` is in the place and size that the user sees. A tab that
+/// isn't selected can still have those of another time, such as full screen, and a group takes over
+/// the size of the tab that others are added to.
+pub(super) fn align_tabs(tab: &NSWindow) {
+    let Some(group) = tab.tabGroup() else { return };
+    let Some(selected) = group.selectedWindow() else {
+        return;
+    };
+    let windows = group.windows();
+    let is_full = |w: &NSWindow| w.styleMask().contains(NSWindowStyleMask::FullScreen);
+    if windows.iter().any(|window| is_full(&window)) {
+        return;
+    }
+    let frame = selected.frame();
+    for window in windows.iter().filter(|window| window.frame() != frame) {
+        window.setFrame_display(frame, false);
+    }
+}
+
+/// Add `window` as a tab after (`Above`) or before `anchor`. If AppKit refuses, it stays a window
+/// of its own.
+pub(super) fn add_tab(anchor: &NSWindow, window: &NSWindow, order: NSWindowOrderingMode) {
+    align_tabs(anchor);
     without_exception("adding a tab", || {
-        anchor.addTabbedWindow_ordered(window, objc2_app_kit::NSWindowOrderingMode::Above);
+        anchor.addTabbedWindow_ordered(window, order);
     });
 }
 

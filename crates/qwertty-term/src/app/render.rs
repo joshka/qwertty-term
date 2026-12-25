@@ -282,6 +282,7 @@ impl Controller {
         if !tmux_events.is_empty() {
             self.apply_tmux_reconciles(tmux_events);
         }
+        self.refresh_tab_strips();
         // Draw every display-only tmux pane surface from its (foreign) pane
         // `Terminal`. Done every render tick, not just on a tree change: `%output`
         // updates pane terminals continuously without a reconcile. Runs with no
