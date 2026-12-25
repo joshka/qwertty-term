@@ -451,13 +451,13 @@ fn home_dir() -> Option<PathBuf> {
 /// Resolve the Qwertty Term resources directory used to locate the vendored
 /// shell-integration scripts at runtime. Port of the relevant slice of
 /// `os/resourcesdir.zig` plus the Rust-specific dev-time fallback (see the
-/// analysis doc's "Resources-dir resolution" section for what's deliberately
-/// NOT ported: the release-build terminfo-sentinel climb, which needs a real
-/// packaged app bundle this repo doesn't produce yet).
+/// analysis doc's "Resources-dir resolution" section).
 ///
 /// Resolution order:
 /// 1. `QWERTTY_TERM_RESOURCES_DIR` env var, if set and non-empty -- always wins.
-/// 2. A `CARGO_MANIFEST_DIR`-relative compiled-in fallback pointing at this
+/// 2. `Contents/Resources/qwertty-term` of the macOS app bundle that the program
+///    is in, if it is in one.
+/// 3. A `CARGO_MANIFEST_DIR`-relative compiled-in fallback pointing at this
 ///    crate's own `resources/` directory, so `cargo run`/`cargo test` find the
 ///    vendored scripts straight out of the workspace with no install step.
 pub fn resources_dir() -> String {
@@ -466,7 +466,22 @@ pub fn resources_dir() -> String {
     {
         return dir;
     }
+    if cfg!(target_os = "macos")
+        // The program can be started through a link from outside the bundle.
+        && let Ok(exe) = std::env::current_exe().and_then(std::fs::canonicalize)
+        && let Some(dir) = bundled_resources_dir(&exe)
+    {
+        return dir.to_string_lossy().into_owned();
+    }
     concat!(env!("CARGO_MANIFEST_DIR"), "/resources").to_string()
+}
+
+/// The resources in the app bundle that `exe` is in. They are recognized by the scripts, and not by
+/// the terminfo entry as upstream does, since we don't ship one.
+fn bundled_resources_dir(exe: &Path) -> Option<PathBuf> {
+    exe.ancestors()
+        .map(|dir| dir.join("Contents/Resources/qwertty-term"))
+        .find(|dir| dir.join("shell-integration").is_dir())
 }
 
 #[cfg(test)]
@@ -517,6 +532,19 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.dir);
         }
+    }
+
+    #[test]
+    fn resources_in_an_app_bundle() {
+        let res = TmpResourcesDir::init(Shell::Zsh);
+        let app = res.dir.join("Some App.app");
+        let exe = app.join("Contents/MacOS/qwertty-term");
+        assert_eq!(bundled_resources_dir(&exe), None);
+
+        let resources = app.join("Contents/Resources/qwertty-term");
+        std::fs::create_dir_all(resources.join("shell-integration")).unwrap();
+        assert_eq!(bundled_resources_dir(&exe), Some(resources));
+        assert_eq!(bundled_resources_dir(&res.dir.join("qwertty-term")), None);
     }
 
     // ---- "force shell" -----------------------------------------------------

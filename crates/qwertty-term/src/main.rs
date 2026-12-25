@@ -282,6 +282,8 @@ fn run_tmux_smoke() {
 
 #[cfg(target_os = "macos")]
 fn run_window() {
+    // SAFETY: this is the start of `main`, before any threads.
+    unsafe { qwertty_term::launch::prepare() };
     // The other args are config overrides (highest precedence, and replayed on
     // reload).
     let cli_overrides = qwertty_term::config::cli_overrides(std::env::args().skip(1));

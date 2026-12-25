@@ -32,3 +32,22 @@ fn spawned_shell_inherits_path() {
         engine.lock().unwrap().screen_dump()
     );
 }
+
+/// Only a login shell reads `~/.zprofile` and the like, which often set the PATH. The app gets no
+/// useful one from Finder.
+#[cfg(target_os = "macos")]
+#[test]
+fn spawned_shell_is_a_login_shell() {
+    let engine = Arc::new(Mutex::new(qwertty_term::engine::Engine::new(80, 24)));
+    let io = qwertty_term::termio::TabIo::spawn(Arc::clone(&engine), 80, 24, 8, 16, None)
+        .expect("spawn");
+    // The name of a login shell starts with a dash.
+    io.write(b"case $0 in -*) echo LOGIN-$((40+2))-MARKER;; esac\n");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let screen = || engine.lock().unwrap().screen_dump();
+    while !screen().contains("LOGIN-42-MARKER") {
+        assert!(std::time::Instant::now() < deadline, "{}", screen());
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    drop(io);
+}
