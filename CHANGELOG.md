@@ -39,6 +39,8 @@ additive.
   - Panes of a `tmux -CC` session get typed characters outside ASCII, and pastes
     of any length.
   - `link-osc8` turns off links that programs mark with OSC 8.
+  - Programs can ask whether the terminal is light or dark, and be told when it
+    changes (mode 2031).
 - **Linux (`qwertty-term-gtk` and the OpenGL renderer):** Kitty images and
   animations.
 - **`qwertty-term-vt-compat`** has the API of libghostty-rs on this engine. It is

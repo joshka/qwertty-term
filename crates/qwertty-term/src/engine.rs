@@ -25,7 +25,7 @@ use qwertty_term_vt::point::Point;
 use qwertty_term_vt::screen::selection::Selection;
 use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::SnapshotWindow;
-use qwertty_term_vt::stream::{Stream, TerminalHandler};
+use qwertty_term_vt::stream::{ColorScheme, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Colors, Options, Terminal, TerminalResize};
 use std::time::Instant;
 
@@ -34,6 +34,8 @@ pub struct Engine {
     stream: Stream<TerminalHandler>,
     /// A cell in device pixels, once the host has set it.
     cell_size: Option<CellSize>,
+    /// Whether the terminal is light or dark, once the app has said so.
+    color_scheme: Option<ColorScheme>,
     /// When the clock for Kitty animations started.
     animation_clock: Instant,
     /// The last OSC 7 value seen, so [`Engine::write`] can tell when it changes.
@@ -140,6 +142,7 @@ impl Engine {
         Self {
             stream: Stream::new(handler),
             cell_size: None,
+            color_scheme: None,
             animation_clock: Instant::now(),
             reported_pwd: Vec::new(),
             local_pwd: None,
@@ -356,6 +359,26 @@ impl Engine {
         format: qwertty_term_vt::stream::OscColorReportFormat,
     ) {
         self.stream.handler.set_osc_color_report_format(format);
+    }
+
+    /// Set whether the terminal is light or dark, which programs can ask for with `CSI ? 996 n`.
+    /// Until this is set, they get no answer.
+    pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
+        self.color_scheme = Some(scheme);
+        self.stream.handler.set_color_scheme(scheme);
+    }
+
+    /// What to send to the program after the colors have changed, if it has asked to be told
+    /// (mode 2031). Nothing while `tmux -CC` runs, even if the mode was on before: tmux would take
+    /// the report for part of a command.
+    pub fn color_scheme_report(&self) -> Option<&'static [u8]> {
+        if !self.mode(Mode::ReportColorScheme) || self.tmux_suppress_print() {
+            return None;
+        }
+        Some(match self.color_scheme? {
+            ColorScheme::Dark => b"\x1b[?997;1n",
+            ColorScheme::Light => b"\x1b[?997;2n",
+        })
     }
 
     /// Set the per-screen image-storage byte limit (`image-storage-limit`
@@ -929,6 +952,31 @@ mod tests {
         let mut engine = Engine::new(80, 24);
         engine.write(b"\x1b[6n");
         assert_eq!(engine.take_output(), b"\x1b[1;1R");
+    }
+
+    #[test]
+    fn programs_can_ask_for_the_color_scheme_and_follow_it() {
+        let mut engine = Engine::new(80, 24);
+        engine.write(b"\x1b[?996n");
+        assert_eq!(engine.take_output(), b"");
+
+        engine.set_color_scheme(ColorScheme::Dark);
+        engine.write(b"\x1b[?996n");
+        assert_eq!(engine.take_output(), b"\x1b[?997;1n");
+        assert_eq!(engine.color_scheme_report(), None);
+
+        engine.write(b"\x1b[?2031h");
+        engine.set_color_scheme(ColorScheme::Light);
+        assert_eq!(engine.color_scheme_report(), Some(&b"\x1b[?997;2n"[..]));
+
+        // The app sets this for as long as a surface has a tmux session.
+        engine.set_tmux_suppress_print(true);
+        assert_eq!(engine.color_scheme_report(), None);
+        engine.set_tmux_suppress_print(false);
+        assert!(engine.color_scheme_report().is_some());
+
+        engine.write(b"\x1b[?2031l");
+        assert_eq!(engine.color_scheme_report(), None);
     }
 
     #[test]
