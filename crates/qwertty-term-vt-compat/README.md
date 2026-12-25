@@ -51,8 +51,20 @@ features, with a native Rust API.
 
 ## Differences
 
-- `ghostty_type_json` is the only C function without an implementation.
-- Iterators don't use the allocator that you pass in.
+The engine has some differences from libghostty, such as a memory limit for restoring snapshots. Its
+[README](https://github.com/joshka/qwertty-term/blob/main/crates/qwertty-term-vt/README.md#differences-from-libghostty)
+lists them with the reasons. This crate adds these:
+
+- **`ghostty_type_json` is missing.** It describes the C types to programs that can't read C headers,
+  and the Rust API has no way to call it. It is the only C function without an implementation.
+- **Your allocator is only used for some buffers:** those that you free with it, and the text of a
+  paste. Iterators and the engine use Rust's global one.
+- **Some calls fail inside a callback** with "invalid value", because the terminal is still handling
+  the output that caused it. These are saving a snapshot or a continuation, and changing the
+  parser's limits.
+- **Win32 key input isn't supported.** Turning it on returns an error.
+- **Images can come in another order.** libghostty doesn't promise one.
+- **Snapshots aren't the same bytes,** but each engine restores those of the other.
 
 The tests of libghostty-rs run against this crate, and its output is compared with that of the
 original library.
