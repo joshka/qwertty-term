@@ -2482,7 +2482,8 @@ impl Terminal {
     // ---- resize / deccolm ---------------------------------------------------
 
     /// Resize the grid and leave the pixel size as it was. A zero dimension is
-    /// ignored; use [`resize_with`](Self::resize_with) to detect that.
+    /// ignored; use [`resize_with`](Self::resize_with) to detect that. As there,
+    /// the program is not told.
     pub fn resize(&mut self, cols: CellCountInt, rows: CellCountInt) {
         let _ = self.resize_with(TerminalResize {
             cols,
@@ -2496,6 +2497,10 @@ impl Terminal {
     /// Every valid resize turns synchronized output off and applies the pixel
     /// size, even if the grid size is unchanged. A changed grid also resets the
     /// scrolling region, and the tab stops if the width changed.
+    ///
+    /// This does not tell a program that asked to hear about resizes (mode 2048),
+    /// because a terminal by itself has nowhere to write. If a stream drives the
+    /// terminal, use its [`resize`](crate::stream::Stream::resize) instead.
     ///
     /// # Errors
     ///

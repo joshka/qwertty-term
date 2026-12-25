@@ -2358,10 +2358,55 @@ pub enum OscColorReportFormat {
     Bit16,
 }
 
-/// Convenience accessors for the common `Stream<TerminalHandler>` pairing, so
-/// embedders read the terminal as `stream.terminal()` instead of reaching
-/// through `stream.handler.terminal`.
+/// Shortcuts for the common `Stream<TerminalHandler>` pairing, so embedders
+/// write `stream.terminal()` instead of reaching through
+/// `stream.handler.terminal`.
+///
+/// ```
+/// use qwertty_term_vt::stream::Stream;
+/// use qwertty_term_vt::terminal::{CellSize, Options, TerminalResize};
+///
+/// let mut stream = Stream::with_options(Options { cols: 80, rows: 24, ..Default::default() });
+/// // The program asks to hear about resizes.
+/// stream.feed(b"\x1b[?2048h");
+/// stream.resize(TerminalResize {
+///     cols: 100,
+///     rows: 30,
+///     cell_size_px: Some(CellSize { width: 8, height: 16 }),
+/// })?;
+/// assert_eq!(stream.take_output(), b"\x1b[48;30;100;480;800t");
+/// # Ok::<(), qwertty_term_vt::terminal::ResizeError>(())
+/// ```
 impl Stream<TerminalHandler> {
+    /// A stream that drives a new [`Terminal`]. For other settings of the
+    /// handler, change [`handler`](Self::handler), or use [`Stream::new`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if either dimension is zero, like [`Terminal::new`].
+    pub fn with_options(options: crate::terminal::Options) -> Self {
+        Stream::new(TerminalHandler::new(Terminal::new(options)))
+    }
+
+    /// Resize the terminal, and tell the program if it asked for that. See
+    /// [`TerminalHandler::resize`].
+    ///
+    /// # Errors
+    ///
+    /// Fails, and changes nothing, if either dimension is zero.
+    pub fn resize(
+        &mut self,
+        size: crate::terminal::TerminalResize,
+    ) -> Result<(), crate::terminal::ResizeError> {
+        self.handler.resize(size)
+    }
+
+    /// Take the replies for the program, which belong on its input. See
+    /// [`TerminalHandler::take_output`].
+    pub fn take_output(&mut self) -> Reply {
+        self.handler.take_output()
+    }
+
     /// The [`Terminal`] this stream drives.
     ///
     /// ```
@@ -2377,8 +2422,9 @@ impl Stream<TerminalHandler> {
         &self.handler.terminal
     }
 
-    /// Mutable access to the [`Terminal`] this stream drives (resize, dirty
-    /// tracking, snapshotting paths that need `&mut`).
+    /// Mutable access to the [`Terminal`] this stream drives (dirty tracking,
+    /// snapshotting paths that need `&mut`). To resize, use
+    /// [`resize`](Self::resize), so that the program hears about it.
     pub fn terminal_mut(&mut self) -> &mut Terminal {
         &mut self.handler.terminal
     }
