@@ -15,7 +15,7 @@ brought the last of that work to `main`. The plan and one status file per lane a
 speed against 1.1.0.
 
 - **Published:** still 0.4.0. [#273](https://github.com/joshka/qwertty-term/pull/273) (release 0.5.0)
-  is open, and merging it publishes. `qwertty-term-vt-compat` is not published.
+  is open, and merging it publishes. `qwertty-term-vt-compat` is new in it.
 - **Upstream since the tag:** 47 commits, 13 of them in the engine, not looked at
   (`docs/upstream/drift.md`).
 - **Not done in the app:** compressing idle scrollback, drag and drop from the engine, OSC 99,

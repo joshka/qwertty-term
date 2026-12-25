@@ -95,6 +95,11 @@ jobs:
       - name: compat crate tests (all optional parts)
         run: cargo test -p qwertty-term-vt-compat --features extra,log,png,tracing
 
+      - name: compat crate on its minimum Rust version
+        run: |
+          rustup toolchain install 1.93.0 --profile minimal
+          cargo +1.93.0 check -p qwertty-term-vt-compat --features extra,log,png,tracing
+
       # The betamax headless-render artifact (ADR 003): render a terminal frame
       # on Linux with no GPU, no window, no CoreText — `Engine<Software>` over
       # the FreeType font stack (auto-enabled by the renderer's non-macOS dep).

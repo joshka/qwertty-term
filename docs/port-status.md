@@ -133,7 +133,7 @@ tests are the unit tests in those files on 2026-12-24.
 | apc/glyph/                         | `apc/`                                 | 31    | off by default; the app does not draw registered glyphs                                   |
 | tmux/                              | `tmux/`                                | 130   | with the viewer, moved here from the app; also tested against a real tmux                 |
 | log messages, c/sys.zig            | `log.rs`                               | 3     | through a sink; allocation failures, tmux and placeholder cells are not reported          |
-| C API, through libghostty-rs's API | `crates/qwertty-term-vt-compat`        | 173   | not published; `ghostty_type_json` is missing                                             |
+| C API, through libghostty-rs's API | `crates/qwertty-term-vt-compat`        | 173   | `ghostty_type_json` is missing                                                            |
 
 Upstream tests that were left out, and why, are in `docs/plans/vt-1.1/status/<lane>.md`.
 

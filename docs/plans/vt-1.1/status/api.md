@@ -43,7 +43,8 @@ the same source passes Betamax's tests on the real 1.1.0 library. They are in lo
 - `Terminal<'static, 'static>` has one lifetime: `Terminal<'_>`.
 - `terminal.cursor_style()` is now `cursor_visual_style()`.
 
-- The minimum Rust version goes from 1.93 to 1.96, which libghostty-rs at `2ebb50de` needs.
+- libghostty-rs at `2ebb50de` needs Rust 1.96. `qwertty-term-vt-compat` builds with the 1.93 that
+  Betamax has now.
 
 After that, switching engines is one line:
 `libghostty-vt = { package = "qwertty-term-vt-compat", ... }`, without the `[patch.crates-io]` entry.
