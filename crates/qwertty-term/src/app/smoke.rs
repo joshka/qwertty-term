@@ -3031,7 +3031,9 @@ impl AppDelegate {
         }
 
         // 2. Explicit Copy (the `copy_to_clipboard` action) clears it.
-        controller.handle_action(crate::menu::MenuAction::Copy);
+        controller.perform_menu_action(&qwertty_term_input::binding::Action::CopyToClipboard(
+            qwertty_term_input::binding::action::CopyToClipboard::Mixed,
+        ));
         Self::spin(0.1);
         if controller.surface_has_selection(tab, surface) {
             fail(
@@ -4079,7 +4081,7 @@ impl AppDelegate {
                 ));
             }
             if cells.len() == 1 {
-                controller.font_size_active(FontStep::Up);
+                controller.step_font_size(tab, FontStep::Up);
             }
         }
         if cells[0] == cells[1] {

@@ -87,7 +87,7 @@ impl Controller {
     }
 
     /// The tabs of the window that `tab` is in, in the order of the tab bar.
-    fn tabs_of_window(&self, tab: TabId) -> Vec<TabId> {
+    pub(super) fn tabs_of_window(&self, tab: TabId) -> Vec<TabId> {
         let state = self.0.borrow();
         let Some(window) = state.tabs.get(&tab).map(|t| &t.window) else {
             return Vec::new();

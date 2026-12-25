@@ -19,3 +19,15 @@ A failed check shows an old picture, or a pane that stands still.
    link, search, scroll, change the font size, and click another app. Each shows at once.
 7. **Bars over the text.** Run `printf '\e]9;4;1;50\a'`. The progress bar shows, and is gone after
    15 seconds. Resize the window. The size shows, and goes away.
+
+## Menus
+
+1. **Each menu.** Open every menu once. The items, separators and shortcuts look right, and macOS
+   adds no second item for tabs or full screen.
+2. **Another app name.** The first menu, About, Hide and Quit say qwertty-term. About shows the
+   version.
+3. **Clicks.** Split Right, Zoom Split (with a check mark while zoomed), Find, Clear Screen, Enter
+   Full Screen and Minimize work from the menu.
+4. **Other windows.** With the About window in front, Cmd-W closes it and not a terminal.
+5. **Quick terminal.** With it open, Copy, Paste and Increase Font Size act on it.
+6. **Help.** The search field finds "split". The help item opens the project's page.

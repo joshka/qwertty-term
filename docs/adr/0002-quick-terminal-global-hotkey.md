@@ -54,4 +54,5 @@ CGEventTap behind an Accessibility-permission prompt, wired to the same
   global path later is additive.
 - `Cmd-`` ` `` can collide with the macOS "cycle windows" shortcut when the app
   has multiple windows; a menu key-equivalent generally wins within the app,
-  and the chord becomes user-configurable once T3's keybind system lands.
+  and the user can unbind or change the chord with `keybind`. It is the app's own default, in
+  `keybind::build_set`.

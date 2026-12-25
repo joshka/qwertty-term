@@ -57,6 +57,10 @@ additive.
     which switches between light and dark until the app quits.
   - `window-close-tab-focus = "left"` shows the tab on the left after you close one.
   - `theme` can be a path that starts with `~/`.
+  - The menu bar has everything the app can do, with the shortcuts from your config.
+    Items that can't do anything at the moment are gray. Cmd-W is now called Close,
+    and Close Tab closes all panes of a tab.
+  - The shortcut for the quick terminal, Cmd-backtick, can be changed with `keybind`.
   - `link-osc8` turns off links that programs mark with OSC 8.
   - Programs can ask whether the terminal is light or dark, and be told when it
     changes (mode 2031).
@@ -106,6 +110,8 @@ additive.
   - Cmd-Shift-W closes the window with all its tabs, Cmd-Option-Shift-W closes all
     windows and Cmd-comma opens the config in the default text editor.
   - Cmd-Option-W closes the whole tab. In a split it closed only one pane.
+  - Copy, paste and font size shortcuts in the quick terminal act on it, and not on the
+    tab behind it.
 - **Mouse on macOS:**
   - Programs that ask for it hear of movement without a button, of drags with the
     right and middle button, and of the buttons on the side of a mouse.

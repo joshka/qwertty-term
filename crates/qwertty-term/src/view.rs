@@ -883,6 +883,34 @@ fn characters_with(event: &NSEvent, flags: NSEventModifierFlags) -> String {
         .unwrap_or_default()
 }
 
+/// The character that the keyboard layout has on `key`, if it's one that types something.
+pub(crate) fn character_of_key(key: qwertty_term_input::key::Key) -> Option<char> {
+    key.codepoint()?;
+    let entry = qwertty_term_input::keymap::ENTRIES
+        .iter()
+        .find(|entry| entry.key == key)?;
+    let empty = NSString::new();
+    // SAFETY: the arguments have the types that this method declares, and a context may be nil.
+    let event: Option<Retained<NSEvent>> = unsafe {
+        msg_send![
+            objc2::class!(NSEvent),
+            keyEventWithType: objc2_app_kit::NSEventType::KeyDown,
+            location: NSPoint::new(0.0, 0.0),
+            modifierFlags: NSEventModifierFlags::empty(),
+            timestamp: 0.0_f64,
+            windowNumber: 0_isize,
+            context: std::ptr::null::<AnyObject>(),
+            characters: &*empty,
+            charactersIgnoringModifiers: &*empty,
+            isARepeat: false,
+            keyCode: entry.native,
+        ]
+    };
+    let characters = characters_with(&*event?, NSEventModifierFlags::empty());
+    let is_visible = |c: &char| !c.is_control() && !c.is_whitespace();
+    characters.chars().next().filter(is_visible)
+}
+
 /// The text of a keyDown, if the input method doesn't use it.
 fn text_from_nsevent(event: &NSEvent) -> String {
     let flags = event.modifierFlags();
@@ -951,7 +979,7 @@ fn mods_from_flags(flags: NSEventModifierFlags) -> qwertty_term_input::key_mods:
 }
 
 /// A key press as shortcuts see it.
-fn chord_from_nsevent(event: &NSEvent) -> Chord {
+pub(crate) fn chord_from_nsevent(event: &NSEvent) -> Chord {
     let first = |text: String| text.chars().next();
     Chord {
         key: key_from_macos_keycode(event.keyCode()),

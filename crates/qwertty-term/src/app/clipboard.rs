@@ -178,27 +178,6 @@ impl ControllerState {
 }
 
 impl Controller {
-    /// Copy the *focused* pane's current selection to the system clipboard
-    /// (Cmd-C). No-op if there is no selection. Reuses the hardened per-surface
-    /// path (honors `clipboard-trim-trailing-spaces`).
-    pub(super) fn copy_selection_from_active(&self) {
-        let Some(tab) = self.active_tab() else { return };
-        let Some(surface) = self.0.borrow().tabs.get(&tab).map(|t| t.tree.focused()) else {
-            return;
-        };
-        self.copy_surface_selection(tab, surface);
-    }
-
-    /// Paste the clipboard into the *focused* pane's PTY (Cmd-V). Reuses the
-    /// hardened per-surface path (honors `clipboard-paste-protection`).
-    pub(super) fn paste_into_active(&self) {
-        let Some(tab) = self.active_tab() else { return };
-        let Some(surface) = self.0.borrow().tabs.get(&tab).map(|t| t.tree.focused()) else {
-            return;
-        };
-        self.paste_into_surface(tab, surface);
-    }
-
     /// Override the unsafe-paste confirmation answer (smoke/test): `Some(true)`
     /// = confirm, `Some(false)` = decline, `None` = show the real modal.
     pub fn set_paste_confirm_hook(&self, answer: Option<bool>) {
@@ -323,16 +302,6 @@ impl Controller {
         };
         self.paste_text(tab, surface, &text);
         true
-    }
-
-    /// Paste the selection clipboard into the focused pane (Cmd-Shift-V). Returns whether there
-    /// was something to paste.
-    pub(super) fn paste_selection_into_active(&self) -> bool {
-        let Some(tab) = self.active_tab() else {
-            return false;
-        };
-        let surface = self.0.borrow().tabs.get(&tab).map(|t| t.tree.focused());
-        surface.is_some_and(|surface| self.paste_selection_into_surface(tab, surface))
     }
 
     /// Write `text` to `surface`'s pty as a paste (bracketed if `bracketed`).
