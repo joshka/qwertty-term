@@ -12,6 +12,11 @@ pub(super) struct ClipboardEvents {
     pub(super) tmux_requests: Vec<((TabId, SurfaceId), SurfaceId, ClipboardRequest)>,
 }
 
+/// Whether the user is looking at a tab: it is the selected one in the window with the focus.
+fn is_in_front(tabs: &HashMap<TabId, Tab>, tab: TabId) -> bool {
+    tabs.get(&tab).is_some_and(|tab| tab.window.isKeyWindow())
+}
+
 impl Panes for HashMap<TabId, Tab> {
     fn is_open(&self, tab: TabId, surface: SurfaceId) -> bool {
         self.get(&tab)
@@ -338,23 +343,55 @@ impl Controller {
     /// Handle what programs asked of the clipboard in a tick.
     pub(super) fn handle_clipboard_events(&self, events: ClipboardEvents) {
         let now = std::time::Instant::now();
+        let ready = {
+            let state = &mut *self.0.borrow_mut();
+            let tabs = &state.tabs;
+            let clipboard = &mut state.program_clipboard;
+            clipboard.take_ready(tabs, |tab| is_in_front(tabs, tab))
+        };
         let own = events.requests.into_iter();
-        let own = own.map(|(tab, surface, request)| (tab, surface, (tab, surface), request));
+        let own = own.map(|(tab, surface, request)| PaneRequest {
+            tab,
+            surface,
+            source: (tab, surface),
+            request,
+        });
         let tmux = events.tmux_requests.into_iter();
         let tmux = tmux.filter_map(|(control, pane, request)| {
             let tab = self.tab_of_tmux_pane(control, pane)?;
-            Some((tab, pane, control, request))
+            Some(PaneRequest {
+                tab,
+                surface: pane,
+                source: control,
+                request,
+            })
         });
-        for (tab, surface, source, request) in own.chain(tmux) {
-            let prompt = {
+        for request in ready.into_iter().chain(own).chain(tmux) {
+            let tab = request.tab;
+            let outcome = {
                 let state = &mut *self.0.borrow_mut();
+                let in_front = is_in_front(&state.tabs, tab);
                 let clipboard = &mut state.program_clipboard;
-                clipboard.request(&mut state.tabs, tab, surface, source, request, now)
+                clipboard.request(&mut state.tabs, request, in_front, now)
             };
-            if let Some(id) = prompt {
-                self.open_clipboard_prompt(id);
+            match outcome {
+                Outcome::Done => {}
+                Outcome::Prompt(id) => self.open_clipboard_prompt(id),
+                Outcome::Waiting => self.mark_waiting_tab(tab),
             }
         }
+    }
+
+    /// Point the user to a tab whose program waits for them: a mark on the tab like that of the bell,
+    /// and one bounce in the Dock if they are in another app.
+    fn mark_waiting_tab(&self, tab: TabId) {
+        let state = self.0.borrow();
+        if let Some(tab) = state.tabs.get(&tab) {
+            tab.bell_ringing.set(true);
+        }
+        let app = NSApplication::sharedApplication(state.mtm);
+        drop(state);
+        app.requestUserAttention(objc2_app_kit::NSRequestUserAttentionType::InformationalRequest);
     }
 
     /// Show a clipboard prompt from the run loop. An alert blocks its caller, which here is the

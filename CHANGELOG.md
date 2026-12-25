@@ -231,6 +231,12 @@ additive.
   - `qwertty-term`: `config::parse` returns a `toml` 1.x error.
 - **Breaking:** `qwertty-term-vt`: `SnapshotRow` has a new field, `wrapped`.
   `Screen::snapshot_line` is new, and returns every row of a wrapped line.
+- `qwertty-term-vt`: a resize without enough memory returns `ResizeError::OutOfMemory` and
+  changes nothing. It used to panic.
+- `qwertty-term` (app): emoji and other symbols made of several characters take the same
+  width as in Ghostty. `grapheme-width-method = "legacy"` brings back the old width for new panes.
+- `qwertty-term` (app): a clipboard prompt of a program in another tab waits until you go to
+  that tab, which is marked.
 - **Breaking:** `qwertty-term-vt`: `Terminal::new` returns a `Result`, and an error for zero
   columns or rows instead of a panic.
 - **Breaking:** `qwertty-term-vt`: `Options::max_scrollback` is now

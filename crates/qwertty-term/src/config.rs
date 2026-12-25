@@ -415,6 +415,12 @@ pub struct Config {
     /// `Surface.zig:983`).
     #[serde(rename = "title-report")]
     pub title_report: bool,
+    /// How many columns an emoji or another symbol made of several characters takes: `unicode`
+    /// (default) or `legacy`. Only new panes follow a change. A program that turns on mode 2027
+    /// gets `unicode` in any case. Upstream `grapheme-width-method` (`Config.zig:515` at
+    /// `44d45fd82`). Parsed by [`Config::grapheme_width_method`].
+    #[serde(rename = "grapheme-width-method")]
+    pub grapheme_width_method: Option<String>,
     /// The answerback string sent when the terminal receives `ENQ` (`0x05`)
     /// from the running program. Empty (the default) sends nothing. Upstream
     /// `enquiry-response` (`Config.zig:3735`).
@@ -567,6 +573,7 @@ impl Default for Config {
             // Title reporting off by default — the reply is a security risk
             // (upstream `title-report` false, `Config.zig:2389`).
             title_report: false,
+            grapheme_width_method: None,
             // No ENQ answerback unless configured (upstream `Config.zig:3735`).
             enquiry_response: None,
             // OSC color queries reply 16-bit by default (upstream
@@ -782,6 +789,14 @@ impl Config {
         ScrollbackLimits {
             bytes: limit_or(bytes.or(self.scrollback_limit.as_ref()), Some(50_000_000)),
             lines: limit_or(self.scrollback_limit_lines.as_ref(), None),
+        }
+    }
+
+    /// The parsed `grapheme-width-method` (default `Unicode`).
+    pub fn grapheme_width_method(&self) -> GraphemeWidthMethod {
+        match self.grapheme_width_method.as_deref().map(str::trim) {
+            Some("legacy") => GraphemeWidthMethod::Legacy,
+            _ => GraphemeWidthMethod::Unicode,
         }
     }
 
@@ -1050,6 +1065,17 @@ impl Default for MouseScrollMultiplier {
             discrete: 3.0,
         }
     }
+}
+
+/// How to count the columns of a symbol that is made of several characters
+/// (`grapheme-width-method`), such as 👩‍🚀: a woman, an invisible joiner and a rocket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GraphemeWidthMethod {
+    /// As one symbol. This is 2 columns for the example.
+    #[default]
+    Unicode,
+    /// Each character by itself, as `wcswidth` and some older programs do. This is 4 columns.
+    Legacy,
 }
 
 /// When to confirm before closing a surface/tab/window with a running process
@@ -1539,6 +1565,9 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # window-position-x = 100
 # window-position-y = 50
 
+# grapheme-width-method is how many columns an emoji made of several characters takes:
+# "unicode" (default) counts it as one symbol. Use "legacy", which counts each character, if
+# the cursor is off after such an emoji in your shell. New panes follow a change.
 # VT protocol toggles. title-report answers CSI 21 t window-title queries
 # (default false — a security risk). enquiry-response is the answerback sent on
 # ENQ (0x05); empty = silent. osc-color-report-format is the OSC 4/10/11 color
@@ -1552,6 +1581,7 @@ const EXAMPLE_CONFIG: &str = r##"# qwertty-term config
 # request (default false). vt-window-resize-allowed lets programs resize the window
 # (default false).
 # title-report = false
+# grapheme-width-method = "unicode"
 # enquiry-response = ""
 # osc-color-report-format = "16-bit"
 # image-storage-limit = 320000000
@@ -2413,6 +2443,16 @@ mod tests {
         assert!(!MouseShiftCapture::True.captures(Flag::False));
         assert!(!MouseShiftCapture::False.captures(Flag::Null));
         assert!(MouseShiftCapture::True.captures(Flag::Null));
+    }
+
+    #[test]
+    fn parses_grapheme_width_method() {
+        let method = |config| parse(config).unwrap().grapheme_width_method();
+        assert_eq!(method(""), GraphemeWidthMethod::Unicode);
+        let legacy = method("grapheme-width-method = \"legacy\"\n");
+        assert_eq!(legacy, GraphemeWidthMethod::Legacy);
+        let unicode = method("grapheme-width-method = \"unicode\"\n");
+        assert_eq!(unicode, GraphemeWidthMethod::Unicode);
     }
 
     #[test]
