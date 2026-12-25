@@ -1,5 +1,7 @@
 # vtebench baseline: qwertty-term vs Ghostty 1.3.1 vs Ghostty main
 
+The latest results are in [2026-12-25.md](2026-12-25.md).
+
 Three-way comparison on the canonical terminal benchmark lane —
 [vtebench](https://github.com/alacritty/vtebench), the tool upstream Ghostty uses for terminal
 comparisons. Three columns: qwertty-term, Ghostty 1.3.1 (stable), and Ghostty **main** (the moving

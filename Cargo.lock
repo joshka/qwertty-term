@@ -4787,6 +4787,7 @@ name = "vt-diff"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "libc",
  "qwertty-term-input",
  "qwertty-term-vt",
  "qwertty-term-vt-compat",

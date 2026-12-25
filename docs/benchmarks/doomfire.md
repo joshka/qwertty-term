@@ -1,5 +1,7 @@
 # DOOM-fire fps lane
 
+The latest results are in [2026-12-25.md](2026-12-25.md).
+
 Whole-stack fps benchmark: [DOOM-fire-zig](https://github.com/const-void/DOOM-fire-zig)
 runs inside a real terminal window and prints a cumulative `[ N fps ]` counter into
 every frame; steady-state fps equals the rate the whole stack (pty drain → parse →

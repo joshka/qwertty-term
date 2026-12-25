@@ -39,7 +39,7 @@
 #               a hard-timeout backstop.
 #   ghostty     /Applications/Ghostty.app binary launched directly with
 #               `--command=<runner> --quit-after-last-window-closed=true`,
-#               window sized to match qwertty-term's default 80x24 grid.
+#               window sized to match qwertty-term's default 100x28 grid.
 #
 # The vtebench checkout is pinned (VTEBENCH_COMMIT below) and lives at
 # work/vtebench-upstream — a git-ignored scratch dir, auto-cloned if missing.
@@ -151,15 +151,28 @@ rm -f "$OUT_DIR"/{summary.txt,results.dat,grid.txt,exit-code.txt,stderr.txt}
 # process's exit status is about window teardown, not the bench). stdout is
 # NOT redirected — the payload written to the tty is the benchmark.
 RUNNER="$OUT_DIR/runner.sh"
+
+# On macOS 26, `ps` pads the tty name, so vtebench's scripts can't read the window's size and print
+# almost nothing. Run a copy that strips the padding.
+BENCHMARKS="$OUT_DIR/benchmarks"
+VTEBENCH_DIR="$VTEBENCH_DIR" python3 "$SCRIPT_DIR/bench-engine.py" --only-copy "$BENCHMARKS"
+
+# An empty config, so that the user's own settings don't count.
+CONFIG_DIR="$OUT_DIR/config"
+mkdir -p "$CONFIG_DIR"
+printf 'font-size = 13\nquit-after-last-window-closed = true\n' >"$CONFIG_DIR/config.toml"
 cat >"$RUNNER" <<EOF
 #!/bin/sh
+# Ghostty gives the window its full size only after the command has started.
+sleep 1
 stty size >"$OUT_DIR/grid.txt" 2>&1
-"$VTEBENCH_BIN" -b "$VTEBENCH_DIR/benchmarks" \\
+"$VTEBENCH_BIN" -b "$BENCHMARKS" \\
     --max-secs "$MAX_SECS" \\
     --silent \\
     --dat "$OUT_DIR/results.dat" \\
     2>"$OUT_DIR/stderr.txt"
 echo \$? >"$OUT_DIR/exit-code.txt"
+stty size >>"$OUT_DIR/grid.txt" 2>&1
 EOF
 chmod +x "$RUNNER"
 
@@ -175,9 +188,10 @@ run_with_timeout() {
     "$@" &
     local pid=$!
     (
-        sleep "$secs"
-        kill "$pid" 2>/dev/null
-    ) &
+        sleep "$secs" &
+        trap 'kill $!' TERM
+        wait $! && kill "$pid"
+    ) >/dev/null 2>&1 &
     local watchdog=$!
     local status=0
     wait "$pid" || status=$?
@@ -189,23 +203,26 @@ run_with_timeout() {
 echo "==> running vtebench inside $TERMINAL (budget ${BUDGET_SECS}s)"
 case "$TERMINAL" in
 qwertty-term)
-    echo "==> building qwertty-term (release)"
-    cargo build --release --quiet -p qwertty-term \
+    # The profile that `cargo xtask install` uses.
+    echo "==> building qwertty-term (dist)"
+    cargo build --profile dist --quiet -p qwertty-term \
         --manifest-path "$REPO_ROOT/Cargo.toml"
     QWERTTY_TERM_COMMAND="/bin/sh $RUNNER" \
+        QWERTTY_TERM_CONFIG_DIR="$CONFIG_DIR" \
         QWERTTY_TERM_SMOKE_MS=$((BUDGET_SECS * 1000)) \
         run_with_timeout $((BUDGET_SECS + 30)) \
-        "$REPO_ROOT/target/release/qwertty-term" || true
+        "$REPO_ROOT/target/dist/qwertty-term" || true
     ;;
 ghostty)
     [[ -x "$GHOSTTY_APP_BUNDLE" ]] || {
         echo "real Ghostty not found at $GHOSTTY_APP_BUNDLE" >&2
         exit 1
     }
-    # Match qwertty-term's default 80x24 grid; quit when the command exits.
+    # Match qwertty-term's grid (check grid.txt); quit when the command exits.
     run_with_timeout "$BUDGET_SECS" "$GHOSTTY_APP_BUNDLE" \
         --command="/bin/sh $RUNNER" \
-        --window-width=80 --window-height=24 \
+        --config-default-files=false --font-size=13 \
+        --window-width=100 --window-height=28 \
         --quit-after-last-window-closed=true \
         --confirm-close-surface=false \
         --window-save-state=never \
