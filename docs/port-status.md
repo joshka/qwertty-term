@@ -126,7 +126,7 @@ tests are the unit tests in those files on 2026-12-24.
 | ---------------------------------- | -------------------------------------- | ----- | ----------------------------------------------------------------------------------------- |
 | render.zig                         | `render.rs`, `render/`                 | 63    | what to draw, with row identity, dirty rows and image placements; the app does not use it |
 | kitty/ graphics                    | `kitty/`                               | 293   | animation, relative placements, files and shared memory; includes the clipboard and keys  |
-| snapshot format                    | `snapshot_format/`                     | 109   | also restores record by record into a running terminal; the app does not use it           |
+| snapshot format                    | `saved_state/`                         | 109   | also restores record by record into a running terminal; the app does not use it           |
 | compress/, mem.zig                 | `compress/`, `pagelist/compression.rs` | 7     | the embedder has to ask for it, and the app does not; Windows is not covered              |
 | clipboard and paste                | `clipboard.rs`, `kitty/clipboard.rs`   |       | OSC 52 and 5522, with grants and paste events; counted in the row for `kitty/`            |
 | dnd.zig, kitty/dnd*.zig            | `dnd/`                                 | 24    | through callbacks; the app does not use it                                                |

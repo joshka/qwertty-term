@@ -67,7 +67,7 @@ pub(super) fn layer_of(z: i32) -> ImageLayer::Type {
 const ALL_LAYERS: u32 = 0b111;
 
 fn geometry(t: &EngineTerminal) -> TerminalGeometry {
-    TerminalGeometry::new(t.cols, t.rows, t.width_px, t.height_px)
+    TerminalGeometry::new(t.cols(), t.rows(), t.width_px, t.height_px)
 }
 
 pub unsafe extern "C" fn ghostty_kitty_graphics_get(
@@ -359,7 +359,7 @@ pub unsafe extern "C" fn ghostty_kitty_graphics_placement_rect(
         else {
             return Result::INVALID_VALUE;
         };
-        let pages = &p.terminal.screen().pages;
+        let pages = p.terminal.screen().pages();
         let Some(rect) = p.placement.rect(pages, p.image, &geometry(p.terminal)) else {
             return Result::NO_VALUE;
         };
@@ -511,7 +511,7 @@ fn viewport_pos(p: &Placed<'_>) -> Option<(i32, i32, bool)> {
     if pin.garbage {
         return None;
     }
-    let pages = &screen.pages;
+    let pages = screen.pages();
     let row_of = |pin| {
         let point = pages.point_from_pin(Tag::Screen, pin)?;
         Some(i64::from(point.coord.y))
@@ -523,8 +523,8 @@ fn viewport_pos(p: &Placed<'_>) -> Option<(i32, i32, bool)> {
 
     let (cols, rows) = p.placement.grid_size(p.image, &geometry(p.terminal));
     let visible = i64::from(row) + i64::from(rows) > 0
-        && row < i32::from(p.terminal.rows)
+        && row < i32::from(p.terminal.rows())
         && i64::from(col) + i64::from(cols) > 0
-        && col < i32::from(p.terminal.cols);
+        && col < i32::from(p.terminal.cols());
     Some((col, row, visible))
 }

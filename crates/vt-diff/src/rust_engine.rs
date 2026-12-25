@@ -15,10 +15,8 @@ use qwertty_term_vt::inspect::InspectCell;
 use qwertty_term_vt::log::Log;
 use qwertty_term_vt::osc::Redraw;
 use qwertty_term_vt::render::{ImageProtocol, KittyPlacementKind, Overscan, RenderState};
+use qwertty_term_vt::saved_state::{DecodeOptions, LiveDecoder, LiveProgress, State as Snapshot};
 use qwertty_term_vt::screen::selection::Selection;
-use qwertty_term_vt::snapshot_format::{
-    DecodeOptions, LiveDecoder, LiveProgress, State as Snapshot,
-};
 use qwertty_term_vt::stream::{EffectKind, Effects, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{CellSize, Options, Terminal, TerminalResize};
 
@@ -279,7 +277,7 @@ impl RustTerminal {
         use qwertty_term_vt::point::{Coordinate, Point, Tag};
         let pin = |(x, y): (usize, usize)| {
             let at = Point::new(Tag::Screen, Coordinate::new(x as u16, y as u32));
-            let pages = &self.terminal().screen().pages;
+            let pages = self.terminal().screen().pages();
             pages.pin(at).expect("a cell on the screen")
         };
         Selection::init(pin(select.start), pin(select.end), select.rectangle)
@@ -357,7 +355,7 @@ impl Oracle for RustTerminal {
     }
 
     fn cursor(&self) -> CursorPos {
-        let cursor = &self.terminal().screen().cursor;
+        let cursor = &self.terminal().screen().cursor();
         CursorPos {
             row: cursor.y,
             col: cursor.x,
@@ -368,9 +366,9 @@ impl Oracle for RustTerminal {
         use qwertty_term_vt::modes::Mode;
         use qwertty_term_vt::terminal::ScreenKey;
         let t = self.terminal();
-        let pages = &t.screen().pages;
+        let pages = t.screen().pages();
         crate::TermState {
-            pending_wrap: t.screen().cursor.pending_wrap,
+            pending_wrap: t.screen().cursor().pending_wrap,
             alt_screen: t.screens.active_key() == ScreenKey::Alternate,
             cursor_visible: t.modes.get(Mode::CursorVisible),
             // Mirror ghostty MOUSE_TRACKING: it reports whether any of the mouse
@@ -441,7 +439,7 @@ impl Engine for RustTerminal {
         state.set(Aspect::Render, render.drawing().text());
         render.log.finish(&mut state);
         let cursor = terminal.cursor();
-        let total = terminal.terminal().screen().pages.total_rows();
+        let total = terminal.terminal().screen().pages().total_rows();
         let size = render.drawing().size;
         view::capture(
             &mut state,
@@ -464,7 +462,6 @@ impl RustTerminal {
         use qwertty_term_vt::color::Rgb;
         use qwertty_term_vt::modes;
         use qwertty_term_vt::screen::cursor::CursorStyle;
-        use qwertty_term_vt::terminal::ScreenKey;
         let size = value.map(|v| v as usize);
         let on = value.map(|v| v != 0);
         if let Key::KittyMaxBytes | Key::ApcMaxBytes = key {
@@ -507,18 +504,11 @@ impl RustTerminal {
             }),
             Key::CursorBlink => t.set_default_cursor_blink(Some(on.unwrap_or(false))),
             Key::ScrollbackBytes | Key::ScrollbackLines => {
-                let primary = t.screens.get_mut(ScreenKey::Primary).expect("primary");
                 if key == Key::ScrollbackLines {
-                    primary.pages.set_max_lines(size);
+                    t.set_scrollback_max_lines(size);
                 } else {
-                    let max = size.unwrap_or(10_000);
-                    primary.pages.set_max_bytes(Some(max));
-                    primary.no_scrollback = max == 0;
-                    if max == 0 {
-                        primary.erase_history(None);
-                    }
+                    t.set_scrollback_max_bytes(Some(size.unwrap_or(10_000)));
                 }
-                primary.kitty_images.mark_dirty();
             }
             Key::DefaultModeOn | Key::DefaultModeOff | Key::ModeOn | Key::ModeOff => {
                 let mode = value.and_then(|v| modes::mode_from_int(v as u16, false));
@@ -565,13 +555,13 @@ impl RustTerminal {
         use qwertty_term_vt::terminal::ScreenKey;
 
         let mut state = State::default();
-        let scrollbar = self.stream.handler.terminal.screen_mut().pages.scrollbar();
+        let scrollbar = self.stream.handler.terminal.screen_mut().scrollbar();
         let t = self.terminal();
         let screen = t.screen();
 
         let mut cells = String::new();
         let mut rows = String::new();
-        for (y, row) in screen_rows(&screen.pages).iter().enumerate() {
+        for (y, row) in screen_rows(screen.pages()).iter().enumerate() {
             let start = cells.len();
             for (x, cell) in row.cells.iter().enumerate() {
                 cell_text(cell).write(x, &mut cells);
@@ -591,7 +581,7 @@ impl RustTerminal {
         }
         state.set(Aspect::Cells, cells);
         state.set(Aspect::Rows, rows);
-        let cursor = &screen.cursor;
+        let cursor = &screen.cursor();
         state.set(
             Aspect::Cursor,
             format!(
@@ -605,12 +595,12 @@ impl RustTerminal {
             Aspect::Screen,
             if alternate { "alternate" } else { "primary" },
         );
-        let total = screen.pages.total_rows();
+        let total = screen.pages().total_rows();
         state.set(
             Aspect::Scrollback,
             format!(
                 "total {total} scrollback {} scrollbar {}+{}/{}",
-                total.saturating_sub(screen.pages.rows() as usize),
+                total.saturating_sub(screen.pages().rows() as usize),
                 scrollbar.offset,
                 scrollbar.len,
                 scrollbar.total
@@ -657,7 +647,7 @@ impl RustTerminal {
         let cursor = self.cursor();
         format::capture(
             &mut state,
-            (usize::from(t.cols), t.screen().pages.total_rows()),
+            (usize::from(t.cols()), t.screen().pages().total_rows()),
             (usize::from(cursor.col), usize::from(cursor.row)),
             |call| self.format(call),
         );
@@ -670,9 +660,9 @@ impl RustTerminal {
         use qwertty_term_vt::point::Tag;
 
         let t = self.terminal();
-        let pages = &t.screen().pages;
+        let pages = t.screen().pages();
         let storage = &t.screen().kitty_images;
-        let geometry = TerminalGeometry::new(t.cols, t.rows, t.width_px, t.height_px);
+        let geometry = TerminalGeometry::new(t.cols(), t.rows(), t.width_px, t.height_px);
         let images = self
             .image_ids
             .iter()

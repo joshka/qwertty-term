@@ -99,11 +99,11 @@ impl Engine {
     }
 
     pub fn cols(&self) -> usize {
-        self.terminal().cols as usize
+        self.terminal().cols() as usize
     }
 
     pub fn rows(&self) -> usize {
-        self.terminal().rows as usize
+        self.terminal().rows() as usize
     }
 
     /// The current window title (OSC 0/2), if set and valid UTF-8.
@@ -131,7 +131,7 @@ impl Engine {
 
     /// The number of scrollback (history) rows above the active area.
     pub fn scrollback_len(&self) -> usize {
-        self.terminal().screen().pages.total_rows() - self.rows()
+        self.terminal().screen().pages().total_rows() - self.rows()
     }
 
     /// A plain-text dump of the visible screen (used by replay/smoke modes).

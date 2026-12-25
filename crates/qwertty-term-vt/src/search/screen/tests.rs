@@ -291,8 +291,8 @@ fn select_after_partial_history_erase() {
 
     let end = Point::history(0, u32::from(first_rows) - 1);
     t.pages().erase_history(Some(end));
-    // SAFETY: the pin is still tracked.
-    assert!(unsafe { (*search.selected.as_ref().unwrap().highlight.start).garbage });
+    let selected = &search.selected.as_ref().unwrap().highlight;
+    assert!(selected.untracked(t.pages()).unwrap().start.garbage);
     assert!(!search.select(t.screen(), Select::Next));
     assert!(search.selected.is_none());
 }
@@ -444,7 +444,7 @@ fn pins_are_released() {
     assert_eq!(moved.matches_len(), 2);
 
     let before = t.pages().count_tracked_pins();
-    search.deinit(t.screen());
+    drop(search);
     assert_eq!(t.pages().count_tracked_pins(), before - 4);
 }
 
@@ -482,10 +482,9 @@ fn incremental_matches_fresh() {
         }
         let fresh = t.search("ab");
         assert_eq!(t.matches(&search), t.matches(&fresh), "step {step}");
-        fresh.deinit(t.screen());
+        drop(fresh);
         if let Some(m) = &search.selected {
-            // SAFETY: the pins are tracked by this screen.
-            let start = unsafe { *m.highlight.start };
+            let start = m.highlight.untracked(t.pages()).unwrap().start;
             let hl = search.selected_match().unwrap();
             assert!(hl.start_pin().eql(start), "step {step}");
         }
@@ -513,7 +512,7 @@ fn other_screens_keep_their_pins() {
             assert!(search.select(other.screen(), Select::Prev));
         }
         let pins = other.pages().tracked_pins().to_vec();
-        first.deinit(other.screen());
+        drop(first);
         assert_eq!(other.pages().tracked_pins(), pins);
         second.feed(other.screen());
         second.search_all(other.screen());
@@ -574,7 +573,7 @@ fn matches_plain_text() {
                     "round {round}, {needle:?}"
                 );
             }
-            search.deinit(t.screen());
+            drop(search);
         }
     }
 }
@@ -603,7 +602,7 @@ fn wrapped_line_over_pages() {
             assert_eq!(found, naive_matches(&mut t, needle), "{needle:?}");
             found.reverse();
             assert_eq!(order, found, "newest first, {needle:?}");
-            search.deinit(t.screen());
+            drop(search);
         }
     }
 }
@@ -633,7 +632,7 @@ fn new_match_across_the_top_of_the_active_area() {
         let fresh = t.search("ab");
         assert_eq!(fresh.matches_len(), expected);
         assert_eq!(t.matches(&search), t.matches(&fresh));
-        fresh.deinit(t.screen());
+        drop(fresh);
     }
 }
 
@@ -669,7 +668,7 @@ fn active_area_moves_during_the_history_search() {
         search.search_all(t.screen());
         let fresh = t.search("abc");
         assert_eq!(t.matches(&search), t.matches(&fresh), "round {round}");
-        fresh.deinit(t.screen());
+        drop(fresh);
     }
 }
 
@@ -734,5 +733,5 @@ fn feed_after_complete_discovers_prepended_history() {
         search.selected_match().unwrap().untracked().start.node,
         selected.node
     );
-    search.deinit(t.screen());
+    drop(search);
 }

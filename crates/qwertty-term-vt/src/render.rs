@@ -267,8 +267,7 @@ impl RenderState {
         let pages = &s.pages;
         let rows = pages.rows() as usize;
         let viewport_pin = pages.get_top_left(Tag::Viewport);
-        // The field is public, so it can hold a selection of another terminal.
-        let selection = s.selection.and_then(|sel| sel.validated(pages));
+        let selection = s.selection();
 
         // The request decides the layout of `row_data`; the counts are limited to rows that exist.
         let above_req = self.overscan_request.above as usize;

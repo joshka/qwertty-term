@@ -915,7 +915,7 @@ pub struct Stream<H: Handler> {
     /// Scratch codepoint buffer for the decode-until-control-seq bulk path
     /// (`feed`). Sized like upstream's 4096-codepoint `cp_buf`.
     cp_buf: Box<[u32; CP_BUF_LEN]>,
-    continuation: crate::snapshot_format::Tracker,
+    continuation: crate::saved_state::Tracker,
 }
 
 /// Bulk-decode codepoint buffer length (matches upstream's `cp_buf` in
@@ -985,7 +985,7 @@ impl<H: Handler> Stream<H> {
     pub fn continuation_max_bytes(&self) -> usize {
         self.continuation.max_bytes
     }
-    pub fn continuation(&self) -> Result<Vec<u8>, crate::snapshot_format::ContinuationError> {
+    pub fn continuation(&self) -> Result<Vec<u8>, crate::saved_state::ContinuationError> {
         self.continuation.continuation()
     }
     #[inline]
@@ -2358,10 +2358,55 @@ pub enum OscColorReportFormat {
     Bit16,
 }
 
-/// Convenience accessors for the common `Stream<TerminalHandler>` pairing, so
-/// embedders read the terminal as `stream.terminal()` instead of reaching
-/// through `stream.handler.terminal`.
+/// Shortcuts for the common `Stream<TerminalHandler>` pairing, so embedders
+/// write `stream.terminal()` instead of reaching through
+/// `stream.handler.terminal`.
+///
+/// ```
+/// use qwertty_term_vt::stream::Stream;
+/// use qwertty_term_vt::terminal::{CellSize, Options, TerminalResize};
+///
+/// let mut stream = Stream::with_options(Options { cols: 80, rows: 24, ..Default::default() });
+/// // The program asks to hear about resizes.
+/// stream.feed(b"\x1b[?2048h");
+/// stream.resize(TerminalResize {
+///     cols: 100,
+///     rows: 30,
+///     cell_size_px: Some(CellSize { width: 8, height: 16 }),
+/// })?;
+/// assert_eq!(stream.take_output(), b"\x1b[48;30;100;480;800t");
+/// # Ok::<(), qwertty_term_vt::terminal::ResizeError>(())
+/// ```
 impl Stream<TerminalHandler> {
+    /// A stream that drives a new [`Terminal`]. For other settings of the
+    /// handler, change [`handler`](Self::handler), or use [`Stream::new`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if either dimension is zero, like [`Terminal::new`].
+    pub fn with_options(options: crate::terminal::Options) -> Self {
+        Stream::new(TerminalHandler::new(Terminal::new(options)))
+    }
+
+    /// Resize the terminal, and tell the program if it asked for that. See
+    /// [`TerminalHandler::resize`].
+    ///
+    /// # Errors
+    ///
+    /// Fails, and changes nothing, if either dimension is zero.
+    pub fn resize(
+        &mut self,
+        size: crate::terminal::TerminalResize,
+    ) -> Result<(), crate::terminal::ResizeError> {
+        self.handler.resize(size)
+    }
+
+    /// Take the replies for the program, which belong on its input. See
+    /// [`TerminalHandler::take_output`].
+    pub fn take_output(&mut self) -> Reply {
+        self.handler.take_output()
+    }
+
     /// The [`Terminal`] this stream drives.
     ///
     /// ```
@@ -2377,8 +2422,9 @@ impl Stream<TerminalHandler> {
         &self.handler.terminal
     }
 
-    /// Mutable access to the [`Terminal`] this stream drives (resize, dirty
-    /// tracking, snapshotting paths that need `&mut`).
+    /// Mutable access to the [`Terminal`] this stream drives (dirty tracking,
+    /// snapshotting paths that need `&mut`). To resize, use
+    /// [`resize`](Self::resize), so that the program hears about it.
     pub fn terminal_mut(&mut self) -> &mut Terminal {
         &mut self.handler.terminal
     }
@@ -2551,7 +2597,10 @@ impl TerminalHandler {
         self.pending_progress.take()
     }
 
-    /// Suppress replies for a read-only terminal.
+    /// Suppress replies for a read-only terminal, or for a host that has nowhere
+    /// to send them. Pasting then fails with [`PasteError::NoWritePty`].
+    ///
+    /// [`PasteError::NoWritePty`]: crate::paste::PasteError::NoWritePty
     pub fn set_write_pty_enabled(&mut self, enabled: bool) {
         self.write_pty_enabled = enabled;
     }
@@ -2566,10 +2615,10 @@ impl TerminalHandler {
         if !self.write_pty_enabled {
             return;
         }
-        if self.effects.is_none() {
-            self.output.extend_from_slice(bytes);
-        } else if self.supports(EffectKind::WritePty) {
+        if self.supports(EffectKind::WritePty) {
             self.with_effects(|fx, ctx| fx.write_pty(ctx, bytes));
+        } else {
+            self.output.extend_from_slice(bytes);
         }
     }
 
@@ -2600,19 +2649,16 @@ impl TerminalHandler {
     }
 
     fn report_size(&mut self) -> Option<Size> {
-        if self.effects.is_none() {
-            let cell = self.cell_size?;
-            return Some(Size {
-                rows: self.terminal.rows,
-                columns: self.terminal.cols,
-                cell_width: cell.width,
-                cell_height: cell.height,
-            });
+        if self.supports(EffectKind::Size) {
+            return self.with_effects(|fx, ctx| fx.size(ctx)).flatten();
         }
-        if !self.supports(EffectKind::Size) {
-            return None;
-        }
-        self.with_effects(|fx, ctx| fx.size(ctx)).flatten()
+        let cell = self.cell_size?;
+        Some(Size {
+            rows: self.terminal.rows,
+            columns: self.terminal.cols,
+            cell_width: cell.width,
+            cell_height: cell.height,
+        })
     }
 
     fn attributes(&mut self) -> Attributes {
@@ -2902,10 +2948,10 @@ impl Handler for TerminalHandler {
     }
     fn enquiry(&mut self) {
         let mut response = Vec::new();
-        if self.effects.is_none() {
-            response.clone_from(&self.enquiry_response);
-        } else if self.supports(EffectKind::Enquiry) {
+        if self.supports(EffectKind::Enquiry) {
             self.with_effects(|fx, ctx| fx.enquiry(ctx, &mut response));
+        } else {
+            response.clone_from(&self.enquiry_response);
         }
         if (1..256).contains(&response.len()) {
             self.write_pty(&response);
@@ -3343,9 +3389,6 @@ impl Handler for TerminalHandler {
     }
 
     fn device_attributes(&mut self, req: DeviceAttributesReq) {
-        if self.effects.is_some() && !self.supports(EffectKind::DeviceAttributes) {
-            return;
-        }
         let attr = self.attributes();
         let reply = match req {
             DeviceAttributesReq::Primary => {
@@ -3422,12 +3465,10 @@ impl Handler for TerminalHandler {
                 // `CSI ? 997 ; 1 n`, light → `CSI ? 997 ; 2 n`. With no scheme
                 // known we stay silent (upstream's `color_scheme` effect
                 // returns null → no reply).
-                let scheme = if self.effects.is_none() {
-                    self.color_scheme
-                } else if self.supports(EffectKind::ColorScheme) {
+                let scheme = if self.supports(EffectKind::ColorScheme) {
                     self.with_effects(|fx, ctx| fx.color_scheme(ctx)).flatten()
                 } else {
-                    None
+                    self.color_scheme
                 };
                 match scheme {
                     Some(ColorScheme::Dark) => self.write_pty(b"\x1b[?997;1n"),
@@ -3551,19 +3592,17 @@ impl Handler for TerminalHandler {
     }
     fn xtversion(&mut self) {
         let mut response = b"\x1bP>|".to_vec();
-        if self.effects.is_none() {
-            response.extend_from_slice(self.xtversion.as_bytes());
-        } else {
+        if self.supports(EffectKind::Xtversion) {
             let mut version = Vec::new();
-            if self.supports(EffectKind::Xtversion) {
-                self.with_effects(|fx, ctx| fx.xtversion(ctx, &mut version));
-            }
+            self.with_effects(|fx, ctx| fx.xtversion(ctx, &mut version));
             // Compatibility wire identifier for the 1.1 library callback API.
             response.extend_from_slice(if version.is_empty() {
                 b"libghostty"
             } else {
                 &version
             });
+        } else {
+            response.extend_from_slice(self.xtversion.as_bytes());
         }
         response.extend_from_slice(b"\x1b\\");
         if response.len() < 288 {

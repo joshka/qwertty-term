@@ -8,9 +8,9 @@
 //!   this crate cannot depend on `qwertty-term-vt`, [`Size`] is a minimal
 //!   freestanding re-implementation.
 //! - `terminal.MouseEvent` and `terminal.MouseFormat` (the mode-bit enums
-//!   normally owned by `qwertty-term-vt`) are redefined locally as [`MouseEvent`]
-//!   and [`MouseFormat`]. Callers (future window/engine code) map their own
-//!   terminal-mode state into these enums.
+//!   that the terminal keeps up to date) are defined here as [`MouseEvent`] and
+//!   [`MouseFormat`], and `qwertty-term-vt` re-exports them. Its
+//!   `Terminal::mouse_encode_options` fills in [`Options`].
 //! - The Zig `Options` embeds `last_cell: ?*?point.Coordinate` (an optional
 //!   pointer to an optional coordinate) directly in the options struct.
 //!   Threading that shape through Rust's aliasing rules is awkward, so
@@ -46,8 +46,7 @@ pub struct Padding {
 }
 
 /// Terminal mouse reporting mode. Port of `terminal.MouseEvent` (a.k.a.
-/// `terminal.mouse.Event`), redefined locally since this crate cannot depend
-/// on `qwertty-term-vt`. Variant order/names match the Zig enum (xterm mouse
+/// `terminal.mouse.Event`), which `qwertty-term-vt` re-exports. Variant order/names match the Zig enum (xterm mouse
 /// tracking mode numbers noted for reference: `x10` = 9, `normal` = 1000,
 /// `button` = 1002, `any` = 1003).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -69,8 +68,7 @@ impl MouseEvent {
 }
 
 /// Terminal mouse reporting format. Port of `terminal.MouseFormat` (a.k.a.
-/// `terminal.mouse.Format`), redefined locally since this crate cannot
-/// depend on `qwertty-term-vt`. Variant order/names match the Zig enum (protocol
+/// `terminal.mouse.Format`), which `qwertty-term-vt` re-exports. Variant order/names match the Zig enum (protocol
 /// numbers noted for reference: `utf8` = 1005, `sgr` = 1006, `urxvt` = 1015,
 /// `sgr_pixels` = 1016).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -84,8 +82,9 @@ pub enum MouseFormat {
 }
 
 /// Options that affect mouse encoding behavior and provide runtime context.
-/// Port of `mouse_encode.Options`. The Zig `fromTerminal` constructor and
-/// the `last_cell` field are skipped/moved; see the module doc comment.
+/// Port of `mouse_encode.Options`. The Zig `fromTerminal` constructor is
+/// `Terminal::mouse_encode_options` in `qwertty-term-vt`, and the `last_cell`
+/// field moved; see the module doc comment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Options {
     /// Terminal mouse reporting mode (X10, normal, button, any).

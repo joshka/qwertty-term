@@ -8,8 +8,11 @@ use crate::page::size::CellCountInt;
 /// A fixed x/y reference into a specific page node. Port of `PageList.Pin`.
 ///
 /// A pin stays valid across scrolling because it follows the node pointer, but is
-/// invalidated by mutations that move rows or free the page — unless it is *tracked*,
-/// in which case [`PageList`] updates it on every mutating op.
+/// invalidated by mutations that move rows or free the page. [`PageList::track`] follows a
+/// position through those.
+///
+/// An old pin is safe to keep and to pass on. Everything that follows a pin first checks that the
+/// page list still has it, so an old pin gives no result, or the wrong cell if its page was reused.
 #[derive(Debug, Clone, Copy)]
 pub struct Pin {
     /// The node this pin references. Raw pointer into the list.
@@ -393,7 +396,10 @@ impl PageList {
     }
 
     /// Track `p`, returning a stable pointer updated across mutations. Port of `trackPin`.
-    pub fn track_pin(&mut self, p: Pin) -> *mut Pin {
+    ///
+    /// `p` must be valid, and the caller must pass the result to [`PageList::untrack_pin`] once.
+    /// [`PageList::track`] is the version that can't be misused.
+    pub(crate) fn track_pin(&mut self, p: Pin) -> *mut Pin {
         debug_assert!(self.pin_is_valid(p));
         let tracked = self.pool.create_pin(p);
         self.tracked_pins.push(tracked);
@@ -401,7 +407,7 @@ impl PageList {
     }
 
     /// Untrack and free `p`. Port of `untrackPin`.
-    pub fn untrack_pin(&mut self, p: *mut Pin) {
+    pub(crate) fn untrack_pin(&mut self, p: *mut Pin) {
         debug_assert!(p != self.viewport_pin);
         if let Some(idx) = self.tracked_pins.iter().position(|&x| x == p) {
             self.tracked_pins.swap_remove(idx);
@@ -411,11 +417,11 @@ impl PageList {
 
     /// Number of tracked pins. Port of `countTrackedPins`.
     pub fn count_tracked_pins(&self) -> usize {
-        self.tracked_pins.len()
+        self.tracked_pins.len() - self.released.len()
     }
 
     /// The tracked-pin pointers. Port of `trackedPins`.
-    pub fn tracked_pins(&self) -> &[*mut Pin] {
+    pub(crate) fn tracked_pins(&self) -> &[*mut Pin] {
         &self.tracked_pins
     }
 
@@ -439,6 +445,19 @@ impl PageList {
             node = unsafe { (*node).next };
         }
         None
+    }
+
+    /// The last column of the page that `p` names, or 0 if the page is not in the list.
+    pub(crate) fn max_x(&self, p: Pin) -> CellCountInt {
+        let mut node = self.pages.first;
+        // SAFETY: Only the list's own nodes are followed.
+        unsafe {
+            while !node.is_null() && node != p.node {
+                node = (*node).next;
+            }
+            node.as_ref()
+                .map_or(0, |node| node.data.size.cols.saturating_sub(1))
+        }
     }
 
     /// True if pin is within the active area. Port of `pinIsActive`.

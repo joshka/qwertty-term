@@ -504,15 +504,15 @@ fn selection_of_a_dropped_terminal_is_not_drawn() {
     };
     // Made first, so that it cannot reuse the memory of `other`.
     let mut t = terminal();
-    let mut other = terminal();
+    let other = terminal();
     let pin = other.screen().pages.pin(Point::active(1, 1)).unwrap();
-    let untracked = Selection::init(pin, pin, false);
-    let tracked = untracked.track(&mut other.screen_mut().pages);
+    let foreign = Selection::init(pin, pin, false);
     drop(other);
 
     let null = Selection::init(Pin::default(), Pin::default(), false);
-    for sel in [tracked, untracked, null] {
-        t.screen_mut().selection = Some(sel);
+    for sel in [foreign, null] {
+        t.screen_mut().select(Some(sel));
+        assert!(t.screen().selection().is_none());
         let mut state = RenderState::new();
         for _ in 0..2 {
             state.begin_update(&mut t);

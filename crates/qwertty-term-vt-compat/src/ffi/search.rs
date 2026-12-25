@@ -11,7 +11,6 @@ use qwertty_term_vt::highlight::Flattened;
 use qwertty_term_vt::search::{
     Results, ScreenSearch, Select, SelectScroll, Status, TerminalSearch,
 };
-use qwertty_term_vt::terminal::Terminal as EngineTerminal;
 
 /// The value behind a `Search` handle.
 pub(super) struct State {
@@ -42,9 +41,7 @@ impl State {
     pub(super) unsafe fn release(this: *mut Self) {
         // SAFETY: Upheld by the caller.
         unsafe {
-            if let Some(t) = terminal_ref((*this).terminal) {
-                (*this).replace(t, None);
-            }
+            (*this).search = None;
             Self::detach(this);
         }
     }
@@ -60,13 +57,6 @@ impl State {
 
     fn screen(&self) -> Option<&ScreenSearch> {
         self.search.as_ref()?.active_screen_search()
-    }
-
-    /// Replace the search, and release what the old one tracks in the terminal.
-    fn replace(&mut self, t: &mut EngineTerminal, new: Option<TerminalSearch>) {
-        if let Some(old) = core::mem::replace(&mut self.search, new) {
-            old.deinit(t);
-        }
     }
 }
 
@@ -151,10 +141,6 @@ pub unsafe extern "C" fn ghostty_search_free(search: Search) {
         if let Some(w) = wrapper(s.terminal) {
             w.searches.borrow_mut().remove(&search.cast());
         }
-        // Without a terminal, the pins went away with it.
-        if let Some(t) = terminal_ref(s.terminal) {
-            s.replace(t, None);
-        }
         free_handle::<State, _>(search);
     }
 }
@@ -201,17 +187,8 @@ pub unsafe extern "C" fn ghostty_search_run(search: Search) -> Result::Type {
         let Some(search) = &mut s.search else {
             return Result::SUCCESS;
         };
-        // A complete search only knows the terminal as of its last feed, so start with one.
-        search.feed(t, true);
-        loop {
-            match search.status() {
-                Status::Complete => return Result::SUCCESS,
-                Status::FeedRequired => search.feed(t, true),
-                Status::Running => {
-                    search.tick();
-                }
-            }
-        }
+        search.run(t);
+        Result::SUCCESS
     }
 }
 
@@ -254,12 +231,12 @@ pub unsafe extern "C" fn ghostty_search_set(
     unsafe {
         match (option, state(search)) {
             (O::NEEDLE, Some(s)) => {
-                let Some(t) = terminal_ref(s.terminal) else {
+                if terminal_ref(s.terminal).is_none() {
                     return Result::INVALID_VALUE;
-                };
+                }
                 let needle = setting::<String>(value).unwrap_or_default();
                 if needle.len == 0 {
-                    s.replace(t, None);
+                    s.search = None;
                     return Result::SUCCESS;
                 }
                 let Some(needle) = support::slice(needle.ptr, needle.len) else {
@@ -272,7 +249,7 @@ pub unsafe extern "C" fn ghostty_search_set(
                     .as_ref()
                     .is_some_and(|s| s.needle().eq_ignore_ascii_case(needle));
                 if !same {
-                    s.replace(t, Some(TerminalSearch::new(needle)));
+                    s.search = Some(TerminalSearch::new(needle));
                 }
                 Result::SUCCESS
             }

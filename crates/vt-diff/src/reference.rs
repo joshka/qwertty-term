@@ -141,10 +141,9 @@ fn escaped(terminal: ffi::GhosttyTerminal, key: std::ffi::c_int) -> String {
 
 impl ReferenceTerminal {
     /// The complete state, through a 1.1 binary snapshot.
-    fn snapshot(&self) -> qwertty_term_vt::snapshot_format::State {
+    fn snapshot(&self) -> qwertty_term_vt::saved_state::State {
         let bytes = self.snapshot_bytes();
-        qwertty_term_vt::snapshot_format::State::decode(&bytes)
-            .expect("a reference snapshot decodes")
+        qwertty_term_vt::saved_state::State::decode(&bytes).expect("a reference snapshot decodes")
     }
 
     fn snapshot_bytes(&self) -> Vec<u8> {

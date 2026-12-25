@@ -96,7 +96,7 @@ does not use them yet. Those lines say so.
 - [x] Selection model + literal-substring search (no regex, matches upstream)
 - [x] Snapshot/formatter (owned styled grid + reply queue) — the embeddability seam
 - [x] Render state (`render`): what to draw, with row identity, dirty rows and image placements
-- [x] Binary snapshot format (`snapshot_format`): save a terminal, and restore it at once or record
+- [x] Binary snapshot format (`saved_state`): save a terminal, and restore it at once or record
       by record into one that is running (the app does not use it yet)
 - [x] `CSI 8 t` resizes the window in the macOS app, if `vt-window-resize-allowed` is on. Not
       in the GTK app, and DECCOLM doesn't resize the window yet

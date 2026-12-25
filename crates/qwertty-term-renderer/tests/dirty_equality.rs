@@ -98,8 +98,8 @@ fn scenarios() -> Vec<Scenario> {
                 use qwertty_term_vt::point::Point;
                 use qwertty_term_vt::screen::selection::Selection;
                 let s = t.screen_mut();
-                let start = s.pages.pin(Point::active(0, 0)).unwrap();
-                let end = s.pages.pin(Point::active(5, 0)).unwrap();
+                let start = s.pages().pin(Point::active(0, 0)).unwrap();
+                let end = s.pages().pin(Point::active(5, 0)).unwrap();
                 s.select(Some(Selection::init(start, end, false)));
                 t
             },

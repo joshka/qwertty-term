@@ -185,7 +185,7 @@ impl<'a> Encoder<'a> {
     }
 }
 
-pub(in crate::snapshot_format) fn encode(rows: &[Row], cols: u16) -> Result<Vec<u8>> {
+pub(in crate::saved_state) fn encode(rows: &[Row], cols: u16) -> Result<Vec<u8>> {
     if cols == 0
         || rows.is_empty()
         || rows.len() > usize::from(u16::MAX)

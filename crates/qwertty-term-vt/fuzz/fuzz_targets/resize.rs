@@ -84,8 +84,8 @@ fn run_script(data: &[u8]) {
 
     // Touch cursor-absolute-adjacent state after the script so a latent
     // desync surfaces here even if the last op didn't dereference it.
-    std::hint::black_box(stream.handler.terminal.screen().cursor.x);
-    std::hint::black_box(stream.handler.terminal.screen().cursor.y);
+    std::hint::black_box(stream.handler.terminal.screen().cursor().x);
+    std::hint::black_box(stream.handler.terminal.screen().cursor().y);
 }
 
 fuzz_target!(|data: &[u8]| {

@@ -23,8 +23,8 @@ use crate::key_mods::{ModSide, Mods, OptionAsAlt};
 use crate::kitty_keymap::{self, Entry as KittyEntry};
 
 /// Options that affect key encoding behavior. Port of `key_encode.Options`.
-/// The Zig `fromTerminal` constructor is skipped (freestanding crate — the
-/// caller reads terminal-mode state itself and fills this in).
+/// The Zig `fromTerminal` constructor is `Terminal::key_encode_options` in
+/// `qwertty-term-vt`, since this crate cannot depend on that one.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Options {
     /// Terminal DEC mode 1 (application cursor keys).

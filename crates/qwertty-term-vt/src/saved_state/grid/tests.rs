@@ -1,6 +1,6 @@
 use super::*;
 use crate::page::style::{Color, Underline};
-use crate::snapshot_format::{fixture, record};
+use crate::saved_state::{fixture, record};
 
 fn row(cols: u16, cells: Vec<Cell>) -> Row {
     Row {

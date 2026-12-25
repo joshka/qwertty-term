@@ -15,15 +15,15 @@
 //!
 //! [`SelectionGesture::release`] keeps the click count, so that the next press can be a double click.
 //! Call [`SelectionGesture::reset`] when a gesture is abandoned instead, such as when a program turns
-//! on mouse reporting, and once more before dropping it, to release the pin.
+//! on mouse reporting.
 
 use std::time::Duration;
 
 use super::selection::{Selection, pin_max_x};
 use super::{Screen, SelectLine};
-use crate::pagelist::Pin;
+use crate::pagelist::{Pin, TrackedPin};
 use crate::point::{Coordinate, Point, Tag};
-use crate::terminal::{ScreenKey, ScreenSet, ScrollViewport, Terminal};
+use crate::terminal::{ScreenSet, ScrollViewport, Terminal};
 
 /// Which way a drag past the edge should scroll the viewport.
 ///
@@ -122,7 +122,8 @@ pub struct AutoscrollTick<'a> {
 /// The state of one pointer's selection gesture. See the [module documentation](self).
 #[derive(Debug, Default)]
 pub struct SelectionGesture {
-    click: Option<Click>,
+    /// The first press. The page list that tracks it also tells which screen it was on.
+    click: Option<TrackedPin>,
     count: u8,
     time: Option<Duration>,
     behavior: Behavior,
@@ -130,26 +131,6 @@ pub struct SelectionGesture {
     ypos: f64,
     dragged: bool,
     autoscroll: Autoscroll,
-}
-
-/// The tracked pin of the first press, and the screen that owns it.
-#[derive(Debug, Clone, Copy)]
-struct Click {
-    pin: *mut Pin,
-    screen: ScreenKey,
-    generation: usize,
-    /// The page list that tracks the pin. Screens of two terminals can share a key and a generation.
-    list: u64,
-}
-
-impl Click {
-    /// Whether the screen that owns the pin still exists.
-    fn alive(self, screens: &ScreenSet) -> bool {
-        screens.generation(self.screen) == self.generation
-            && screens
-                .get(self.screen)
-                .is_some_and(|screen| screen.pages.id() == self.list)
-    }
 }
 
 impl SelectionGesture {
@@ -181,21 +162,17 @@ impl SelectionGesture {
     /// Where the gesture started, if its screen is still the active one. Port of
     /// `validatedLeftClickPin`.
     pub fn anchor(&self, screens: &ScreenSet) -> Option<Pin> {
-        let click = self
-            .click
-            .filter(|c| c.screen == screens.active_key() && c.alive(screens))?;
-        // SAFETY: The page list that tracks the pin is alive, and only `untrack` releases it.
-        Some(unsafe { *click.pin })
+        screens.active().pages.resolve(self.click.as_ref()?)
     }
 
     /// Forget the gesture and the click count, and release the pin.
-    pub fn reset(&mut self, t: &mut Terminal) {
+    pub fn reset(&mut self) {
         self.count = 0;
         self.time = None;
         self.behavior = Behavior::Cell;
         self.dragged = false;
         self.autoscroll = Autoscroll::None;
-        self.untrack(t);
+        self.click = None;
     }
 
     /// Record a press and return what it selects. `None` means to clear the selection.
@@ -203,7 +180,7 @@ impl SelectionGesture {
     /// A press whose pin is not on the active screen ends the gesture and selects nothing.
     pub fn press(&mut self, t: &mut Terminal, p: Press<'_>) -> Option<Selection> {
         let Some(pin) = t.screen().pages.find_pin(p.pin) else {
-            self.reset(t);
+            self.reset();
             return None;
         };
         let p = Press { pin, ..p };
@@ -284,7 +261,7 @@ impl SelectionGesture {
             Autoscroll::Down => 1,
         };
         if self.anchor(&t.screens).is_none() {
-            self.reset(t);
+            self.reset();
             return None;
         }
 
@@ -315,7 +292,7 @@ impl SelectionGesture {
     ) -> Option<Selection> {
         let click = self.anchor(&t.screens)?;
         let selection = t.screen().select_word(click, word_boundary_codepoints);
-        self.reset(t);
+        self.reset();
         self.dragged = true;
         selection
     }
@@ -336,16 +313,7 @@ impl SelectionGesture {
     }
 
     fn press_initial(&mut self, t: &mut Terminal, p: &Press<'_>) {
-        // `press_repeat` releases the pin when it fails, but a deep press or a reset can also leave
-        // none, so release whatever is there.
-        self.untrack(t);
-        let screen = t.screens.active_key();
-        self.click = Some(Click {
-            pin: t.screen_mut().pages.track_pin(p.pin),
-            screen,
-            generation: t.screens.generation(screen),
-            list: t.screen().pages.id(),
-        });
+        self.click = t.screen_mut().pages.track(p.pin);
         self.count = 1;
         self.behavior = p.behaviors[0];
         self.xpos = p.xpos;
@@ -377,16 +345,6 @@ impl SelectionGesture {
         self.count = (self.count + 1).min(3);
         self.behavior = p.behaviors[usize::from(self.count) - 1];
         true
-    }
-
-    /// Release the pin. If its screen is gone, the pin went with it.
-    fn untrack(&mut self, t: &mut Terminal) {
-        if let Some(click) = self.click.take()
-            && click.alive(&t.screens)
-            && let Some(screen) = t.screens.get_mut(click.screen)
-        {
-            screen.pages.untrack_pin(click.pin);
-        }
     }
 }
 

@@ -125,8 +125,8 @@ impl Client {
         assert_eq!(
             format!(
                 "{} {} {}",
-                screen.cursor.x,
-                screen.cursor.y,
+                screen.cursor().x,
+                screen.cursor().y,
                 terminal.scrollback_len()
             ),
             server

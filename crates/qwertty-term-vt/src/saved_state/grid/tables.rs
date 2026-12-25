@@ -1,16 +1,16 @@
 //! Shared cursor and PAGE encodings (snapshot/{style,hyperlink}.zig at 58deb5fb9).
 use super::{Error, LinkKey, Result, Style, take, u32le};
 
-pub(in crate::snapshot_format) fn decode_style(input: &mut &[u8]) -> Result<Option<Style>> {
+pub(in crate::saved_state) fn decode_style(input: &mut &[u8]) -> Result<Option<Style>> {
     let bytes = take(input, 16)?.try_into().unwrap();
     Ok(Style::from_bits(u128::from_le_bytes(bytes)))
 }
 
-pub(in crate::snapshot_format) fn style_bytes(style: Style) -> [u8; 16] {
+pub(in crate::saved_state) fn style_bytes(style: Style) -> [u8; 16] {
     style.bits().to_le_bytes()
 }
 
-pub(in crate::snapshot_format) fn encode_style(out: &mut Vec<u8>, style: Style) {
+pub(in crate::saved_state) fn encode_style(out: &mut Vec<u8>, style: Style) {
     out.extend(style_bytes(style));
 }
 
@@ -47,14 +47,11 @@ pub(super) fn link_size(link: &LinkKey) -> Option<usize> {
     }
 }
 
-pub(in crate::snapshot_format) fn decode_link(input: &mut &[u8]) -> Result<Option<LinkKey>> {
+pub(in crate::saved_state) fn decode_link(input: &mut &[u8]) -> Result<Option<LinkKey>> {
     read_link(input, false)
 }
 
-pub(in crate::snapshot_format) fn encode_link(
-    out: &mut Vec<u8>,
-    link: Option<&LinkKey>,
-) -> Result<()> {
+pub(in crate::saved_state) fn encode_link(out: &mut Vec<u8>, link: Option<&LinkKey>) -> Result<()> {
     let Some(link) = link else {
         out.push(0);
         return Ok(());

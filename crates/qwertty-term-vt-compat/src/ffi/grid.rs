@@ -5,7 +5,7 @@
 use super::support::fill;
 use super::terminal::{Wrapper, terminal_ref, wrapper};
 use super::*;
-use qwertty_term_vt::pagelist::{PageList, Pin};
+use qwertty_term_vt::pagelist::{PageList, Pin, TrackedPin};
 use qwertty_term_vt::point::{Coordinate, Point as EnginePoint, Tag};
 use qwertty_term_vt::terminal::ScreenKey;
 
@@ -151,7 +151,7 @@ pub unsafe extern "C" fn ghostty_terminal_grid_ref(
         let Some(t) = terminal_ref(terminal) else {
             return Result::INVALID_VALUE;
         };
-        let Some(pin) = point_of(point).and_then(|p| t.screen().pages.pin(p)) else {
+        let Some(pin) = point_of(point).and_then(|p| t.screen().pages().pin(p)) else {
             return Result::INVALID_VALUE;
         };
         if let Some(out) = out_ref.as_mut() {
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn ghostty_terminal_point_from_grid_ref(
         else {
             return Result::INVALID_VALUE;
         };
-        write_point(&t.screen().pages, pin, tag, out)
+        write_point(t.screen().pages(), pin, tag, out)
     }
 }
 
@@ -204,7 +204,7 @@ pub(super) struct Tracked {
     key: ScreenKey,
     /// Differs from the screen's own count when the screen has been replaced, and the pin freed.
     generation: usize,
-    pin: *mut Pin,
+    pin: TrackedPin,
 }
 
 impl Tracked {
@@ -212,13 +212,13 @@ impl Tracked {
     fn new(terminal: Terminal, w: &Wrapper, point: Point) -> Option<Self> {
         // SAFETY: `w` is the live terminal, and no other reference to it is in use.
         let t = unsafe { &mut w.handler().terminal };
-        let pin = t.screen().pages.pin(point_of(point)?)?;
+        let pin = t.screen().pages().pin(point_of(point)?)?;
         let key = t.screens.active_key();
         Some(Self {
             terminal,
             key,
             generation: t.screens.generation(key),
-            pin: t.screen_mut().pages.track_pin(pin),
+            pin: t.screen_mut().track(pin)?,
         })
     }
 
@@ -227,13 +227,13 @@ impl Tracked {
     /// # Safety
     ///
     /// No other reference to the terminal may be in use.
-    unsafe fn pages(&self) -> Option<&mut PageList> {
+    unsafe fn pages(&self) -> Option<&PageList> {
         // SAFETY: The terminal clears `terminal` when it is freed.
         let t = unsafe { terminal_ref(self.terminal)? };
         if t.screens.generation(self.key) != self.generation {
             return None;
         }
-        t.screens.get_mut(self.key).map(|s| &mut s.pages)
+        t.screens.get(self.key).map(|s| s.pages())
     }
 
     /// The pin and its page list, unless the cell was discarded.
@@ -241,25 +241,11 @@ impl Tracked {
     /// # Safety
     ///
     /// As [`Tracked::pages`].
-    unsafe fn pin(&self) -> Option<(&mut PageList, Pin)> {
-        // SAFETY: The page list keeps tracked pins alive.
-        unsafe {
-            let pages = self.pages()?;
-            let pin = *self.pin;
-            (!pin.garbage).then_some((pages, pin))
-        }
-    }
-
-    /// Stop tracking.
-    ///
-    /// # Safety
-    ///
-    /// As [`Tracked::pages`].
-    pub(super) unsafe fn untrack(&self) {
+    unsafe fn pin(&self) -> Option<(&PageList, Pin)> {
         // SAFETY: Upheld by the caller.
-        if let Some(pages) = unsafe { self.pages() } {
-            pages.untrack_pin(self.pin);
-        }
+        let pages = unsafe { self.pages()? };
+        let pin = pages.resolve(&self.pin)?;
+        (!pin.garbage).then_some((pages, pin))
     }
 
     /// Detach a reference that outlives its terminal.
@@ -302,7 +288,6 @@ pub unsafe extern "C" fn ghostty_tracked_grid_ref_free(ref_: TrackedGridRef) {
         if let Some(w) = wrapper(tracked.terminal) {
             w.tracked.borrow_mut().remove(&ref_.cast());
         }
-        tracked.untrack();
         support::free_handle::<Tracked, _>(ref_);
     }
 }
@@ -349,7 +334,6 @@ pub unsafe extern "C" fn ghostty_tracked_grid_ref_set(
         let Some(next) = Tracked::new(terminal, w, point) else {
             return Result::INVALID_VALUE;
         };
-        tracked.untrack();
         *tracked = next;
     }
     Result::SUCCESS

@@ -962,6 +962,12 @@ fn two_pane_flow_with_pane_state() {
         ] {
             assert_eq!(t.modes.get(mode), expected, "pane {id}: {mode:?}");
         }
+        let expected = if mouse {
+            (MouseEvent::Button, MouseFormat::Sgr)
+        } else {
+            (MouseEvent::None, MouseFormat::X10)
+        };
+        assert_eq!((t.flags.mouse_event, t.flags.mouse_format), expected);
         assert_eq!(text(&v, id, Tag::History), "prompt %\nprompt %");
         assert_eq!(text(&v, id, Tag::Active), "prompt %");
     }

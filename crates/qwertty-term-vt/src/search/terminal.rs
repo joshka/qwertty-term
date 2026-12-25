@@ -16,11 +16,24 @@ const KEYS: [ScreenKey; 2] = [ScreenKey::Primary, ScreenKey::Alternate];
 /// `TerminalSearch`.
 ///
 /// Results survive switching between the primary and alternate screens, resizing, resetting and
-/// pruned scrollback. Call [`feed`](Self::feed) after the terminal changes and whenever
-/// [`status`](Self::status) asks for it, and [`tick`](Self::tick) while the search is running.
+/// pruned scrollback. Call [`run`](Self::run) after the terminal changes. To search in steps
+/// instead, call [`feed`](Self::feed) after a change and whenever [`status`](Self::status) asks for
+/// it, and [`tick`](Self::tick) while the search is running.
 ///
-/// Every method that takes a [`Terminal`] must get the same one. Call [`deinit`](Self::deinit) when
-/// done: dropping the search leaves its pins in the terminal, which then keeps updating them.
+/// Every method that takes a [`Terminal`] must get the same one.
+///
+/// ```
+/// use qwertty_term_vt::search::TerminalSearch;
+/// use qwertty_term_vt::stream::{Stream, TerminalHandler};
+/// use qwertty_term_vt::terminal::{Options, Terminal};
+///
+/// let terminal = Terminal::new(Options { cols: 80, rows: 24, ..Default::default() });
+/// let mut stream = Stream::new(TerminalHandler::new(terminal));
+/// stream.feed(b"error: one\r\nok\r\nError: two\r\n");
+/// let mut search = TerminalSearch::new(b"error");
+/// search.run(stream.terminal_mut());
+/// assert_eq!(search.active_screen_search().unwrap().matches_len(), 2);
+/// ```
 pub struct TerminalSearch {
     viewport: ViewportSearch,
     /// Indexed by [`ScreenKey`].
@@ -92,19 +105,6 @@ impl TerminalSearch {
         }
     }
 
-    /// End the search and release what it holds in the terminal. If the terminal is already gone,
-    /// just drop the search. Port of `TerminalSearch.deinit`.
-    pub fn deinit(self, t: &mut Terminal) {
-        for (key, entry) in KEYS.into_iter().zip(self.screens) {
-            if let Some(entry) = entry
-                && entry.is_valid(&t.screens, key)
-                && let Some(screen) = t.screens.get_mut(key)
-            {
-                entry.search.deinit(screen);
-            }
-        }
-    }
-
     /// The text searched for.
     pub fn needle(&self) -> &[u8] {
         self.viewport.needle()
@@ -130,6 +130,20 @@ impl TerminalSearch {
         }
         // A search that was never fed hasn't seen the terminal.
         result.unwrap_or(Status::FeedRequired)
+    }
+
+    /// Bring the search up to date with the terminal, however long that takes.
+    ///
+    /// Everything that changed since the last call is searched again. Not upstream.
+    pub fn run(&mut self, t: &mut Terminal) {
+        self.feed(t, true);
+        loop {
+            match self.tick() {
+                Tick::Progress => {}
+                Tick::Blocked => self.feed(t, false),
+                Tick::Complete => return,
+            }
+        }
     }
 
     /// Search the text loaded so far, without reading the terminal. Port of `TerminalSearch.tick`.
@@ -159,7 +173,6 @@ impl TerminalSearch {
 
         for key in KEYS {
             let entry = &mut self.screens[key as usize];
-            // The pins of a removed screen went with it, so just drop its search.
             if entry.as_ref().is_some_and(|e| !e.is_valid(&t.screens, key)) {
                 *entry = None;
             }
@@ -212,8 +225,7 @@ impl TerminalSearch {
         self.feed(t, true);
         if !self.is_live(t, results) {
             // Nothing is known to get here. Starting over is always safe.
-            let new = TerminalSearch::new(self.needle());
-            std::mem::replace(self, new).deinit(t);
+            *self = TerminalSearch::new(self.needle());
             self.feed(t, true);
         }
     }

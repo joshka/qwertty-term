@@ -1,5 +1,5 @@
 use super::*;
-use crate::snapshot_format::{fixture, record};
+use crate::saved_state::{fixture, record};
 
 macro_rules! golden {
     ($name:literal) => {
@@ -188,7 +188,7 @@ fn invalid_descriptors_and_bounds() {
     assert!(Graphics::default().read(8, &storage).is_err());
 }
 
-use crate::snapshot_format::{Decoder, Progress, State};
+use crate::saved_state::{Decoder, Progress, State};
 
 fn records(mut bytes: &[u8]) -> Vec<(u16, &[u8])> {
     record::envelope(&mut bytes).unwrap();

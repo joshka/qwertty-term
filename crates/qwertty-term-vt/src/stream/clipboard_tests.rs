@@ -736,11 +736,13 @@ fn paste_text(
     s.handler.paste(request(&contents, allow_unsafe))
 }
 
-// Zig: "paste: no write_pty effect is an error".
+// Zig: "paste: no write_pty effect is an error". Here a host says so with
+// `set_write_pty_enabled`, and the output queue stands in for a missing callback.
 #[test]
 fn paste_needs_write_pty() {
     let (mut s, host) = start(&[]);
-    assert_eq!(paste_text(&mut s, "hi", false), Err(PasteError::NoWritePty));
+    assert_eq!(paste_text(&mut s, "queued", false), Ok(true));
+    assert_eq!(s.handler.take_output(), b"queued");
     host.lock().supported = vec![WritePty];
     assert_eq!(paste_text(&mut s, "hi", false), Ok(true));
     s.handler.set_write_pty_enabled(false);

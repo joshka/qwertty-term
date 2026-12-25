@@ -2,10 +2,10 @@
 //! commit `2da015cd6`).
 //!
 //! See `docs/analysis/selection.md` for the maintainer-grade map. A [`Selection`]
-//! is a pair of pins (start/end, in any order) plus a `rectangle` flag. The pins
-//! are either untracked (valid only until the next screen mutation) or tracked
-//! (kept valid by [`PageList`]'s pin-fixup machinery, at the cost of an allocation
-//! and a fixup walk per mutating op). All ordering (`topLeft`/`bottomRight`/
+//! is a pair of pins (start/end, in any order) plus a `rectangle` flag. It names
+//! cells as of the last screen mutation. The screen keeps its own selection as a
+//! `TrackedSelection`, whose pins follow the text through [`PageList`]'s pin-fixup
+//! machinery, and gives it out as a plain [`Selection`]. All ordering (`topLeft`/`bottomRight`/
 //! containment) is recovered lazily from screen points via [`Selection::order`].
 //!
 //! [`selection_gesture`](super::selection_gesture) turns pointer events into selections.
@@ -13,18 +13,6 @@
 use crate::page::Cell;
 use crate::pagelist::{Direction, PageList, Pin};
 use crate::point::Tag;
-
-/// The bounds of a selection. Port of `Selection.Bounds`.
-///
-/// In all cases `start`/`end` can be in any order (a backwards drag makes `start`
-/// after `end`); use the struct functions rather than assuming order.
-#[derive(Debug, Clone, Copy)]
-enum Bounds {
-    /// Plain pins, valid only until the next screen mutation.
-    Untracked { start: Pin, end: Pin },
-    /// Pins vended by `PageList::track_pin`, kept valid across mutations.
-    Tracked { start: *mut Pin, end: *mut Pin },
-}
 
 /// The order of a selection. Port of `Selection.Order`.
 ///
@@ -57,9 +45,16 @@ pub enum Adjustment {
 }
 
 /// A single highlight region. Port of `Selection`.
+///
+/// It can be kept after the screen changes, or is gone. It then no longer follows the text:
+/// everything that takes a selection checks its pins first, and treats one that the page list no
+/// longer has as selecting nothing. [`Screen::selection`](crate::screen::Screen::selection) always
+/// has the current position of the screen's own selection.
 #[derive(Debug, Clone, Copy)]
 pub struct Selection {
-    bounds: Bounds,
+    /// `start` and `end` can be in any order: a backwards drag makes `start` the later one.
+    start: Pin,
+    end: Pin,
     /// Whether this selection is a rectangle rather than whole lines. In this
     /// mode start/end are the top-left and bottom-right (or vice versa if
     /// backwards). Port of `Selection.rectangle`.
@@ -70,152 +65,82 @@ pub struct Selection {
 /// one). Used to clamp a swapped rectangle-corner column to the corner's own
 /// page during incomplete reflow. Port of the `p.node.cols() - 1` clamp in
 /// upstream `b6f34be44`.
+///
+/// `p` must be a pin that a live page list just gave out. [`PageList::max_x`] takes any pin.
 pub(super) fn pin_max_x(p: Pin) -> crate::page::size::CellCountInt {
-    // SAFETY: `p.node` is a live node for the selection's lifetime.
+    // SAFETY: upheld by the caller.
     unsafe { (*p.node).data.size.cols }.saturating_sub(1)
 }
 
+/// A selection whose pins the page list keeps on the selected text.
+///
+/// Only the screen has one, and it releases the pins. Copies of the pointers must not get out.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TrackedSelection {
+    pub(crate) start: *mut Pin,
+    pub(crate) end: *mut Pin,
+    pub(crate) rectangle: bool,
+}
+
+impl TrackedSelection {
+    /// Port of `track`. `None` if a pin is not in `pages`.
+    pub(crate) fn new(sel: Selection, pages: &mut PageList) -> Option<Self> {
+        let sel = sel.validated(pages)?;
+        Some(Self {
+            start: pages.track_pin(sel.start),
+            end: pages.track_pin(sel.end),
+            rectangle: sel.rectangle,
+        })
+    }
+
+    /// Port of `deinit`.
+    pub(crate) fn untrack(self, pages: &mut PageList) {
+        pages.untrack_pin(self.start);
+        pages.untrack_pin(self.end);
+    }
+
+    /// Where the selection is now.
+    ///
+    /// `Screen::pages` is public, so the pins may belong to a list that was replaced. They are only
+    /// read if `pages` tracks them.
+    pub(crate) fn get(&self, pages: &PageList) -> Option<Selection> {
+        let find = |pin| pages.tracked_pins().iter().copied().find(|&p| p == pin);
+        let (start, end) = (find(self.start)?, find(self.end)?);
+        // SAFETY: the list keeps the pins it tracks alive.
+        let (start, end) = unsafe { (*start, *end) };
+        Selection::init(start, end, self.rectangle).validated(pages)
+    }
+}
+
 impl Selection {
-    /// A new **untracked** selection. Port of `init`.
+    /// A new selection. Port of `init`.
     pub fn init(start_pin: Pin, end_pin: Pin, rect: bool) -> Selection {
         Selection {
-            bounds: Bounds::Untracked {
-                start: start_pin,
-                end: end_pin,
-            },
+            start: start_pin,
+            end: end_pin,
             rectangle: rect,
-        }
-    }
-
-    /// Untrack this selection's pins if it is tracked. Port of `deinit`.
-    pub fn deinit(&self, pages: &mut PageList) {
-        if let Bounds::Tracked { start, end } = self.bounds {
-            pages.untrack_pin(start);
-            pages.untrack_pin(end);
-        }
-    }
-
-    /// Untrack this selection's tracked pins, except any pin the replacement
-    /// `keep` still owns. A caller may pass the screen's current tracked
-    /// selection back into [`Screen::select`](crate::screen::Screen::select)
-    /// by value; since a tracked selection is reused (not re-tracked), it
-    /// shares the exact same pin pointers, and releasing them unconditionally
-    /// would leave `keep` dereferencing freed pool entries on the next
-    /// selection op. Exact and partial aliases retain their shared pins while
-    /// ordinary replacements still reclaim both. Port of the aliasing-aware
-    /// cleanup in upstream `0c299000f` (`Screen.select`).
-    pub(crate) fn deinit_preserving(&self, pages: &mut PageList, keep: &Selection) {
-        // An untracked selection owns no pool pins, so there is nothing to
-        // release (mirrors upstream's `.untracked => old.deinit(self)`, whose
-        // `deinit` is a no-op for untracked bounds).
-        let Bounds::Tracked { start, end } = self.bounds else {
-            return;
-        };
-        let (keep_start, keep_end): (*const Pin, *const Pin) = match keep.bounds {
-            Bounds::Tracked { start, end } => (start, end),
-            Bounds::Untracked { .. } => (std::ptr::null(), std::ptr::null()),
-        };
-        // Pointer identity: a shared pin has the same tracked-pool address.
-        let shared = |p: *mut Pin| {
-            std::ptr::eq(p as *const Pin, keep_start) || std::ptr::eq(p as *const Pin, keep_end)
-        };
-        if !shared(start) {
-            pages.untrack_pin(start);
-        }
-        if !shared(end) {
-            pages.untrack_pin(end);
-        }
-    }
-
-    /// True if this is a tracked selection. Port of `tracked`.
-    pub fn tracked(&self) -> bool {
-        matches!(self.bounds, Bounds::Tracked { .. })
-    }
-
-    /// Convert an untracked selection into a tracked one. Asserts untracked.
-    /// Port of `track`.
-    ///
-    /// The Zig version threads `Allocator.Error`; the Rust pin model is
-    /// infallible-alloc (matching the PageList port), so this cannot fail.
-    pub fn track(&self, pages: &mut PageList) -> Selection {
-        debug_assert!(!self.tracked());
-        let (start_pin, end_pin) = match self.bounds {
-            Bounds::Untracked { start, end } => (start, end),
-            Bounds::Tracked { .. } => unreachable!("track called on tracked selection"),
-        };
-        let tracked_start = pages.track_pin(start_pin);
-        let tracked_end = pages.track_pin(end_pin);
-        Selection {
-            bounds: Bounds::Tracked {
-                start: tracked_start,
-                end: tracked_end,
-            },
-            rectangle: self.rectangle,
         }
     }
 
     /// The starting pin (NOT ordered). Port of `start`.
     pub fn start(&self) -> Pin {
-        match self.bounds {
-            Bounds::Untracked { start, .. } => start,
-            // SAFETY: tracked pin pointers are live for the selection's lifetime.
-            Bounds::Tracked { start, .. } => unsafe { *start },
-        }
+        self.start
     }
 
     /// The ending pin (NOT ordered). Port of `end`.
     pub fn end(&self) -> Pin {
-        match self.bounds {
-            Bounds::Untracked { end, .. } => end,
-            // SAFETY: tracked pin pointers are live for the selection's lifetime.
-            Bounds::Tracked { end, .. } => unsafe { *end },
-        }
+        self.end
     }
 
-    /// This selection as plain pins, if both are in `pages` and in bounds.
+    /// This selection with `pages`' own pins, if both are in `pages` and in bounds.
     ///
-    /// The pins may come from anywhere. Neither a tracked pin nor a page is read through the
-    /// selection's own pointers, only through the ones that `pages` has for the same address.
-    ///
-    /// A released tracked selection is accepted if this list has reused its slots for other pins.
-    /// That is safe, but the selection is then wherever those pins are.
+    /// The pins may come from anywhere, and are not followed.
     pub(crate) fn validated(&self, pages: &PageList) -> Option<Selection> {
-        let (start, end) = match self.bounds {
-            Bounds::Untracked { start, end } => (start, end),
-            Bounds::Tracked { start, end } => {
-                let find = |pin| pages.tracked_pins().iter().find(|&&p| p == pin);
-                let (&start, &end) = (find(start)?, find(end)?);
-                // SAFETY: the list keeps the pins it tracks alive.
-                unsafe { (*start, *end) }
-            }
-        };
-        let (start, end) = (pages.find_pin(start)?, pages.find_pin(end)?);
-        Some(Selection::init(start, end, self.rectangle))
-    }
-
-    /// The tracked start pin pointer, if tracked. Used by `Screen::clone`.
-    pub(crate) fn tracked_start(&self) -> Option<*mut Pin> {
-        match self.bounds {
-            Bounds::Tracked { start, .. } => Some(start),
-            Bounds::Untracked { .. } => None,
-        }
-    }
-
-    /// The tracked end pin pointer, if tracked. Used by `Screen::clone`.
-    pub(crate) fn tracked_end(&self) -> Option<*mut Pin> {
-        match self.bounds {
-            Bounds::Tracked { end, .. } => Some(end),
-            Bounds::Untracked { .. } => None,
-        }
-    }
-
-    /// Build a tracked selection from two already-tracked pin pointers. Used by
-    /// `Screen::clone`, which remaps the pins into the cloned pagelist itself.
-    pub(crate) fn from_tracked(start: *mut Pin, end: *mut Pin, rectangle: bool) -> Selection {
-        Selection {
-            bounds: Bounds::Tracked { start, end },
-            rectangle,
-        }
+        Some(Selection {
+            start: pages.find_pin(self.start)?,
+            end: pages.find_pin(self.end)?,
+            rectangle: self.rectangle,
+        })
     }
 
     /// Selection equality. Port of `eql`.
@@ -226,6 +151,10 @@ impl Selection {
     }
 
     /// The order of the selection. Port of `order`.
+    ///
+    /// # Panics
+    ///
+    /// If the selection is not in `pages`. This also goes for the methods that depend on the order.
     pub fn order(&self, pages: &PageList) -> Order {
         let start_pt = pages
             .point_from_pin(Tag::Screen, self.start())
@@ -280,12 +209,12 @@ impl Selection {
             // of upstream b6f34be44.
             Order::MirroredForward => {
                 let mut p = self.start();
-                p.x = self.end().x().min(pin_max_x(p));
+                p.x = self.end().x().min(pages.max_x(p));
                 p
             }
             Order::MirroredReverse => {
                 let mut p = self.end();
-                p.x = self.start().x().min(pin_max_x(p));
+                p.x = self.start().x().min(pages.max_x(p));
                 p
             }
         }
@@ -298,12 +227,12 @@ impl Selection {
             Order::Reverse => self.start(),
             Order::MirroredForward => {
                 let mut p = self.end();
-                p.x = self.start().x().min(pin_max_x(p));
+                p.x = self.start().x().min(pages.max_x(p));
                 p
             }
             Order::MirroredReverse => {
                 let mut p = self.start();
-                p.x = self.end().x().min(pin_max_x(p));
+                p.x = self.end().x().min(pages.max_x(p));
                 p
             }
         }
@@ -357,6 +286,7 @@ impl Selection {
     /// The single-row sub-selection for `pin`'s row, or `None` if that row is
     /// outside the selection. Port of `containedRow`.
     pub fn contained_row(&self, pages: &PageList, pin: Pin) -> Option<Selection> {
+        let pin = pages.find_pin(pin)?;
         let tl_pin = self.top_left(pages);
         let br_pin = self.bottom_right(pages);
         let tl = pages.point_from_pin(Tag::Screen, tl_pin).unwrap().coord;
@@ -367,8 +297,10 @@ impl Selection {
 
     /// Same as `contained_row` but with pre-computed pins/points cached across
     /// calls. Port of `containedRowCached`.
+    ///
+    /// `pin` must be a live pin of `pages`.
     #[allow(clippy::too_many_arguments)]
-    pub fn contained_row_cached(
+    pub(crate) fn contained_row_cached(
         &self,
         pages: &PageList,
         tl_pin: Pin,
@@ -425,12 +357,18 @@ impl Selection {
 
     /// Adjust the selection by `adjustment`. Always moves the `end` pin (end is
     /// the last mouse point, so up/down drags both behave). Port of `adjust`.
+    ///
+    /// Does nothing if the selection is not in `pages`.
     pub fn adjust(&mut self, pages: &PageList, adjustment: Adjustment) {
+        let Some(valid) = self.validated(pages) else {
+            return;
+        };
+        *self = valid;
         match adjustment {
             Adjustment::Up => {
                 // SAFETY: pins' nodes are live.
                 match unsafe { self.end().up(1) } {
-                    Some(new_end) => self.set_end(new_end),
+                    Some(new_end) => self.end = new_end,
                     None => self.adjust(pages, Adjustment::BeginningOfLine),
                 }
             }
@@ -445,7 +383,7 @@ impl Selection {
                         let (row, _) = next.row_and_cell();
                         let cells = &*(*next.node).data.get_cells(row);
                         if Cell::has_text_any(cells) {
-                            self.set_end(next);
+                            self.end = next;
                             found = true;
                             break;
                         }
@@ -465,7 +403,7 @@ impl Selection {
                     while let Some(next) = it.next() {
                         let (_, cell) = next.row_and_cell();
                         if (*cell).has_text() {
-                            self.set_end(next);
+                            self.end = next;
                             break;
                         }
                     }
@@ -480,7 +418,7 @@ impl Selection {
                     while let Some(next) = it.next() {
                         let (_, cell) = next.row_and_cell();
                         if (*cell).has_text() {
-                            self.set_end(next);
+                            self.end = next;
                             break;
                         }
                     }
@@ -490,7 +428,7 @@ impl Selection {
             Adjustment::PageUp => {
                 // SAFETY: pins' nodes are live.
                 match unsafe { self.end().up(pages.rows() as usize) } {
-                    Some(new_end) => self.set_end(new_end),
+                    Some(new_end) => self.end = new_end,
                     None => self.adjust(pages, Adjustment::Home),
                 }
             }
@@ -498,7 +436,7 @@ impl Selection {
             Adjustment::PageDown => {
                 // SAFETY: pins' nodes are live.
                 match unsafe { self.end().down(pages.rows() as usize) } {
-                    Some(new_end) => self.set_end(new_end),
+                    Some(new_end) => self.end = new_end,
                     None => self.adjust(pages, Adjustment::End),
                 }
             }
@@ -507,7 +445,7 @@ impl Selection {
                 let new_end = pages
                     .pin(crate::point::Point::screen(0, 0))
                     .expect("screen origin pin");
-                self.set_end(new_end);
+                self.end = new_end;
             }
 
             Adjustment::End => {
@@ -521,7 +459,7 @@ impl Selection {
                         if Cell::has_text_any(cells) {
                             let mut e = next;
                             e.x = (cells.len() - 1) as crate::page::size::CellCountInt;
-                            self.set_end(e);
+                            self.end = e;
                             break;
                         }
                     }
@@ -531,7 +469,7 @@ impl Selection {
             Adjustment::BeginningOfLine => {
                 let mut e = self.end();
                 e.x = 0;
-                self.set_end(e);
+                self.end = e;
             }
 
             Adjustment::EndOfLine => {
@@ -539,17 +477,8 @@ impl Selection {
                 // SAFETY: pin node live.
                 let cols = unsafe { (*e.node).data.size.cols };
                 e.x = cols - 1;
-                self.set_end(e);
+                self.end = e;
             }
-        }
-    }
-
-    /// Set the `end` pin, writing through the tracked pointer when tracked.
-    fn set_end(&mut self, new_end: Pin) {
-        match self.bounds {
-            Bounds::Untracked { ref mut end, .. } => *end = new_end,
-            // SAFETY: tracked pin pointer is live.
-            Bounds::Tracked { end, .. } => unsafe { *end = new_end },
         }
     }
 }

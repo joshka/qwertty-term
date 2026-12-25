@@ -256,7 +256,8 @@ mod tests {
         let mut s = list(10);
         assert_eq!(s.compress(Incremental), Pending);
         assert_eq!(s.memory_usage().compressed_pages, 1);
-        let first = s.get_cell(Point::screen(0, 0)).unwrap();
+        // SAFETY: compression keeps the page in the list.
+        let first = unsafe { s.get_cell(Point::screen(0, 0)).unwrap().detach() };
         assert_eq!(first.page_cell().codepoint(), 65);
         assert_eq!(s.memory_usage().compressed_pages, 0);
         drain(&mut s);

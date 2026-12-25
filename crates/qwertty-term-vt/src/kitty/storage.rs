@@ -171,7 +171,7 @@ impl Placement {
     }
 
     /// Untrack the placement's pin exactly once on removal.
-    pub fn deinit(&self, pages: &mut PageList) {
+    pub(crate) fn deinit(&self, pages: &mut PageList) {
         if let Location::Pin(p) = self.location {
             pages.untrack_pin(p);
         }
@@ -547,7 +547,7 @@ impl ImageStorage {
     }
 
     /// On success the storage takes ownership of the placement's tracked pin.
-    pub fn add_placement(
+    pub(crate) fn add_placement(
         &mut self,
         pages: &mut PageList,
         image_id: u32,

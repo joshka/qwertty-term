@@ -6,9 +6,9 @@
 
 use std::collections::HashMap;
 
-use crate::highlight::{Flattened, Tracked, Untracked};
+use crate::highlight::{Flattened, Tracked};
 use crate::page::size::CellCountInt;
-use crate::pagelist::{Node, PageList, Pin};
+use crate::pagelist::{Node, PageList, Pin, TrackedPin};
 use crate::point::Tag;
 use crate::screen::Screen;
 
@@ -18,8 +18,7 @@ use super::{ActiveSearch, Direction, PageListSearch, SlidingWindow};
 /// Searches a screen, following its changes. Port of `ScreenSearch`.
 ///
 /// Every method that takes a [`Screen`] must get the one the search was made for; with another
-/// screen the search starts over, and leaves its pins in the old one until that is dropped. Call [`deinit`](Self::deinit) when done: dropping the search
-/// leaves its pins in the screen, which then keeps updating them.
+/// screen the search starts over. Dropping it stops tracking its pins, which is `deinit` upstream.
 pub struct ScreenSearch {
     /// The page list that owns the pins below.
     list_id: u64,
@@ -49,7 +48,7 @@ struct HistorySearch {
     searcher: PageListSearch,
     /// The page the history search started from. When the active area moves on, the pages between
     /// this one and its new start still need a search.
-    start_pin: *mut Pin,
+    start_pin: TrackedPin,
     /// The page that `searcher` began with, and its serial. It was in the active area, so the
     /// active search found the matches that touch it, or `extend_history` did after it moved on.
     origin: (*mut Node, u64),
@@ -109,19 +108,6 @@ impl ScreenSearch {
         result
     }
 
-    /// End the search and release its pins. If the screen is already gone, just drop the search.
-    /// Port of `ScreenSearch.deinit`.
-    pub fn deinit(mut self, screen: &mut Screen) {
-        if self.belongs_to(screen) {
-            self.release_pins(&mut screen.pages);
-        }
-    }
-
-    fn release_pins(&mut self, pages: &mut PageList) {
-        self.drop_history(pages);
-        self.deselect(pages);
-    }
-
     /// True if the search was made for `screen`, so that its pins are safe to follow.
     pub(super) fn belongs_to(&self, screen: &Screen) -> bool {
         self.list_id == screen.pages.id()
@@ -172,12 +158,11 @@ impl ScreenSearch {
     ///
     /// This must come before anything that looks at the results.
     fn reset_if_changed(&mut self, screen: &mut Screen) -> bool {
-        let owned = self.belongs_to(screen);
-        if owned && self.rows == screen.pages.rows() && self.cols == screen.pages.cols() {
+        if self.belongs_to(screen)
+            && self.rows == screen.pages.rows()
+            && self.cols == screen.pages.cols()
+        {
             return false;
-        }
-        if owned {
-            self.release_pins(&mut screen.pages);
         }
         *self = ScreenSearch::new(screen, self.needle());
         true
@@ -265,7 +250,7 @@ impl ScreenSearch {
             keep
         });
         if removed_selected {
-            self.deselect(pages);
+            self.selected = None;
         } else if let Some(m) = &mut self.selected {
             m.index -= removed_before;
         }
@@ -285,22 +270,12 @@ impl ScreenSearch {
             .get(index)
             .is_some_and(|hl| is_live(hl, |node| serial_of(pages, node)));
         if !valid {
-            self.deselect(pages);
+            self.selected = None;
         }
     }
 
-    fn deselect(&mut self, pages: &mut PageList) {
-        if let Some(m) = self.selected.take() {
-            // SAFETY: `belongs_to` was checked, so these pins are tracked by `pages`.
-            unsafe { m.highlight.deinit(pages) };
-        }
-    }
-
-    fn drop_history(&mut self, pages: &mut PageList) {
-        if let Some(h) = self.history.take() {
-            h.searcher.deinit(pages);
-            pages.untrack_pin(h.start_pin);
-        }
+    fn drop_history(&mut self) {
+        self.history = None;
         self.history_results.clear();
     }
 
@@ -315,13 +290,13 @@ impl ScreenSearch {
         self.validate_selected_history(pages);
 
         // The selected match scrolled out of the history. Select the oldest one at the end.
-        // SAFETY: `reset_if_changed` made sure that `pages` owns the search's pins.
         let select_oldest = self
             .selected
             .as_ref()
-            .is_some_and(|m| unsafe { (*m.highlight.start).garbage || (*m.highlight.end).garbage });
+            .and_then(|m| m.highlight.untracked(pages))
+            .is_some_and(|hl| hl.start.garbage || hl.end.garbage);
         if select_oldest {
-            self.deselect(pages);
+            self.selected = None;
         }
 
         match self.active.update(pages) {
@@ -331,7 +306,7 @@ impl ScreenSearch {
                 }
             }
             // Only an empty needle has no overlap with the history, and it never has results.
-            None => self.drop_history(pages),
+            None => self.drop_history(),
         }
 
         // Search the active area again, without losing our place in the history.
@@ -363,16 +338,12 @@ impl ScreenSearch {
             if old_index >= old_active_len {
                 m.index = m.index - old_active_len + new_len;
             } else {
-                // SAFETY: `pages` owns the pins.
-                let (start, end) = unsafe { (*m.highlight.start, *m.highlight.end) };
-                let same = |hl: &Flattened| {
-                    let Untracked { start: s, end: e } = hl.untracked();
-                    s.eql(start) && e.eql(end)
-                };
+                let old = m.highlight.untracked(pages);
+                let same = |hl: &Flattened| old.is_some_and(|old| hl.untracked().eql(old));
                 match self.active_results.iter().position(same) {
                     Some(i) => m.index = new_len - 1 - i,
                     None => {
-                        self.deselect(pages);
+                        self.selected = None;
                         self.reselect(screen, Select::Next);
                     }
                 }
@@ -387,48 +358,54 @@ impl ScreenSearch {
     /// Search the pages that moved from the active area into the history. `first_active` is the
     /// oldest page the active search covers. Part of `ScreenSearch.reloadActive`.
     fn extend_history(&mut self, pages: &mut PageList, first_active: *mut Node) {
-        // SAFETY (this function): `pages` owns the start pin, and `first_active` is live.
-        if let Some(h) = &self.history
-            && unsafe { (*h.start_pin).garbage }
-        {
+        // SAFETY (this function): a pin that `pages` tracks is on a live page, and `first_active` is
+        // live.
+        let start = self
+            .history
+            .as_ref()
+            .and_then(|h| pages.resolve(&h.start_pin))
+            .filter(|pin| !pin.garbage);
+        if start.is_none() {
             // Every page up to the start was pruned.
-            self.drop_history(pages);
+            self.drop_history();
         }
-        let Some(history) = &mut self.history else {
+        let (Some(history), Some(mut start)) = (&self.history, start) else {
             self.history = Some(HistorySearch {
                 searcher: PageListSearch::init(self.active.needle(), pages, first_active),
-                start_pin: pages.track_pin(Pin::at(first_active)),
+                start_pin: pages
+                    .track(Pin::at(first_active))
+                    .expect("the active area is in the list"),
                 origin: (first_active, unsafe { (*first_active).serial }),
             });
             return;
         };
 
-        let start_pin = unsafe { &mut *history.start_pin };
-        if start_pin.node == first_active {
+        if start.node == first_active {
             return;
         }
         // The active search had the matches that cross onto the first of these pages from above, and
         // still has the ones that cross onto the page it now starts with.
         let mut window = SlidingWindow::init(Direction::Forward, self.active.needle());
-        let above = unsafe { wrapped_pages_above(start_pin.node, self.active.needle().len()) };
+        let above = unsafe { wrapped_pages_above(start.node, self.active.needle().len()) };
         for node in above.into_iter().rev() {
             window.append(node);
         }
         let mut not_ours: Vec<_> = window.pages().collect();
         not_ours.push((first_active, unsafe { (*first_active).serial }));
         loop {
-            window.append(start_pin.node);
-            if start_pin.node == first_active {
+            window.append(start.node);
+            if start.node == first_active {
                 break;
             }
-            let next = unsafe { (*start_pin.node).next };
+            let next = unsafe { (*start.node).next };
             if next.is_null() {
                 break;
             }
             // The new page can be shorter, so don't keep the old position.
-            *start_pin = Pin::at(next);
+            start = Pin::at(next);
         }
-        debug_assert!(start_pin.node == first_active);
+        debug_assert!(start.node == first_active);
+        pages.retarget(&history.start_pin, start);
 
         let mut results = Vec::new();
         while let Some(hl) = window.next() {
@@ -456,7 +433,7 @@ impl ScreenSearch {
         // Only results on live pages can be tracked.
         self.prune_history(pages);
         let Some(last) = self.matches_len().checked_sub(1) else {
-            self.deselect(pages);
+            self.selected = None;
             return false;
         };
         let index = match (self.selected_index(), to) {
@@ -470,8 +447,10 @@ impl ScreenSearch {
         let Some(hl) = self.match_at(index) else {
             return false;
         };
-        let highlight = hl.untracked().track(pages);
-        self.deselect(pages);
+        let Some(highlight) = hl.untracked().track(pages) else {
+            return false;
+        };
+        self.selected = None;
         self.selected = Some(SelectedMatch { index, highlight });
         true
     }

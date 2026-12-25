@@ -36,7 +36,7 @@ use crate::charsets::CharsetState;
 use cursor::{Cursor, CursorCopy, SavedCursor};
 use hyperlink::{Hyperlink, HyperlinkId};
 use kitty_key::FlagStack;
-use selection::{Order, Selection};
+use selection::{Order, Selection, TrackedSelection};
 use semantic::{PromptKind, Redraw, SemanticPrompt};
 
 /// The character protection mode. Port of `ansi.ProtectedMode`. Owned as
@@ -109,13 +109,13 @@ pub struct Resize {
 /// The viewport/cursor layer. Port of `Screen`.
 pub struct Screen {
     /// The paged scrollback list.
-    pub pages: PageList,
+    pub(crate) pages: PageList,
 
     /// Special case: no scrollback whatsoever (PageList rounds max_size 0 up).
     pub no_scrollback: bool,
 
     /// The current cursor.
-    pub cursor: Cursor,
+    pub(crate) cursor: Cursor,
 
     /// The saved cursor (DECSC).
     pub saved_cursor: Option<SavedCursor>,
@@ -124,7 +124,7 @@ pub struct Screen {
     /// otherwise it will become invalid. Prefer [`Screen::select`] /
     /// [`Screen::clear_selection`] over mutating this directly. Port of
     /// `Screen.selection`.
-    pub selection: Option<Selection>,
+    pub(crate) selection: Option<TrackedSelection>,
 
     /// The charset state. See [`crate::charsets::CharsetState`].
     pub charset: CharsetState,
@@ -182,6 +182,64 @@ impl Screen {
             kitty_images: crate::kitty::ImageStorage::new(),
             kitty_loading: None,
         }
+    }
+
+    /// The rows of the screen and its scrollback.
+    pub fn pages(&self) -> &PageList {
+        &self.pages
+    }
+
+    /// Follow `pin` as the contents move, or `None` if it is not on this screen.
+    pub fn track(&mut self, pin: Pin) -> Option<crate::pagelist::TrackedPin> {
+        self.pages.track(pin)
+    }
+
+    /// Follow a highlight as the contents move, or `None` if it is not on this screen.
+    pub fn track_highlight(
+        &mut self,
+        highlight: crate::highlight::Untracked,
+    ) -> Option<crate::highlight::Tracked> {
+        highlight.track(&mut self.pages)
+    }
+
+    /// Search the screen and its scrollback for `needle`, from the end. Pass
+    /// [`Screen::pages`] to [`PageListSearch::feed`](crate::search::PageListSearch::feed).
+    pub fn search_from_end(&mut self, needle: &[u8]) -> crate::search::PageListSearch {
+        crate::search::PageListSearch::from_end(needle, &mut self.pages)
+    }
+
+    /// The size and position of a scrollbar for the view.
+    pub fn scrollbar(&mut self) -> crate::pagelist::Scrollbar {
+        self.pages.scrollbar()
+    }
+
+    /// Make the next render draw every row again.
+    pub fn mark_all_dirty(&mut self) {
+        self.pages.mark_all_dirty();
+    }
+
+    /// Store a Kitty image, and discard old ones if there is no room.
+    pub fn add_image(
+        &mut self,
+        image: crate::kitty::Image,
+    ) -> Result<(), crate::kitty::storage::AddImageError> {
+        self.kitty_images.add_image(&mut self.pages, image)
+    }
+
+    /// Delete Kitty images or their placements, as the Kitty delete command does.
+    pub fn delete_images(
+        &mut self,
+        geometry: &crate::kitty::TerminalGeometry,
+        delete: crate::kitty::command::Delete,
+    ) {
+        let cursor = (self.cursor.x, self.cursor.y);
+        self.kitty_images
+            .delete(&mut self.pages, geometry, cursor, delete);
+    }
+
+    /// The cursor: its position, and the style that new text gets.
+    pub fn cursor(&self) -> &Cursor {
+        &self.cursor
     }
 
     /// Assert screen-local consistency (cursor pin vs. cached x/y). Port of
@@ -296,17 +354,11 @@ impl Screen {
         let remap_get = |old: *mut Pin| -> Option<*mut Pin> {
             remap.iter().find(|(o, _)| *o == old).map(|(_, n)| *n)
         };
-        let selection: Option<Selection> = self.selection.and_then(|sel| {
-            debug_assert!(sel.tracked());
-
+        let selection = self.selection.and_then(|sel| {
             // Order the (tracked) endpoints tl/br by pin pointer.
-            let (tl, br) = match sel.order(&self.pages) {
-                Order::Forward | Order::MirroredForward => {
-                    (sel.tracked_start().unwrap(), sel.tracked_end().unwrap())
-                }
-                Order::Reverse | Order::MirroredReverse => {
-                    (sel.tracked_end().unwrap(), sel.tracked_start().unwrap())
-                }
+            let (tl, br) = match sel.get(&self.pages)?.order(&self.pages) {
+                Order::Forward | Order::MirroredForward => (sel.start, sel.end),
+                Order::Reverse | Order::MirroredReverse => (sel.end, sel.start),
             };
 
             let start_pin: *mut Pin = match remap_get(tl) {
@@ -382,7 +434,11 @@ impl Screen {
                 }
             };
 
-            Some(Selection::from_tracked(start_pin, end_pin, sel.rectangle))
+            Some(TrackedSelection {
+                start: start_pin,
+                end: end_pin,
+                rectangle: sel.rectangle,
+            })
         });
 
         let result = Screen {
@@ -1759,43 +1815,32 @@ impl Screen {
 
     // ---- selection -----------------------------------------------------
 
-    /// Set the selection to the given selection. If it is untracked it is
-    /// tracked (taking ownership); the prior selection (if any) is untracked.
-    /// `None` clears the selection. Port of `select`.
+    /// The current selection, if there is one. Port of `Screen.selection`.
+    ///
+    /// The result is where the selection is now. It does not follow later changes.
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection.as_ref()?.get(&self.pages)
+    }
+
+    /// Set the selection, which then follows the text as the screen changes.
+    /// `None` clears it, and so does a selection that is not on this screen.
+    /// Port of `select`.
     ///
     /// The Zig version threads `Allocator.Error`; the Rust pin model is
     /// infallible-alloc, so this cannot fail.
     pub fn select(&mut self, sel: Option<Selection>) {
-        let sel = match sel {
-            None => {
-                self.clear_selection();
-                return;
-            }
-            Some(s) => s,
-        };
-
-        // If this selection is untracked then we track it.
-        let tracked_sel = if sel.tracked() {
-            sel
-        } else {
-            sel.track(&mut self.pages)
-        };
-
-        // Untrack the prior selection, but preserve any pins the replacement
-        // still owns. A caller may pass our current tracked selection back in
-        // by value; releasing the shared pins would dangle `tracked_sel`. Port
-        // of upstream 0c299000f.
-        if let Some(old) = self.selection.take() {
-            old.deinit_preserving(&mut self.pages, &tracked_sel);
+        let sel = sel.and_then(|sel| TrackedSelection::new(sel, &mut self.pages));
+        self.clear_selection();
+        if sel.is_some() {
+            self.selection = sel;
+            self.dirty.selection = true;
         }
-        self.selection = Some(tracked_sel);
-        self.dirty.selection = true;
     }
 
     /// Same as `select(None)` but can't fail. Port of `clearSelection`.
     pub fn clear_selection(&mut self) {
         if let Some(sel) = self.selection.take() {
-            sel.deinit(&mut self.pages);
+            sel.untrack(&mut self.pages);
             self.dirty.selection = true;
         }
     }
@@ -2216,8 +2261,14 @@ impl Screen {
     /// `StringMap`/pin-map argument (used only by search) is not part of this
     /// surface and is deferred with the formatter — see
     /// `docs/analysis/selection.md`.
+    ///
+    /// Empty if the selection is not on this screen.
     pub fn selection_string(&self, sel: &Selection, trim: bool) -> String {
         use crate::page::Wide;
+
+        let Some(sel) = sel.validated(&self.pages) else {
+            return String::new();
+        };
 
         // Order the selection into a forward (tl -> br) selection and resolve the
         // region's screen coordinates.

@@ -12,7 +12,7 @@
 //! subset here is what R5 actually exercises.
 
 use crate::config::ScrollbackLimits;
-use qwertty_term_input::key_encode::{KittyFlags, Options as EncodeOptions};
+use qwertty_term_input::key_encode::Options as EncodeOptions;
 use qwertty_term_input::mouse_encode::{MouseEvent, MouseFormat};
 use qwertty_term_renderer::sync_output::{self, Hold};
 use qwertty_term_vt::clipboard::{
@@ -29,7 +29,6 @@ use qwertty_term_vt::pagelist::Pin;
 use qwertty_term_vt::paste::{PasteContents, PasteRequest, PasteSource};
 use qwertty_term_vt::point::{Point, Tag};
 use qwertty_term_vt::screen::selection::{Adjustment, Selection};
-use qwertty_term_vt::search::PageListSearch;
 use qwertty_term_vt::snapshot::{SnapshotRow, SnapshotWindow};
 use qwertty_term_vt::stream::{ColorScheme, ResizeWindow, Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{
@@ -71,40 +70,6 @@ pub struct Engine {
 // that exclusive-access discipline moving the engine between threads is sound.
 // This assertion is scoped to the app's wrapper, not upstream's `Terminal`.
 unsafe impl Send for Engine {}
-
-/// The active mouse-reporting event mode of a bare terminal — for callers
-/// holding a `&Terminal` rather than an [`Engine`] (a tmux display pane, whose
-/// own engine is empty, reads its live mode off the Viewer's pane terminal).
-/// Precedence matches [`Engine::mouse_event`].
-pub fn terminal_mouse_event(t: &Terminal) -> MouseEvent {
-    if t.modes.get(Mode::MouseEventAny) {
-        MouseEvent::Any
-    } else if t.modes.get(Mode::MouseEventButton) {
-        MouseEvent::Button
-    } else if t.modes.get(Mode::MouseEventNormal) {
-        MouseEvent::Normal
-    } else if t.modes.get(Mode::MouseEventX10) {
-        MouseEvent::X10
-    } else {
-        MouseEvent::None
-    }
-}
-
-/// The requested mouse report format of a bare terminal (see
-/// [`terminal_mouse_event`]). Precedence matches [`Engine::mouse_format`].
-pub fn terminal_mouse_format(t: &Terminal) -> MouseFormat {
-    if t.modes.get(Mode::MouseFormatSgrPixels) {
-        MouseFormat::SgrPixels
-    } else if t.modes.get(Mode::MouseFormatSgr) {
-        MouseFormat::Sgr
-    } else if t.modes.get(Mode::MouseFormatUrxvt) {
-        MouseFormat::Urxvt
-    } else if t.modes.get(Mode::MouseFormatUtf8) {
-        MouseFormat::Utf8
-    } else {
-        MouseFormat::X10
-    }
-}
 
 impl Engine {
     /// Create a new engine with the given grid size.
@@ -406,8 +371,8 @@ impl Engine {
         self.cell_size = Some(CellSize { width, height });
         self.stream.handler.set_cell_size(width, height);
         let terminal = self.terminal_mut();
-        terminal.width_px = u32::from(terminal.cols).saturating_mul(width);
-        terminal.height_px = u32::from(terminal.rows).saturating_mul(height);
+        terminal.width_px = u32::from(terminal.cols()).saturating_mul(width);
+        terminal.height_px = u32::from(terminal.rows()).saturating_mul(height);
     }
 
     /// Replace the terminal's colors (256-palette + default fg/bg/cursor) live —
@@ -419,7 +384,7 @@ impl Engine {
     pub fn set_colors(&mut self, colors: Colors) {
         let terminal = self.terminal_mut();
         terminal.colors = colors;
-        terminal.screen_mut().pages.mark_all_dirty();
+        terminal.screen_mut().mark_all_dirty();
     }
 
     /// Enable or disable answering the window-title report query (`CSI 21 t`),
@@ -499,11 +464,11 @@ impl Engine {
     }
 
     pub fn cols(&self) -> usize {
-        self.terminal().cols as usize
+        self.terminal().cols() as usize
     }
 
     pub fn rows(&self) -> usize {
-        self.terminal().rows as usize
+        self.terminal().rows() as usize
     }
 
     /// The current window title (OSC 0/2), if set and valid UTF-8.
@@ -570,12 +535,11 @@ impl Engine {
             return None;
         }
         let point = Point::viewport(col as qwertty_term_vt::page::size::CellCountInt, row as u32);
-        self.terminal().screen().pages.pin(point)
+        self.terminal().screen().pages().pin(point)
     }
 
-    /// Set (replace) the engine's selection. `None` clears it. Builds an
-    /// untracked selection from `start`/`end` pins and lets `Screen::select`
-    /// track it (matches upstream's `select` contract).
+    /// Set (replace) the engine's selection. `Screen::select` tracks it from
+    /// here on, so it follows the text.
     pub fn select(&mut self, start: Pin, end: Pin, rectangle: bool) {
         let sel = Selection::init(start, end, rectangle);
         self.terminal_mut().screen_mut().select(Some(sel));
@@ -589,7 +553,7 @@ impl Engine {
     /// The current selection's pins (start, end, rectangle), if any is set.
     /// Used by the render path to compute which cells to tint.
     pub fn selection(&self) -> Option<(Pin, Pin, bool)> {
-        let sel = self.terminal().screen().selection.as_ref()?;
+        let sel = self.terminal().screen().selection()?;
         Some((sel.start(), sel.end(), sel.rectangle))
     }
 
@@ -605,7 +569,7 @@ impl Engine {
         rectangle: bool,
     ) -> Option<crate::selection::ScreenRange> {
         let sel = Selection::init(start, end, rectangle);
-        let pages = &self.terminal().screen().pages;
+        let pages = self.terminal().screen().pages();
         let tl = pages
             .point_from_pin(qwertty_term_vt::point::Tag::Screen, sel.top_left(pages))?
             .coord();
@@ -633,8 +597,8 @@ impl Engine {
     /// trimming (`trim`), so the copy path can honor
     /// `clipboard-trim-trailing-spaces`.
     pub fn selection_string_opt(&self, trim: bool) -> Option<String> {
-        let sel = self.terminal().screen().selection.as_ref()?;
-        Some(self.terminal().screen().selection_string(sel, trim))
+        let sel = self.terminal().screen().selection()?;
+        Some(self.terminal().screen().selection_string(&sel, trim))
     }
 
     // -- shortcuts ---------------------------------------------------------
@@ -658,19 +622,16 @@ impl Engine {
 
         terminal.erase_display(EraseDisplay::Scrollback, false);
         let geometry = TerminalGeometry::new(
-            terminal.cols,
-            terminal.rows,
+            terminal.cols(),
+            terminal.rows(),
             terminal.width_px,
             terminal.height_px,
         );
         let screen = terminal.screen_mut();
-        if screen.cursor.y > 0 {
-            screen.erase_active(screen.cursor.y - 1);
+        if screen.cursor().y > 0 {
+            screen.erase_active(screen.cursor().y - 1);
         }
-        let cursor = (screen.cursor.x, screen.cursor.y);
-        screen
-            .kitty_images
-            .delete(&mut screen.pages, &geometry, cursor, Delete::All(true));
+        screen.delete_images(&geometry, Delete::All(true));
         Some(false)
     }
 
@@ -693,11 +654,11 @@ impl Engine {
     /// end is on now. `None` if nothing is selected.
     pub fn adjust_selection(&mut self, adjustment: Adjustment) -> Option<usize> {
         let screen = self.terminal_mut().screen_mut();
-        let selection = screen.selection.as_mut()?;
-        selection.adjust(&screen.pages, adjustment);
+        let mut selection = screen.selection()?;
+        selection.adjust(screen.pages(), adjustment);
         let end = selection.end();
-        screen.dirty.selection = true;
-        let end = screen.pages.point_from_pin(Tag::Screen, end)?;
+        screen.select(Some(selection));
+        let end = screen.pages().point_from_pin(Tag::Screen, end)?;
         Some(end.coord().y as usize)
     }
 
@@ -710,7 +671,7 @@ impl Engine {
         let terminal = self.terminal_mut();
         terminal.scroll_viewport(ScrollViewport::Row(top));
         terminal.scroll_viewport(ScrollViewport::DeltaPrompt(delta));
-        let pages = &terminal.screen().pages;
+        let pages = terminal.screen().pages();
         let row = pages
             .point_from_pin(Tag::Screen, pages.get_top_left(Tag::Viewport))
             .map_or(top, |point| point.coord().y as usize);
@@ -748,7 +709,7 @@ impl Engine {
         if col >= cols || row >= rows {
             return None;
         }
-        let total = self.terminal().screen().pages.total_rows();
+        let total = self.terminal().screen().pages().total_rows();
         let scrollback_len = total.saturating_sub(rows);
         let offset = scrollback_offset.min(scrollback_len);
         // `offset <= scrollback_len <= total`, so this cannot underflow.
@@ -781,7 +742,7 @@ impl Engine {
     /// lies beyond the written screen space.
     pub fn pin_at_screen(&self, x: usize, y: usize) -> Option<Pin> {
         let point = Point::screen(x as qwertty_term_vt::page::size::CellCountInt, y as u32);
-        self.terminal().screen().pages.pin(point)
+        self.terminal().screen().pages().pin(point)
     }
 
     /// Whether an absolute screen coordinate resolves to a written cell
@@ -811,7 +772,7 @@ impl Engine {
     /// the selection's own start→end order (callers that need top-left /
     /// bottom-right ordering use [`Engine::screen_range`] instead).
     fn selection_endpoints(&self, sel: &Selection) -> Option<((usize, usize), (usize, usize))> {
-        let pages = &self.terminal().screen().pages;
+        let pages = self.terminal().screen().pages();
         let s = pages
             .point_from_pin(qwertty_term_vt::point::Tag::Screen, sel.start())?
             .coord();
@@ -923,8 +884,9 @@ impl Engine {
 
         let mut ranges: Vec<crate::selection::ScreenRange> = Vec::new();
         {
-            let pages = &mut self.terminal_mut().screen_mut().pages;
-            let mut search = PageListSearch::from_end(needle, pages);
+            let screen = self.terminal_mut().screen_mut();
+            let mut search = screen.search_from_end(needle);
+            let pages = screen.pages();
             loop {
                 // Drain every match currently loaded in the window.
                 while let Some(flat) = search.next() {
@@ -940,7 +902,6 @@ impl Engine {
                     break;
                 }
             }
-            search.deinit(pages);
         }
 
         // `PageListSearch` yields most-recent-first; reading order is top→bottom.
@@ -986,26 +947,10 @@ impl Engine {
         self.mode(Mode::FocusEvent)
     }
 
-    /// The kitty keyboard protocol flags currently active on the active screen.
-    pub fn kitty_flags(&self) -> KittyFlags {
-        let flags = self.terminal().screen().kitty_keyboard.current();
-        KittyFlags::from_bits(flags.int())
-    }
-
-    /// Key-encoding options derived from current terminal mode state, for
-    /// `qwertty_term_input::key_encode::encode`. `macos_option_as_alt` is left at its
+    /// How the program wants keys encoded right now. `macos_option_as_alt` is left at its
     /// default here; the input path overlays the user's config value.
     pub fn key_encode_options(&self) -> EncodeOptions {
-        EncodeOptions {
-            cursor_key_application: self.mode(Mode::CursorKeys),
-            keypad_key_application: self.mode(Mode::KeypadKeys),
-            backarrow_key_mode: self.mode(Mode::BackarrowKeyMode),
-            ignore_keypad_with_numlock: self.mode(Mode::IgnoreKeypadWithNumlock),
-            alt_esc_prefix: self.mode(Mode::AltEscPrefix),
-            modify_other_keys_state_2: self.terminal().flags.modify_other_keys_2,
-            kitty_flags: self.kitty_flags(),
-            ..Default::default()
-        }
+        self.terminal().key_encode_options()
     }
 
     /// The program's runtime XTSHIFTESCAPE shift-capture request
@@ -1018,7 +963,7 @@ impl Engine {
 
     /// The terminal's requested mouse reporting mode (`None` if off).
     pub fn mouse_event(&self) -> MouseEvent {
-        terminal_mouse_event(self.terminal())
+        self.terminal().flags.mouse_event
     }
 
     /// Whether the program gets mouse events.
@@ -1026,10 +971,9 @@ impl Engine {
         self.mouse_event() != MouseEvent::None
     }
 
-    /// The terminal's requested mouse report format. Precedence matches upstream:
-    /// SGR-pixels, SGR, urxvt, UTF-8, else X10.
+    /// The terminal's requested mouse report format.
     pub fn mouse_format(&self) -> MouseFormat {
-        terminal_mouse_format(self.terminal())
+        self.terminal().flags.mouse_format
     }
 
     /// Whether the alternate screen is currently active (a full-screen program
@@ -1051,7 +995,7 @@ impl Engine {
     /// viewport can be scrolled up into). Used to clamp a wheel-driven
     /// scrollback offset at the top of history.
     pub fn scrollback_len(&self) -> usize {
-        let total = self.terminal().screen().pages.total_rows();
+        let total = self.terminal().screen().pages().total_rows();
         total.saturating_sub(self.rows())
     }
 
@@ -1146,7 +1090,7 @@ mod tests {
         }
         engine.snapshot_window_tracking(0);
         let resident = |engine: &Engine| {
-            let pages = &engine.terminal().screen().pages;
+            let pages = engine.terminal().screen().pages();
             pages.memory_usage().resident_bytes
         };
         let (before, revision) = (resident(&engine), engine.frame_revision());
@@ -1181,6 +1125,20 @@ mod tests {
         let mut engine = Engine::new(80, 24);
         engine.write(b"\x1b[6n");
         assert_eq!(engine.take_output(), b"\x1b[1;1R");
+    }
+
+    /// Programs can leave one mouse mode on while they use another. The last one they set or reset
+    /// decides, as in Ghostty, not the one that reports the most.
+    #[test]
+    fn the_last_mouse_mode_decides() {
+        for (input, event) in [
+            (&b"\x1b[?1003h\x1b[?1000h"[..], MouseEvent::Normal),
+            (b"\x1b[?1003h\x1b[?1000h\x1b[?1000l", MouseEvent::None),
+        ] {
+            let mut engine = Engine::new(80, 24);
+            engine.write(input);
+            assert_eq!(engine.mouse_event(), event);
+        }
     }
 
     #[test]

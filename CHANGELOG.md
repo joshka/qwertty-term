@@ -28,6 +28,11 @@ additive.
   - The glyph protocol, drag and drop, OSC 5522 clipboard access and OSC 99
     notifications, through callbacks.
   - A viewer for tmux control mode, in `tmux::viewer`.
+  - Shorter ways to do common things: `Terminal::grid_ref` reads a cell,
+    `key_encode_options` and `mouse_encode_options` give the settings for encoding
+    input, `Stream::with_options`, `resize` and `take_output` save going through
+    the handler, and `TerminalSearch::run` searches everything.
+  - `TerminalHandler::effect_handler` gives your callbacks back, so you can read their state.
   - Log messages about input that is ignored, through `Terminal::set_log`. They are
     those of libghostty 1.1.0, and are discarded by default.
 - **`qwertty-term` (app):**
@@ -61,6 +66,11 @@ additive.
 
 ### Fixed
 
+- `qwertty-term-vt`: a cell, pin, selection, highlight or search match that outlived
+  its terminal could read freed memory, without any `unsafe` in the caller. Now it
+  doesn't compile, or is recognized as out of date.
+- `qwertty-term` (app): mouse events that a program has turned off are no longer sent.
+  The last request wins, as in Ghostty.
 - `qwertty-term-vt`: `CSI > 1 ; 2 u`, a Kitty keyboard push with more than one
   parameter, now pushes 0 instead of nothing. Numbers in Kitty image commands can
   have a sign and underscores. Both are as in Ghostty.
@@ -185,6 +195,38 @@ additive.
   `None` is unlimited. Replace `max_scrollback: n` with
   `max_scrollback_bytes: Some(n)`. This applies to `terminal::Options` and
   `screen::Options`, and the default limit stays the same.
+- **Breaking:** safer types in `qwertty-term-vt`
+  ([#364](https://github.com/joshka/qwertty-term/pull/364)):
+  - `terminal.cols` and `terminal.rows` are now `cols()` and `rows()`. To change
+    them, call `resize`.
+  - `screen.pages` and `screen.cursor` are now `pages()` and `cursor()`, and are read
+    only. To change something, use:
+    - `Terminal::set_scrollback_max_bytes`, `set_scrollback_max_lines`,
+      `set_cursor_style` and `scroll_viewport`.
+    - `Screen::track`, `track_highlight`, `search_from_end`, `scrollbar`, `scroll`,
+      `mark_all_dirty`, `add_image` and `delete_images`.
+  - `cursor.page_pin`, `page_row` and `page_cell` are gone. Use
+    `terminal.grid_ref(point)`.
+  - `screen.selection` is now `selection()`. To change it, call `select(..)`.
+  - `PageList::get_cell` returns a `Cell<'_>` that borrows the page list. Read what
+    you need before you feed the terminal again.
+  - `PageList::track_pin`, `untrack_pin` and `tracked_pins` are gone. Use
+    `screen.track(pin)`, which returns a `TrackedPin`. Read it with
+    `pages().resolve(&tracked)`, and drop it when you are done.
+  - `Selection::track`, `tracked`, `deinit` and `contained_row_cached` are gone. The
+    screen tracks its own selection. Use `contained_row` for a row.
+  - `Selection::order` and the calls that use it panic if the selection is not in
+    the page list. Before, that was undefined behavior.
+  - `highlight::Tracked` holds two `TrackedPin`s. `Tracked::init` and `deinit` are
+    gone: call `Screen::track_highlight`, and drop the result. `Untracked::track`
+    returns an `Option`.
+  - `PageListSearch::deinit` is gone. Drop the search.
+  - `ResizeCursor::pin` is private. Use `ResizeCursor::new(x, y)`.
+  - `Placement::deinit` and `ImageStorage::add_placement` are private. To place an
+    image, feed the Kitty command for it.
+  - `pagelist::SplitError` has a new variant, `InvalidPin`.
+  - `MouseEvent` and `MouseFormat` are the same types here and in
+    `qwertty-term-input`. Remove code that converts between them.
 - **Breaking:** matching libghostty 1.1.0 changed these APIs
   ([#339](https://github.com/joshka/qwertty-term/pull/339)):
   - `qwertty-term-input`: `mouse_encode::Size` has a `padding` field, without
@@ -197,7 +239,7 @@ additive.
     `false` with `None`.
   - `qwertty-term-vt`: `formatter::Content::Range { tl, br }` is now
     `Content::Selection(selection)`. Turn each point into a pin with
-    `screen.pages.pin(point)`, and pass `Selection::init(tl, br, false)`.
+    `screen.pages().pin(point)`, and pass `Selection::init(tl, br, false)`.
   - `qwertty-term-vt`: title reports (`CSI 21 t`) are off by default. Call
     `TerminalHandler::set_title_reporting(true)` to answer them.
   - `qwertty-term-vt`, OSC: text from a program is now bytes, because it need
@@ -224,9 +266,8 @@ additive.
     `Notification::Enter` and `Notification::Exit` instead of the `TmuxEvent`
     variants.
   - `qwertty-term-vt`, Kitty images:
-    - `ImageStorage::add_image` and `add_placement` take the screen's
-      `&mut PageList` as a new first argument, and `add_placement` returns a
-      `Result`.
+    - `ImageStorage::add_image` takes a `&mut PageList` as a new first argument.
+      For the images of a screen, call `Screen::add_image(image)`.
     - `Screen::kitty_images_dirty` is gone, and `ImageStorage::dirty` is a `u64`
       that changes with the images instead of a `bool`. Keep the last value of
       `screen.kitty_images.dirty` and compare it, instead of clearing a flag.

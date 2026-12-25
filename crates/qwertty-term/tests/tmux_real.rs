@@ -128,7 +128,7 @@ fn assert_panes_match_layout(session: &TmuxSession, ctx: &str) {
             let pane = viewer
                 .pane(r.pane_id)
                 .unwrap_or_else(|| panic!("{ctx}: pane %{} in layout but untracked", r.pane_id));
-            let pages = &pane.terminal().screen().pages;
+            let pages = pane.terminal().screen().pages();
             assert_eq!(
                 (pages.cols() as usize, pages.rows() as usize),
                 (r.width, r.height),

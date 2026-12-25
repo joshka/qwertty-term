@@ -1,5 +1,5 @@
 use super::*;
-use crate::snapshot_format::fixture;
+use crate::saved_state::fixture;
 #[test]
 fn continuation_golden_records() {
     let cases: &[(&[u8], &str)] = &[
@@ -149,7 +149,7 @@ fn split_input_tracks_only_consumed_bytes() {
     assert_eq!(s.continuation().unwrap(), b"\xf0\x9f");
 }
 
-use crate::snapshot_format::State as Snapshot;
+use crate::saved_state::State as Snapshot;
 use crate::terminal::{Options, Terminal};
 use crate::tmux::Notification;
 

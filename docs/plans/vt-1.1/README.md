@@ -89,7 +89,7 @@ Each lane has one writer. Paths are under `crates/qwertty-term-vt/src/` unless t
 | graphics  | `kitty/` graphics files                                                                                             |
 | protocols | `osc/`, `apc/`, `dcs.rs`, `tmux/`, new clipboard, paste and drag-and-drop modules                                   |
 | output    | `formatter.rs`, `search/`, `highlight.rs`, `snapshot.rs`, new `render/`                                             |
-| snapshot  | new `snapshot_format/` (the 1.1 binary snapshot) and stream continuation                                            |
+| snapshot  | new `saved_state/` (the 1.1 binary snapshot) and stream continuation                                                |
 | api       | new `crates/qwertty-term-vt-compat`                                                                                 |
 | proof     | `crates/vt-diff`, `scripts/`, `docs/benchmarks/`, the Betamax comparison                                            |
 | input     | `crates/qwertty-term-input`, `crates/qwertty-term-sprite`                                                           |

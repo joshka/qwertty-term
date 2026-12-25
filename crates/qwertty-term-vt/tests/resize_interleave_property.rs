@@ -127,8 +127,8 @@ fn run(ops: &[Op]) {
         }
     }
     // Touch cursor state so any latent desync surfaces as a panic here.
-    std::hint::black_box(stream.handler.terminal.screen().cursor.x);
-    std::hint::black_box(stream.handler.terminal.screen().cursor.y);
+    std::hint::black_box(stream.handler.terminal.screen().cursor().x);
+    std::hint::black_box(stream.handler.terminal.screen().cursor().y);
 }
 
 /// Run `count` scripts from a fixed seed. Panics inside `run` fail the test.
@@ -185,7 +185,7 @@ fn field_crash_shape_over_dimension_grid() {
             s.feed(b"\x1b[999;999H");
             s.feed(b"\x1b[?1049l");
             s.feed(b"back");
-            std::hint::black_box(s.handler.terminal.screen().cursor.x);
+            std::hint::black_box(s.handler.terminal.screen().cursor().x);
         }
     }
 }

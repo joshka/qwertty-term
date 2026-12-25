@@ -13,8 +13,6 @@ use qwertty_term_input::mouse::{Action as EngineMouseAction, Button};
 use qwertty_term_input::mouse_encode::{
     self, MouseEvent as Tracking, MouseFormat as EngineMouseFormat, Pos,
 };
-use qwertty_term_vt::modes::Mode as EngineMode;
-use qwertty_term_vt::terminal as vt;
 
 /// Look a C enum value up in a table ordered by that value.
 fn pick<T: Copy>(table: &[T], value: core::ffi::c_int) -> Option<T> {
@@ -366,16 +364,7 @@ pub unsafe extern "C" fn ghostty_key_encoder_set_from_terminal(
     let (Some(opts), Some(t)) = (unsafe { (key_encoder(encoder), terminal_ref(terminal)) }) else {
         return Result::INVALID_VALUE;
     };
-    *opts = key_encode::Options {
-        alt_esc_prefix: t.modes.get(EngineMode::AltEscPrefix),
-        cursor_key_application: t.modes.get(EngineMode::CursorKeys),
-        keypad_key_application: t.modes.get(EngineMode::KeypadKeys),
-        backarrow_key_mode: t.modes.get(EngineMode::BackarrowKeyMode),
-        ignore_keypad_with_numlock: t.modes.get(EngineMode::IgnoreKeypadWithNumlock),
-        modify_other_keys_state_2: t.flags.modify_other_keys_2,
-        kitty_flags: KittyFlags::from_bits(t.screen().kitty_keyboard.current().int()),
-        macos_option_as_alt: EngineOptionAsAlt::False,
-    };
+    *opts = t.key_encode_options();
     Result::SUCCESS
 }
 
@@ -662,22 +651,8 @@ pub unsafe extern "C" fn ghostty_mouse_encoder_set_from_terminal(
     let (Some(s), Some(t)) = (unsafe { (mouse_encoder(encoder), terminal_ref(terminal)) }) else {
         return Result::INVALID_VALUE;
     };
-    let event = match t.flags.mouse_event {
-        vt::MouseEvent::None => Tracking::None,
-        vt::MouseEvent::X10 => Tracking::X10,
-        vt::MouseEvent::Normal => Tracking::Normal,
-        vt::MouseEvent::Button => Tracking::Button,
-        vt::MouseEvent::Any => Tracking::Any,
-    };
-    let format = match t.flags.mouse_format {
-        vt::MouseFormat::X10 => EngineMouseFormat::X10,
-        vt::MouseFormat::Utf8 => EngineMouseFormat::Utf8,
-        vt::MouseFormat::Sgr => EngineMouseFormat::Sgr,
-        vt::MouseFormat::Urxvt => EngineMouseFormat::Urxvt,
-        vt::MouseFormat::SgrPixels => EngineMouseFormat::SgrPixels,
-    };
-    MouseEncoderState::change(&mut s.event, event, &mut s.last_cell);
-    MouseEncoderState::change(&mut s.format, format, &mut s.last_cell);
+    MouseEncoderState::change(&mut s.event, t.flags.mouse_event, &mut s.last_cell);
+    MouseEncoderState::change(&mut s.format, t.flags.mouse_format, &mut s.last_cell);
     Result::SUCCESS
 }
 

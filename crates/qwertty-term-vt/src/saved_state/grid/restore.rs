@@ -7,7 +7,7 @@ use std::borrow::Cow;
 /// Bounds the memory of all pages restored into one terminal. A few bytes can
 /// describe a page that owns a standard allocation, so memory past the first
 /// `BASE` bytes has to be paid for by rows and cells that the snapshot holds.
-pub(in crate::snapshot_format) struct Budget(usize);
+pub(in crate::saved_state) struct Budget(usize);
 
 impl Budget {
     const BASE: usize = 256 * 1024 * 1024;
@@ -18,12 +18,12 @@ impl Budget {
     /// So history of any length fits, but a few bytes can't buy 65,535 columns.
     const FREE_COLS: u16 = 512;
 
-    pub(in crate::snapshot_format) fn new() -> Self {
+    pub(in crate::saved_state) fn new() -> Self {
         Self(Self::BASE)
     }
 
     #[cfg(test)]
-    pub(in crate::snapshot_format) fn empty() -> Self {
+    pub(in crate::saved_state) fn empty() -> Self {
         Self(0)
     }
 
@@ -43,7 +43,7 @@ impl Budget {
 /// other readers index past the end of a narrower page.
 ///
 /// `fill` leaves room for new rows in the last page (PageList.fillPooled).
-pub(in crate::snapshot_format) fn native(
+pub(in crate::saved_state) fn native(
     rows: &[Row],
     cols: u16,
     fill: bool,
@@ -93,7 +93,7 @@ fn fit_width(row: &Row, cols: u16) -> Row {
 
 /// Prepend the pages of one wire page. Returns false, and adds nothing, if they
 /// exceed the scrollback limits or the budget. Older pages can't follow then.
-pub(in crate::snapshot_format) fn prepend(
+pub(in crate::saved_state) fn prepend(
     list: &mut PageList,
     rows: &[Row],
     budget: &mut Budget,
@@ -130,7 +130,7 @@ fn build(rows: &[Row], budget: &mut Budget, fill: bool) -> Result<Page> {
     if fill && page::layout_total_size(cap) <= std_size {
         cap = cap.fit_rows(std_size).unwrap_or(cap);
     }
-    crate::snapshot_format::charge(&mut budget.0, page::layout_total_size(cap).max(std_size))?;
+    crate::saved_state::charge(&mut budget.0, page::layout_total_size(cap).max(std_size))?;
     let mut p = Page::init_at_least(cap, std_size);
     p.size.rows = rows.len() as u16;
     let mut links = HashMap::new();

@@ -3,7 +3,7 @@
 use super::*;
 use crate::osc::PromptKind;
 use crate::screen::SemanticContentSet;
-use crate::terminal::Options;
+use crate::terminal::{Options, ScreenKey};
 
 const NOW: Duration = Duration::from_secs(10);
 
@@ -518,7 +518,9 @@ fn screen_switch_resets_click_count() {
     click(&mut gesture, &mut t, 1, 1, 1);
 
     assert_eq!(gesture.count, 1);
-    assert_eq!(gesture.click.unwrap().screen, ScreenKey::Alternate);
+    // The anchor only resolves on the screen that owns it.
+    assert_eq!(t.screens.active_key(), ScreenKey::Alternate);
+    assert!(gesture.anchor(&t.screens).is_some());
     let primary = t.screens.get(ScreenKey::Primary).unwrap();
     assert_eq!(primary.pages.count_tracked_pins(), tracked);
 }
@@ -533,7 +535,8 @@ fn removed_screen_resets_without_untracking_stale_pin() {
     t.screens.remove(ScreenKey::Alternate);
     click(&mut gesture, &mut t, 1, 1, 1);
     assert_eq!(gesture.count, 1);
-    assert_eq!(gesture.click.unwrap().screen, ScreenKey::Primary);
+    assert_eq!(t.screens.active_key(), ScreenKey::Primary);
+    assert!(gesture.anchor(&t.screens).is_some());
 }
 
 /// Port of "deinit untracks pin". `reset` does the job of `deinit`.
@@ -544,7 +547,7 @@ fn reset_untracks_pin() {
     let mut gesture = SelectionGesture::new();
     click(&mut gesture, &mut t, 1, 1, 1);
     assert_eq!(t.screen().pages.count_tracked_pins(), tracked + 1);
-    gesture.reset(&mut t);
+    gesture.reset();
     assert_eq!(t.screen().pages.count_tracked_pins(), tracked);
 }
 
@@ -565,7 +568,7 @@ fn another_terminal_does_not_own_the_click() {
     gesture.press(&mut other, event);
     assert_eq!(gesture.click_count(), 1);
     assert!(gesture.anchor(&other.screens).is_some());
-    gesture.reset(&mut other);
+    gesture.reset();
 }
 
 /// Pins that are not on the screen of `t`. The terminal of the second one is gone.
@@ -641,7 +644,7 @@ fn drag_off_screen_is_ignored() {
             // Without a prompt there is no output to select.
             assert_eq!(selected, behavior != Behavior::Output);
             assert!(gesture.dragged());
-            gesture.reset(&mut t);
+            gesture.reset();
         }
     }
 }
@@ -678,22 +681,17 @@ fn a_reused_address_is_read_through_the_live_page() {
         ..valid
     };
 
-    let untracked = Selection::init(stale, stale, false);
-    let kept = Selection::init(valid, valid, false).track(&mut t.screen_mut().pages);
-    let (start, end) = (kept.tracked_start().unwrap(), kept.tracked_end().unwrap());
-    let tracked = Selection::from_tracked(old(start), old(end), false);
-    for sel in [untracked, tracked] {
-        let content = Content::Selection(sel);
-        let out = t
-            .screen()
-            .format(&Format::plain(), &ScreenExtra::default(), content);
-        assert_eq!(out, "n");
-        t.screen_mut().selection = Some(sel);
-        let mut state = crate::render::RenderState::new();
-        state.begin_update(&mut t);
-        assert_eq!(state.row_data[0].selection, Some([1, 1]));
-    }
-    t.screen_mut().selection = None;
+    let sel = Selection::init(stale, stale, false);
+    let content = Content::Selection(sel);
+    let out = t
+        .screen()
+        .format(&Format::plain(), &ScreenExtra::default(), content);
+    assert_eq!(out, "n");
+    t.screen_mut().select(Some(sel));
+    let mut state = crate::render::RenderState::new();
+    state.begin_update(&mut t);
+    assert_eq!(state.row_data[0].selection, Some([1, 1]));
+    t.screen_mut().clear_selection();
 
     let screen = t.screen();
     assert_selects(&t, screen.select_word(stale, &[]), (0, 0), (2, 0));
@@ -722,6 +720,6 @@ fn a_reused_address_is_read_through_the_live_page() {
         };
         let selected = gesture.drag(&t, event).is_some();
         assert_eq!(selected, behavior != Behavior::Output);
-        gesture.reset(&mut t);
+        gesture.reset();
     }
 }
