@@ -346,6 +346,8 @@ reusable, but the *placement* half won't transfer — it assumes AppKit's Y-up
 
 - [x] Spawn `$SHELL`, inherit env/cwd; command override seam (**`QWERTTY_TERM_COMMAND`** —
       the doc previously named `GHOSTTY_RS_COMMAND`, which no longer exists)
+- [x] Variables meant for the parent terminal's programs (`VTE_VERSION`, `OSC7577_TOKEN`) and
+      files the app has open don't reach the shell (on macOS, `login` closes the files)
 - [x] cwd inheritance (OSC 7)
 - [ ] `working-directory` config key — no such key exists; only OSC 7 inheritance
 - [~] `command` / `-e` initial command (env-override path exists; full `-e` CLI parse partial)

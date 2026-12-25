@@ -9,6 +9,7 @@
 
 #![cfg(unix)]
 
+use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -197,6 +198,33 @@ fn echo_through_pipeline() {
 
     drop(tx);
     writer.shutdown();
+}
+
+/// A file that a library in our process opened without close-on-exec doesn't reach the shell.
+/// Port of `test "Command: posix child does not inherit fds without CLOEXEC"`. On macOS, `login`
+/// closes them.
+#[test]
+fn shell_does_not_inherit_open_files() {
+    // `dup` never sets close-on-exec.
+    let leaky = unsafe { libc::dup(std::fs::File::open("/dev/null").unwrap().as_raw_fd()) };
+    assert!(leaky > 2);
+    let Started {
+        mut writer,
+        tx,
+        rx,
+        capture,
+        ..
+    } = start_shell(sh_c(&format!(
+        "if [ -e /dev/fd/{leaky} ]; then echo LEA''KED; else echo CLO''SED; fi; sleep 0.2"
+    )));
+    pump_until(&mut writer, &rx, Duration::from_secs(10), |_| {
+        capture.contains(b"LEAKED") || capture.contains(b"CLOSED")
+    });
+    drop(tx);
+    writer.shutdown();
+    unsafe { libc::close(leaky) };
+    let transcript = String::from_utf8_lossy(&capture.snapshot()).into_owned();
+    assert!(transcript.contains("CLOSED"), "{transcript:?}");
 }
 
 /// Output written just before the pty closes arrives, even if the read thread was waiting and sees
