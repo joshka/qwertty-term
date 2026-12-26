@@ -1,0 +1,186 @@
+---
+import Page from "../layouts/Page.astro"
+import { file } from "../links"
+
+// Time divided by Ghostty's time, from docs/benchmarks/2026-12-25.md: [test, app, engine]
+const speed: [string, number, number][] = [
+  ["cursor_motion", 0.88, 0.96],
+  ["dense_cells", 0.76, 0.93],
+  ["light_cells", 0.82, 1.11],
+  ["medium_cells", 0.86, 1.02],
+  ["scrolling", 0.8, 1.09],
+  ["scrolling_bottom_region", 0.93, 1.08],
+  ["scrolling_bottom_small_region", 0.96, 1.12],
+  ["scrolling_fullscreen", 0.75, 1.11],
+  ["scrolling_top_region", 0.93, 1.08],
+  ["scrolling_top_small_region", 0.97, 1.14],
+  ["sync_medium_cells", 0.83, 1.03],
+  ["unicode", 0.85, 1.27],
+]
+// The chart runs from 0.70 to 1.30, so 1.00 is in the middle.
+const at = (ratio: number) => `left: ${(((ratio - 0.7) / 0.6) * 100).toFixed(1)}%`
+
+const checks = [
+  ["Written and generated terminal output", "39,259 cases", "No unexplained difference"],
+  ["Key presses", "1,000,000", "All match"],
+  ["Mouse events", "400,000", "All match"],
+  ["Pastes", "200,000", "All match"],
+  ["Clipboard scripts", "About 296,000 requests", "All match"],
+  ["Betamax’s frames, with every row redrawn", "27,041", "Pixel-identical"],
+]
+---
+
+<Page
+  title="Compared with Ghostty: qwertty-term"
+  description="How qwertty-term’s speed and output compare with Ghostty 1.4.0 and libghostty 1.1.0, and where it differs on purpose."
+>
+  <div class="wrap top">
+    <h1>Compared with Ghostty</h1>
+    <p class="lead">
+      The engine is meant to give the same result as libghostty 1.1.0. Here’s how that was checked, where it differs on
+      purpose, and how fast it is.
+    </p>
+  </div>
+
+  <section id="speed">
+    <div class="wrap stack loose">
+      <div class="columns">
+        <div class="stack">
+          <h2>Speed</h2>
+          <p>
+            Time taken, divided by Ghostty’s time. 0.80 means 20% less. The app beats Ghostty on these tests while its
+            engine is mostly a little slower, because the test covers the whole path from the shell to the screen state.
+          </p>
+        </div>
+        <div class="stack">
+          <p>
+            In DOOM-fire, which redraws the whole screen as fast as it can, both apps draw about the same: 1,073 frames
+            per second here and 1,088 in Ghostty.
+          </p>
+          <p>
+            Apple M2 Max, 2026-12-25, with other programs running. Ignore differences of a few percent.
+            <a href={file("docs/benchmarks/2026-12-25.md")}>Method and raw numbers</a>
+          </p>
+        </div>
+      </div>
+      <div class="key">
+        <span><i class="app"></i>App, against Ghostty 1.4.0</span>
+        <span><i class="engine"></i>Engine, against libghostty 1.1.0</span>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">vtebench test</th>
+              <th scope="col" class="chart"><span>Less time</span><span>Same</span><span>More time</span></th>
+              <th scope="col" class="num">App</th>
+              <th scope="col" class="num">Engine</th>
+            </tr>
+          </thead>
+          <tbody>
+            {
+              speed.map(([test, app, engine]) => (
+                <tr>
+                  <th scope="row"><code>{test}</code></th>
+                  <td>
+                    <div class="track" aria-hidden="true">
+                      <i class="app" style={at(app)} />
+                      <i class="engine" style={at(engine)} />
+                    </div>
+                  </td>
+                  <td class="num">{app.toFixed(2)}</td>
+                  <td class="num">{engine.toFixed(2)}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <div class="stack">
+        <h2>How the output was checked</h2>
+        <p>
+          Both engines get the same input. Their text, colors, cursor, modes, images and replies must then match.
+        </p>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr><th scope="col">Input</th><th scope="col">Compared</th><th scope="col">Result</th></tr></thead>
+          <tbody>
+            {checks.map(([input, count, result]) => <tr><th scope="row">{input}</th><td>{count}</td><td>{result}</td></tr>)}
+          </tbody>
+        </table>
+      </div>
+      <div class="columns">
+        <div class="stack">
+          <h3>Can the check fail?</h3>
+          <p>
+            At first, not reliably. A review broke the engine in 12 ways, and the comparison missed 10 of them. It now
+            catches all 12, and a script repeats that with 75 more.
+          </p>
+        </div>
+        <div class="stack">
+          <h3>What this doesn’t show</h3>
+          <p>
+            Untested behavior can still be wrong. The app, fonts and drawing get less of this checking than the engine.
+            <a href={file("docs/plans/vt-1.1/status/proof.md")}>Test details</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="differences">
+    <div class="wrap stack loose">
+      <h2>Different on purpose</h2>
+      <dl class="rows">
+        <div>
+          <dt>Restoring a saved terminal</dt>
+          <dd>Has a memory limit, so a small file can’t ask for a huge amount. libghostty has none.</dd>
+        </div>
+        <div>
+          <dt>Running out of memory</dt>
+          <dd>Usually ends the program. libghostty returns an error.</dd>
+        </div>
+        <div>
+          <dt>tmux control mode</dt>
+          <dd>Follows what tmux really sends where libghostty expects something else.</dd>
+        </div>
+        <div>
+          <dt>Known bugs in 1.1.0</dt>
+          <dd>Not copied. <a href="/how-it-was-made/#bugs">The bugs we found</a></dd>
+        </div>
+      </dl>
+      <p><a href={file("crates/qwertty-term-vt/README.md#differences-from-libghostty")}>The full list</a></p>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .key { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: 15px; }
+  .key span { display: inline-flex; align-items: center; gap: 10px; }
+  i { display: block; width: 12px; height: 12px; }
+  i.app { border-radius: 50%; background: var(--accent); }
+  i.engine { border: 2px solid var(--ink); background: var(--bg); }
+  .chart { display: flex; justify-content: space-between; }
+  #speed td:nth-child(2) { width: 44%; }
+  @media (max-width: 600px) {
+    #speed thead { display: block; }
+    #speed thead th:not(.chart) { display: none; }
+    #speed .chart { flex: 1; margin-right: 112px; }
+    #speed td:nth-child(2) { flex: 1; width: auto; }
+    #speed td.num { width: 38px; }
+  }
+  .track {
+    position: relative;
+    height: 24px;
+    background:
+      linear-gradient(var(--muted), var(--muted)) center / 1px 100% no-repeat,
+      linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+  }
+  .track i { position: absolute; top: 6px; margin-left: -6px; }
+</style>

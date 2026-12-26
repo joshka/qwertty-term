@@ -1,0 +1,169 @@
+---
+import Page from "../layouts/Page.astro"
+import { file, ghosttyRepo } from "../links"
+
+// Commits per day on main, by author date.
+const july: [string, number][] = [
+  ["Jul 6", 44],
+  ["7", 100],
+  ["8", 22],
+  ["11", 26],
+  ["12", 120],
+  ["13", 90],
+  ["14", 39],
+  ["15", 68],
+  ["16", 8],
+]
+const december: [string, number][] = [
+  ["Dec 24", 295],
+  ["25", 106],
+]
+const height = (n: number) => `height: ${Math.max(3, Math.round((n / 295) * 170))}px`
+
+const events = [
+  ["May 2026", "A throwaway terminal prototype in Rust."],
+  ["July 6", "The rewrite starts, from Ghostty’s Zig source and a long prompt."],
+  [
+    "July 8",
+    "The engine matches the Ghostty commit it was ported from on every test so far. 0.1.0 goes to crates.io.",
+  ],
+  ["July 15", "0.4.0. The app has tabs, splits, search and themes. Then a long pause."],
+  ["September", "Betamax starts using the sprite crate for box drawing."],
+  ["December 24", "The engine catches up with libghostty 1.1.0, which came out on December 10."],
+  ["December 25", "0.5.0 comes out, with the compat pre-release. Betamax’s main branch switches engines."],
+]
+const mistakes = [
+  [
+    "Code that vanished in release builds",
+    "Zig runs what’s inside an assert in the builds Ghostty ships. Rust’s debug_assert! doesn’t. One of them was doing real work, so Unicode grouping broke only in release builds.",
+  ],
+  [
+    "A rounding detail that hung the program",
+    "The original rounds one number down and the port didn’t. That was enough for an infinite loop.",
+  ],
+  [
+    "A quirk the port missed",
+    "Clearing a tab stop in Ghostty flips it, so clearing one that isn’t set turns it on. The port just cleared it.",
+  ],
+]
+const bugs = [
+  ["Late accents", "An accent that arrives after its letter was drawn doesn’t show up."],
+  ["Default colors", "A default color is ignored unless both foreground and background are set."],
+  ["Old rows", "A row that moves from above the screen to below it isn’t always redrawn."],
+  ["Images", "The number that signals a changed image list can stay the same when an image scrolls away."],
+  ["Search", "A match near the start of a page can be counted twice, missed or listed out of order."],
+  ["Search on blank pages", "Can stop the program, in builds with safety checks."],
+  ["Two security-sensitive bugs", "Details will follow once Ghostty has fixed them."],
+]
+---
+
+<Page
+  title="How it was made: qwertty-term"
+  description="I told Claude to make no mistakes. How Ghostty was ported to Rust, what went wrong, and the Ghostty bugs it turned up."
+>
+  <div class="wrap top">
+    <h1>I told Claude to make no mistakes</h1>
+    <p class="lead">
+      Claude wrote the code. I set the goal, picked the direction and used the result. Then the original was used to
+      check the copy, because asking nicely isn’t a test plan.
+    </p>
+  </div>
+
+  <section>
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>Why</h2>
+        <p>
+          Betamax used libghostty to understand terminal output, but the library doesn’t draw. I had to write my own
+          drawing code, and it never looked quite like Ghostty.
+        </p>
+      </div>
+      <div class="stack">
+        <p>
+          I wanted all of it as Rust crates: engine, fonts and drawing. A full rewrite was a silly way to get that, until
+          it was cheap enough to try.
+        </p>
+        <p>The <a href={file("docs/rewrite-prompt.md")}>prompt that started it</a> is in the repository.</p>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <div class="stack">
+        <h2>Mostly two bursts</h2>
+        <p>Commits per day on the main branch.</p>
+      </div>
+      <div class="scroll">
+        <div
+          class="bars"
+          role="img"
+          aria-label="Commits per day. Between 8 and 120 a day from July 6 to 16, then 295 and 106 on December 24 and 25."
+        >
+          {july.map(([day, n]) => <div class="day"><span>{n}</span><i style={height(n)} /><span>{day}</span></div>)}
+          <div class="gap">5 months, 5 commits</div>
+          {december.map(([day, n]) => <div class="day"><span>{n}</span><i style={height(n)} /><span>{day}</span></div>)}
+        </div>
+      </div>
+      <dl class="rows">
+        {events.map(([when, what]) => <div><dt>{when}</dt><dd>{what}</dd></div>)}
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <div class="stack">
+        <h2>Mistakes were made</h2>
+        <p>
+          A line-by-line translation can look right and still be wrong. These got through at first, and tests found them:
+        </p>
+      </div>
+      <dl class="rows">
+        {mistakes.map(([what, why]) => <div><dt>{what}</dt><dd>{why}</dd></div>)}
+      </dl>
+    </div>
+  </section>
+
+  <section id="bugs">
+    <div class="wrap stack loose">
+      <div class="columns">
+        <h2>It also found bugs in Ghostty</h2>
+        <p>
+          Running two engines side by side shows where either one is wrong. The December work turned up 12 bugs in the
+          original. These are the ones in libghostty 1.1.0 that this port doesn’t have.
+        </p>
+      </div>
+      <dl class="rows">
+        {bugs.map(([what, detail]) => <div><dt>{what}</dt><dd>{detail}</dd></div>)}
+      </dl>
+      <p>
+        I haven’t filed them yet. I want to understand each one before asking a maintainer to read it. The first already
+        has <a href={`${ghosttyRepo}/pull/15676`}>a proposed fix</a>.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>What’s next</h2>
+        <p>
+          Match the libghostty-rs 1.1 API when it’s released, and turn the compat crate into a normal release.
+        </p>
+      </div>
+      <p>
+        After that, whatever Betamax needs. Ghostty keeps moving, and I don’t promise to follow it. <a
+          href={file("README.md#other-rust-ports-of-ghostty")}>Several other Rust ports</a
+        > exist too.
+      </p>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .bars { display: flex; align-items: flex-end; gap: 8px; height: 230px; min-width: 760px; color: var(--muted); font-size: 13px; }
+  .day { flex: 1 1 0; display: flex; flex-direction: column; align-items: center; gap: 4px; white-space: nowrap; }
+  .day i { width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; }
+  .gap { flex: 2 1 0; text-align: center; }
+</style>

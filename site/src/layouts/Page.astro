@@ -1,0 +1,70 @@
+---
+import "@fontsource-variable/inter"
+import "@fontsource-variable/jetbrains-mono"
+import "../styles/site.css"
+import icon from "../assets/icon.svg?url"
+import { file, ghostty, repo } from "../links"
+
+interface Props {
+  title: string
+  description: string
+}
+const { title, description } = Astro.props
+const path = Astro.url.pathname
+const url = new URL(path, Astro.site)
+const nav = [
+  ["Crates", "/crates/"],
+  ["Compared with Ghostty", "/compared/"],
+  ["How it was made", "/how-it-was-made/"],
+  ["GitHub", repo],
+]
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0c0d10" />
+    <link rel="canonical" href={url} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={url} />
+    <meta property="og:image" content={new URL("/og.png", Astro.site)} />
+    <meta property="og:image:alt" content="The qwertty-term icon beside the words: Ghostty’s terminal, ported to Rust by Claude" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <header class="wrap">
+      <a class="home" href="/"><img src={icon} alt="" width="36" height="36" />qwertty-term</a>
+      <nav aria-label="Main">
+        {nav.map(([name, href]) => <a href={href} aria-current={href === path ? "page" : undefined}>{name}</a>)}
+      </nav>
+    </header>
+    <main><slot /></main>
+    <footer>
+      <div class="wrap">
+        <p>
+          qwertty-term is a port of <a href={ghostty}>Ghostty</a>, © Mitchell Hashimoto and contributors. It isn’t
+          affiliated with the Ghostty project. <a href={file("LICENSE")}>MIT license</a>.
+        </p>
+        <p>An experiment, with no promise of support.</p>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<style>
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 26px; padding-block: 12px; font-size: 15px; }
+  header a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; }
+  .home { gap: 10px; margin-right: auto; font-size: 18px; font-weight: 650; }
+  nav { display: flex; flex-wrap: wrap; gap: 0 26px; }
+  nav a { color: var(--muted); }
+  nav a[aria-current] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
+  footer { border-top: 1px solid var(--line); padding: 32px 0 48px; font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 40px; }
+</style>

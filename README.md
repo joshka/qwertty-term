@@ -85,6 +85,7 @@ numbers show size, not quality or completeness. [How they were counted](docs/rus
 
 ## More
 
+- [Website](https://qwertty-term.joshka.net), with comparisons and how this was made
 - [Feature coverage](docs/feature-coverage.md), compared with Ghostty
 - [Benchmarks](docs/benchmarks)
 - [Architecture](docs/architecture.md) and [decisions](docs/adr)

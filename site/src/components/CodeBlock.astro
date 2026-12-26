@@ -1,0 +1,32 @@
+---
+import { Code } from "astro:components"
+import type { ComponentProps } from "astro/types"
+
+interface Props {
+  code: string
+  lang: ComponentProps<typeof Code>["lang"]
+  label?: string
+}
+const { code, lang, label } = Astro.props
+---
+
+<figure class="code">
+  {label && <figcaption>{label}</figcaption>}
+  <Code code={code} lang={lang} theme="css-variables" />
+</figure>
+
+<style>
+  figure {
+    --astro-code-foreground: var(--ink);
+    --astro-code-background: transparent;
+    --astro-code-token-keyword: var(--accent);
+    --astro-code-token-comment: var(--muted);
+    --astro-code-token-string: #c9d3a6;
+    --astro-code-token-string-expression: #c9d3a6;
+    --astro-code-token-constant: #e6c79a;
+    --astro-code-token-function: var(--ink);
+    --astro-code-token-parameter: var(--ink);
+    --astro-code-token-punctuation: var(--muted);
+    --astro-code-token-link: var(--ink);
+  }
+</style>

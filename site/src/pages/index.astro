@@ -1,0 +1,188 @@
+---
+import CodeBlock from "../components/CodeBlock.astro"
+import Page from "../layouts/Page.astro"
+import icon from "../assets/icon.svg?url"
+import onLibghostty from "../assets/scene-libghostty.webp"
+import onQwerttyTerm from "../assets/scene-qwertty-term.webp"
+import still from "../assets/scene-still.png"
+import { betamax, betamaxRepo, ghostty, ghosttyRepo, libghosttyRs } from "../links"
+
+const recordings = [
+  { engine: "libghostty 1.1.0", image: onLibghostty },
+  { engine: "qwertty-term 0.5.0", image: onQwerttyTerm },
+]
+---
+
+<Page
+  title="qwertty-term: Ghostty’s terminal in Rust"
+  description="Rust crates that put a terminal in your own program, ported from Ghostty by Claude. A proof of concept, used by Betamax."
+>
+  <div class="wrap hero">
+    <div class="stack">
+      <h1>Ghostty’s terminal, ported to Rust by Claude</h1>
+      <p class="lead">
+        Crates that put a terminal in your own program: bytes in, screen out, no window needed. They exist for
+        <a href={betamax}>Betamax</a>, which records terminals to GIFs and video.
+      </p>
+      <div class="code prompt"><pre><b>&gt;</b> rewrite ghostty in rust
+<b>&gt;</b> make no mistakes</pre></div>
+      <p>It made some. <a href="/how-it-was-made/">How it was made</a></p>
+    </div>
+    <img
+      src={icon}
+      alt="The qwertty-term icon: a backlit keyboard cropped to the keys Q W E R and T T Y"
+      width="460"
+      height="460"
+    />
+  </div>
+
+  <section class="panel">
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>This is a proof of concept</h2>
+        <p>
+          It works, and Betamax uses it. Don’t expect support: issues may go unanswered, and any release can break the
+          API.
+        </p>
+      </div>
+      <dl class="rows">
+        <div>
+          <dt>You want a terminal</dt>
+          <dd>Use <a href={ghostty}>Ghostty</a>. It’s the original, and it’s finished.</dd>
+        </div>
+        <div>
+          <dt>You want its engine in Rust</dt>
+          <dd><a href={libghosttyRs}>libghostty-rs</a> wraps the original library. It needs Zig to build.</dd>
+        </div>
+        <div>
+          <dt>You want that without Zig, and can live with an experiment</dt>
+          <dd>That’s this.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <div class="columns">
+        <div class="stack">
+          <h2>Betamax records the same thing on both engines</h2>
+          <p>
+            Betamax used libghostty through version 0.5. From 0.6, which isn’t released yet, it runs on qwertty-term and
+            builds <a href={`${betamaxRepo}/pull/407`}>with Rust alone</a>.
+          </p>
+        </div>
+        <div class="stack">
+          <p>
+            Before the switch, the same terminal output was replayed through both engines. With every row redrawn,
+            <strong>all 27,041 frames were pixel-identical</strong>.
+          </p>
+          <p>
+            289 real tapes were also recorded on each. 265 passed on both and 24 failed on both. None passed on only
+            one.
+          </p>
+        </div>
+      </div>
+      <div class="columns recordings">
+        {
+          recordings.map(({ engine, image }) => (
+            <figure class="stack">
+              <picture>
+                <source srcset={still.src} media="(prefers-reduced-motion: reduce)" />
+                <img
+                  src={image.src}
+                  width={image.width}
+                  height={image.height}
+                  loading="lazy"
+                  alt={`Recording on ${engine}: text styles, wide characters, a moving color gradient, a braille wave, boxes and a progress bar`}
+                />
+              </picture>
+              <figcaption>{engine}</figcaption>
+            </figure>
+          ))
+        }
+      </div>
+      <p class="small">The same tape, recorded on each. All 48 frames match. Only their timing differs slightly.</p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <h2>Where it stands</h2>
+      <dl class="rows">
+        <div>
+          <dt>Engine</dt>
+          <dd>
+            Same screens and replies as libghostty 1.1.0 in 39,259 test cases, apart from <a href="/compared/#differences"
+              >a short list of differences</a
+            >.
+          </dd>
+        </div>
+        <div>
+          <dt>Drop-in API for libghostty-rs</dt>
+          <dd>
+            A pre-release. libghostty-rs hasn’t released its 1.1 API yet, so ours can still change. The first full
+            release will match theirs. <a href="/crates/#switch">Switching</a>
+          </dd>
+        </div>
+        <div>
+          <dt>Speed</dt>
+          <dd>
+            The app reads output in 3% to 25% less time than Ghostty 1.4.0. The engine alone ranges from 7% less time to
+            14% more than libghostty, and 27% more for Unicode. <a href="/compared/#speed">All the numbers</a>
+          </dd>
+        </div>
+        <div>
+          <dt>Mac app</dt>
+          <dd>Good enough for daily use, with bugs and missing features. It’s here to exercise the crates.</dd>
+        </div>
+        <div>
+          <dt>Linux app</dt>
+          <dd>Early. It ignores the config and shows no emoji.</dd>
+        </div>
+      </dl>
+      <p>
+        Passing tests show that the port matches Ghostty where the tests look. Where they don’t look, it’s only as good
+        as the conversion.
+      </p>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>The hard part was Ghostty</h2>
+        <p>
+          The page-based scrollback, the parser, the renderer and its shaders, the font handling: those designs are the
+          work of <a href={`${ghosttyRepo}/graphs/contributors`}>Mitchell Hashimoto and Ghostty’s contributors</a>. This
+          project translates them. If you like how it behaves, that’s Ghostty.
+        </p>
+      </div>
+      <div class="stack">
+        <h3>Try the app anyway</h3>
+        <CodeBlock code="brew install --cask joshka/tap/qwertty-term" lang="sh" />
+        <p class="small">
+          Apple silicon, macOS 13 or later. The app isn’t notarized, so macOS blocks it the first time. Allow it in
+          System Settings, under Privacy &amp; Security.
+        </p>
+      </div>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .recordings { gap: 24px; }
+  .recordings figure { gap: 8px; }
+  .recordings img { display: block; width: 100%; height: auto; }
+  .recordings figcaption { font-weight: 600; font-size: 15px; }
+  .hero {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr));
+    align-items: center;
+    gap: 40px;
+    padding-block: 48px 72px;
+  }
+  .hero h1 { font-size: clamp(38px, 5.2vw, 64px); line-height: 1.04; letter-spacing: -0.04em; }
+  .hero .stack { gap: 22px; }
+  .hero > img { width: 100%; max-width: 460px; height: auto; justify-self: center; }
+</style>
