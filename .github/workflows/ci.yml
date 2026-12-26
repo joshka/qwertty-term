@@ -21,6 +21,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep file and line numbers for backtraces without emitting full debugger
+  # data. The test profile inherits dev. Release builds are unaffected.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
   RUST_TOOLCHAIN: 1.97.0
 
 jobs:
