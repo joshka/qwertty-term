@@ -1,0 +1,5 @@
+# Wait a week before using a new release, as renovate.json does.
+minimumReleaseAge: 10080
+allowBuilds:
+  esbuild: true
+  sharp: true

@@ -1,0 +1,140 @@
+---
+import CodeBlock from "../components/CodeBlock.astro"
+import Page from "../layouts/Page.astro"
+import { betamaxRepo, file, frameCapture, libghosttyRs } from "../links"
+
+const crates = [
+  ["vt", "The engine: bytes in, screen out"],
+  ["vt-compat", "The engine with the API of libghostty-rs"],
+  ["renderer", "Drawing with Metal, OpenGL or in software"],
+  ["font", "Finding, shaping and drawing fonts"],
+  ["sprite", "Box drawing and other symbols that need no font"],
+  ["input", "Encoding of keys, mouse and paste"],
+  ["termio", "Running a shell in a pseudoterminal"],
+]
+const read = String.raw`use qwertty_term_vt::stream::{Stream, TerminalHandler};
+use qwertty_term_vt::terminal::{Options, Terminal};
+
+let terminal = Terminal::new(Options {
+    cols: 80,
+    rows: 24,
+    ..Default::default()
+})
+.unwrap();
+let handler = TerminalHandler::new(terminal);
+let mut stream = Stream::new(handler);
+stream.feed(b"\x1b[1mhello\x1b[0m");
+
+let text = stream.terminal().plain_string();
+assert_eq!(text.trim_end(), "hello");`
+const draw = `let snapshot = FullSnapshot::capture_live(terminal);
+let frame = engine
+    .render(&snapshot, grid, FrameOptions::default())
+    .map_err(|e| format!("render: {e}"))?;
+write_png(path, &frame)?;`
+const swap = `[dependencies.libghostty-vt]
+package = "qwertty-term-vt-compat"
+version = "=0.5.0-alpha.1"`
+---
+
+<Page
+  title="Crates: qwertty-term"
+  description="Seven Rust crates for terminals: engine, fonts, drawing, input and pseudoterminals. No window required."
+>
+  <div class="wrap top">
+    <h1>Seven crates, no window required</h1>
+    <p class="lead">
+      There’s no global state and no async runtime. Take the engine alone and draw the cells yourself, or add the font
+      and renderer crates to get pictures.
+    </p>
+  </div>
+  <div class="wrap scroll list">
+    <table>
+      <thead><tr><th scope="col">Crate</th><th scope="col">For</th><th scope="col">Reference</th><th scope="col">Release</th></tr></thead>
+      <tbody>
+        {
+          crates.map(([name, use]) => (
+            <tr>
+              <th scope="row"><code>qwertty-term-{name}</code></th>
+              <td>{use}</td>
+              <td><a href={`https://docs.rs/qwertty-term-${name}`}>docs.rs</a></td>
+              <td><a href={`https://crates.io/crates/qwertty-term-${name}`}>crates.io</a></td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <section>
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>Read the screen</h2>
+        <p>
+          Feed the engine whatever a program writes. Read back text, styled cells, the cursor, and the replies the
+          program is waiting for.
+        </p>
+      </div>
+      <CodeBlock code={read} lang="rust" label="qwertty-term-vt" />
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>Draw it</h2>
+        <p>
+          The <a href={frameCapture}>frame-capture example</a> turns terminal output into PNGs without opening a window.
+          With the built-in font, the same input gives the same bytes every time.
+        </p>
+        <p>
+          The example needs a Mac. <a href={file("docs/embedding.md")}>The embedding guide</a> covers the steps around
+          this.
+        </p>
+      </div>
+      <CodeBlock code={draw} lang="rust" label="From examples/frame-capture" />
+    </div>
+  </section>
+
+  <section id="switch">
+    <div class="wrap columns">
+      <div class="stack">
+        <h2>Switch from libghostty-rs</h2>
+        <p>Change one dependency and keep your code. You no longer need Zig or a C library.</p>
+        <p>
+          Pin the exact version. This follows libghostty-rs at <a
+            href={`${libghosttyRs}/commit/2ebb50de3415da4fe3c473f3a10951347a268c87`}>the commit that targets 1.1</a
+          >, and that API isn’t released yet.
+        </p>
+        <p>
+          <a href={file("crates/qwertty-term-vt-compat/README.md#differences")}>What differs</a>: allocators, a few calls
+          inside callbacks, and Win32 key input.
+        </p>
+      </div>
+      <CodeBlock code={swap} lang="toml" label="Cargo.toml" />
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap stack loose">
+      <h2>Two examples to read</h2>
+      <dl class="rows">
+        <div>
+          <dt><a href={betamaxRepo}>Betamax</a></dt>
+          <dd>The main user. It runs the compat crate and the sprite crate, with its own text drawing.</dd>
+        </div>
+        <div>
+          <dt><a href={frameCapture}>frame-capture</a></dt>
+          <dd>The smallest complete path from bytes to a PNG, with one frame per marker for recorders.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+</Page>
+
+<style>
+  .list { padding-bottom: 72px; }
+  @media (max-width: 600px) {
+    .list td:nth-child(2) { flex: 1 1 100%; }
+  }
+</style>
