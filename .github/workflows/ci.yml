@@ -143,6 +143,37 @@ jobs:
           cargo clippy -p qwertty-term-font --features freetype --all-targets -- -D warnings
           cargo test -p qwertty-term-font --features freetype
 
+  # The crates that a headless user such as betamax needs. Windows isn't supported, so this shows
+  # what breaks but isn't in `required`. The pty crate and the apps have no Windows support.
+  windows-core:
+    name: Windows core (not required)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2.9.3
+      - name: clippy
+        run: >
+          cargo clippy
+          -p qwertty-term-vt
+          -p qwertty-term-vt-compat
+          -p qwertty-term-input
+          -p qwertty-term-sprite
+          --all-targets -- -D warnings
+      - name: tests
+        run: >
+          cargo test --no-fail-fast
+          -p qwertty-term-vt
+          -p qwertty-term-vt-compat
+          -p qwertty-term-input
+          -p qwertty-term-sprite
+
   # The GTK app builds only on Linux, so no other job compiles it. Its tests open real windows on a
   # virtual display and draw with Mesa's software OpenGL.
   linux-gtk:
@@ -216,6 +247,7 @@ jobs:
       - run: gh actions-lock --verify
 
   # Passes only if every job in `needs` did. Require this one check to make them all block merging.
+  # `windows-core` is left out on purpose.
   # The exception is a macOS job that never got a runner, which GitHub reports as `abandoned`.
   required:
     runs-on: ubuntu-slim

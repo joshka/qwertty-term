@@ -13,7 +13,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::command::{self, Compression, Format, Medium, Transmission};
-use crate::log::{Level, Log};
+use crate::log::Log;
 use crate::pagelist::Pin;
 
 /// Maximum width or height of an image. Taken directly from kitty.
@@ -692,7 +692,7 @@ fn read_shared_memory(log: &Log, t: Transmission, name: &[u8]) -> Result<Vec<u8>
         let fd = libc::shm_open(name.as_ptr(), libc::O_RDONLY, 0);
         if fd < 0 {
             let err = errno_name(&std::io::Error::last_os_error());
-            log.write(Level::Warning, super::LOG_SCOPE, |m| {
+            log.write(crate::log::Level::Warning, super::LOG_SCOPE, |m| {
                 m.text(format_args!("unable to open shared memory "));
                 m.bytes(name.to_bytes());
                 m.text(format_args!(": .{err}"));
@@ -1122,6 +1122,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_regular_file_size_reads_exactly_requested_bytes() {
         let dir = tempdir_named("kitty-size");
         let file = dir.join("data");
@@ -1141,6 +1145,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_regular_file_size_rejects_short_data() {
         let dir = tempdir_named("kitty-short");
         let file = dir.join("data");
@@ -1161,6 +1169,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_rgb_not_compressed_relative_regular_file() {
         let path = "src/kitty/testdata/image-rgb-none-20x15-2147483647-raw.data";
         let cmd = transmit_cmd(
@@ -1434,6 +1446,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_temporary_file_without_correct_path() {
         let dir = tempdir_named("kitty-test-a");
         let data = include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data");
@@ -1461,6 +1477,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_rgb_not_compressed_temporary_file() {
         let dir = tempdir_named("kitty-test-b");
         let data = include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data");
@@ -1490,6 +1510,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_rgb_not_compressed_regular_file() {
         let dir = tempdir_named("kitty-test-c");
         let data = include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data");
@@ -1518,6 +1542,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn image_load_png_not_compressed_regular_file() {
         let dir = tempdir_named("kitty-test-d");
         let data = include_bytes!("testdata/image-png-none-50x76-2147483647-raw.data");
@@ -1591,6 +1619,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn limits_file_medium_allowed_by_limits() {
         let dir = tempdir_named("kitty-test-f");
         let data = include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data");
@@ -1662,6 +1694,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos")),
+        ignore = "loads a file"
+    )]
     fn limits_temporary_file_medium_allowed_by_limits() {
         let dir = tempdir_named("kitty-test-h");
         let data = include_bytes!("testdata/image-rgb-none-20x15-2147483647-raw.data");
