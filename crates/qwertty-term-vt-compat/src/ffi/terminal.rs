@@ -32,9 +32,20 @@ use qwertty_term_vt::terminal::{
     Terminal as EngineTerminal, TerminalResize,
 };
 use std::collections::HashSet;
-use std::ffi::OsString;
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::PathBuf;
+
+/// The path that a caller passed as bytes.
+#[cfg(unix)]
+fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    Some(std::ffi::OsStr::from_bytes(bytes).into())
+}
+
+/// The path that a caller passed as bytes, or `None` if they aren't UTF-8. Paths aren't bytes here.
+#[cfg(not(unix))]
+fn path_from_bytes(bytes: &[u8]) -> Option<PathBuf> {
+    std::str::from_utf8(bytes).ok().map(PathBuf::from)
+}
 
 pub(super) struct Wrapper {
     stream: UnsafeCell<Stream<TerminalHandler>>,
@@ -564,8 +575,11 @@ pub unsafe extern "C" fn ghostty_terminal_set(
             });
         }
         O::KITTY_IMAGE_MEDIUM_TEMP_FILE => {
-            let dir = (!value.is_null())
-                .then(|| PathBuf::from(OsString::from_vec(text().to_vec())).into());
+            let dir = if value.is_null() {
+                None
+            } else {
+                path_from_bytes(text()).map(Into::into)
+            };
             each_storage(t, |images| {
                 images.image_limits.temporary_directory.clone_from(&dir);
             });
@@ -759,7 +773,7 @@ pub unsafe extern "C" fn ghostty_terminal_get(
                     .as_deref();
                 put(
                     out,
-                    String::from(dir.map_or(&[][..], |d| d.as_os_str().as_bytes())),
+                    String::from(dir.map_or(&[][..], |d| d.as_os_str().as_encoded_bytes())),
                 )
             }
             // The functions that take this handle look up the images themselves.
