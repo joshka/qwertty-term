@@ -14,7 +14,7 @@ this crate changes with it. The first normal release will match a released versi
 
 ```toml
 [dependencies]
-qwertty-term-vt-compat = "0.5.0-alpha.1"
+qwertty-term-vt-compat = "0.5.0-alpha.2"
 ```
 
 ```rust
@@ -29,14 +29,14 @@ point it at this crate:
 
 ```toml
 [dependencies]
-libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5.0-alpha.1" }
+libghostty-vt = { package = "qwertty-term-vt-compat", version = "0.5.0-alpha.2" }
 ```
 
 One thing to change: with `TracingLogger`, log messages have the target `qwertty_term_vt`, the engine
 that they come from. Update filters for `libghostty_vt`.
 
 Cargo only picks a pre-release if the version names one. It then also takes later ones, which can have
-breaking changes. Write `=0.5.0-alpha.1` to stay on this one.
+breaking changes. Write `=0.5.0-alpha.2` to stay on this one.
 
 For new code, prefer [`qwertty-term-vt`](https://crates.io/crates/qwertty-term-vt). It has the same
 features, with a native Rust API.

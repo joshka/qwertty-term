@@ -13,6 +13,22 @@ pre-release until libghostty-rs releases the API it copies. This project adheres
 bump (`0.x.0`) may carry breaking changes and a patch bump (`0.x.y`) is
 additive.
 
+## [0.5.1](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.5.0...qwertty-term-v0.5.1) - 2026-12-27
+
+### Changed
+
+- The crates are licensed as MIT, like Ghostty. Their manifests and READMEs said
+  MIT OR Apache-2.0, which didn't match the `LICENSE` file.
+
+### Fixed
+
+- `qwertty-term-vt-compat` 0.5.0-alpha.2: compiles on Windows. CI now runs its tests and
+  those of `qwertty-term-vt` there. Kitty images from files and shared memory still
+  only work on Linux and macOS.
+- `qwertty-term-font`: characters missing from a configured font come from the built-in
+  one before the system's fonts, as in Ghostty. Bold italic text is bold in a family with
+  only a regular face, and the default font no longer shows emoji that it has as text.
+
 ## [0.5.0](https://github.com/joshka/qwertty-term/compare/qwertty-term-v0.4.0...qwertty-term-v0.5.0) - 2026-12-25
 
 ### Added
