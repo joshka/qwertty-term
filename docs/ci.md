@@ -31,6 +31,9 @@ the core is healthy, **not** that the app is shippable.
 - **GPU/windowed smokes** — `--offscreen-smoke` and the other app smokes stay local-only.
   GPU-dependent unit tests self-skip when the runner exposes no Metal device, so a green
   macOS job does not prove shaders compile or frames render.
+- **Tests of a named font** — CI installs no fonts, so tests that need FiraCode Nerd Font Mono skip
+  themselves, and Cargo reports them as passed. Cover font choice with the fonts in
+  `crates/qwertty-term-font/res`, as the tests in `collection.rs` do.
 - **`vt-diff --features reference`** — the differential corpus against the Zig-built
   `libghostty-vt` oracle needs the locally built static library. Engine-semantics PRs must
   still run it locally and paste evidence in the PR body.

@@ -139,7 +139,8 @@ Checkmarks are CoreText/macOS unless stated. The FreeType+fontconfig stack that 
 Linux is materially behind — emoji don't render and glyph constraints are a no-op.
 
 - [x] `font-family` (+ discovery of styled members: bold/italic/bold-italic)
-- [x] `font-family-bold`/`-italic`/`-bold-italic` explicit overrides
+- [ ] `font-family-bold`/`-italic`/`-bold-italic` explicit overrides, and a list of families in
+      `font-family` (the config takes one name)
 - [x] Bold/italic via variable-font `wght` axis + synthetic fallback ladder
 - [x] Ligatures (rustybuzz shaping, run-based, live in the render engine)
 - [x] Cells of several codepoints on any font: skin tones, joined emoji, flags, VS15/VS16 and

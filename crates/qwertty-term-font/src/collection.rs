@@ -173,60 +173,45 @@ impl Collection {
         }
     }
 
-    /// Create a collection with `primary` as the first (non-fallback) regular
-    /// face, plus upstream's full default style table and explicit nerd-symbols
-    /// fallback slot.
+    /// Create the collection for no configured `font-family`. `primary` is the regular
+    /// built-in font ([`Face::load_embedded`]), and the rest of the built-in fonts follow.
     ///
-    /// This is the parity-default constructor real Ghostty's `SharedGridSet`
-    /// uses when building the default (no font-family configured) grid
-    /// (`SharedGridSet.zig:260-330`). It completes the four-style table from the
-    /// embedded variable fonts, matching upstream's default-config mechanism
-    /// exactly (`wght` variation instancing, **not** synthetic stroke):
-    ///
-    /// - **Regular**: `primary` (the caller's face; embedded `variable` at
-    ///   `wght=400` for the no-family default).
-    /// - **Bold**: embedded `variable` at the `wght=700` instance
-    ///   (`SharedGridSet.zig:277-287`).
-    /// - **Italic**: embedded `variable_italic` at `wght=400`
-    ///   (`SharedGridSet.zig:293-300`) — a real discovered face, not synthetic.
-    /// - **BoldItalic**: embedded `variable_italic` at `wght=700`
-    ///   (`SharedGridSet.zig:306-318`).
-    ///
-    /// The nerd-symbols font (`symbols_nerd_font`) is added as a `.regular`,
-    /// `fallback = true` entry ahead of discovery, so a PUA nerd-font codepoint
-    /// resolves to it *without* system discovery. A styled (bold/italic) PUA
-    /// lookup reaches it through the resolver's step-5 regular retry, matching
-    /// upstream (which only registers the symbols font under `.regular`).
-    ///
-    /// Each built-in style face is a `fallback = true` entry (upstream default
-    /// faces are all `.fallback = true`), so the whole default chain is a
-    /// fallback chain behind any user-configured face.
+    /// Upstream has no configured font in this case, only the built-in ones, which are all
+    /// fallbacks (`SharedGridSet.zig:259-366`). So `primary` is one too, and an emoji that
+    /// it has as text, such as U+26A1, comes from the emoji font. Use
+    /// [`Collection::new_with_family_styles`] for a font that the user chose.
     pub fn new_with_default_fallbacks(
         primary: Face,
         size_px: f64,
     ) -> Result<Collection, FaceError> {
         let mut collection = Collection::new(primary);
-
-        // Complete the style table from the embedded variable fonts, mirroring
-        // upstream's default-config `wght`-variation mechanism.
-        let bold = Face::load_embedded_bold(size_px)?;
-        collection.add_text_fallback(Style::Bold, bold)?;
-
-        let italic = Face::load_embedded_italic(size_px)?;
-        collection.add_text_fallback(Style::Italic, italic)?;
-
-        let bold_italic = Face::load_embedded_bold_italic(size_px)?;
-        collection.add_text_fallback(Style::BoldItalic, bold_italic)?;
-
-        let symbols = Face::load_embedded_symbols_nerd_font(size_px)?;
-        collection.add_fallback(Style::Regular, symbols);
-
-        // macOS: pre-seed the system emoji font as a fallback so emoji resolve
-        // to Apple Color Emoji at the collection step, ahead of any runtime
-        // discovery (which ranks by glyph count and would otherwise prefer a
-        // user-installed Noto Color Emoji). Upstream: SharedGridSet.zig:335-354.
-        collection.add_apple_emoji_fallback(size_px);
+        collection.regular[0].fallback = true;
+        collection.add_built_in_fallbacks(size_px)?;
         Ok(collection)
+    }
+
+    /// Add the built-in fonts behind what the collection has: everything that upstream adds
+    /// after `completeStyles`, in its order (`SharedGridSet.zig:259-366`). Every
+    /// constructor for real use goes through here, so that none misses a font.
+    ///
+    /// - JetBrains Mono for each of the four styles. Bold is the `wght=700` instance.
+    /// - The Nerd Font symbols, as regular only. Other styles reach them when the resolver
+    ///   retries with regular.
+    /// - On macOS, Apple Color Emoji. Upstream adds Noto fonts elsewhere, which isn't ported.
+    ///
+    /// In [`Collection::new_with_default_fallbacks`] the regular face is there twice. The
+    /// second one is never reached.
+    fn add_built_in_fallbacks(&mut self, size_px: f64) -> Result<(), FaceError> {
+        self.add_text_fallback(Style::Regular, Face::load_embedded(size_px)?)?;
+        self.add_text_fallback(Style::Bold, Face::load_embedded_bold(size_px)?)?;
+        self.add_text_fallback(Style::Italic, Face::load_embedded_italic(size_px)?)?;
+        self.add_text_fallback(Style::BoldItalic, Face::load_embedded_bold_italic(size_px)?)?;
+        self.add_fallback(
+            Style::Regular,
+            Face::load_embedded_symbols_nerd_font(size_px)?,
+        );
+        self.add_apple_emoji_fallback(size_px);
+        Ok(())
     }
 
     /// macOS-only: discover the system **Apple Color Emoji** font by family name
@@ -279,15 +264,11 @@ impl Collection {
     ///      to an **alias to regular** if the skew copy fails.
     ///    - **bold** absent → synthetic bold via the stroke mechanism
     ///      (`Collection.zig:398-421` → `syntheticBold`), else alias to regular.
-    ///    - **bold-italic** absent → synthesize italic on top of the bold face we
-    ///      have, else synthesize bold on top of italic, else alias
-    ///      (`Collection.zig:424-465`). Here: skew the discovered bold.
+    ///    - **bold-italic** absent → synthesize italic on top of a discovered bold,
+    ///      else synthesize bold on top of italic (`Collection.zig:424-465`).
     ///
-    /// Then, **behind** those (as `fallback = true` entries), the embedded default
-    /// style chain (`SharedGridSet.zig:262-333`: embedded variable @ wght 700 for
-    /// bold, variable-italic for italic/bold-italic) and the nerd-symbols font, so
-    /// a codepoint the configured family lacks still resolves. Emoji discovery is
-    /// unchanged (handled by the resolver, not here).
+    /// Then, **behind** those, the built-in fonts, so that a codepoint the configured family
+    /// lacks still resolves the same way on every machine.
     ///
     /// (`ITALIC_SKEW` = `coretext::ITALIC_SKEW` on macOS.)
     pub fn new_with_family_styles(
@@ -339,53 +320,31 @@ impl Collection {
             collection.add(Style::Bold, base.synthetic_bold(line_width));
         }
 
-        // Bold-italic: prefer synthesizing italic on top of the bold we have
-        // (real or synthetic); else synthesize bold on top of italic
-        // (Collection.zig:424-465). Upstream's final "alias to italic" branch
-        // is only reachable when *both* syntheses fail; here synthetic bold is
-        // infallible once the italic base clones, so the clone error is the
-        // only failure and it propagates rather than aliasing.
-        let have_bold_italic = !collection.bold_italic.is_empty();
-        if !have_bold_italic {
-            // At this point bold is guaranteed populated (real or synthetic).
-            let bold_face = collection
+        // Bold-italic: skew a real bold, else embolden the italic (Collection.zig:424-465).
+        // A synthetic bold must not be skewed: the copy loses its stroke, so it isn't bold.
+        if collection.bold_italic.is_empty() {
+            let skewed_bold = collection
                 .face_for_style(Style::Bold)
-                .expect("bold populated above");
-            match bold_face.synthetic_italic() {
-                Ok(face) => {
-                    collection.add(Style::BoldItalic, face);
+                .filter(|_| have_bold)
+                .and_then(|bold| bold.synthetic_italic().ok());
+            let face = match skewed_bold {
+                Some(face) => face,
+                None => {
+                    let italic = match collection.face_for_style(Style::Italic) {
+                        Some(italic) if have_italic => italic.try_clone(size_px)?,
+                        // `try_clone` drops the skew with FreeType, so skew again.
+                        _ => collection
+                            .primary()
+                            .synthetic_italic()
+                            .or_else(|_| collection.primary_clone(size_px))?,
+                    };
+                    italic.synthetic_bold(line_width)
                 }
-                Err(_) => {
-                    // Fall back to synthetic bold of the italic face.
-                    let italic_face = collection
-                        .face_for_style(Style::Italic)
-                        .expect("italic populated above")
-                        .try_clone(size_px)?;
-                    collection.add(Style::BoldItalic, italic_face.synthetic_bold(line_width));
-                }
-            }
+            };
+            collection.add(Style::BoldItalic, face);
         }
 
-        // --- Behind the configured styles: the embedded default chain + symbols.
-        // These are fallback=true so they sit after the configured faces in each
-        // style's priority list (SharedGridSet.zig:262-333).
-        let embedded_bold = Face::load_embedded_bold(size_px)?;
-        collection.add_text_fallback(Style::Bold, embedded_bold)?;
-
-        let embedded_italic = Face::load_embedded_italic(size_px)?;
-        collection.add_text_fallback(Style::Italic, embedded_italic)?;
-
-        let embedded_bold_italic = Face::load_embedded_bold_italic(size_px)?;
-        collection.add_text_fallback(Style::BoldItalic, embedded_bold_italic)?;
-
-        let symbols = Face::load_embedded_symbols_nerd_font(size_px)?;
-        collection.add_fallback(Style::Regular, symbols);
-
-        // macOS system emoji fallback (SharedGridSet.zig:335-354), same as the
-        // no-family default chain: emoji resolve to Apple Color Emoji here rather
-        // than a user-installed third-party emoji font via discovery.
-        collection.add_apple_emoji_fallback(size_px);
-
+        collection.add_built_in_fallbacks(size_px)?;
         Ok(collection)
     }
 
@@ -639,6 +598,97 @@ mod tests {
                 slot: 0
             }
         );
+    }
+
+    // --- The built-in fonts behind the configured one ---
+    //
+    // These tests need no installed font, so that they can't be skipped.
+
+    /// A stand-in for a configured font that lacks letters and most symbols.
+    fn sparse_primary() -> Face {
+        Face::load_from_bytes(crate::embedded::EMOJI_TEXT, 16.0).expect("load Noto Emoji")
+    }
+
+    const NOT_INSTALLED: &str = "ThisFontDoesNotExist98765";
+
+    fn families(col: &Collection, style: Style) -> Vec<String> {
+        let entries = col.list(style).iter();
+        entries.map(|entry| entry.face.family_name()).collect()
+    }
+
+    /// The fonts of each style, in the order of `SharedGridSet.zig:259-366`. A character
+    /// takes the first font that has it, so a missing or misplaced font shows.
+    #[test]
+    fn family_chain_matches_upstream_order() {
+        let col = Collection::new_with_family_styles(sparse_primary(), NOT_INSTALLED, 16.0)
+            .expect("build chain");
+        assert_eq!(
+            families(&col, Style::Regular),
+            [
+                "Noto Emoji",
+                "JetBrains Mono",
+                "Symbols Nerd Font Mono",
+                "Apple Color Emoji",
+            ]
+        );
+        for style in [Style::Bold, Style::Italic, Style::BoldItalic] {
+            assert_eq!(families(&col, style), ["Noto Emoji", "JetBrains Mono"]);
+        }
+        for style in Style::ALL {
+            let fallbacks: Vec<bool> = col.list(style).iter().map(|e| e.fallback).collect();
+            assert!(!fallbacks[0], "{style:?}: the configured font comes first");
+            assert!(fallbacks[1..].iter().all(|&f| f), "{style:?}");
+        }
+    }
+
+    /// What the configured font lacks comes from the built-in font in every style, and not
+    /// from whichever installed font the system suggests.
+    #[test]
+    fn built_in_font_backs_every_style() {
+        let col = Collection::new_with_family_styles(sparse_primary(), NOT_INSTALLED, 16.0)
+            .expect("build chain");
+        let mut resolver = crate::CodepointResolver::new(col);
+        for style in Style::ALL {
+            // U+1EA1 is Vietnamese.
+            for c in ['A', '\u{1ea1}'] {
+                let index = resolver.get_index(c as u32, style).expect("resolves");
+                let face = resolver.collection().get_face(index).unwrap();
+                assert_eq!(face.family_name(), "JetBrains Mono", "{c} in {style:?}");
+                assert!(matches!(index, FontIndex::Face { style: s, .. } if s == style));
+            }
+        }
+    }
+
+    /// Bold italic is bold for a font that has only a regular face
+    /// (`Collection.zig:424-465`).
+    #[test]
+    fn synthetic_bold_italic_is_bold() {
+        let primary = Face::load_embedded(16.0).expect("primary");
+        let col = Collection::new_with_family_styles(primary, NOT_INSTALLED, 16.0).unwrap();
+        let ink = |style| ink_coverage(col.face_for_style(style).unwrap(), 'M');
+        assert!(ink(Style::BoldItalic) > ink(Style::Italic));
+        let width = |style| {
+            let face = col.face_for_style(style).unwrap();
+            face.rasterize(face.glyph_index('M').unwrap())
+                .unwrap()
+                .width
+        };
+        assert!(width(Style::BoldItalic) > width(Style::Bold), "slanted");
+    }
+
+    /// The built-in font has U+26A1 as text, which is an emoji by default. Without a
+    /// configured font, it is an emoji as in Ghostty.
+    #[test]
+    fn default_font_leaves_emoji_to_the_emoji_font() {
+        let primary = Face::load_embedded(16.0).expect("primary");
+        assert!(primary.glyph_index('\u{26a1}').is_some());
+        let col = Collection::new_with_default_fallbacks(primary, 16.0).expect("build chain");
+        let mut resolver = crate::CodepointResolver::new(col);
+        let index = resolver
+            .get_index(0x26a1, Style::Regular)
+            .expect("resolves");
+        let face = resolver.collection().get_face(index).unwrap();
+        assert_eq!(face.family_name(), "Apple Color Emoji");
     }
 
     // --- Named-family styled-face completion (family-styles chunk) ---

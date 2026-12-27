@@ -373,7 +373,7 @@ fallback glyphs may be slightly off-metric until the adjustment lands).
 
 ## 7. `Collection` completion + fallback list (Collection.zig)
 
-Two `Collection` additions:
+`Collection` additions:
 
 - **Fallback list per style.** F5-reduced stored one face per style. F5-full
   stores, per style, a **priority-ordered list**: `[primary/user faces…,
@@ -382,6 +382,10 @@ Two `Collection` additions:
   the slot. The slotmap `FontIndex::Face { style, slot }` (decision 8) already
   models a slot index; F5-reduced pinned `slot = 0`, F5-full uses the real
   append position.
+- **Built-in fonts** (`SharedGridSet.zig:259-366`), added later. Between the configured fonts and
+  the discovered ones, upstream always adds, in this order: JetBrains Mono for all four styles
+  (regular too), the Nerd Font symbols, and the emoji font. All are fallbacks, even when no font is
+  configured. `Collection::add_built_in_fallbacks` is the one place that does this.
 - **`completeStyles`** (Collection.zig:320-…): ensure every style has ≥1 entry
   by synthesizing italic/bold from the first regular face that has *text*
   glyphs (`!hasColor() || glyphIndex('A') != null` — skip an emoji-first
