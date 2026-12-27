@@ -173,6 +173,22 @@ impl Collection {
         }
     }
 
+    /// Load the fonts for a terminal: the configured `font-family`, if it is installed, with
+    /// the built-in fonts behind it. This is the one to use in an app.
+    /// [`Collection::new`] adds no other font, so it has no bold, italic or symbols.
+    pub fn load(family: Option<&str>, size_px: f64) -> Result<Collection, FaceError> {
+        if let Some(name) = family.filter(|name| !name.is_empty()) {
+            let face = Face::load_by_name(name, size_px)?;
+            // For a font that isn't installed, `load_by_name` returns the built-in one.
+            let got = face.family_name().to_lowercase();
+            let want = name.to_lowercase();
+            if got.contains(&want) || want.contains(&got) {
+                return Collection::new_with_family_styles(face, name, size_px);
+            }
+        }
+        Collection::new_with_default_fallbacks(Face::load_embedded(size_px)?, size_px)
+    }
+
     /// Create the collection for no configured `font-family`. `primary` is the regular
     /// built-in font ([`Face::load_embedded`]), and the rest of the built-in fonts follow.
     ///
@@ -674,6 +690,19 @@ mod tests {
                 .width
         };
         assert!(width(Style::BoldItalic) > width(Style::Bold), "slanted");
+    }
+
+    /// Without a font, or with one that isn't installed, the built-in fonts are all there.
+    #[test]
+    fn load_without_a_usable_family_has_the_built_in_fonts() {
+        for family in [None, Some(""), Some(NOT_INSTALLED)] {
+            let col = Collection::load(family, 16.0).expect("load");
+            assert_eq!(col.primary().family_name(), "JetBrains Mono", "{family:?}");
+            assert!(col.regular[0].fallback, "{family:?}");
+            assert!(col.all_styles_populated(), "{family:?}");
+            let symbols = "Symbols Nerd Font Mono".to_string();
+            assert!(families(&col, Style::Regular).contains(&symbols));
+        }
     }
 
     /// The built-in font has U+26A1 as text, which is an emoji by default. Without a

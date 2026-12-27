@@ -18,7 +18,7 @@ use crate::mouse::{Wheel, WheelEvent};
 use qwertty_term::engine::Engine as TermEngine;
 use qwertty_term::selection::{SelectionColors, tint_selection};
 use qwertty_term_font::grid::Grid;
-use qwertty_term_font::{CodepointResolver, Collection, Face, Metrics};
+use qwertty_term_font::{CodepointResolver, Collection, Metrics};
 use qwertty_term_renderer::engine::{Engine, FrameOptions};
 use qwertty_term_renderer::opengl::OpenGL;
 use qwertty_term_renderer::snapshot::FullSnapshot;
@@ -32,6 +32,13 @@ fn grid_dims(width_px: i32, height_px: i32, cell_w: usize, cell_h: usize) -> (us
     let cols = (width_px.max(1) as usize / cell_w.max(1)).max(1);
     let rows = (height_px.max(1) as usize / cell_h.max(1)).max(1);
     (cols, rows)
+}
+
+/// The built-in fonts, as no font settings are read here yet.
+fn load_grid(font_size: f64) -> Option<Grid> {
+    let collection = Collection::load(None, font_size).ok()?;
+    let metrics = Metrics::calc(collection.primary().face_metrics());
+    Grid::new(CodepointResolver::new(collection), metrics).ok()
 }
 
 /// The per-surface renderer core: GPU engine + font grid + the terminal
@@ -73,10 +80,7 @@ impl SurfaceState {
     /// framebuffer, readback). Returns `None` if the font substrate or the GL
     /// engine can't be built (treated as "not yet initialized" by the caller).
     pub fn new(gl: glow::Context, width_px: i32, height_px: i32, font_size: f64) -> Option<Self> {
-        let face = Face::load_embedded(font_size).ok()?;
-        let metrics = Metrics::calc(face.face_metrics());
-        let resolver = CodepointResolver::new(Collection::new(face));
-        let grid = Grid::new(resolver, metrics).ok()?;
+        let grid = load_grid(font_size)?;
         let (cell_w, cell_h) = {
             let m = grid.metrics();
             (m.cell_width as usize, m.cell_height as usize)
@@ -222,5 +226,34 @@ impl SurfaceState {
             .draw_and_present()
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use qwertty_term_font::Style;
+
+    /// Bold and italic text have fonts of their own, and icons come from the bundled symbols.
+    #[test]
+    fn styles_and_symbols_have_fonts() {
+        let mut grid = load_grid(16.0).expect("grid");
+        let icon = grid
+            .get_index_for_cell('\u{e725}', &[], Style::Regular)
+            .expect("resolves");
+        let icon = grid.resolver().collection().get_face(icon).unwrap();
+        assert_eq!(icon.family_name(), "Symbols Nerd Font Mono");
+
+        let mut ink = |style| {
+            let index = grid.get_index_for_cell('M', &[], style).expect("resolves");
+            let face = grid.resolver().collection().get_face(index).unwrap();
+            let bitmap = face.rasterize(face.glyph_index('M').unwrap()).unwrap();
+            bitmap.data
+        };
+        let regular = ink(Style::Regular);
+        let weight = |data: &[u8]| data.iter().map(|&b| u64::from(b)).sum::<u64>();
+        assert!(weight(&ink(Style::Bold)) > weight(&regular));
+        assert_ne!(ink(Style::Italic), regular);
+        assert!(weight(&ink(Style::BoldItalic)) > weight(&ink(Style::Italic)));
     }
 }

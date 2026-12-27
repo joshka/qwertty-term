@@ -27,7 +27,7 @@
 //! on Linux); the flow below is identical either way.
 //!
 //! ```no_run
-//! use qwertty_term_font::{CodepointResolver, Collection, Face, Grid, Metrics};
+//! use qwertty_term_font::{CodepointResolver, Collection, Grid, Metrics};
 //! use qwertty_term_renderer::engine::{Engine, FrameOptions};
 //! use qwertty_term_renderer::snapshot::FullSnapshot;
 //! use qwertty_term_renderer::software::Software;
@@ -36,9 +36,9 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! // 1. Font substrate: embedded JetBrains Mono → deterministic metrics + atlas.
-//! let face = Face::load_embedded(16.0)?;
-//! let metrics = Metrics::calc(face.face_metrics());
-//! let resolver = CodepointResolver::new(Collection::new(face));
+//! let fonts = Collection::load(None, 16.0)?;
+//! let metrics = Metrics::calc(fonts.primary().face_metrics());
+//! let resolver = CodepointResolver::new(fonts);
 //! let mut grid = Grid::new(resolver, metrics)?;
 //!
 //! // 2. Terminal state machine: feed it raw VT bytes.

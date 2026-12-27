@@ -617,7 +617,7 @@ GL 4.5). Build floor is GTK 4.6 / libadwaita 1.0 (Debian bookworm = 4.8 / 1.2).
       menu + live terminal titles (OSC 0/2)
 - [x] Headless CPU render backend + FreeType font stack (ADR 003 P1/P2) — `Engine<Software>`
       renders terminal frames with no GPU / no CoreText (see Embeddability)
-- [ ] **Config — nothing is wired.** Font family/size are hardcoded (`Face::load_embedded`),
+- [ ] **Config — nothing is wired.** Font family/size are hardcoded (`Collection::load`),
       no theme is applied (selection uses inverse video as a stand-in), and keybinds use a
       bespoke table rather than the `Set`. All 75 config keys are macOS-only in practice.
       This is the largest gap between this document and a Linux user's experience

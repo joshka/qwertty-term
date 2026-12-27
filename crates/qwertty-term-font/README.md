@@ -31,12 +31,12 @@ cross-platform; an optional FreeType face path (ADR 003) is behind the
 ## Usage
 
 ```rust
-use qwertty_term_font::coretext::Face;
 use qwertty_term_font::{CodepointResolver, Collection, Grid, Metrics};
 
-let face = Face::load_embedded(16.0)?;
-let metrics = Metrics::calc(face.face_metrics());
-let resolver = CodepointResolver::new(Collection::new(face));
+// `None` is the built-in font. An installed one goes by its family name.
+let fonts = Collection::load(None, 16.0)?;
+let metrics = Metrics::calc(fonts.primary().face_metrics());
+let resolver = CodepointResolver::new(fonts);
 let grid = Grid::new(resolver, metrics)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```

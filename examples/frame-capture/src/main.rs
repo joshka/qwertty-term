@@ -28,7 +28,6 @@ mod macos {
     use std::io::Read;
     use std::path::{Path, PathBuf};
 
-    use qwertty_term_font::coretext::Face;
     use qwertty_term_font::{CodepointResolver, Collection, Grid, Metrics};
     use qwertty_term_renderer::engine::{Engine, Frame, FrameOptions};
     use qwertty_term_renderer::metal::Metal;
@@ -266,15 +265,10 @@ OPTIONS:
 
         // --- Font substrate: embedded JetBrains Mono by default so the same
         //     input yields byte-identical pixels on any machine. ---
-        let face = match &args.font_family {
-            None => {
-                Face::load_embedded(args.font_size).map_err(|e| format!("embedded font: {e}"))?
-            }
-            Some(name) => Face::load_by_name(name, args.font_size)
-                .map_err(|e| format!("font family {name:?}: {e}"))?,
-        };
-        let metrics = Metrics::calc(face.face_metrics());
-        let resolver = CodepointResolver::new(Collection::new(face));
+        let collection = Collection::load(args.font_family.as_deref(), args.font_size)
+            .map_err(|e| format!("fonts: {e}"))?;
+        let metrics = Metrics::calc(collection.primary().face_metrics());
+        let resolver = CodepointResolver::new(collection);
         let mut grid = Grid::new(resolver, metrics).map_err(|e| format!("font grid: {e}"))?;
 
         // --- Terminal + engine. The engine reads its cell geometry from the
