@@ -74,4 +74,4 @@ let cursor = render(Sprite::CursorBar.codepoint(), &metrics).unwrap();
 
 ## License
 
-MIT OR Apache-2.0
+MIT

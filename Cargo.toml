@@ -9,7 +9,7 @@ exclude = ["crates/qwertty-term-vt/fuzz"]
 [workspace.package]
 version = "0.5.0"
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "MIT"
 repository = "https://github.com/joshka/qwertty-term"
 
 # Every dependency that more than one crate uses. The crates take the version from here and add the

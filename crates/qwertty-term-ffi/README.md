@@ -26,4 +26,4 @@ only on `qwertty-term-vt` and `qwertty-term-input` (both cross-platform).
 
 ## License
 
-MIT OR Apache-2.0
+MIT

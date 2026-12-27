@@ -73,5 +73,5 @@ The minimum Rust version is 1.93, and 1.100 for `allocator_api`.
 
 ## License
 
-MIT OR Apache-2.0. The safe API is copied from libghostty-rs, whose license is in
+MIT. The safe API is copied from libghostty-rs, whose license is in
 `LICENSE-libghostty-rs`.

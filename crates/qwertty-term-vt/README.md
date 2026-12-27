@@ -114,4 +114,4 @@ text, cursor, and formatter output), resize-interleaved fuzzing, and Miri.
 
 ## License
 
-MIT OR Apache-2.0
+MIT

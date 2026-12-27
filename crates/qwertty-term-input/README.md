@@ -28,4 +28,4 @@ use qwertty_term_input::key::{Key, KeyEvent};
 
 ## License
 
-MIT OR Apache-2.0
+MIT

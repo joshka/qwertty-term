@@ -44,4 +44,4 @@ geometry / snapshot-contract layer is cross-platform.
 
 ## License
 
-MIT OR Apache-2.0
+MIT

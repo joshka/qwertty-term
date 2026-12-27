@@ -45,4 +45,4 @@ See [`docs/embedding.md`](../../docs/embedding.md) for the full embedding flow.
 
 ## License
 
-MIT OR Apache-2.0
+MIT
