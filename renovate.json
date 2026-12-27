@@ -32,7 +32,7 @@
       "minimumReleaseAge": "7 days"
     },
     {
-      "description": "Merge compatible Rust updates once every check passes. Actions wait for a person (docs/github-actions.md)",
+      "description": "Merge compatible Rust updates once every check passes",
       "matchManagers": [
         "cargo"
       ],
@@ -44,6 +44,13 @@
         "lockFileMaintenance"
       ],
       "automerge": true
+    },
+    {
+      "description": "Actions release often, so take compatible updates once a month",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
+      "automerge": true,
+      "schedule": ["* * 1 * *"]
     },
     {
       "description": "One PR per ecosystem for compatible updates; CI is slow",

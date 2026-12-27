@@ -55,8 +55,9 @@ three together.
 
 ### Review a dependency update PR
 
-Renovate updates the workflow and `actions.lock` in the same PR. It merges compatible Rust updates
-on its own once CI passes, but not Actions updates, so review each one. Before merging, check:
+Renovate updates the workflow and `actions.lock` in the same PR. It merges compatible updates
+on its own once CI passes, monthly for Actions. Major versions wait for a person. Before merging
+one, check:
 
 - the release notes for the new version.
 - that only the commit for the action being bumped changed in `actions.lock`.
