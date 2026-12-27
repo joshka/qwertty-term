@@ -101,9 +101,9 @@ Nothing outside this effort.
   hand-written copy of the API would drift. The cost is about 200 `unsafe` functions that a pure
   Rust API would not need, plus a pointer round trip per call. To undo it, rewrite the safe
   modules on the engine one at a time; callers would not notice.
-- **License.** libghostty-rs is MIT OR Apache-2.0, like this repository. Its license text is kept as
-  `LICENSE-libghostty-rs`. `scripts/sync_vt_compat.py` records the commit, copies the files, and
-  lists every line that differs.
+- **License.** libghostty-rs is MIT OR Apache-2.0, and this repository uses it under MIT. Its
+  license text is kept as `LICENSE-libghostty-rs`. `scripts/sync_vt_compat.py` records the commit,
+  copies the files, and lists every line that differs.
 - **The copied word and line selection options hold their own codepoints.** In libghostty-rs,
   `with_whitespace` and `with_boundary_codepoints` keep the caller's slice. The signatures are the
   same.

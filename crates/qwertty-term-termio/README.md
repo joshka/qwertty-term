@@ -27,4 +27,4 @@ engine stays runtime-free and embeddable while the app composes them. See
 
 ## License
 
-MIT OR Apache-2.0
+MIT
