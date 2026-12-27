@@ -693,7 +693,7 @@ mod tests {
 
     // --- Named-family styled-face completion (family-styles chunk) ---
 
-    const FIRA: &str = "FiraCode Nerd Font Mono";
+    const FIRA: &str = crate::test_support::FIRA_CODE;
 
     /// Total ink coverage of a glyph in a face (sum of Alpha8 bytes). Heavier
     /// (bolder) strokes cover more, so bold > regular for the same glyph.
@@ -706,7 +706,8 @@ mod tests {
     /// True if FiraCode Nerd Font Mono is installed (its regular member is
     /// discoverable). Tests that need the family SKIP gracefully otherwise.
     fn fira_installed() -> bool {
-        crate::discovery::discover_family_style(FIRA, false, false, 16.0).is_some()
+        let face = crate::discovery::discover_family_style(FIRA, false, false, 16.0);
+        crate::test_support::is_fira_code(face.map(|f| f.family_name()).as_deref())
     }
 
     /// The configured-family chain resolves `Style::Bold` to FiraCode's *own*
@@ -715,7 +716,6 @@ mod tests {
     #[test]
     fn fira_bold_is_fira_not_jetbrains() {
         if !fira_installed() {
-            eprintln!("SKIP: {FIRA} not installed; family-styled bold test skipped");
             return;
         }
         let primary = Face::load_by_name(FIRA, 16.0).expect("load FiraCode primary");
@@ -764,7 +764,6 @@ mod tests {
     #[test]
     fn fira_styled_resolver_returns_fira_bold() {
         if !fira_installed() {
-            eprintln!("SKIP: {FIRA} not installed; styled resolver test skipped");
             return;
         }
         let bold = crate::discovery::discover_family_style(FIRA, true, false, 16.0)
@@ -782,7 +781,6 @@ mod tests {
     #[test]
     fn fira_bold_heavier_than_regular() {
         if !fira_installed() {
-            eprintln!("SKIP: {FIRA} not installed; ink-coverage test skipped");
             return;
         }
         let primary = Face::load_by_name(FIRA, 16.0).expect("load FiraCode primary");
@@ -803,7 +801,6 @@ mod tests {
     #[test]
     fn fira_italic_is_synthetic_fira() {
         if !fira_installed() {
-            eprintln!("SKIP: {FIRA} not installed; synthetic-italic test skipped");
             return;
         }
         let primary = Face::load_by_name(FIRA, 16.0).expect("load FiraCode primary");

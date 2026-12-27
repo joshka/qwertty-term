@@ -18,7 +18,9 @@
 use qwertty_term_font::coretext::Face;
 use qwertty_term_font::{Collection, Metrics, Style};
 
-const FAMILY: &str = "FiraCode Nerd Font Mono";
+mod support;
+
+const FAMILY: &str = support::FIRA_CODE;
 const SIZE_PX: f64 = 32.0; // 2x the configured 16pt for a crisper specimen.
 const SPECIMEN: &str = "The quick brown fox: 0O1lI +=> <->";
 
@@ -31,9 +33,8 @@ struct Row {
 #[test]
 fn family_styles_specimen_png() {
     // Discovery gate: skip if the configured family isn't installed.
-    if qwertty_term_font::discovery::discover_family_style(FAMILY, false, false, SIZE_PX).is_none()
-    {
-        eprintln!("SKIP: {FAMILY} not installed; family-styles specimen PNG skipped");
+    let found = qwertty_term_font::discovery::discover_family_style(FAMILY, false, false, SIZE_PX);
+    if !support::is_fira_code(found.map(|f| f.family_name()).as_deref()) {
         return;
     }
 

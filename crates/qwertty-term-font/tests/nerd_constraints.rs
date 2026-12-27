@@ -29,17 +29,16 @@ use qwertty_term_font::grid::Grid;
 use qwertty_term_font::metrics::Metrics;
 use qwertty_term_font::{CodepointResolver, Collection, FontIndex, Style};
 
+mod support;
+
 const SIZE_PX: f64 = 32.0;
 
 /// A grid over FiraCode Nerd Font Mono as the primary, or `None` (skip).
 fn firacode_grid() -> Option<Grid> {
-    let face = match Face::load_by_name("FiraCode Nerd Font Mono", SIZE_PX) {
-        Ok(f) if f.family_name().to_lowercase().contains("fira") => f,
-        _ => {
-            eprintln!("SKIP: FiraCode Nerd Font Mono not installed");
-            return None;
-        }
-    };
+    let face = Face::load_by_name(support::FIRA_CODE, SIZE_PX).ok()?;
+    if !support::is_fira_code(Some(&face.family_name())) {
+        return None;
+    }
     let metrics = Metrics::calc(face.face_metrics());
     let collection =
         Collection::new_with_default_fallbacks(face, SIZE_PX).expect("default collection");
@@ -177,10 +176,7 @@ fn constraint_changes_render_vs_natural() {
     let cp = 0xE0C4u32;
     let idx = match grid.get_index(cp) {
         Some(i @ FontIndex::Face { .. }) => i,
-        _ => {
-            eprintln!("SKIP: U+{cp:X} not a face glyph in this FiraCode build");
-            return;
-        }
+        other => panic!("U+{cp:X} is not a glyph of a font: {other:?}"),
     };
     let face = grid.resolver().collection().get_face(idx).expect("face");
     let gid = face

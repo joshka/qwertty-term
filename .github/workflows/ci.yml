@@ -108,6 +108,15 @@ jobs:
       - name: headless render (Engine<Software>, no GPU)
         run: cargo test -p qwertty-term-renderer --test software_headless
 
+      # The tests of an installed font that need no Mac. Without the variable, they'd skip and
+      # count as passed.
+      - name: named font (fontconfig, FreeType)
+        env:
+          QWERTTY_TERM_REQUIRE_TEST_FONTS: 1
+        run: |
+          scripts/install-test-fonts.sh
+          cargo test -p qwertty-term-renderer --test ligature_pixels --test default_fg_ink
+
   # Modest macOS job: lint + build + unit tests for the macOS-only surface
   # (renderer, font, app). GPU-dependent tests skip themselves when no Metal
   # device is available; the windowed/offscreen app smokes stay local-only.
@@ -131,7 +140,11 @@ jobs:
       # assertion is gated off the macOS login wrapper and the throughput floor
       # off-CI; see docs/ci.md.)
       - name: unit tests (debug)
-        run: cargo test --workspace
+        env:
+          QWERTTY_TERM_REQUIRE_TEST_FONTS: 1
+        run: |
+          scripts/install-test-fonts.sh
+          cargo test --workspace
 
       # The `freetype` feature of qwertty-term-font is off by default (ADR 003
       # P1/P2), so the workspace clippy/test steps above never build the
