@@ -1,0 +1,41 @@
+# Fails while the newest `qwertty-term` release has no Mac app attached. The app is built and signed
+# on a Mac and uploaded by hand, see docs/releasing-the-app.md. Without it, the Homebrew cask can't
+# be updated.
+
+name: Release app
+
+permissions: {}
+
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+jobs:
+  mac-app:
+    name: Mac app is attached
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Every crate has its own releases, so GitHub's "latest" can be another crate.
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100")
+          tag=$(jq -r '
+            map(select((.draft or .prerelease | not) and (.tag_name | test("^qwertty-term-v[0-9]"))))
+            | max_by(.published_at).tag_name // empty' <<< "$releases")
+          if [ -z "$tag" ]; then
+            echo "::error::Found no qwertty-term release."
+            exit 1
+          fi
+          zip="qwertty-term-${tag#qwertty-term-v}-aarch64-apple-darwin.zip"
+          if ! jq -e --arg tag "$tag" --arg zip "$zip" '
+            any(.[] | select(.tag_name == $tag) | .assets[]; .name == $zip)' <<< "$releases"; then
+            echo "::error::$tag has no $zip. Follow docs/releasing-the-app.md to build and upload it."
+            exit 1
+          fi
+          echo "$tag has $zip."
