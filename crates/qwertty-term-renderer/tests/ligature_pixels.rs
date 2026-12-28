@@ -27,19 +27,18 @@
 use qwertty_term_font::Shaper;
 use qwertty_term_font::{Bitmap, Face, PixelFormat};
 
-const FAMILY: &str = "FiraCode Nerd Font Mono";
+#[path = "../../qwertty-term-font/tests/support/mod.rs"]
+mod support;
+
+const FAMILY: &str = support::FIRA_CODE;
 const SIZE_PX: f64 = 32.0;
 const CELL_W: usize = 20;
 const CELL_H: usize = 40;
 
 fn firacode() -> Option<Face> {
-    match Face::load_by_name(FAMILY, SIZE_PX) {
-        Ok(f) if f.family_name().to_lowercase().contains("fira") => Some(f),
-        _ => {
-            eprintln!("SKIP: {FAMILY} not installed");
-            None
-        }
-    }
+    let face = Face::load_by_name(FAMILY, SIZE_PX).ok();
+    let family = face.as_ref().map(Face::family_name);
+    face.filter(|_| support::is_fira_code(family.as_deref()))
 }
 
 /// A grayscale cell strip: one row of `cols` cells, `CELL_W` px each.

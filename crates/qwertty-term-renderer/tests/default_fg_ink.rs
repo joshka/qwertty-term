@@ -44,6 +44,9 @@ use qwertty_term_vt::color::Rgb;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
 
+#[path = "../../qwertty-term-font/tests/support/mod.rs"]
+mod support;
+
 /// The maintainer's real theme (Aardvark Ink): a low-contrast dark background
 /// with a soft off-white foreground. Using the real values keeps the assertion
 /// honest about the exact field configuration.
@@ -162,13 +165,8 @@ fn named_family_default_fg_inks_on_theme() {
     // (don't fail) when it isn't installed: `load_by_name` falls back to the
     // embedded face on a miss, which would silently retest the embedded path, so
     // verify the family actually resolved before asserting.
-    let family = "FiraCode Nerd Font Mono";
-    let face = match Face::load_by_name(family, 32.0) {
-        Ok(f) if f.family_name().to_lowercase().contains("fira") => f,
-        _ => {
-            eprintln!("SKIP: {family} not installed; skipping named-family default-fg test");
-            return;
-        }
-    };
-    assert_default_fg_visible(face, family);
+    let face = Face::load_by_name(support::FIRA_CODE, 32.0).expect("load");
+    if support::is_fira_code(Some(&face.family_name())) {
+        assert_default_fg_visible(face, support::FIRA_CODE);
+    }
 }

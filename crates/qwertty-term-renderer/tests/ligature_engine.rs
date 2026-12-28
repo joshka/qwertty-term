@@ -31,18 +31,17 @@ use qwertty_term_renderer::snapshot::FullSnapshot;
 use qwertty_term_vt::stream::{Stream, TerminalHandler};
 use qwertty_term_vt::terminal::{Options, Terminal};
 
-const FAMILY: &str = "FiraCode Nerd Font Mono";
+#[path = "../../qwertty-term-font/tests/support/mod.rs"]
+mod support;
+
+const FAMILY: &str = support::FIRA_CODE;
 const SIZE_PX: f64 = 32.0;
 
 /// Load FiraCode, or `None` (skip) if it isn't installed.
 fn firacode() -> Option<Face> {
-    match Face::load_by_name(FAMILY, SIZE_PX) {
-        Ok(f) if f.family_name().to_lowercase().contains("fira") => Some(f),
-        _ => {
-            eprintln!("SKIP: {FAMILY} not installed");
-            None
-        }
-    }
+    let face = Face::load_by_name(FAMILY, SIZE_PX).ok();
+    let family = face.as_ref().map(Face::family_name);
+    face.filter(|_| support::is_fira_code(family.as_deref()))
 }
 
 /// A Metal backend, or `None` (skip) if no device.

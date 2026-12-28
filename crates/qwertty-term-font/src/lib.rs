@@ -135,6 +135,10 @@ pub use grid::{AtlasKind, CachedGlyph, Grid};
 pub use resolver::CodepointResolver;
 pub use shaper::{ShapeFace, ShapedCell, Shaper};
 
+#[cfg(all(test, target_os = "macos", not(feature = "freetype")))]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
 #[cfg(test)]
 mod smoke_test {
     //! Smoke test: load the embedded JetBrains Mono **variable** font (the

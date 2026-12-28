@@ -21,18 +21,16 @@
 use qwertty_term_font::Shaper;
 use qwertty_term_font::coretext::Face;
 
-const FAMILY: &str = "FiraCode Nerd Font Mono";
+mod support;
+
+const FAMILY: &str = support::FIRA_CODE;
 const SIZE_PX: f64 = 16.0;
 
 /// Load the configured family, or `None` (skip) if it isn't actually installed.
 fn firacode() -> Option<Face> {
-    match Face::load_by_name(FAMILY, SIZE_PX) {
-        Ok(f) if f.family_name().to_lowercase().contains("fira") => Some(f),
-        _ => {
-            eprintln!("SKIP: {FAMILY} not installed");
-            None
-        }
-    }
+    let face = Face::load_by_name(FAMILY, SIZE_PX).ok();
+    let family = face.as_ref().map(Face::family_name);
+    face.filter(|_| support::is_fira_code(family.as_deref()))
 }
 
 /// (a) A name-loaded FiraCode face now carries its backing bytes, so
