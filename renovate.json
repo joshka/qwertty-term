@@ -1,115 +1,24 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:best-practices",
-    ":semanticCommitTypeAll(build)"
-  ],
-  "ignorePresets": [
-    "helpers:pinGitHubActionDigests"
-  ],
+  "extends": ["github>joshka/renovate-config", ":semanticCommitTypeAll(build)"],
   "constraints": {
     "ghActionsLock": "v0.5.1"
   },
   "semanticCommits": "enabled",
-  "minimumReleaseAge": "7 days",
-  "internalChecksFilter": "strict",
-  "rebaseWhen": "conflicted",
-  "platformAutomerge": false,
-  "major": {
-    "dependencyDashboardApproval": true
-  },
   "packageRules": [
     {
-      "description": "config:best-practices sets 3 days for npm, which overrides the top-level minimumReleaseAge. Keep in step with minimumReleaseAge in site/pnpm-workspace.yaml, or pnpm refuses to update the lockfile",
-      "matchDatasources": [
-        "npm"
-      ],
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch"
-      ],
-      "minimumReleaseAge": "7 days"
-    },
-    {
-      "description": "Merge compatible Rust updates once every check passes",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch",
-        "pin",
-        "digest",
-        "lockFileMaintenance"
-      ],
-      "automerge": true
-    },
-    {
-      "description": "Actions release often, so take compatible updates once a month",
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
-      "automerge": true,
-      "schedule": ["* * 1 * *"]
-    },
-    {
-      "description": "One PR per ecosystem for compatible updates; CI is slow",
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "{{manager}} non-major",
-      "groupSlug": "{{manager}}-non-major"
-    },
-    {
-      "description": "Cargo.lock already fixes the versions, so Cargo.toml keeps its ranges",
-      "matchManagers": [
-        "cargo"
-      ],
-      "rangeStrategy": "update-lockfile"
-    },
-    {
-      "description": "0.x to 0.y is a breaking change in Rust, so each gets its own PR and a person merges it",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor"
-      ],
-      "matchCurrentVersion": "/^0\\./",
-      "groupName": null,
-      "groupSlug": null,
-      "automerge": false
-    },
-    {
       "description": "These share types, so their breaking updates only build together",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor"
-      ],
-      "matchPackageNames": [
-        "gtk4",
-        "libadwaita"
-      ],
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor"],
+      "matchPackageNames": ["gtk4", "libadwaita"],
       "groupName": "gtk-rs",
       "groupSlug": "gtk-rs"
     },
     {
       "description": "These share types, so their breaking updates only build together",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor"
-      ],
-      "matchPackageNames": [
-        "objc2",
-        "objc2-*",
-        "block2",
-        "dispatch2"
-      ],
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor"],
+      "matchPackageNames": ["objc2", "objc2-*", "block2", "dispatch2"],
       "groupName": "objc2",
       "groupSlug": "objc2"
     }
