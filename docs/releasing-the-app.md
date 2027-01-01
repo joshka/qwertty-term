@@ -24,6 +24,9 @@ Apple silicon, uploaded to the GitHub release, and installed by the cask in
      --field package=qwertty-term --field version=<version>
    ```
 
+The `Release app` workflow checks daily that the newest release has the zip, and fails until it is
+uploaded.
+
 ## The certificate
 
 The app is signed with a self-signed certificate, `qwertty-term release signing`. It isn't notarized,
