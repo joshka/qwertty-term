@@ -47,6 +47,9 @@ gtk = { package = "gtk4", version = "0.11", features = ["v4_6"] }
 adw = { package = "libadwaita", version = "0.9" }
 glow.workspace = true
 libloading = "0.9"
+# Not used directly: gtk4 accepts any 0.3, but older releases are yanked or pull in a memoffset with
+# RUSTSEC-2023-0045.
+field-offset = "0.3.8"
 # The platform-free half of the macOS app: the terminal `Engine` wrapper (vt
 # `Terminal` + selection API), the selection-gesture state machine, the CPU-side
 # selection tint (`selection::tint_selection`), the paste-safety classifier, and
