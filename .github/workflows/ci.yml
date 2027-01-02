@@ -245,6 +245,21 @@ jobs:
           echo "$changed"
           echo "$changed" | xargs npx --yes markdownlint-cli2@0.23.0
 
+  # Checks Cargo.lock for known advisories, per deny.toml. Not in `required`, so that an advisory
+  # published today doesn't block unrelated pull requests. Renovate waits for every job, so it won't
+  # merge an update that fails here.
+  advisories:
+    name: Rust advisories (not required)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@v2.91.9
+        with:
+          tool: cargo-deny
+      - run: cargo deny check advisories
+
   # Checks that .github/workflows/actions.lock matches the workflows. To add or bump an action, or
   # fix a failure here, see docs/github-actions.md.
   lockfile:
@@ -260,7 +275,7 @@ jobs:
       - run: gh actions-lock --verify
 
   # Passes only if every job in `needs` did. Require this one check to make them all block merging.
-  # `windows-core` is left out on purpose.
+  # `windows-core` and `advisories` are left out on purpose.
   # The exception is a macOS job that never got a runner, which GitHub reports as `abandoned`.
   required:
     runs-on: ubuntu-slim
