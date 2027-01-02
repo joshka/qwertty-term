@@ -1,0 +1,10 @@
+# The cargo-deny job in .github/workflows/ci.yml checks Cargo.lock for known advisories.
+
+[graph]
+all-features = true
+
+[advisories]
+# Also report unsoundness in indirect dependencies. The default is direct ones only.
+unsound = "all"
+# Not a reason to fail: rustybuzz and ttf-parser are unmaintained, with no fixed version to move to.
+unmaintained = "none"

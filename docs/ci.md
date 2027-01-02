@@ -25,9 +25,12 @@ the core is healthy, **not** that the app is shippable.
   for FiraCode Nerd Font Mono and set `QWERTTY_TERM_REQUIRE_TEST_FONTS`, so these tests fail if it
   is missing. Elsewhere they skip, which Cargo reports as passed. Prefer the fonts in
   `crates/qwertty-term-font/res`, which are always there.
+- **Rust advisories** (`ubuntu-latest`): `cargo deny check advisories` on `Cargo.lock`, set up in
+  `deny.toml`. A new advisory can fail it without any change here, so it doesn't block merging, but
+  Renovate won't merge an update that fails it.
 - **actions lockfile**: `.github/workflows/actions.lock` matches the workflows. See
   [GitHub Actions maintenance](github-actions.md).
-- **required**: passes only when every other job except Windows core does.
+- **required**: passes only when every other job except Windows core and Rust advisories does.
 
 ## What CI does NOT cover
 
